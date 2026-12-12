@@ -246,7 +246,7 @@ func (h *handler) opdsFeed(w http.ResponseWriter, r *http.Request, scope opdsSco
 	for format := range opdsFormats {
 		formats = append(formats, format)
 	}
-	page, err := h.app.Catalog.SearchItems(r.Context(), catalog.Query{Q: query, Availability: "present", PresentOnly: true, Formats: formats,
+	page, err := h.app.Catalog.SearchItems(r.Context(), catalog.Query{Q: query, LocalOriginals: true, Formats: formats,
 		Limit: opdsPageSize + 1, Offset: offset, Sort: "title"})
 	if err != nil {
 		http.Error(w, "Не удалось получить каталог OPDS", http.StatusServiceUnavailable)
@@ -275,6 +275,9 @@ func (h *handler) opdsFeed(w http.ResponseWriter, r *http.Request, scope opdsSco
 	}
 	var updated int64
 	for _, book := range page {
+		if book.Availability == "unknown" && !availableOPDSLooseFile(book, scope.roots[book.SourceID]) {
+			continue
+		}
 		stamp := max(book.UpdatedAt, book.AddedAt)
 		updated = max(updated, stamp)
 		title := strings.TrimSpace(book.Metadata.Title)
@@ -331,9 +334,9 @@ func writeOPDSXML(w http.ResponseWriter, contentType string, document any) {
 	_, _ = w.Write(data)
 }
 
-func (h *handler) opdsCover(w http.ResponseWriter, r *http.Request, _ opdsScope) {
+func (h *handler) opdsCover(w http.ResponseWriter, r *http.Request, scope opdsScope) {
 	book, ok := h.opdsBook(r)
-	if !ok {
+	if !ok || book.Availability == "unknown" && !availableOPDSLooseFile(book, scope.roots[book.SourceID]) {
 		http.NotFound(w, r)
 		return
 	}
@@ -352,29 +355,13 @@ func (h *handler) opdsDownload(w http.ResponseWriter, r *http.Request, scope opd
 		http.NotFound(w, r)
 		return
 	}
-	root := scope.roots[book.SourceID]
-	name := &book.Location.Path
-	if book.Location.Archive != "" {
-		name = &book.Location.Archive
-	}
-	relative, err := filepath.Rel(root.path, *name)
-	if err != nil || root.real == "" || !filepath.IsLocal(relative) {
-		http.NotFound(w, r)
-		return
-	}
-	directory := root.real
-	if relative == "." {
-		// Для источника из одного файла разрешается только это имя.
-		directory, relative = filepath.Dir(root.real), filepath.Base(root.real)
-	}
-	folder, err := os.OpenRoot(directory)
+	location, folder, err := opdsOriginal(book.Location, scope.roots[book.SourceID])
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer folder.Close()
-	*name = relative
-	prepared, err := h.app.Reader.Acquire(source.WithLocalFileRoot(r.Context(), folder), book.Location, book.Format)
+	prepared, err := h.app.Reader.Acquire(source.WithLocalFileRoot(r.Context(), folder), location, book.Format)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -388,5 +375,35 @@ func (h *handler) opdsDownload(w http.ResponseWriter, r *http.Request, scope opd
 
 func (h *handler) opdsBook(r *http.Request) (catalog.Record, bool) {
 	book, err := h.app.Catalog.Get(r.Context(), r.PathValue("id"))
-	return book, err == nil && book.IndexPresent && book.Availability == "present" && book.Location.URL == "" && opdsFormats[book.Format] != ""
+	available := book.Availability == "present" || book.Availability == "unknown" && book.Location.Archive == ""
+	return book, err == nil && book.IndexPresent && available && book.Location.URL == "" && opdsFormats[book.Format] != ""
+}
+
+func availableOPDSLooseFile(book catalog.Record, root opdsRoot) bool {
+	location, folder, err := opdsOriginal(book.Location, root)
+	if err != nil {
+		return false
+	}
+	defer folder.Close()
+	info, err := folder.Lstat(location.Path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func opdsOriginal(location source.Locator, root opdsRoot) (source.Locator, *os.Root, error) {
+	name := &location.Path
+	if location.Archive != "" {
+		name = &location.Archive
+	}
+	relative, err := filepath.Rel(root.path, *name)
+	if err != nil || root.real == "" || !filepath.IsLocal(relative) {
+		return location, nil, os.ErrPermission
+	}
+	directory := root.real
+	if relative == "." {
+		// Для источника из одного файла разрешается только это имя.
+		directory, relative = filepath.Dir(root.real), filepath.Base(root.real)
+	}
+	folder, err := os.OpenRoot(directory)
+	*name = relative
+	return location, folder, err
 }

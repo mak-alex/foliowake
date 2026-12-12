@@ -79,6 +79,13 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 	for i := range opdsPageSize {
 		records = append(records, makeBook(allowed, i, fmt.Sprintf("Книга %02d", i)))
 	}
+	records[2].Availability = "unknown"
+	missing := makeBook(allowed, 89, "Явно утраченная")
+	missing.Availability = "unknown"
+	if err := os.Remove(missing.Location.Path); err != nil {
+		t.Fatal(err)
+	}
+	records = append(records, missing)
 	if err := app.Catalog.UpsertBatch(ctx, records, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -200,11 +207,11 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 	if header, body := request("GET", download, "", "", password, http.StatusOK); header.Get("Content-Type") != opdsFormats["fb2"] || string(body) != embedded {
 		t.Fatal("скачивается не оригинал FB2 из ZIP")
 	}
-	loose := first.Entries[0]
-	if loose.ID == entry.ID {
-		loose = first.Entries[1]
+	looseFeed := feedAt(opdsPath + "?q=" + url.QueryEscape("Книга 00"))
+	if len(looseFeed.Entries) != 1 || len(feedAt(opdsPath+"?q="+url.QueryEscape("утраченная")).Entries) != 0 {
+		t.Fatal("неверная выдача отдельных файлов INPX")
 	}
-	if _, body := request("GET", linkFor(loose.Links, "http://opds-spec.org/acquisition/open-access"), "", "", password, http.StatusOK); !bytes.Equal(body, txt) {
+	if _, body := request("GET", linkFor(looseFeed.Entries[0].Links, "http://opds-spec.org/acquisition/open-access"), "", "", password, http.StatusOK); !bytes.Equal(body, txt) {
 		t.Fatal("скачивается не оригинал отдельного файла")
 	}
 	for _, id := range []string{catalog.ID(private.SourceID, private.Key), catalog.ID(records[1].SourceID, records[1].Key)} {

@@ -901,14 +901,19 @@ async function showLANReaderPolicy() {
 async function showOPDSPublication(publication) {
   if (!S.opdsPublication) return;
   const state = publication || await api("/opds-publication", { reauthenticate: false });
-  const base = mobileServerState.current?.browser_url || mobileServerState.current?.secure_url || location.origin;
-  const address = new URL(state.path, base).href;
+  const server = mobileServerState.current;
+  const loopback = /^(?:localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+  const base = [server?.browser_url, server?.secure_url, location.origin].find((value, index) =>
+    value?.startsWith("https://") || index === 2 && loopback);
+  const address = base ? new URL(state.path, base).href : "";
   const choices = state.sources.map((source) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}" ${state.selected.includes(source.id) ? "checked" : ""}><span>${esc(source.name)}</span></label>`).join("");
   const copy = (id, label) => btn("mobile-server-copy", label, "copy", "outline", `data-target="${id}"`);
   const details = state.enabled ? `<div class="stack">
-    ${field(tr("Адрес каталога", "Catalogue address"), input("opds-address", address, "text", 'id="opds-publication-address" readonly'))}
+    ${address
+      ? field(tr("Адрес каталога", "Catalogue address"), input("opds-address", address, "text", 'id="opds-publication-address" readonly'))
+      : `<p>${esc(tr("Откройте HTTPS-адрес сервера, чтобы скопировать адрес каталога.", "Open the server over HTTPS to copy the catalogue address."))}</p>`}
     ${field(tr("Имя пользователя", "Username"), input("opds-username", state.username, "text", "readonly"))}
-    ${copy("opds-publication-address", tr("Копировать адрес", "Copy address"))}
+    ${address ? copy("opds-publication-address", tr("Копировать адрес", "Copy address")) : ""}
     ${state.password ? `<p>${esc(tr("Сохраните пароль. Он показывается один раз.", "Save this password. It is shown once."))}</p>
       ${field(tr("Пароль OPDS", "OPDS password"), input("opds-password", state.password, "text", 'id="opds-publication-password" readonly autocomplete="off" spellcheck="false"'))}
       ${copy("opds-publication-password", tr("Копировать пароль", "Copy password"))}` : ""}

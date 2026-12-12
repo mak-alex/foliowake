@@ -318,7 +318,7 @@ test("каталог, фильтры, чтение, настройки, заме
       .join("\n") + "\nconst esc=escapeHTML;";
   w.eval(
     source +
-      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render};",
+      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render,mobileServerState};",
   );
   const until = async (fn) => {
     for (let i = 0; i < 100; i++) {
@@ -377,18 +377,33 @@ test("каталог, фильтры, чтение, настройки, заме
     assert.match(w.document.querySelector("#release-details").textContent, /0\.3\.6/);
     assert.equal(releaseRequests(), 4);
     click(w.document.querySelector('[data-action="modal-close"]'));
+    w.__test.mobileServerState.current = {
+      browser_url: "http://192.168.1.20:17410",
+      secure_url: "https://192.168.1.20:17411",
+    };
     await w.__test.action("opds-publication", w.document.body);
     assert.match(w.document.querySelector(".modal-header p").textContent, /Каталог выключен/);
     w.document.querySelector('#modal-form input[name="source"]').checked = true;
     w.document.querySelector("#modal-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
     await until(() => w.document.querySelector("#opds-publication-password"));
-    assert.equal(w.document.querySelector("#opds-publication-address").value, "http://127.0.0.1:7410/opds");
+    assert.equal(w.document.querySelector("#opds-publication-address").value, "https://192.168.1.20:17411/opds");
     assert.equal(w.document.querySelector("#opds-publication-password").value, "synthetic-opds-only-password");
-    assert.ok(w.document.querySelector('[data-action="mobile-server-copy"][data-target="opds-publication-address"]'));
+    let copiedOPDSAddress = "";
+    Object.defineProperty(w.navigator, "clipboard", { configurable: true, value: {
+      writeText: async (value) => { copiedOPDSAddress = value; },
+    } });
+    click(w.document.querySelector('[data-action="mobile-server-copy"][data-target="opds-publication-address"]'));
+    await until(() => copiedOPDSAddress === "https://192.168.1.20:17411/opds");
+    w.__test.mobileServerState.current.browser_url = "https://library.example.org:17411";
+    await w.__test.action("opds-publication", w.document.body);
+    assert.equal(w.document.querySelector("#opds-publication-address").value, "https://library.example.org:17411/opds");
+    assert.equal(w.document.querySelector("#opds-publication-password"), null, "пароль не возвращается при повторном открытии");
     click(w.document.querySelector('[data-action="opds-publication-revoke"]'));
     await until(() => w.document.querySelector(".modal-header p")?.textContent === "Каталог выключен");
     assert.equal(w.document.querySelector("#opds-publication-password"), null);
     click(w.document.querySelector('[data-action="modal-close"]'));
+    w.__test.mobileServerState.current = null;
+    delete w.navigator.clipboard;
     w.setTimeout = windowSetTimeout;
     assert.equal(
       w.__test.S.facets.total,
