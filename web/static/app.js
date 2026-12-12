@@ -2798,7 +2798,7 @@ async function shareAndroidBook(id, archive = false) {
   if (!archive && error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
   throw new Error(error.error);
 }
-const androidNearbyAvailable = () => androidClient && S.android && Object.hasOwn(S.android, "nearby_transfer");
+const androidNearbyAvailable = () => androidClient && S.android && Object.prototype.hasOwnProperty.call(S.android, "nearby_transfer");
 const nearbyJob = () => S.android?.nearby_transfer;
 const nearbyActive = (job = nearbyJob()) => !!job && !["done", "failed", "cancelled"].includes(job.phase);
 const nearbyTitle = () => tr("Передача книги рядом", "Nearby book transfer");

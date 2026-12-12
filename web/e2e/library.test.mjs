@@ -4740,6 +4740,7 @@ test("browser-android-nearby QR, подтверждённые байты и от
   const title = "Архитектура тишины";
   const id = await (await findBook(page, title)).getAttribute("data-book");
   const backend = new URL(page.url()).origin, android = "http://nearby.test.mygo.localhost";
+  await page.addInitScript(() => { Object.hasOwn = undefined; });
   const address = "192.168.20.46";
   const link = "foliowake://transfer?test=one-time-invitation";
   const qr = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
