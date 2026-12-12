@@ -201,7 +201,11 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		server := &http.Server{Handler: httpapi.WithAndroidAPK(httpapi.New(app), *apk), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+		newHandler := httpapi.New
+		if *openBrowser {
+			newHandler = httpapi.NewDesktopBrowser
+		}
+		server := &http.Server{Handler: httpapi.WithAndroidAPK(newHandler(app), *apk), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 		done := make(chan error, 1)
 		go func() { done <- server.Serve(listener) }()
 		fmt.Printf("Foliowake %s — http://%s\nДанные: %s\n", service.Version, listener.Addr(), app.DataDir)

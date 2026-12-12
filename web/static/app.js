@@ -62,6 +62,7 @@ const S = {
   mobileAccess: false,
   lanReader: false,
   releaseVersion: "",
+  automaticReleaseCheck: false,
   lanReaderPolicy: false,
   profile: null,
   sidebar: false,
@@ -671,13 +672,13 @@ async function api(path, options = {}) {
       credentials: anonymous ? "omit" : "same-origin",
     });
   } catch (e) {
-    if (e.name !== "AbortError" && e.name !== "TimeoutError") {
+    if (options.trackConnection !== false && e.name !== "AbortError" && e.name !== "TimeoutError") {
       S.offline = true;
       updateConnection();
     }
     throw e;
   }
-  if (S.offline) {
+  if (S.offline && options.trackConnection !== false) {
     S.offline = false;
     updateConnection();
   }
@@ -706,6 +707,8 @@ async function api(path, options = {}) {
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
+    S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
+    scheduleDesktopReleaseCheck();
     S.lanReaderPolicy = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-LAN-Reader-Policy") === "1";
   }
   return value;
@@ -893,14 +896,54 @@ async function showLANReaderPolicy() {
     });
 }
 
+let releaseCheckTimer, desktopRelease;
+const releaseRetryDelay = 60 * 60 * 1000;
+function scheduleDesktopReleaseCheck(delay = 5000) {
+  if (!S.automaticReleaseCheck || releaseCheckTimer) return;
+  releaseCheckTimer = setTimeout(async () => {
+    let next = releaseRetryDelay;
+    try {
+      if (!S.automaticReleaseCheck) return;
+      if (document.visibilityState === "hidden" || navigator.onLine === false) {
+        next = 60000;
+        return;
+      }
+      const installed = S.releaseVersion;
+      const release = await withRequestTimeout(12000, (signal) => api("/updates/check?background=1", {
+        method: "POST", signal, reauthenticate: false, trackConnection: false,
+      }));
+      if (!S.automaticReleaseCheck || installed !== S.releaseVersion || release?.current !== installed) return;
+      if (release.newer && release.latest !== desktopRelease?.latest) {
+        toast(`${tr("Доступно обновление", "Update available")} · ${release.latest}`,
+          "success", () => showReleaseCheck(), tr("Подробнее", "Details"));
+      }
+      desktopRelease = release.newer ? release : null;
+      next = 24 * releaseRetryDelay;
+    } catch (error) {
+      if (error.status === 429) next = 60000;
+    } finally {
+      releaseCheckTimer = undefined;
+      scheduleDesktopReleaseCheck(next);
+    }
+  }, delay);
+}
+
 function showReleaseCheck() {
   if (!S.releaseVersion) return;
   let controller;
   const currentLabel = tr("Текущая версия", "Current version");
   const latestLabel = tr("Последняя стабильная версия", "Latest stable version");
   const link = (url, label) => `<a class="btn outline" href="${esc(url)}" ${canManageLocalServer() ? "" : 'target="_blank" rel="noopener noreferrer"'}>${esc(label)}</a>`;
+  const releaseLabel = (release) => release.newer ? tr("Доступно обновление", "Update available") : tr("Новых обновлений нет", "No updates available");
+  const releaseDetails = (release) => {
+    const url = safeURL(release.release_url);
+    return `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${release.notes ?
+      `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
+      link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}`;
+  };
+  const known = S.automaticReleaseCheck && desktopRelease?.current === S.releaseVersion ? desktopRelease : null;
   showModal(tr("Обновления Foliowake", "Foliowake updates"), "",
-    `<p>${esc(currentLabel)} <strong id="release-installed">${esc(S.releaseVersion)}</strong></p><p id="release-status" role="status"></p><div id="release-details"></div>`,
+    `<p>${esc(currentLabel)} <strong id="release-installed">${esc(S.releaseVersion)}</strong></p><p id="release-status" role="status">${known ? esc(releaseLabel(known)) : ""}</p><div id="release-details">${known ? releaseDetails(known) : ""}</div>`,
     async (_, form) => {
       const status = form.querySelector("#release-status");
       const details = form.querySelector("#release-details");
@@ -912,12 +955,10 @@ function showReleaseCheck() {
       try {
         const release = await api("/updates/check", { method: "POST", signal: request.signal, reauthenticate: false });
         if (!form.isConnected) return;
+        if (S.automaticReleaseCheck && release.current === S.releaseVersion) desktopRelease = release.newer ? release : null;
         form.querySelector("#release-installed").textContent = release.current;
-        status.textContent = release.newer ? tr("Доступно обновление", "Update available") : tr("Новых обновлений нет", "No updates available");
-        const url = safeURL(release.release_url);
-        details.innerHTML = `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${release.notes ?
-          `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
-          link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}`;
+        status.textContent = releaseLabel(release);
+        details.innerHTML = releaseDetails(release);
       } catch (error) {
         if (!form.isConnected) return;
         status.textContent = "";
