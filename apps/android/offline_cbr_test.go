@@ -37,7 +37,7 @@ func TestCBRImportAndPageRenderingWithoutServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "Комикс.cbr"
-	path := filepath.Join(t.TempDir(), name)
+	path := filepath.Join(t.TempDir(), ".pending-shared-123")
 	if err := os.WriteFile(path, comic.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +50,9 @@ func TestCBRImportAndPageRenderingWithoutServer(t *testing.T) {
 	}
 	s.close()
 	s = openCoverTestLibrary(t, data)
+	if saved, ok := s.local.get(id); !ok || saved.Record.Metadata.Title != "Комикс" {
+		t.Fatalf("не сохранено исходное название комикса: %+v", saved.Record.Metadata)
+	}
 	assertOfflineCover(t, s, id, cover)
 	request := func(method, path string) *httptest.ResponseRecorder {
 		resp := httptest.NewRecorder()

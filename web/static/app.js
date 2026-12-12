@@ -6728,7 +6728,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|cbr|txt|text)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -8248,7 +8248,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, PDF, TXT, ZIP и INPX", "EPUB, FB2, PDF, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP и INPX", "EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });
