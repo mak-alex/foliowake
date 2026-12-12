@@ -266,6 +266,44 @@ func TestNearbyBookCancelsDuringTransfer(t *testing.T) {
 	}
 }
 
+func TestNearbyRecipientStopsWaitingWhenSenderCancels(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	sending, stopSender := context.WithCancel(ctx)
+	defer stopSender()
+	sender := openCoverTestLibrary(t, t.TempDir())
+	receiver := openCoverTestLibrary(t, t.TempDir())
+	id, _ := nearbyTestBook(t, sender)
+	link, hostDone, err := sender.hostBookTransfer(sending, nearbyTestAddr, nearbyBookAction{SendBookID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := make(chan struct{})
+	receiverDone := joinNearbyTest(ctx, receiver, link, nearbyBookAction{Accept: func(ctx context.Context, _ nearbyBookOffer) bool {
+		close(offered)
+		<-ctx.Done()
+		return false
+	}})
+	select {
+	case <-offered:
+	case <-ctx.Done():
+		t.Fatal("предложение книги не появилось")
+	}
+	stopSender()
+	select {
+	case received := <-receiverDone:
+		if !errors.Is(received.Err, errNearbyConnection) || received.Result.BookID != "" {
+			t.Fatalf("ожидание согласия завершилось с неожиданным результатом: %+v", received)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("получатель продолжил ждать согласие после разрыва")
+	}
+	if sent := <-hostDone; !errors.Is(sent.Err, context.Canceled) {
+		t.Fatalf("не получено подтверждение отмены отправителя: %+v", sent)
+	}
+	assertNearbyStagingClean(t, receiver)
+}
+
 func TestNearbyBookRejectsBadHashAndAllowsNewAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

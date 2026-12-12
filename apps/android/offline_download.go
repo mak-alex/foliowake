@@ -259,7 +259,8 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		return "", false, err
 	}
 	n := localBookName(id, handler.ID())
-	bytes, err := atomicOfflineFile(l.deviceDir, n, input, l.freeSpace())
+	limit := l.freeSpace()
+	bytes, err := atomicOfflineFileContext(ctx, l.deviceDir, n, source.LimitReadCloser(ctx, input, limit+1), limit)
 	if err != nil {
 		return "", false, err
 	}
@@ -302,7 +303,7 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		l.storeOfflineCover(&b, cover)
 	}
 	l.mu.Lock()
-	err = l.setLocked(id, b)
+	err = l.setLockedContext(ctx, id, b)
 	l.mu.Unlock()
 	if err != nil {
 		_ = os.Remove(filepath.Join(l.deviceDir, n))

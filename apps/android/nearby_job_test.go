@@ -2,14 +2,24 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"libreshelf/book"
+	"libreshelf/format"
+	"libreshelf/format/txt"
 )
 
 func TestNearbyIPv4AddressesKeepPrivateIPv4(t *testing.T) {
@@ -112,5 +122,145 @@ func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), received.BookID) {
 			t.Fatalf("чтение локальной копии по %s: %d %s", r.path, w.Code, w.Body)
 		}
+	}
+}
+
+type delayedNearbyInspector struct {
+	format.Handler
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (f delayedNearbyInspector) Inspect(_ context.Context, _ string) (book.Metadata, error) {
+	close(f.started)
+	<-f.finish
+	return book.Metadata{Title: "Книга, полученная перед переключением профиля"}, nil
+}
+
+func TestNearbyProfileSwitchWaitsForCancelledSave(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	data := t.TempDir()
+	old := openCoverTestLibrary(t, data)
+	original := filepath.Join(t.TempDir(), "Сохранённая книга.txt")
+	if err := os.WriteFile(original, []byte("Книга, существовавшая до передачи."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := old.importLocal(ctx, original, filepath.Base(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(old.local.deviceDir, "library.json")
+	before, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delay := delayedNearbyInspector{Handler: txt.New(format.Options{}), started: make(chan struct{}), finish: make(chan struct{})}
+	finish := sync.OnceFunc(func() { close(delay.finish) })
+	defer finish()
+	old.local.formats = format.NewRegistry()
+	if err := old.local.formats.Register(delay); err != nil {
+		t.Fatal(err)
+	}
+	sender := openCoverTestLibrary(t, t.TempDir())
+	id, _ := nearbyTestBook(t, sender)
+	link, host, err := sender.hostBookTransfer(ctx, nearbyTestAddr, nearbyBookAction{SendBookID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.startNearbyJob("", netip.Addr{}, link); err != nil {
+		t.Fatal(err)
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if job := old.nearbyJobs.snapshot(); job != nil && job.Phase == "offered" {
+			if !old.nearbyJobs.control(job.ID, "accept") {
+				t.Fatal("не удалось подтвердить предложение")
+			}
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			t.Fatal("предложение книги не появилось")
+		}
+	}
+	select {
+	case <-delay.started:
+	case <-ctx.Done():
+		t.Fatal("сохранение книги не началось")
+	}
+	if state := old.nearbyJobs.snapshot(); state.Phase != "saving" {
+		t.Fatalf("ожидалось сохранение файла: %+v", state)
+	}
+	closed := make(chan struct{})
+	go func() {
+		old.close()
+		close(closed)
+	}()
+	select {
+	case <-old.ctx.Done():
+	case <-ctx.Done():
+		t.Fatal("предыдущая сессия не отменила сохранение")
+	}
+	select {
+	case <-closed:
+		t.Fatal("следующий профиль может открыться до завершения записи")
+	case <-time.After(100 * time.Millisecond):
+	}
+	finish()
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("завершённая передача задерживает переключение")
+	}
+	if state := old.nearbyJobs.snapshot(); state.Phase != "cancelled" || state.BookID != "" {
+		t.Fatalf("отменённая книга попала в итог передачи: %+v", state)
+	}
+	if sent := <-host; sent.Err == nil {
+		t.Fatal("отправитель получил подтверждение отменённой записи")
+	}
+	next, err := openLocalLibrary(data, "next-profile", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(next.reader.Close)
+	if _, ok := next.get(kept); !ok || len(next.books) != 1 {
+		t.Fatalf("новый профиль получил неправильный список файлов: %+v", next.books)
+	}
+	after, err := os.ReadFile(manifest)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("отменённая загрузка изменила общий манифест: %v", err)
+	}
+	assertNearbyStagingClean(t, old)
+}
+
+func TestNearbyCancelledCopyLeavesPublishedFileUntouched(t *testing.T) {
+	root := t.TempDir()
+	const name = "library.json"
+	if err := os.WriteFile(filepath.Join(root, name), []byte("исходный список"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := atomicOfflineFileContext(ctx, root, name, r, 64)
+		done <- err
+	}()
+	if _, err := io.WriteString(w, "новый список"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	_ = w.Close()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("копия опубликована после отмены: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil || string(content) != "исходный список" {
+		t.Fatalf("существующий манифест изменился: %q %v", content, err)
 	}
 }

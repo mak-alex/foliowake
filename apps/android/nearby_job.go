@@ -37,6 +37,7 @@ type nearbyJob struct {
 	view     nearbyJobView
 	cancel   context.CancelFunc
 	decision chan bool
+	done     chan struct{}
 }
 
 type nearbyJobState struct {
@@ -52,6 +53,15 @@ func (s *nearbyJobState) snapshot() *nearbyJobView {
 	}
 	view := s.current.view
 	return &view
+}
+
+func (s *nearbyJobState) wait() {
+	s.mu.Lock()
+	job := s.current
+	s.mu.Unlock()
+	if job != nil {
+		<-job.done
+	}
 }
 
 func (v nearbyJobView) active() bool {
@@ -108,12 +118,16 @@ func (s *readerSession) startNearbyJob(bookID string, address netip.Addr, invite
 	}
 	state := &s.nearbyJobs
 	state.mu.Lock()
+	if err := s.ctx.Err(); err != nil {
+		state.mu.Unlock()
+		return err
+	}
 	if state.current != nil && state.current.view.active() {
 		state.mu.Unlock()
 		return errNearbyBusy
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	job := &nearbyJob{view: view, cancel: cancel, decision: make(chan bool, 1)}
+	job := &nearbyJob{view: view, cancel: cancel, decision: make(chan bool, 1), done: make(chan struct{})}
 	state.current = job
 	state.mu.Unlock()
 	go s.runNearbyJob(ctx, job, bookID, address, invite)
@@ -132,6 +146,7 @@ func validateNearbyRole(link string, sending bool) error {
 }
 
 func (s *readerSession) runNearbyJob(ctx context.Context, job *nearbyJob, bookID string, address netip.Addr, invite string) {
+	defer close(job.done)
 	defer job.cancel()
 	state := &s.nearbyJobs
 	update := func(change func(*nearbyJobView)) {

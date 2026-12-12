@@ -215,16 +215,8 @@ func (s *readerSession) receiveNearbyBook(ctx context.Context, wire nearbyWire, 
 		_ = wire.sendStatus(nearbyInvalid)
 		return nearbyBookResult{}, err
 	}
-	consent, cancel := context.WithTimeout(ctx, nearbyConsent)
-	accepted := action.Accept(consent, offer)
-	waitErr := consent.Err()
-	cancel()
-	if !accepted || waitErr != nil {
-		_ = wire.sendStatus(nearbyDecline)
-		if waitErr != nil {
-			return nearbyBookResult{}, waitErr
-		}
-		return nearbyBookResult{}, errNearbyDeclined
+	if err := waitNearbyConsent(ctx, wire, action, offer); err != nil {
+		return nearbyBookResult{}, err
 	}
 	file, err := os.CreateTemp(s.local.deviceDir, ".pending-transfer-*."+offer.Format)
 	if err != nil {
@@ -253,6 +245,47 @@ func (s *readerSession) receiveNearbyBook(ctx context.Context, wire nearbyWire, 
 	}
 	// При потере финального ответа получатель всё равно сохранил книгу.
 	return nearbyBookResult{BookID: id, Duplicate: duplicate}, wire.sendStatus(nearbyOK)
+}
+
+func waitNearbyConsent(ctx context.Context, wire nearbyWire, action nearbyBookAction, offer nearbyBookOffer) error {
+	if err := wire.SetReadDeadline(time.Time{}); err != nil {
+		return err
+	}
+	consent, cancel := context.WithTimeout(ctx, nearbyConsent)
+	defer cancel()
+	peer := make(chan error, 1)
+	go func() {
+		// До согласия отправитель ждёт ответ, поэтому чтение отслеживает разрыв соединения.
+		var extra [1]byte
+		_, err := io.ReadFull(wire.Conn, extra[:])
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			peer <- nil
+			return
+		}
+		if err == nil {
+			err = errNearbyProtocol
+		}
+		peer <- err
+		cancel()
+	}()
+	accepted := action.Accept(consent, offer)
+	waitErr := consent.Err()
+	if err := wire.SetReadDeadline(time.Now()); err != nil {
+		_ = wire.Close()
+	}
+	// После решения следующую фазу читает только основной поток передачи.
+	if err := <-peer; err != nil {
+		return err
+	}
+	if !accepted || waitErr != nil {
+		_ = wire.sendStatus(nearbyDecline)
+		if waitErr != nil {
+			return waitErr
+		}
+		return errNearbyDeclined
+	}
+	return ctx.Err()
 }
 
 func stageNearbyBook(ctx context.Context, wire nearbyWire, action nearbyBookAction, output io.Writer, total int64) error {
