@@ -58,7 +58,7 @@ func TestWriteReadsBooksAndComicsFromTheirOriginalFiles(t *testing.T) {
 			entry: source.Entry{
 				LibraryID: "local-issue", Location: source.Locator{Path: comic}, IndexDeleted: true,
 				Format: "cbr", Size: int64(len("Содержимое комикса")),
-				Metadata: book.Metadata{Title: "Выпуск", Series: "Том", SeriesNumber: "0A", Language: "en"},
+				Metadata: book.Metadata{Title: "Выпуск", Series: "Том", SeriesVolume: "0", SeriesNumber: "0A", Language: "en"},
 			},
 		},
 	} {

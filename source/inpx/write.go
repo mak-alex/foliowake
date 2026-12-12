@@ -74,7 +74,7 @@ func Write(ctx context.Context, out io.Writer, archiveRoot, name string, enumera
 	}
 	name = strings.TrimSpace(indexText.Replace(name))
 	for _, file := range []struct{ name, text string }{
-		{"structure.info", strings.Join(defaultFields, ";") + ";FOLDER;ANNOTATION;PUBLISHER;YEAR;ISBN;SERIESNUMBER;" + looseField + ";\r\n"},
+		{"structure.info", strings.Join(defaultFields, ";") + ";FOLDER;ANNOTATION;PUBLISHER;YEAR;ISBN;SERIESNUMBER;" + looseField + ";SERIESVOLUME;\r\n"},
 		{"collection.info", name + "\n" + name + "\n" + collectionType + "\n\n"},
 		{"version.info", time.Now().UTC().Format("20060102") + "\n"},
 	} {
@@ -144,7 +144,7 @@ func exportRecord(root string, entry source.Entry) (string, error) {
 	fields := []string{
 		indexList(m.Authors, true), indexList(m.Genres, false), m.Title, m.Series, number,
 		stem, strconv.FormatInt(entry.Size, 10), entry.LibraryID, deleted, ext[1:], date,
-		m.Language, "0", "", folder, m.Description, m.Publisher, m.Year, m.ISBN, m.SeriesNumber, loose,
+		m.Language, "0", "", folder, m.Description, m.Publisher, m.Year, m.ISBN, m.SeriesNumber, loose, m.SeriesVolume,
 	}
 	for i, value := range fields {
 		fields[i] = indexText.Replace(value)
