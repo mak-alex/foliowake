@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -220,7 +219,7 @@ func (a *mobileApp) setupView(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
 				instruction := "Запустите мобильный сервер в настройках Foliowake на компьютере. Подключите телефон к той же сети Wi-Fi."
 				if a.mode == "device" {
-					instruction = "Введите адрес компьютера с Foliowake в той же сети Wi-Fi. Приложение запомнит подключение этого устройства."
+					instruction = "Выберите найденный сервер или введите адрес компьютера или NAS с портом. Телефон должен быть в той же домашней сети."
 				} else if a.mode == "account" {
 					instruction = "Введите никнейм или почту и пароль. При первом входе в домашней сети профиль создастся автоматически."
 				}
@@ -385,9 +384,7 @@ func (a *mobileApp) connect() {
 		return
 	}
 	if a.mode == "device" {
-		if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
-			address += ":7410"
-		}
+		address = a.deviceSetupAddress(address)
 	}
 	manualAccountAddress := a.mode == "account" && !strings.Contains(address, "://")
 	if a.mode != "token" {

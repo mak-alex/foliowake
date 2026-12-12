@@ -43,3 +43,28 @@ func TestAccountLANOriginUsesDiscoveredSecurePortAndDefaultFallback(t *testing.T
 		}
 	}
 }
+
+func TestDeviceSetupAddressUsesMatchingServerAndPreservesExistingPair(t *testing.T) {
+	app := &mobileApp{lan: lanSearch{servers: []landiscovery.Server{
+		{HTTP: netip.MustParseAddrPort("192.168.1.10:7410"), SecurePort: 7411},
+		{HTTP: netip.MustParseAddrPort("192.168.1.20:17410"), SecurePort: 17411},
+		{HTTP: netip.MustParseAddrPort("192.168.1.30:17410")},
+	}}}
+	for _, test := range []struct{ address, want string }{
+		{"192.168.1.20", "https://192.168.1.20:17411"},
+		{"192.168.1.10", "https://192.168.1.10:7411"},
+		{"192.168.1.30", "192.168.1.30:7410"},
+		{"192.168.1.40", "192.168.1.40:7410"},
+		{"http://192.168.1.20:17410", "http://192.168.1.20:17410"},
+		{"https://192.168.1.20:27411", "https://192.168.1.20:27411"},
+	} {
+		if got := app.deviceSetupAddress(test.address); got != test.want {
+			t.Errorf("Адрес %q преобразован в %q, ожидался %q", test.address, got, test.want)
+		}
+	}
+	saved, _ := url.Parse("https://192.168.1.20:27411")
+	app.last = pairing{origin: saved, device: true}
+	if got := app.deviceSetupAddress("192.168.1.20"); got != saved.String() {
+		t.Fatalf("Обнаружение заменило адрес сохранённого профиля: %q", got)
+	}
+}
