@@ -45,7 +45,7 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 	var sentNote localAnnotation
 	var sentState localPatch
 	var requests []string
-	badProof := true
+	badProof, serverDeleted, disconnect := true, false, false
 	bookPath := "/api/v1/books/" + remoteID
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mutex.Lock()
@@ -82,6 +82,21 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 				Duplicate bool              `json:"duplicate"`
 				Anchor    anchorEquivalence `json:"anchor_equivalence"`
 			}{record(), true, confirmed}}})
+		case "GET /api/v1/annotations/" + bookmarkID:
+			if disconnect {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			if serverDeleted {
+				http.NotFound(w, r)
+				return
+			}
+			offlineJSON(w, 200, serverBookmark)
 		case "GET " + bookPath + "/annotations":
 			offlineJSON(w, 200, annotationPage{Items: []localAnnotation{serverBookmark, unknown}})
 		case "POST " + bookPath + "/annotations":
@@ -178,8 +193,11 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 	if doc, _, native := s.nativeReader(opened.ID); !native || doc.Document.ContentID != localDoc.ContentID {
 		t.Fatal("серверная сессия подменила локальный ContentID")
 	}
+	s.prefetchReading()
+	s.online.Store(false)
 	var notes annotationPage
 	request(http.MethodGet, localBookPath+"/annotations", nil, &notes)
+	s.online.Store(true)
 	if len(notes.Items) != 2 {
 		t.Fatalf("серверные закладки не получены: %+v", notes)
 	}
@@ -192,11 +210,36 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 			t.Fatalf("неизвестный ContentID был заменён: %+v, %v", note, err)
 		}
 	}
+	mutex.Lock()
+	serverBookmark.Title = "Заголовок обновлён на другом устройстве"
+	mutex.Unlock()
+	notePath := "/api/v1/annotations/" + bookmarkID
 	var direct localAnnotation
-	request(http.MethodGet, "/api/v1/annotations/"+bookmarkID, nil, &direct)
-	if direct.BookID != id || direct.Position.ContentID != localDoc.ContentID {
+	request(http.MethodGet, notePath, nil, &direct)
+	if direct.BookID != id || direct.Position.ContentID != localDoc.ContentID || direct.Title != serverBookmark.Title {
 		t.Fatalf("прямая ссылка ведёт к другому оригиналу: %+v", direct)
 	}
+	mutex.Lock()
+	disconnect = true
+	mutex.Unlock()
+	var cached localAnnotation
+	request(http.MethodGet, notePath, nil, &cached)
+	if !sameLocalNote(cached, direct) {
+		t.Fatalf("при обрыве не открылась обновлённая кешированная заметка: %+v", cached)
+	}
+	mutex.Lock()
+	disconnect, serverDeleted = false, true
+	mutex.Unlock()
+	s.online.Store(true)
+	for _, online := range []bool{true, false} {
+		s.online.Store(online)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+notePath, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("удалённая заметка вернулась из кеша online=%t: %d %s", online, w.Code, w.Body)
+		}
+	}
+	s.online.Store(true)
 	var added localAnnotation
 	request(http.MethodPost, localBookPath+"/annotations", localAnnotation{Kind: "bookmark", Position: book.Position{ContentID: localDoc.ContentID, Block: 1, Offset: 7}}, &added)
 	s.syncLocalNote(id, added.ID)
@@ -232,10 +275,15 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 	}
 }
 
-func writeAnchorTestEPUB(t *testing.T, authors string) (string, *book.Document) {
+func writeAnchorTestEPUB(t *testing.T, authors string, comments ...string) (string, *book.Document) {
 	t.Helper()
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
+	if len(comments) != 0 {
+		if err := archive.SetComment(comments[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, member := range []struct{ name, text string }{
 		{"META-INF/container.xml", `<container><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`},
 		{"EPUB/package.opf", `<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="publication" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="publication">anchor-edition-test</dc:identifier><dc:title>Книга</dc:title><dc:language>ru</dc:language>` + authors +
@@ -262,4 +310,94 @@ func writeAnchorTestEPUB(t *testing.T, authors string) (string, *book.Document) 
 		t.Fatal(err)
 	}
 	return path, document
+}
+
+func TestEquivalentEPUBReattachChoosesMatchingOriginal(t *testing.T) {
+	const remoteID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const noteID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const profile = "equivalent-epub-reattach"
+	first := `<dc:creator>Ada</dc:creator>`
+	second := `<dc:creator>Bea</dc:creator>`
+	pathB, b := writeAnchorTestEPUB(t, first+second)
+	pathC, c := writeAnchorTestEPUB(t, first+second, "original archive comment")
+	_, a := writeAnchorTestEPUB(t, second+first)
+	var mutex sync.Mutex
+	remote := localAnnotation{ID: noteID, BookID: remoteID, Kind: "bookmark", Color: "blue", Position: book.Position{ContentID: a.ContentID}, UpdatedAt: 1}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mutex.Lock()
+		defer mutex.Unlock()
+		if r.Method != "PATCH" || r.URL.Path != "/api/v1/annotations/"+noteID {
+			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&remote); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		remote.UpdatedAt++
+		offlineJSON(w, 200, remote)
+	}))
+	defer target.Close()
+	origin, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin}, target.Client())
+	defer s.close()
+	s.local, err = openLocalLibrary(t.TempDir(), profile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.local.reader.Close()
+	s.online.Store(true)
+	s.offlineWrites.Store(true)
+	bind := func(path, contentID string) string {
+		id, err := s.importLocal(t.Context(), path, "Книга.epub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.local.mu.Lock()
+		saved := s.local.books[id]
+		saved.ImportTarget, saved.RemoteID = profile, remoteID
+		saved.AnchorEquivalence = &anchorEquivalence{Kind: epubAnchorEquivalence, UploadedContentID: contentID, RetainedContentID: a.ContentID}
+		err = s.local.setLocked(id, saved)
+		s.local.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	idB, idC := bind(pathB, b.ContentID), bind(pathC, c.ContentID)
+	if idB == idC {
+		t.Fatal("the two actual variants were not distinct")
+	}
+	for i := 0; i < 64; i++ {
+		mutex.Lock()
+		cache, _ := json.Marshal(annotationPage{Items: []localAnnotation{remote}})
+		mutex.Unlock()
+		s.cacheBookNotes(remoteID, cache)
+		position := book.Position{ContentID: b.ContentID, Block: 1, Offset: 7}
+		body, _ := json.Marshal(position)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("PATCH", s.androidOrigin()+"/api/v1/annotations/"+noteID+"/position", bytes.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("reattach HTTP %d %s", w.Code, w.Body)
+		}
+		savedB, _ := s.local.get(idB)
+		savedC, _ := s.local.get(idC)
+		_, pendingB := savedB.NoteChanges[noteID]
+		_, pendingC := savedC.NoteChanges[noteID]
+		if !pendingB || pendingC {
+			t.Fatalf("запись привязана к другой локальной копии: B=%t C=%t", pendingB, pendingC)
+		}
+		s.syncLocalNote(idB, noteID)
+		mutex.Lock()
+		got := remote.Position.ContentID
+		mutex.Unlock()
+		if got != a.ContentID {
+			t.Fatalf("reattachment from B sent B as the server raw identity when C was selected, attempt %d", i)
+		}
+	}
 }

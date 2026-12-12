@@ -255,6 +255,8 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	}
 	req.Header.Set("X-LibreShelf-Client", "android")
 	discovery := r.Pattern == "GET /api/v1/discovery"
+	noteID := r.PathValue("id")
+	equivalentNote := s.local != nil && r.Pattern == "GET /api/v1/annotations/{id}" && validBookID(noteID) && s.local.hasEquivalentBooks()
 	response, err := s.client.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
@@ -267,6 +269,9 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		}
 		if s.local != nil && ctx.Err() != context.Canceled {
 			s.online.Store(false)
+			if equivalentNote && s.readLocalNote(w, r, noteID) {
+				return nil
+			}
 			if !serverSearch && s.serveOffline(w, r) {
 				return nil
 			}
@@ -277,6 +282,9 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		return nil
 	}
 	defer response.Body.Close()
+	if equivalentNote && response.StatusCode == http.StatusNotFound {
+		s.local.updateEquivalentNote(noteID, nil)
+	}
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
 		if !serverSearch && s.serveOffline(w, r) {
@@ -297,6 +305,20 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		for _, value := range response.Header.Values(name) {
 			w.Header().Add(name, value)
 		}
+	}
+	if equivalentNote && response.StatusCode == http.StatusOK && r.URL.Query().Get("format") != "markdown" {
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, maxRequestBody+1))
+		var note localAnnotation
+		if readErr == nil && len(data) <= maxRequestBody && json.Unmarshal(data, &note) == nil && note.ID == noteID {
+			if local, ok := s.local.updateEquivalentNote(noteID, &note); ok {
+				w.Header().Del("Content-Length")
+				offlineJSON(w, http.StatusOK, local)
+				return nil
+			}
+		}
+		w.WriteHeader(response.StatusCode)
+		_, err = io.Copy(w, io.MultiReader(bytes.NewReader(data), response.Body))
+		return err
 	}
 	if s.local != nil && response.StatusCode == http.StatusOK && (r.Pattern == "GET /api/v1/books/{id}" || r.Pattern == "GET /api/v1/books/{id}/annotations" || r.Pattern == "GET /api/v1/sources") {
 		if data, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20)); readErr == nil {

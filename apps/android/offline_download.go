@@ -44,8 +44,11 @@ func (s *readerSession) prefetchReading() bool {
 			}
 			continue
 		}
-		if s.local.hasEquivalentCopy(record.ID) {
+		if saved, ok := s.local.equivalentCopy(record.ID); ok {
 			s.observeRemote(record)
+			if len(saved.Notes) == 0 {
+				s.saveBookNotes(s.ctx, record.ID)
+			}
 			continue
 		}
 		if _, err := s.obtainBook(s.ctx, record.ID, &record); err == nil {
