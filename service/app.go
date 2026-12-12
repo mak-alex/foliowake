@@ -32,7 +32,7 @@ import (
 )
 
 // Version является версией прикладного протокола и поставки.
-const Version = "0.3.2"
+const Version = "0.3.3"
 
 // Options задаёт размещение данных без зависимости от CLI или оконной среды.
 type Options struct {
@@ -347,9 +347,7 @@ func (a *App) Facets(ctx context.Context) (catalog.Facets, error) {
 		}
 	}
 	for i := range value.Genres {
-		if label := c.Library.GenreMapping[value.Genres[i].Value]; label != "" {
-			value.Genres[i].Label = label
-		}
+		value.Genres[i].Label = c.Library.GenreLabel(value.Genres[i].Value)
 	}
 	for i := range value.Sources {
 		if profile != "" && value.Sources[i].Value == managedSource(ctx) {

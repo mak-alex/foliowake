@@ -145,10 +145,9 @@ func Default() Config {
 	return Config{
 		Version:    1,
 		Appearance: Appearance{"graphite", "blue", "comfortable", 1, "ru", false},
-		Library: Library{Languages: []string{}, StartScreen: "library", HomeSections: []string{"reading", "recent", "collections"}, PinnedShelves: []string{}, ShowMissing: true, View: "list", PageSize: 60, GenreMapping: map[string]string{
-			"sf_fantasy": "Фэнтези", "sf": "Фантастика", "sf_space": "Космическая фантастика", "sf_social": "Социальная фантастика", "sf_heroic": "Героическая фантастика", "sf_cyberpunk": "Киберпанк", "sf_history": "Альтернативная история", "det_classic": "Классический детектив", "detective": "Детективы", "prose_classic": "Классическая проза", "prose_contemporary": "Современная проза", "science": "Наука", "sci_phys": "Физика", "comp_programming": "Программирование", "nonf_biography": "Биографии", "history": "История", "poetry": "Поэзия", "child_tale": "Сказки", "adventure": "Приключения"}},
-		Reader:   Reader{FontFamily: "Georgia", FontSize: 22, LineHeight: 1.7, Alignment: "left", Width: 780, Theme: "system", Flow: "scroll", PDFDPI: 120, RememberPosition: true, TextEncoding: "auto"},
-		Indexing: Indexing{Workers: 2, BatchSize: 512, EnrichOnImport: false, ExtractVisibleCovers: true, WatchIntervalSeconds: 0}, Storage: Storage{CacheMB: 512, CoverCacheMB: 256, MaxBookMB: 128, MaxResourceMB: 16, MaxOpenDocuments: 3, MaxTotalResourceMB: 64, MaxArchiveEntries: 100000, MaxChapters: 10000, MaxPDFPages: 20000, MaxOpenArchives: 8},
+		Library:    Library{Languages: []string{}, StartScreen: "library", HomeSections: []string{"reading", "recent", "collections"}, PinnedShelves: []string{}, ShowMissing: true, View: "list", PageSize: 60, GenreMapping: map[string]string{}},
+		Reader:     Reader{FontFamily: "Georgia", FontSize: 22, LineHeight: 1.7, Alignment: "left", Width: 780, Theme: "system", Flow: "scroll", PDFDPI: 120, RememberPosition: true, TextEncoding: "auto"},
+		Indexing:   Indexing{Workers: 2, BatchSize: 512, EnrichOnImport: false, ExtractVisibleCovers: true, WatchIntervalSeconds: 0}, Storage: Storage{CacheMB: 512, CoverCacheMB: 256, MaxBookMB: 128, MaxResourceMB: 16, MaxOpenDocuments: 3, MaxTotalResourceMB: 64, MaxArchiveEntries: 100000, MaxChapters: 10000, MaxPDFPages: 20000, MaxOpenArchives: 8},
 		PDF: PDF{"pdftotext", "pdfinfo", "pdftoppm", 45}, Network: Network{TimeoutSeconds: 30, MaxDownloadMB: 128, AllowRemoteMetadata: false, MetadataEndpoint: "https://openlibrary.org", CoverEndpoint: "https://covers.openlibrary.org", MetadataIntervalMS: 1200},
 		Server: Server{Address: "127.0.0.1:7410"}, Sources: []source.Definition{},
 	}

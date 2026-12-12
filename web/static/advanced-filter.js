@@ -41,7 +41,7 @@ function encodedRule(node) {
 }
 
 // Редактор сохраняет дерево независимо от перерисовки его элементов управления.
-export function mountRuleEditor(target, initial, tr, values = {}) {
+export function mountRuleEditor(target, initial, tr, values = {}, genreLabel = (value) => value) {
   const esc = escapeHTML;
   const operations = {
     and: tr("Все условия (И)", "All conditions (AND)"), or: tr("Любое условие (ИЛИ)", "Any condition (OR)"),
@@ -62,9 +62,11 @@ export function mountRuleEditor(target, initial, tr, values = {}) {
   const control = (node, key, label) => {
     if (booleanFields.includes(node.field)) return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("true", tr("Да", "Yes"), node[key])}${option("false", tr("Нет", "No"), node[key])}</select>`;
     const options = values[node.field];
-    if (key === "value" && options?.length) {
+    const genreMode = node.field === "genre" && options?.length ?
+      button("genre-mode", node.manualGenre ? tr("Выбрать жанр", "Choose a genre") : tr("Указать код жанра", "Enter a genre code")) : "";
+    if (key === "value" && options?.length && !node.manualGenre) {
       const current = String(node.value ?? "");
-      return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("", tr("Выберите значение", "Choose a value"), current)}${options.map(([value, name]) => option(value, name, current)).join("")}${current && !options.some(([value]) => value === current) ? option(current, current, current) : ""}</select>`;
+      return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("", tr("Выберите значение", "Choose a value"), current)}${options.map(([value, name]) => option(value, name, current)).join("")}${current && !options.some(([value]) => value === current) ? option(current, node.field === "genre" ? genreLabel(current) : current, current) : ""}</select>${genreMode}`;
     }
     const type = node.field === "added_at" ? "date" : numericFields.includes(node.field) ? "number" : "text";
     let value = node[key] ?? "";
@@ -72,7 +74,7 @@ export function mountRuleEditor(target, initial, tr, values = {}) {
       const date = new Date(value);
       value = Number.isFinite(date.valueOf()) ? date.toISOString().slice(0, 10) : "";
     }
-    return `<input type="${type}" data-rule-key="${key}" aria-label="${esc(label)}" value="${esc(value)}">`;
+    return `<input type="${type}" data-rule-key="${key}" aria-label="${esc(label)}" value="${esc(value)}">${genreMode}`;
   };
   function nodeHTML(node, path) {
     const removal = path ? button("remove", tr("Убрать", "Remove")) : "";
@@ -113,6 +115,12 @@ export function mountRuleEditor(target, initial, tr, values = {}) {
     const action = event.target.closest("[data-rule-action]")?.dataset.ruleAction;
     if (!action) return;
     const { node, parent, i, path } = position(event.target);
+    if (action === "genre-mode") {
+      node.manualGenre = !node.manualGenre;
+      draw();
+      focus(path, "value");
+      return;
+    }
     if (action === "remove") {
       parent.children.splice(i, 1);
       if (!parent.children.length) parent.children.push(condition());
