@@ -26,18 +26,19 @@ import (
 
 // PortableUpdateResult содержит сохранённые данные для возврата к прежней версии.
 type PortableUpdateResult struct {
+	Install         string
 	PreviousInstall string
 	RecoveryProfile string
 }
 
-// ActivatePortableUpdate проверяет новый пакет и атомарно меняет переносимую установку.
+// ActivatePortableUpdate проверяет и публикует новый переносимый выпуск.
 func ActivatePortableUpdate(ctx context.Context, installDir, profileDir string, release releaseupdate.Result) (PortableUpdateResult, error) {
 	return activatePortableUpdate(ctx, installDir, profileDir, Version, release, releaseupdate.StageVerified)
 }
 
 func activatePortableUpdate(ctx context.Context, installDir, profileDir, installedVersion string, release releaseupdate.Result, stage func(context.Context, releaseupdate.Result, string) (string, error)) (result PortableUpdateResult, err error) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return result, errors.New("установка переносимого обновления доступна на macOS и Linux")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		return result, errors.New("установка переносимого обновления доступна на macOS, Linux и Windows")
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -97,16 +98,12 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 		if err := checkSetup(); err != nil {
 			return err
 		}
-		workspace, err := os.MkdirTemp(parent, ".foliowake-update-")
+		workspace, finish, err := makePortableUpdateWorkspace(parent, ".foliowake-update-")
 		if err != nil {
 			return err
 		}
 		keep := false
-		defer func() {
-			if !keep {
-				_ = os.RemoveAll(workspace)
-			}
-		}()
+		defer func() { finish(keep) }()
 		stageDir := filepath.Join(workspace, "stage")
 		if err := os.Mkdir(stageDir, 0700); err != nil {
 			return err
@@ -116,7 +113,7 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 			return err
 		}
 		previous := filepath.Join(workspace, "previous-install")
-		if err := publishBackupProfile(candidate, previous); err != nil {
+		if err := publishUpdateDirectory(candidate, previous); err != nil {
 			return err
 		}
 		if err := os.RemoveAll(stageDir); err != nil {
@@ -130,9 +127,11 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 			return err
 		}
 
-		// После обмена предыдущая версия уже находится в подготовленном каталоге.
-		if err := syncPortableDirectories(ctx, previous); err != nil {
-			return err
+		// После обмена прежняя версия занимает место подготовленного выпуска.
+		if runtime.GOOS != "windows" {
+			if err := syncPortableDirectories(ctx, previous); err != nil {
+				return err
+			}
 		}
 		if err := sameUpdateDirectory(installInfo, installDir); err != nil {
 			return err
@@ -141,6 +140,12 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 			return err
 		}
 		if err := checkSetup(); err != nil {
+			return err
+		}
+		if runtime.GOOS == "windows" {
+			target := filepath.Join(parent, filepath.Base(candidate))
+			result, err = publishPortableUpdateBesideInstall(ctx, previous, target, installDir, recovery)
+			keep = err == nil
 			return err
 		}
 		syncParents := func() error { return errors.Join(syncUpdateRecoveryPath(workspace), syncUpdateRecoveryPath(parent)) }
@@ -153,6 +158,7 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 			result.RecoveryProfile = recovery
 		}
 		if swapped {
+			result.Install = installDir
 			result.PreviousInstall = previous
 		}
 		if err != nil && attempted {
@@ -161,6 +167,17 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 		return err
 	})
 	return result, err
+}
+
+func publishPortableUpdateBesideInstall(ctx context.Context, staged, target, current, recovery string) (PortableUpdateResult, error) {
+	if err := ctx.Err(); err != nil {
+		return PortableUpdateResult{}, err
+	}
+	// Публикуем новую папку единственным переименованием, оставляя прежнюю доступной.
+	if err := publishUpdateDirectory(staged, target); err != nil {
+		return PortableUpdateResult{}, fmt.Errorf("публикация обновления в %s: %w", target, err)
+	}
+	return PortableUpdateResult{Install: target, PreviousInstall: current, RecoveryProfile: recovery}, nil
 }
 
 func checkPortableUpdateSources(ctx context.Context, profile *os.Root, installDir string, install os.FileInfo) error {
@@ -252,13 +269,22 @@ func realUpdateDirectory(path string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
+// PortableUpdateExecutableName возвращает имя CLI в переносимом выпуске.
+func PortableUpdateExecutableName() string {
+	if runtime.GOOS == "windows" {
+		return "foliowake-cli.exe"
+	}
+	return "foliowake"
+}
+
 func validatePortableInstall(path, installedVersion string) error {
 	if path == filepath.Dir(path) {
 		return errors.New("укажите каталог распакованной переносимой установки")
 	}
-	exe, err := os.Lstat(filepath.Join(path, "foliowake"))
-	if err != nil || !exe.Mode().IsRegular() || exe.Mode().Perm()&0100 == 0 {
-		return errors.New("в каталоге переносимой установки отсутствует исполняемый файл foliowake")
+	name := PortableUpdateExecutableName()
+	exe, err := os.Lstat(filepath.Join(path, name))
+	if err != nil || !exe.Mode().IsRegular() || (runtime.GOOS != "windows" && exe.Mode().Perm()&0100 == 0) {
+		return fmt.Errorf("в каталоге переносимой установки отсутствует исполняемый файл %s", name)
 	}
 	marker := filepath.Join(path, "BUILD-INFO.txt")
 	info, err := os.Lstat(marker)
@@ -299,6 +325,12 @@ func checkPortableInstallEntries(dir string) error {
 			allowed = runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && entry.Type().IsRegular()
 		case "start-foliowake":
 			allowed = runtime.GOOS == "linux" && (runtime.GOARCH == "386" || runtime.GOARCH == "arm") && entry.Type().IsRegular()
+		case "foliowake-cli.exe":
+			allowed = runtime.GOOS == "windows" && entry.Type().IsRegular()
+		case "Foliowake.exe":
+			allowed = runtime.GOOS == "windows" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && entry.Type().IsRegular()
+		case "Foliowake.cmd", "foliowake.ico":
+			allowed = runtime.GOOS == "windows" && runtime.GOARCH == "386" && entry.Type().IsRegular()
 		case "foliowake", "BUILD-INFO.txt", "START-HERE.txt", "CHANGELOG.md", "LICENSE", ".DS_Store":
 			allowed = entry.Type().IsRegular()
 		}
@@ -388,7 +420,7 @@ func verifyPortableCandidate(ctx context.Context, candidate, recovery, expected 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	exe := filepath.Join(candidate, "foliowake")
+	exe := filepath.Join(candidate, PortableUpdateExecutableName())
 	run := func(args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, exe, args...)
 		cmd.Dir = probe

@@ -132,10 +132,6 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		database = filepath.ToSlash(database)
-		if !strings.HasPrefix(database, "/") {
-			database = "/" + database
-		}
 		library, err := catalog.OpenSnapshotSource(ctx, database)
 		if err != nil {
 			return err

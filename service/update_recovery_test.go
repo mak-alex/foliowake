@@ -14,6 +14,9 @@ import (
 )
 
 func TestUpdateRecoverySnapshotIncludesWALWithoutChangingProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("в Windows снимок готовится вместе с установкой")
+	}
 	profile := updateRecoveryFixture(t)
 	database := filepath.Join(profile, "catalog.sqlite")
 	fixture, err := sql.Open("sqlite", database)
@@ -63,6 +66,9 @@ func TestUpdateRecoverySnapshotIncludesWALWithoutChangingProfile(t *testing.T) {
 }
 
 func TestUpdateRecoverySnapshotRejectsBusyAndCleansUpPartialCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("в Windows снимок готовится вместе с установкой")
+	}
 	profile := updateRecoveryFixture(t)
 	parent := t.TempDir()
 	output := filepath.Join(parent, "recovery-profile")
@@ -111,7 +117,7 @@ func TestUpdateRecoverySnapshotRejectsBusyAndCleansUpPartialCopy(t *testing.T) {
 
 func updateRecoveryFixture(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("требуется атомарная публикация снимка")
 	}
 	profile := t.TempDir()

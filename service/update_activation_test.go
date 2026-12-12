@@ -304,6 +304,9 @@ func TestPortableActivationRollsBackIfSyncFailsAfterSwap(t *testing.T) {
 
 func portableActivationFixture(t *testing.T) (profile, install string) {
 	t.Helper()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("требуется обмен каталогами и исполняемый shell-скрипт")
+	}
 	profile = updateRecoveryFixture(t)
 	install = filepath.Join(t.TempDir(), "installed")
 	writePortableActivationFixture(t, install, Version, "original binary")
@@ -327,12 +330,73 @@ func portableActivationFixture(t *testing.T) (profile, install string) {
 	return profile, install
 }
 
+func TestPortableUpdatePublishesBesideInstall(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("требуется публикация без перезаписи")
+	}
+	parent := t.TempDir()
+	current, target := filepath.Join(parent, "existing"), filepath.Join(parent, "updated")
+	staged := filepath.Join(parent, ".prepared")
+	recovery := filepath.Join(parent, "recovery-profile")
+	for dir, contents := range map[string]string{current: "previous", target: "unrelated", staged: "candidate", recovery: "snapshot"} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "marker"), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, err := publishPortableUpdateBesideInstall(t.Context(), staged, target, current, recovery); err == nil || result != (PortableUpdateResult{}) {
+		t.Fatalf("существующий каталог принят: %+v %v", result, err)
+	}
+	if got := string(readUpdateRecoveryTestFile(t, filepath.Join(target, "marker"))); got != "unrelated" {
+		t.Fatalf("существующий каталог перезаписан: %q", got)
+	}
+	target = filepath.Join(parent, "new")
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := publishPortableUpdateBesideInstall(cancelled, staged, target, current, recovery); !errors.Is(err, context.Canceled) {
+		t.Fatalf("отменённое обновление принято: %v", err)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("отменённое обновление опубликовано: %v", err)
+	}
+	result, err := publishPortableUpdateBesideInstall(t.Context(), staged, target, current, recovery)
+	if expected := (PortableUpdateResult{Install: target, PreviousInstall: current, RecoveryProfile: recovery}); err != nil || result != expected {
+		t.Fatalf("неверные пути публикации: %+v %v", result, err)
+	}
+	for dir, contents := range map[string]string{result.Install: "candidate", result.PreviousInstall: "previous", result.RecoveryProfile: "snapshot"} {
+		if got := string(readUpdateRecoveryTestFile(t, filepath.Join(dir, "marker"))); got != contents {
+			t.Fatalf("изменились данные %s: %q", dir, got)
+		}
+	}
+	conflict := filepath.Join(parent, "race")
+	start := make(chan struct{})
+	finished := make(chan error, 2)
+	for _, dir := range []string{"first candidate", "second candidate"} {
+		staged := filepath.Join(parent, dir)
+		if err := os.Mkdir(staged, 0700); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			_, err := publishPortableUpdateBesideInstall(t.Context(), staged, conflict, current, recovery)
+			finished <- err
+		}()
+	}
+	close(start)
+	first, second := <-finished, <-finished
+	if (first == nil) == (second == nil) {
+		t.Fatalf("гонка публикаций должна иметь одного победителя: %v, %v", first, second)
+	}
+}
+
 func writePortableActivationFixture(t *testing.T, directory, version, binary string) {
 	t.Helper()
 	if err := os.Mkdir(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "foliowake"), []byte(binary), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, PortableUpdateExecutableName()), []byte(binary), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(directory, "BUILD-INFO.txt"), []byte("Foliowake "+version+" · "+runtime.GOOS+"-"+runtime.GOARCH+"\n"), 0600); err != nil {

@@ -123,11 +123,11 @@ func prepareUpdateRecovery(ctx context.Context, profile *os.Root, output string)
 	if err := checkUpdateRecoveryParent(profileInfo, parent); err != nil {
 		return err
 	}
-	workspace, err := os.MkdirTemp(parent, ".foliowake-recovery-")
+	workspace, finish, err := makePortableUpdateWorkspace(parent, ".foliowake-recovery-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(workspace)
+	defer finish(false)
 	stage := filepath.Join(workspace, "profile")
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return err
@@ -202,7 +202,7 @@ func prepareUpdateRecovery(ctx context.Context, profile *os.Root, output string)
 	if !os.SameFile(profileInfo, current) {
 		return errors.New("каталог исходного профиля переместился во время создания снимка")
 	}
-	if err := publishBackupProfile(stage, output); err != nil {
+	if err := publishUpdateDirectory(stage, output); err != nil {
 		return err
 	}
 	if err := syncUpdateRecoveryPath(parent); err != nil {
@@ -243,12 +243,4 @@ func copyUpdateRecoveryFile(ctx context.Context, profile *os.Root, name, output 
 		err = file.Sync()
 	}
 	return errors.Join(err, file.Close())
-}
-
-func syncUpdateRecoveryPath(path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(file.Sync(), file.Close())
 }
