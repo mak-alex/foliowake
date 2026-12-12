@@ -4,22 +4,34 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"libreshelf/catalog"
 	"libreshelf/httpapi"
+	"libreshelf/service"
 	"libreshelf/source"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
 
 type managedImportReply struct {
 	catalog.Record
-	Duplicate bool `json:"duplicate"`
+	Duplicate         bool                       `json:"duplicate"`
+	AnchorEquivalence *service.AnchorEquivalence `json:"anchor_equivalence"`
 }
 
 func uploadManagedBook(t *testing.T, handler http.Handler, name string, data []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	out := httptest.NewRecorder()
+	handler.ServeHTTP(out, managedBookRequest(t, name, data))
+	return out
+}
+
+func managedBookRequest(t *testing.T, name string, data []byte) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	upload := multipart.NewWriter(&body)
@@ -37,9 +49,7 @@ func uploadManagedBook(t *testing.T, handler http.Handler, name string, data []b
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("X-LibreShelf-Client", "integration")
 	req.Header.Set("Content-Type", upload.FormDataContentType())
-	out := httptest.NewRecorder()
-	handler.ServeHTTP(out, req)
-	return out
+	return req
 }
 
 func TestManualAndOPDSShareManagedBooksAndDeduplication(t *testing.T) {
@@ -147,36 +157,38 @@ func TestManagedFB2ImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 	}
 }
 
+const managedEPUBCreatorA = `<dc:creator id="a">Alice Oak</dc:creator>`
+const managedEPUBCreatorB = `<dc:creator id="b">Bruce Reed</dc:creator>`
+
+func managedEPUB(t *testing.T, creators, identifier, language, seriesIndex, translator, sentence string) []byte {
+	const container = `<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+	t.Helper()
+	opf := `<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="edition"><metadata><dc:identifier id="edition">` +
+		identifier + `</dc:identifier><dc:title>Shore Marker</dc:title><dc:language>` + language + `</dc:language>` + creators +
+		`<dc:contributor id="tra">` + translator + `</dc:contributor><meta refines="#tra" property="role" scheme="marc:relators">trl</meta><meta property="belongs-to-collection">Test Shore</meta><meta property="group-position">` +
+		seriesIndex + `</meta><meta property="dcterms:modified">2020-01-01T00:00:00Z</meta></metadata><manifest><item id="ch" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch"/></spine></package>`
+	body := `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body><h1>Chapter</h1><p>` + sentence + `</p></body></html>`
+	parts := [][2]string{{"mimetype", "application/epub+zip"}, {"META-INF/container.xml", container}, {"OPS/package.opf", opf}, {"OPS/chapter.xhtml", body}}
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	for _, part := range parts {
+		out, err := z.CreateHeader(&zip.FileHeader{Name: part[0], Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Write([]byte(part[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
 func TestManagedEPUBImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 	app := newApp(t, t.TempDir())
 	api := httpapi.New(app)
-	const container = `<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
-	const oak = `<dc:creator id="a">Alice Oak</dc:creator>`
-	const reed = `<dc:creator id="b">Bruce Reed</dc:creator>`
-	edition := func(creators, identifier, language, seriesIndex, translator, sentence string) []byte {
-		t.Helper()
-		opf := `<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="edition"><metadata><dc:identifier id="edition">` +
-			identifier + `</dc:identifier><dc:title>Shore Marker</dc:title><dc:language>` + language + `</dc:language>` + creators +
-			`<dc:contributor id="tra">` + translator + `</dc:contributor><meta refines="#tra" property="role" scheme="marc:relators">trl</meta><meta property="belongs-to-collection">Test Shore</meta><meta property="group-position">` +
-			seriesIndex + `</meta><meta property="dcterms:modified">2020-01-01T00:00:00Z</meta></metadata><manifest><item id="ch" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch"/></spine></package>`
-		body := `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body><h1>Chapter</h1><p>` + sentence + `</p></body></html>`
-		parts := [][2]string{{"mimetype", "application/epub+zip"}, {"META-INF/container.xml", container}, {"OPS/package.opf", opf}, {"OPS/chapter.xhtml", body}}
-		var data bytes.Buffer
-		z := zip.NewWriter(&data)
-		for _, part := range parts {
-			out, err := z.CreateHeader(&zip.FileHeader{Name: part[0], Method: zip.Store})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := out.Write([]byte(part[1])); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := z.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return data.Bytes()
-	}
 	upload := func(label string, data []byte) managedImportReply {
 		t.Helper()
 		var response struct{ Items []managedImportReply }
@@ -187,8 +199,8 @@ func TestManagedEPUBImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 		return response.Items[0]
 	}
 	const sentence = "The keeper lit the lantern."
-	base := edition(oak+reed, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
-	reverse := edition(reed+oak, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
+	base := managedEPUB(t, managedEPUBCreatorA+managedEPUBCreatorB, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
+	reverse := managedEPUB(t, managedEPUBCreatorB+managedEPUBCreatorA, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
 	if bytes.Equal(base, reverse) {
 		t.Fatal("файлы должны отличаться порядком авторов")
 	}
@@ -207,8 +219,15 @@ func TestManagedEPUBImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 	if !exact.Duplicate || exact.ID != first.ID || exact.State != previous.State {
 		t.Fatalf("побайтное совпадение не найдено: %+v", exact)
 	}
+	authors := []string{"Bruce Reed", "Alice Oak"}
+	var edited catalog.Record
+	decodeResponse(t, apiRequest(t, api, http.MethodPatch, path+"/metadata", map[string]any{"authors": authors}), &edited)
+	if !slices.Equal(edited.Metadata.Authors, authors) {
+		t.Fatalf("не сохранился ручной порядок авторов: %v", edited.Metadata.Authors)
+	}
 	reordered := upload("reversed-creators", reverse)
-	if !reordered.Duplicate || reordered.ID != first.ID || reordered.Location != first.Location || reordered.State != previous.State {
+	if !reordered.Duplicate || reordered.ID != first.ID || reordered.Location != first.Location || reordered.State != previous.State ||
+		!slices.Equal(reordered.Metadata.Authors, authors) || reordered.AnchorEquivalence != nil {
 		t.Fatalf("перестановка авторов заменила книгу или изменила прогресс: %+v", reordered)
 	}
 	archive, err := zip.OpenReader(first.Location.Archive)
@@ -226,7 +245,7 @@ func TestManagedEPUBImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 		{"language", "urn:uuid:same-edition", "fr", "1", "First Translator", sentence},
 		{"chapter-text", "urn:uuid:same-edition", "en", "1", "First Translator", "The keeper blew out the lantern."},
 	} {
-		got := upload(distinct.label, edition(reed+oak, distinct.identifier, distinct.language, distinct.volume, distinct.translator, distinct.text))
+		got := upload(distinct.label, managedEPUB(t, managedEPUBCreatorB+managedEPUBCreatorA, distinct.identifier, distinct.language, distinct.volume, distinct.translator, distinct.text))
 		if got.Duplicate || got.ID == first.ID {
 			t.Fatalf("другое издание ошибочно объединено: %s %+v", distinct.label, got)
 		}
@@ -241,5 +260,69 @@ func TestManagedEPUBImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
 	openedAgain, err := app.OpenBook(t.Context(), reordered.ID)
 	if err != nil || open.ContentID != openedAgain.ContentID {
 		t.Fatalf("изменился идентификатор исходного EPUB: %+v %v", openedAgain, err)
+	}
+}
+
+func TestManagedEPUBAndroidRequiresAnchorCapability(t *testing.T) {
+	const sentence = "The keeper lit the lantern."
+	base := managedEPUB(t, managedEPUBCreatorA+managedEPUBCreatorB, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
+	reverse := managedEPUB(t, managedEPUBCreatorB+managedEPUBCreatorA, "urn:uuid:same-edition", "en", "1", "First Translator", sentence)
+	for _, tc := range []struct {
+		name       string
+		capability []string
+		equivalent bool
+	}{
+		{name: "legacy"},
+		{name: "unknown", capability: []string{"epub-creator-order-v2"}},
+		{name: "ambiguous", capability: []string{service.EPUBCreatorOrderEquivalence, service.EPUBCreatorOrderEquivalence}},
+		{name: "supported", capability: []string{service.EPUBCreatorOrderEquivalence}, equivalent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApp(t, t.TempDir())
+			api := httpapi.New(app)
+			upload := func(data []byte) managedImportReply {
+				t.Helper()
+				req := managedBookRequest(t, "Shore Marker.epub", data)
+				req.Header.Set("X-LibreShelf-Client", "android")
+				for _, capability := range tc.capability {
+					req.Header.Add("X-Foliowake-Anchor-Equivalence", capability)
+				}
+				out := httptest.NewRecorder()
+				api.ServeHTTP(out, req)
+				var response struct{ Items []managedImportReply }
+				decodeResponse(t, out, &response)
+				if len(response.Items) != 1 {
+					t.Fatalf("ожидалась одна загруженная книга: %s", out.Body)
+				}
+				return response.Items[0]
+			}
+			first := upload(base)
+			if first.Duplicate || first.AnchorEquivalence != nil {
+				t.Fatalf("у новой книги не должно быть подтверждения: %+v", first)
+			}
+			exact := upload(base)
+			if !exact.Duplicate || exact.ID != first.ID || exact.AnchorEquivalence != nil {
+				t.Fatalf("побайтовый повтор ошибочно получил подтверждение другого издания: %+v", exact)
+			}
+			reordered := upload(reverse)
+			if !tc.equivalent {
+				if reordered.Duplicate || reordered.ID == first.ID || reordered.AnchorEquivalence != nil {
+					t.Fatalf("устройство без поддержки получило другой оригинал: %+v", reordered)
+				}
+				return
+			}
+			want := service.AnchorEquivalence{
+				Kind:              service.EPUBCreatorOrderEquivalence,
+				UploadedContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(reverse)),
+				RetainedContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(base)),
+			}
+			if !reordered.Duplicate || reordered.ID != first.ID || reordered.AnchorEquivalence == nil || *reordered.AnchorEquivalence != want {
+				t.Fatalf("неверное подтверждение эквивалентности: %+v, ожидалось %+v", reordered.AnchorEquivalence, want)
+			}
+			changed := upload(managedEPUB(t, managedEPUBCreatorB+managedEPUBCreatorA, "urn:uuid:same-edition", "en", "2", "First Translator", sentence))
+			if changed.Duplicate || changed.AnchorEquivalence != nil {
+				t.Fatalf("другой том получил подтверждение: %+v", changed)
+			}
+		})
 	}
 }
