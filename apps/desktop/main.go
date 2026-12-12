@@ -59,6 +59,19 @@ func main() {
 	}
 }
 
+type mobileServerControls interface {
+	BookURL(string) (string, error)
+	DeviceInviteQR(string) (map[string]string, error)
+	InviteQR(string) (map[string]string, error)
+	OwnerQR() (map[string]string, error)
+	Start(string, int) (mobilehost.Status, error)
+	Status() mobilehost.Status
+	Stop() mobilehost.Status
+}
+
+// mobileServerIPC ограничивает доступ из веб-интерфейса методами управления сервером.
+type mobileServerIPC struct{ mobileServerControls }
+
 // run ограничивает слушатель loopback-интерфейсом и закрывает ресурсы после оконного цикла.
 func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -84,7 +97,7 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 			log.Print(err)
 		}
 	}
-	mygo.BindAs("MobileServer", mobile)
+	mygo.BindAs("MobileServer", mobileServerIPC{mobile})
 	mygo.BindAs("DesktopCrash", &desktopCrash{dataDir: app.DataDir})
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
