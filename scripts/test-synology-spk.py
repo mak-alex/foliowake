@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+from contextlib import closing
 from hashlib import md5
 from io import BytesIO
 from os import environ
 from pathlib import Path
+import sqlite3
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
@@ -71,6 +74,88 @@ class SynologyPackageTest(unittest.TestCase):
             self.assertEqual(install("off"), 0)
             self.assertFalse(flag.exists())
             self.assertEqual((state / "bind").read_text().strip(), "192.168.1.20")
+
+    @unittest.skipUnless(sys.platform == "linux", "команды DSM используют Linux flock и sync")
+    def test_preupgrade_captures_catalog_wal_and_package_settings(self):
+        import fcntl
+
+        hook = Path(__file__).resolve().parent.parent / "packaging/synology/scripts/preupgrade"
+        with TemporaryDirectory() as temporary:
+            state = Path(temporary) / "package var"
+            profile = state / "profile"
+            profile.mkdir(parents=True)
+            database = profile / "catalog.sqlite"
+            error = state / "error"
+            env = {**environ, "SYNOPKG_PKGVAR": str(state), "SYNOPKG_TEMP_LOGFILE": str(error),
+                   "SYNOPKG_OLD_PKGVER": "0.3.4-3013", "SYNOPKG_PKGVER": "0.3.5-1003005"}
+            backups = state / "upgrade-backups"
+
+            def run():
+                return subprocess.run(["sh", hook], env=env, check=False).returncode
+
+            self.assertEqual(run(), 0)
+            self.assertFalse(backups.exists())
+            (state / "bind").write_text("192.168.1.20\n")
+            (state / "lan-web").touch()
+            (state / "pending-folders").write_text("/volume3/Books\n")
+            (state / "scan-on-start").touch()
+            (profile / "settings.json").write_text('{"test":"original"}')
+            (profile / ".mobile-tls-key").write_text("temporary identity")
+            (profile / "imports").mkdir()
+            (profile / "imports" / "fixture.txt").write_text("contents are outside the snapshot")
+            with closing(sqlite3.connect(database)) as source, (profile / "instance.lock").open("wb") as lock:
+                source.execute("PRAGMA journal_mode=WAL")
+                source.execute("CREATE TABLE progress (page INT)")
+                source.execute("INSERT INTO progress VALUES (17)")
+                source.commit()
+                wal = profile / "catalog.sqlite-wal"
+                self.assertGreater(wal.stat().st_size, 0)
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertNotEqual(run(), 0)
+                self.assertIn("занят", error.read_text())
+                self.assertFalse(backups.exists())
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+                original = database.read_bytes(), wal.read_bytes()
+                self.assertEqual(run(), 0)
+                self.assertEqual((database.read_bytes(), wal.read_bytes()), original)
+                saved, = backups.iterdir()
+                self.assertTrue(saved.name.startswith("upgrade-0.3.4-3013-0.3.5-1003005."))
+                self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+                source.execute("UPDATE progress SET page = 72")
+                source.commit()
+                with tarfile.open(saved) as archive:
+                    self.assertEqual(set(archive.getnames()), {
+                        "profile/catalog.sqlite", "profile/catalog.sqlite-wal", "profile/settings.json",
+                        "profile/.mobile-tls-key", "bind", "lan-web", "pending-folders", "scan-on-start",
+                    })
+                    restored = Path(temporary) / "restored"
+                    archive.extractall(restored, filter="data")
+                with closing(sqlite3.connect(restored / "profile/catalog.sqlite")) as recovered:
+                    self.assertEqual(recovered.execute("SELECT page FROM progress").fetchone(), (17,))
+                self.assertEqual((restored / "bind").read_text(), "192.168.1.20\n")
+
+                broken_tools = Path(temporary) / "bin"
+                broken_tools.mkdir()
+                broken_tar = broken_tools / "tar"
+                broken_tar.write_text('#!/bin/sh\nprintf partial > "$2"\nexit 1\n')
+                broken_tar.chmod(0o700)
+                env["PATH"] = str(broken_tools) + ":" + environ["PATH"]
+                self.assertNotEqual(run(), 0)
+                self.assertEqual(list(backups.iterdir()), [saved])
+                env["PATH"] = environ["PATH"]
+
+                (state / "tls").symlink_to(Path(temporary), target_is_directory=True)
+                (Path(temporary) / "privkey.pem").write_text("external certificate key")
+                self.assertEqual(run(), 0)
+                second, = set(backups.iterdir()) - {saved}
+                with tarfile.open(second) as archive:
+                    self.assertNotIn("tls/privkey.pem", archive.getnames())
+
+                (profile / "settings.json").unlink()
+                (profile / "settings.json").symlink_to(restored / "profile/settings.json")
+                self.assertNotEqual(run(), 0)
+                self.assertEqual(set(backups.iterdir()), {saved, second})
 
     def test_archive_members_and_metadata(self):
         version = "0.3.5"

@@ -1,3 +1,59 @@
 #!/bin/sh
 set -eu
-exec "$(dirname "$0")/preinst"
+umask 077
+. "$(dirname "$0")/settings.sh"
+validate_settings
+
+fail() {
+    report_error "$1"
+    exit 1
+}
+
+state=${SYNOPKG_PKGVAR:-/var/packages/Foliowake/var}
+profile="$state/profile"
+[ ! -L "$profile" ] || fail 'Профиль Foliowake должен быть обычным каталогом.'
+[ -d "$profile" ] || exit 0
+
+lock="$profile/instance.lock"
+# До первого запуска DSM создаёт каталог профиля без SQLite и блокировки.
+if [ ! -e "$profile/catalog.sqlite" ] && [ ! -L "$profile/catalog.sqlite" ] && [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+    exit 0
+fi
+[ -f "$lock" ] && [ ! -L "$lock" ] || fail 'Не удалось найти блокировку профиля Foliowake.'
+
+(
+    flock -n 9 || fail 'Профиль Foliowake занят. Остановите пакет перед обновлением.'
+    old=${SYNOPKG_OLD_PKGVER:-}
+    new=${SYNOPKG_PKGVER:-}
+    case "$old:$new" in :*|*:|*[!0-9.:-]*) fail 'Не удалось определить версии пакета Foliowake.' ;; esac
+    set --
+    bytes=1048576
+    for name in profile/catalog.sqlite profile/catalog.sqlite-wal profile/catalog.sqlite-journal \
+        profile/settings.json profile/.mobile-access profile/.mobile-tls-key \
+        bind lan-web web-host pending-folders scan-on-start tls/fullchain.pem tls/privkey.pem; do
+        path="$state/$name"
+        case "$name" in
+            tls/*) if [ -L "$state/tls" ] || [ -L "$path" ]; then continue; fi ;;
+        esac
+        [ ! -L "$path" ] || fail "Не удалось сохранить ссылку $name в копии Foliowake."
+        [ -e "$path" ] || continue
+        [ -f "$path" ] || fail "Не удалось сохранить $name в копии Foliowake."
+        size=$(stat -c '%s' "$path")
+        bytes=$((bytes + size))
+        set -- "$@" "$name"
+    done
+    [ "$#" -gt 0 ] || exit 0
+    available=$(df -Pk "$state" | awk 'NR == 2 {print $4}')
+    [ "$available" -ge "$(( (bytes + 1023) / 1024 ))" ] || fail 'Недостаточно места для копии профиля Foliowake.'
+
+    storage="$state/upgrade-backups"
+    [ ! -L "$storage" ] || fail 'Каталог копий Foliowake должен находиться внутри каталога пакета.'
+    mkdir -p "$storage"
+    pending=$(mktemp "$storage/.upgrade-$old-$new.XXXXXX")
+    trap 'rm -f "$pending"' EXIT
+    # DSM уже остановила старый процесс. SQLite восстановит WAL рядом с исходной базой.
+    if ! tar -cf "$pending" -C "$state" "$@" || ! sync "$pending" ||
+       ! ln "$pending" "$storage/${pending##*/.}.tar" || ! sync "$storage"; then
+        fail 'Не удалось сохранить копию профиля Foliowake перед обновлением.'
+    fi
+) 9< "$lock"
