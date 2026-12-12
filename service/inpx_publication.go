@@ -19,6 +19,11 @@ type inpxPublication struct {
 	timestamp int64
 }
 
+func inpxPublicationRootKey(root string) string {
+	// Старые публикации могли пропустить книги из-за другого пути к тому же корню.
+	return source.StableKey("inpx-publication-v2", root)
+}
+
 func inpxPublishedCurrent(filename, rootKey string, revision int64) bool {
 	info, err := os.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() {

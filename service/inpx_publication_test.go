@@ -51,7 +51,7 @@ func TestINPXPublicationPreservesSnapshotUntilAtomicCommit(t *testing.T) {
 		return body
 	}
 	legacy := snapshot()
-	rootKey := source.StableKey(folder)
+	rootKey := inpxPublicationRootKey(folder)
 	control := inpxExportControl{checkpoint: ctx.Err, stamp: rootKey + ":0"}
 	export := func() error {
 		t.Helper()

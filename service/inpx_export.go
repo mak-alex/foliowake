@@ -196,7 +196,16 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 
 // Относительный суффикс должен совпасть, чтобы разрешать псевдоним корня, а не ссылки внутри коллекции.
 func inpxExportAliasDirectory(root string, rootInfo os.FileInfo, directory string) string {
-	actual, err := filepath.EvalSymlinks(directory)
+	existing := directory
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) || existing == filepath.Dir(existing) {
+			return ""
+		}
+		existing = filepath.Dir(existing)
+	}
+	actual, err := filepath.EvalSymlinks(existing)
 	if err != nil {
 		return ""
 	}
@@ -204,7 +213,7 @@ func inpxExportAliasDirectory(root string, rootInfo os.FileInfo, directory strin
 	if err != nil || !filepath.IsLocal(rel) {
 		return ""
 	}
-	ancestor := directory
+	ancestor := existing
 	for suffix := rel; suffix != "."; suffix = filepath.Dir(suffix) {
 		if filepath.Base(ancestor) != filepath.Base(suffix) {
 			return ""
@@ -217,5 +226,9 @@ func inpxExportAliasDirectory(root string, rootInfo os.FileInfo, directory strin
 			return ""
 		}
 	}
-	return rel
+	remaining, err := filepath.Rel(existing, directory)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(rel, remaining)
 }

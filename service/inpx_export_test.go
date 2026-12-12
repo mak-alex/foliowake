@@ -213,11 +213,18 @@ func TestExportINPXRootAliases(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "shortcut.cbz")); err != nil {
 		t.Fatal(err)
 	}
+	lost := filepath.Join("offline", "series", "older.cbz")
+	if err := os.Symlink(filepath.Join(sibling, "missing"), filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
 	index := filepath.Join(base, "Comics.inpx")
 	for _, pair := range [][2]string{{root, aliasRoot}, {aliasRoot, root}} {
 		scannedRoot, archiveRoot := pair[0], pair[1]
 		enumerate := func(ctx context.Context, _ string, _ bool, yield func(source.Entry) error) error {
-			for _, filename := range []string{outside, filepath.Join(scannedRoot, "outside", "outside.cbz"), filepath.Join(scannedRoot, "shortcut.cbz")} {
+			for _, filename := range []string{
+				outside, filepath.Join(scannedRoot, "outside", "outside.cbz"), filepath.Join(scannedRoot, "shortcut.cbz"),
+				filepath.Join(scannedRoot, "dangling", "broken.cbz"), filepath.Join(scannedRoot, lost),
+			} {
 				if err := yield(source.Entry{Location: source.Locator{Path: filename}, Format: "cbz"}); err != nil {
 					return err
 				}
@@ -225,11 +232,12 @@ func TestExportINPXRootAliases(t *testing.T) {
 			return files.New().Scan(ctx, source.Definition{Path: scannedRoot, Recursive: true}, yield)
 		}
 		result, err := exportINPX(ctx, enumerate, archiveRoot, "comics", index, "", nil)
-		if err != nil || result.Records != 2 {
+		if err != nil || result.Records != 3 {
 			t.Fatalf("export from %q via %q: %+v %v", scannedRoot, archiveRoot, result, err)
 		}
 		want := map[source.Locator]bool{
 			{Path: filepath.Join(archiveRoot, loose)}:                     true,
+			{Path: filepath.Join(archiveRoot, lost)}:                      true,
 			{Archive: filepath.Join(archiveRoot, bundle), Member: member}: true,
 		}
 		err = inpx.New().Scan(ctx, source.Definition{Path: index, ArchiveRoot: archiveRoot}, func(entry source.Entry) error {
