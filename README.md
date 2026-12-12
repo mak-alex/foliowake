@@ -1,104 +1,97 @@
 <div align="center">
-  <img src="assets/brand/icon.png" width="116" alt="Логотип Foliowake">
+  <img src="assets/brand/icon.png" width="116" alt="Foliowake logo">
   <h1>Foliowake</h1>
-  <p><strong>Домашняя библиотека и читалка с озвучкой</strong></p>
-  <p>Соберите книги на компьютере или внешнем диске. Читайте на ПК, в браузере и на Android. Переключайтесь между текстом и голосом с одной позиции.</p>
-  <p><a href="https://github.com/mak-alex/foliowake/releases">Скачать</a> · <a href="#первый-запуск">Первый запуск</a> · <a href="#возможности">Возможности</a> · <a href="CHANGELOG.md">Что нового</a></p>
-  <p><a href="https://github.com/mak-alex/foliowake/wiki">Вики</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Дорожная карта</a> · <a href="CONTRIBUTING.md">Как помочь</a></p>
+  <p><strong>English</strong> · <a href="README.ru.md">Русский</a> · <a href="README.kk.md">Қазақша</a></p>
+  <p><strong>A self-hosted ebook library and reader with text-to-speech</strong></p>
+  <p>Keep your books on a computer or external drive. Read on desktop, in your browser, and on Android. Switch between reading and listening at the same position.</p>
+  <p><a href="https://github.com/mak-alex/foliowake/releases/latest">Download</a> · <a href="#quick-start">Quick start</a> · <a href="#features">Features</a> · <a href="CHANGELOG.md">What's new</a></p>
+  <p><a href="https://mak-alex.github.io/foliowake/">Website</a> · <a href="https://github.com/mak-alex/foliowake/wiki/EN-Home">Wiki</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
 
 <p align="center">
-  <img src="docs/media/desktop-library.webp" width="960" alt="Демобиблиотека Foliowake в настольном окне macOS с обложками и фильтрами">
+  <img src="docs/media/desktop-library.webp" width="960" alt="Foliowake's desktop library on macOS with book covers, filters, and book details">
 </p>
 
-## В работе
+## See it in action
 
 <details>
-<summary><strong>Настольное приложение</strong> · Каталог, читалка и закладка</summary>
+<summary><strong>Desktop</strong> · Browse, read, and add a bookmark</summary>
 
-![Работа с каталогом в настольном Foliowake](docs/media/desktop-catalog.gif)
+![Browsing the catalog in the Foliowake desktop app](docs/media/desktop-catalog.gif)
 
-[Снимок читалки в macOS](docs/media/desktop-reader.webp)
+[macOS reader screenshot](docs/media/desktop-reader.webp)
 
 </details>
 
 <details>
-<summary><strong>Браузер</strong> · Каталог, читалка и заметки</summary>
+<summary><strong>Browser</strong> · Browse, read, and take notes</summary>
 
-![Поиск и просмотр книги в браузере](docs/media/web-catalog.gif)
+![Searching the library and opening book details in the browser](docs/media/web-catalog.gif)
 
-![Озвучка с подсветкой и закладка в веб-читалке](docs/media/web-reader.gif)
+![Text-to-speech highlights the current passage in the web reader](docs/media/web-reader.gif)
 
-[Умная коллекция с предпросмотром](docs/media/web-collections.gif) · [Поиск и импорт из OPDS](docs/media/web-opds.gif) · [Снимок библиотеки](docs/media/library-web.webp) · [Снимок читалки](docs/media/reader-web.webp)
+[Smart collection preview](docs/media/web-collections.gif) · [OPDS search and import](docs/media/web-opds.gif) · [Library screenshot](docs/media/library-web.webp) · [Reader screenshot](docs/media/reader-web.webp)
 
 </details>
 
 <details>
-<summary><strong>Android</strong> · Импорт и чтение без сети</summary>
+<summary><strong>Android</strong> · Import books and read offline</summary>
 
-<img src="docs/media/android-reader.gif" width="320" alt="Чтение EPUB в режиме полёта, оглавление и полноэкранный режим">
+<img src="docs/media/android-reader.gif" width="320" alt="Reading an EPUB in airplane mode, with the table of contents and full-screen controls">
 
-[Импорт файлов и ZIP на устройстве](docs/media/android-import.gif) · [Снимок библиотеки](docs/media/android-library.webp) · [Снимок читалки](docs/media/android-reader.webp)
+[Import books and ZIP archives on Android](docs/media/android-import.gif) · [Library screenshot](docs/media/android-library.webp) · [Reader screenshot](docs/media/android-reader.webp)
 
 </details>
 
-## Возможности
+## Features
 
-| Задача | Как это работает |
+| What you can do | How it works |
 | --- | --- |
-| **Собрать библиотеку** | Подключите папку, отдельные файлы, многокнижный ZIP или INPX с архивами. Foliowake хранит каталог в SQLite и открывает книгу из архива по запросу. |
-| **Найти и выбрать книгу** | Ищите по названию, автору или серии. Можно отфильтровать выдачу по жанру, языку, формату и статусу чтения. Карточка показывает аннотацию и доступный фрагмент. |
-| **Разложить по полкам** | Создавайте обычные и умные коллекции. Подборки учитывают историю чтения. Для серий видны порядок томов и доступные продолжения. |
-| **Открыть сетевой каталог** | OPDS 1.2 поддерживает навигацию, поиск и получение книг. Если в локальной библиотеке совпадений нет, поиск обращается к подключённым каталогам. |
-| **Читать и слушать** | FB2, EPUB, MOBI, TXT, PDF и комиксы CBR и CBZ открываются во встроенной читалке. Доступны тема для E‑Ink, режим «Только книга», размер и интервалы текста, закладки и заметки. Комиксы можно листать в обе стороны или читать непрерывной прокруткой. Озвучка текстовых форматов подсвечивает текущую фразу и сохраняет позицию чтения. |
-| **Взять книги с собой** | Android хранит выбранные книги на устройстве, импортирует FB2, EPUB, MOBI, CBR, CBZ и ZIP из «Загрузок» или внутренней памяти и пропускает побайтовые дубликаты. Подключение к домашнему серверу синхронизирует позиции, заметки, коллекции и новые книги. |
-| **Подключить семью** | В одной локальной сети Android подключается по адресу сервера или QR. Личные профили хранят собственный прогресс, заметки и коллекции. Для учётной записи доступна двухфакторная защита. |
+| **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
+| **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
+| **Organize your shelves** | Create manual and smart collections. Recommendations use your reading history. Series show reading order and available sequels. |
+| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2. Search can also check connected OPDS catalogs when the library has no match. |
+| **Read and listen** | Open FB2, EPUB, MOBI, TXT, PDF, CBR, and CBZ in the built-in reader. Adjust text size and spacing, enable book-only mode or an E-Ink theme, and add bookmarks and notes. Comics support either reading direction and continuous scrolling. Text-to-speech highlights the passage and saves your place. |
+| **Take books with you** | Save books to Android and import supported files and ZIP archives from Downloads or internal storage. The app skips identical files. A connection to your home server syncs reading positions, notes, collections, and new books. |
+| **Share a home library** | Connect Android on the local network using the server address or a QR code. Reader profiles keep their own progress, notes, and collections. Accounts support two-factor authentication. |
 
-В читалке можно менять голос и скорость озвучки. Голосовые пакеты устанавливаются отдельно. На Android ARM64 сборка с Phonon озвучивает сохранённую книгу без сети после загрузки Shtorm Slow Q8 или Fast Q8. [Форматы, озвучка и резервные копии](docs/USER_GUIDE.md)
+You can change the voice and playback speed. On Android ARM64 builds with Phonon, download a Shtorm Slow Q8 or Fast Q8 voice once to listen to saved books offline. [Reading and listening guide](https://github.com/mak-alex/foliowake/wiki/EN-Home)
 
-## Первый запуск
+## Quick start
 
-1. Распакуйте архив своей платформы. Запустите **Foliowake** или приложение из строки таблицы ниже.
-2. В пустой библиотеке нажмите **Попробовать демоколлекцию**. Чтобы добавить свою, откройте действия библиотеки или подключите источник по пути. Исходники папок и архивов остаются в выбранном месте.
-3. Для Android установите APK. Книги можно добавить сразу. Подключить домашний компьютер можно позже через **Настройки → Сервер**.
+1. Extract the package for your platform and launch **Foliowake** using the entry below.
+2. Choose the demo collection to explore the reader. To add your own books, use the library actions or add a source by path. Original folders and archives stay where you put them.
+3. On Android, install the APK and add books right away. Connect your home computer later under **Settings → Server**.
 
-Для запуска браузерной версии из распакованного архива:
+Start the web interface from the extracted package:
 
 ```bash
 ./foliowake demo --data ./demo-library
 ./foliowake serve --data ./demo-library --addr 127.0.0.1:7410
 ```
 
-Откройте [локальный интерфейс](http://127.0.0.1:7410). В PowerShell команды выполняет `.\foliowake-cli.exe`. Встроенный веб-интерфейс поставляется вместе с программой.
+Open the [local web interface](http://127.0.0.1:7410). On Windows, use `.\foliowake-cli.exe` in PowerShell for both commands. The web interface is bundled with Foliowake.
 
-## Сборки
+## Packages
 
-| Платформа | Архитектура | Что запускать |
+| Platform | Architecture | Entry point |
 | --- | --- | --- |
-| macOS | Apple Silicon · arm64 | `Foliowake.app` |
-| Windows | x86‑64 · amd64, ARM64 | `Foliowake.exe`, требуется WebView2 Runtime |
-| Windows | x86 · 32 бита | `Foliowake.cmd`, браузер и CLI/TUI |
-| Linux | x86‑64 · amd64, ARM64 | `foliowake-desktop`, требуются GTK 3 и WebKitGTK 4.1 |
-| Linux | x86 · 32 бита, ARMv7 | `start-foliowake`, браузер и CLI/TUI |
-| Android | ARM64, ARMv7, x86‑64 · Android 8+ | `foliowake-<версия>-android.apk` |
+| macOS | Apple Silicon · ARM64 | `Foliowake.app` |
+| Windows | x86-64 · AMD64, ARM64 | `Foliowake.exe` with WebView2 Runtime |
+| Windows | x86 · 32-bit | `Foliowake.cmd` for browser and CLI/TUI |
+| Linux | x86-64 · AMD64, ARM64 | `foliowake-desktop` with GTK 3 and WebKitGTK 4.1 |
+| Linux | x86 · 32-bit, ARMv7 | `start-foliowake` for browser and CLI/TUI |
+| Android | ARM64, ARMv7, x86-64 · Android 8+ | `foliowake-<version>-android.apk` |
 
-Архивы, APK и `SHA256SUMS` размещаются в разделе **Releases**. [Скачать выпуск](https://github.com/mak-alex/foliowake/releases) · [Установка и контрольные суммы](docs/INSTALL.md) · [Подготовка выпуска в GitHub Actions](docs/INSTALL.md#релизы-на-github)
+GitHub Releases includes the archives, APK, and `SHA256SUMS`. Android can check GitHub Releases for updates over the internet while the home server is unavailable. [Latest stable release](https://github.com/mak-alex/foliowake/releases/latest) · [Installation and checksums](https://github.com/mak-alex/foliowake/wiki/EN-Installation)
 
-Android проверяет обновления в приложении. Если на домашнем сервере нет новой сборки, приложение может найти её в GitHub Releases через интернет. [Обновление Android](docs/INSTALL.md#обновление-android)
+Your profile and imported books are stored locally. For a portable library, keep your data directory alongside the book files. Foliowake was previously called LibreShelf. Open your existing data directory after updating to keep your books, shelves, and progress.
 
-Профиль и импортированные книги хранятся локально. Для внешнего диска разместите каталог данных рядом с файлами и переносите их вместе. [Подключение источников и перенос профиля](docs/USER_GUIDE.md)
-
-Foliowake — новое название LibreShelf. При обновлении откройте прежний каталог данных, чтобы продолжить с сохранёнными книгами, полками и прогрессом.
-
-## Из исходников
+## Build from source
 
 ```bash
 make demo desktop
 ./bin/libreshelf-desktop --data-dir ./var/demo
 ```
 
-Нужен Go 1.27.3 или новее. Встроенный интерфейс работает в системном WebView. Для сборки APK и запуска тестов понадобятся инструменты из руководства. [Сборка и проверки](docs/INSTALL.md) · [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Сторонние компоненты](docs/THIRD_PARTY.md)
-
-## About Foliowake
-
-Foliowake is a self-hosted ebook library and reader for desktop, web, and Android. Read EPUB, FB2, MOBI, TXT, and PDF, browse OPDS catalogs, and switch between reading and text-to-speech at the same position in supported text formats. Android works offline and syncs with your home server when it is available.
+The project requires Go 1.27.3 or later. The desktop app uses the system WebView. Find Android build and test dependencies in [the build instructions](docs/INSTALL.md). [Architecture](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Third-party components](docs/THIRD_PARTY.md)
