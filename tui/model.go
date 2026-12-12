@@ -209,7 +209,7 @@ func (m *model) refreshFacets() {
 func (m *model) refreshNotes() {
 	query, kind, tag := m.noteQuery, m.noteKind, m.noteTag
 	m.enqueue("notes", func(ctx context.Context) (any, error) {
-		return m.app.Catalog.AnnotationsWithTag(ctx, "", kind, query, tag)
+		return m.app.Catalog.AnnotationsWithTag(ctx, "", kind, query, tag, "")
 	}, func(m *model, v any, e error) {
 		if e != nil {
 			m.failure(e)

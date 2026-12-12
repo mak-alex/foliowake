@@ -659,7 +659,10 @@ func (h *handler) searchBook(w http.ResponseWriter, r *http.Request) {
 }
 func (h *handler) annotations(w http.ResponseWriter, r *http.Request) {
 	items, err := h.annotationItems(r)
-	result(w, map[string]any{"items": items}, err)
+	result(w, struct {
+		Items        []catalog.Annotation `json:"items"`
+		CollectionID string               `json:"collection_id,omitempty"`
+	}{items, r.URL.Query().Get("collection_id")}, err)
 }
 func (h *handler) annotationItems(r *http.Request) ([]catalog.Annotation, error) {
 	query := r.URL.Query()
@@ -667,7 +670,7 @@ func (h *handler) annotationItems(r *http.Request) ([]catalog.Annotation, error)
 	if id == "" {
 		id = query.Get("book_id")
 	}
-	return h.app.Catalog.AnnotationsWithTag(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"))
+	return h.app.Catalog.AnnotationsWithTag(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"), query.Get("collection_id"))
 }
 func (h *handler) addAnnotation(w http.ResponseWriter, r *http.Request) {
 	var value catalog.Annotation

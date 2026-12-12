@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"unicode"
@@ -200,6 +201,30 @@ func scopedWhere(ctx context.Context, q Query) (string, []any, error) {
 		args = append(args, q.CollectionID, profile)
 	}
 	return where, args, nil
+}
+
+// collectionBookFilter применяет сохранённую полку в терминах обычного запроса каталога.
+func (s *Store) collectionBookFilter(ctx context.Context, id string) (string, []any, error) {
+	if id == "" {
+		return "", nil, nil
+	}
+	collection, err := s.CollectionDetails(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	q := Query{CollectionID: id}
+	if collection.Query != "" {
+		values, err := url.ParseQuery(strings.TrimPrefix(collection.Query, "?"))
+		if err != nil {
+			return "", nil, err
+		}
+		q, err = QueryFromValues(values)
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	where, args, err := scopedWhere(ctx, q)
+	return ` AND b.id IN (SELECT b.id` + recordFrom + where + `)`, append([]any{ProfileID(ctx)}, args...), err
 }
 
 func buildWhere(q Query) (string, []any, error) {

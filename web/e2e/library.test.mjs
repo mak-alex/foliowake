@@ -891,6 +891,69 @@ function fb2Book(title, chapters) {
   return `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>${title}</book-title><lang>ru</lang></title-info></description><body>${sections.join("")}</body></FictionBook>`;
 }
 
+test("browser-shelf-search Поиск по полке находит текст и заметки при точном охвате", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const headers = { "X-LibreShelf-Client": "browser-shelf-search" };
+  const search = "Маяк";
+  const publications = [
+    { title: "Альфа", passage: "Маяк на северном берегу", note: "Запись северной полки" },
+    { title: "Бета", passage: "Маяк на южном берегу", note: "Запись южной полки" },
+  ];
+  for (const publication of publications) {
+    publication.path = join(temp, publication.title + ".fb2");
+    await writeFile(publication.path, fb2Book(publication.title, [["Предисловие"], [publication.passage]]));
+  }
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(publications.map((publication) => publication.path));
+  const post = async (path, data) => {
+    const response = await page.request.post(origin + "/api/v1" + path, { headers, data });
+    assert.ok(response.ok(), await response.text());
+    return response.json();
+  };
+  for (const publication of publications) {
+    publication.id = await (await findBook(page, publication.title)).getAttribute("data-book");
+    await post(`/books/${publication.id}/annotations`, {
+      kind: "note", title: publication.note, text: search,
+      position: { chapter: 1, block: 0, offset: 0, quote: publication.passage },
+    });
+  }
+  const north = await post("/collections", { name: "Север", description: "Обычная полка" });
+  await post(`/collections/${north.id}/books`, { book_ids: [publications[0].id] });
+  const south = await post("/collections", { name: "Юг", query: new URLSearchParams({ q: publications[1].title }).toString() });
+  await page.goto(origin + "/#collections");
+  const firstShelf = page.locator(`[data-collection-id="${north.id}"]`);
+  await firstShelf.getByRole("button", { name: "Действия с коллекцией", exact: true }).click();
+  await page.getByText("Искать в текстах и заметках полки", { exact: true }).click();
+  await page.waitForURL(/#text-search$/);
+  const scope = page.getByRole("combobox", { name: "Полка", exact: true });
+  assert.equal(await scope.inputValue(), north.id);
+  await page.getByText("Обработано 0 из 1 · Нет текста 0", { exact: true }).waitFor();
+  const phrase = page.getByRole("searchbox", { name: "Тексты и заметки полки", exact: true });
+  await phrase.fill(search);
+  await phrase.press("Enter");
+  const titleButton = (name) => page.getByRole("button", { name, exact: true });
+  await titleButton(publications[0].note).waitFor();
+  assert.equal(await titleButton(publications[1].note).count(), 0);
+  await page.getByRole("button", { name: "Индексировать тексты", exact: true }).click();
+  await page.getByText("Обработано 1 из 1 · Нет текста 0", { exact: true }).waitFor();
+  await titleButton(publications[0].title).click();
+  await page.frameLocator("#book-frame").getByText(publications[0].passage, { exact: true }).waitFor();
+  await page.goBack();
+  await scope.selectOption(south.id);
+  await titleButton(publications[1].note).waitFor();
+  assert.equal(await titleButton(publications[0].note).count(), 0);
+  assert.equal(await titleButton(publications[0].title).count(), 0);
+  await titleButton(publications[1].note).click();
+  await page.frameLocator("#book-frame").getByText(publications[1].passage, { exact: true }).waitFor();
+
+  await page.route("**/api/v1/annotations?*", (route) => route.fulfill({ json: { items: [{ title: "Заметка без подтверждения полки" }] } }));
+  await page.goBack();
+  await page.locator(".error-box").filter({ hasText: "Сервер не подтвердил поиск в этой полке." }).waitFor();
+  assert.equal(await page.getByText("Заметка без подтверждения полки", { exact: true }).count(), 0);
+});
+
 test("browser-01 Двойной щелчок открывает книгу из результатов поиска", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

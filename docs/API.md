@@ -42,9 +42,11 @@ Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block
 
 ## Полнотекстовый индекс
 
-- `GET /text-index?source_id=`: `{eligible,indexed,no_text,unindexed}` для выбранного источника или всей локальной библиотеки.
-- `POST /text-index`: `{source_id?,book_ids?,limit?}` → фоновая задача. Возможны повтор после сбоя и обработка изменившегося документа.
-- `GET /text-search?q=&source_id=&limit=60&offset=0`: страница результатов `{book_id,title,excerpt,position}`. Выдача охватывает проиндексированные версии. Ответ о покрытии позволяет отличить частичную выдачу от отсутствия совпадений.
+Для поиска заметок этой же полки добавьте `collection_id` к `GET /annotations`. Обычные и умные полки применяют сохранённые условия текущего профиля. Ответы на запросы поиска, покрытия и заметок возвращают применённый `collection_id`.
+
+- `GET /text-index?source_id=&collection_id=`: `{eligible,indexed,no_text,unindexed}` для выбранного источника, полки текущего профиля или всей локальной библиотеки.
+- `POST /text-index`: `{source_id?,collection_id?,book_ids?,limit?}` → фоновая задача. Возможны повтор после сбоя и обработка изменившегося документа.
+- `GET /text-search?q=&source_id=&collection_id=&limit=60&offset=0`: страница результатов `{book_id,title,excerpt,position}`. Выдача охватывает проиндексированные версии. Ответ о покрытии позволяет отличить частичную выдачу от отсутствия совпадений.
 
 ## Ридер
 

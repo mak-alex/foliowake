@@ -22,9 +22,9 @@ const (
 
 // TextIndexSelection задаёт область одной явной фоновой операции.
 type TextIndexSelection struct {
-	SourceID string   `json:"source_id,omitempty"`
-	BookIDs  []string `json:"book_ids,omitempty"`
-	Limit    int      `json:"limit,omitempty"`
+	catalog.TextScope
+	BookIDs []string `json:"book_ids,omitempty"`
+	Limit   int      `json:"limit,omitempty"`
 }
 
 func (a *App) textFormats() []string {
@@ -43,19 +43,19 @@ func (a *App) textFormats() []string {
 }
 
 // TextCoverage отражает готовность поиска в выбранном источнике либо во всей библиотеке.
-func (a *App) TextCoverage(ctx context.Context, sourceID string) (catalog.TextCoverage, error) {
-	return a.Catalog.TextCoverage(ctx, sourceID, a.textFormats())
+func (a *App) TextCoverage(ctx context.Context, scope catalog.TextScope) (catalog.TextCoverage, error) {
+	return a.Catalog.TextCoverage(ctx, scope, a.textFormats())
 }
 
 // SearchText выполняет поиск по уже подготовленным текстовым фрагментам.
-func (a *App) SearchText(ctx context.Context, q, sourceID string, limit, offset int) (catalog.Page[catalog.TextHit], error) {
-	return a.Catalog.SearchText(ctx, q, sourceID, a.textFormats(), limit, offset)
+func (a *App) SearchText(ctx context.Context, q string, scope catalog.TextScope, limit, offset int) (catalog.Page[catalog.TextHit], error) {
+	return a.Catalog.SearchText(ctx, q, scope, a.textFormats(), limit, offset)
 }
 
 // IndexText запускает ограниченное извлечение текста по выбранным книгам или источнику.
-func (a *App) IndexText(selection TextIndexSelection) (jobs.Snapshot, error) {
-	if selection.SourceID == "" && len(selection.BookIDs) == 0 {
-		return jobs.Snapshot{}, errors.New("выберите источник или книги для полнотекстовой индексации")
+func (a *App) IndexText(ctx context.Context, selection TextIndexSelection) (jobs.Snapshot, error) {
+	if selection.SourceID == "" && selection.CollectionID == "" && len(selection.BookIDs) == 0 {
+		return jobs.Snapshot{}, errors.New("выберите источник, полку или книги для полнотекстовой индексации")
 	}
 	if selection.Limit < 0 || selection.Limit > maxTextBooks || len(selection.BookIDs) > maxTextBooks {
 		return jobs.Snapshot{}, fmt.Errorf("за одну операцию допускается до %d книг", maxTextBooks)
@@ -68,9 +68,16 @@ func (a *App) IndexText(selection TextIndexSelection) (jobs.Snapshot, error) {
 			return jobs.Snapshot{}, err
 		}
 	}
+	if selection.CollectionID != "" {
+		if _, err := a.Catalog.CollectionDetails(ctx, selection.CollectionID); err != nil {
+			return jobs.Snapshot{}, err
+		}
+	}
+	profile := catalog.ProfileID(ctx)
 	selection.BookIDs = append([]string(nil), selection.BookIDs...)
 	return a.Jobs.Submit("text-index", "Полнотекстовая индексация", selection.SourceID, func(ctx context.Context, p *jobs.Progress) error {
-		targets, err := a.Catalog.TextTargets(ctx, selection.SourceID, selection.BookIDs, a.textFormats(), selection.Limit)
+		ctx = catalog.WithProfile(ctx, profile)
+		targets, err := a.Catalog.TextTargets(ctx, selection.TextScope, selection.BookIDs, a.textFormats(), selection.Limit)
 		if err != nil {
 			return err
 		}
