@@ -34,6 +34,8 @@ type Definition struct {
 	IncludeDeleted bool     `json:"include_deleted"`
 	MaxPages       int      `json:"max_pages,omitempty"`
 	Extensions     []string `json:"extensions,omitempty"`
+
+	ComicSeriesAliases []book.ComicSeriesAlias `json:"comic_series_aliases,omitempty"`
 }
 
 // Locator определяет физическое или сетевое местоположение без изменения идентичности книги.
@@ -59,6 +61,8 @@ type Entry struct {
 	IndexDeleted bool          `json:"index_deleted"`
 	Availability string        `json:"availability"`
 	Links        []Link        `json:"links,omitempty"`
+
+	ComicAmbiguity *book.ComicFilenameAmbiguity `json:"-"`
 }
 
 // Provider перечисляет записи потоково и не владеет каталогом или пользовательским интерфейсом.

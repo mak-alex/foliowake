@@ -46,6 +46,8 @@ type Record struct {
 	State          State          `json:"state"`
 	CoverPath      string         `json:"-"`
 	CoverMIME      string         `json:"-"`
+
+	SeriesAliases []string `json:"series_aliases,omitempty"`
 }
 
 // Query задаёт комбинируемые фильтры; разные значения одного фасета объединяются по ИЛИ.
@@ -70,6 +72,9 @@ type Query struct {
 	Sort           string
 	Limit          int
 	Offset         int
+
+	comicAliasMatches        []comicAliasMatch
+	comicLiteralAliasMatches []comicAliasMatch
 }
 
 // Facet представляет код и локализуемую подпись фильтра.

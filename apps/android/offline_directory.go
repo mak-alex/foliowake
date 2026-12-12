@@ -45,6 +45,12 @@ func (record localRecord) withSeriesGroup() localRecord {
 	return record
 }
 
+func (record localRecord) matchesSeriesAlias(key string) bool {
+	return key != "" && format.IsComic(record.Format) && slices.ContainsFunc(record.SeriesAliases, func(alias string) bool {
+		return book.ComicSeriesNameKey(alias) == key
+	})
+}
+
 func localIssueKey(m book.Metadata) string { return book.ComicIssueKey(m.SeriesNumber, m.SeriesIndex) }
 
 func compareLocalIssue(a, b localRecord) int {
@@ -103,6 +109,7 @@ func directoryPage[T any](items []T, query url.Values) localDirectoryPage[T] {
 func (s *readerSession) localDirectory(w http.ResponseWriter, r *http.Request, series bool) {
 	query := r.URL.Query()
 	words := strings.Fields(strings.ToLower(query.Get("q")))
+	aliasKey := book.ComicSeriesNameKey(query.Get("q"))
 	query.Del("q")
 	matches := func(name string) bool {
 		lower := strings.ToLower(name)
@@ -116,7 +123,7 @@ func (s *readerSession) localDirectory(w http.ResponseWriter, r *http.Request, s
 		examples := map[localSeriesEntry]string{}
 		for _, record := range books {
 			m := record.Metadata
-			if matches(m.Series) {
+			if m.Series != "" && (matches(m.Series) || record.matchesSeriesAlias(aliasKey)) {
 				item := localSeriesEntry{Name: m.Series, Author: leadLocalAuthor(m), Language: m.Language, Group: localSeriesGroup(record)}
 				if item.Group != "books" {
 					item.Author, item.Volume, item.Publisher = "", m.SeriesVolume, m.Publisher

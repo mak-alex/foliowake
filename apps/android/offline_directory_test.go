@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"libreshelf/book"
 )
@@ -109,6 +111,22 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 	write("7", "cbz", book.Metadata{Title: "Невидимый пленник", Series: "Injustice — Year Two", SeriesVolume: "2", SeriesNumber: "002"})
 	write("6", "cbr", book.Metadata{Title: "Другая подсерия", Series: "Injustice — Year Three", SeriesVolume: "2", SeriesNumber: "2"})
 	write("5", "cbz", book.Metadata{Title: "Другой том", Series: "Injustice — Year Two", SeriesVolume: "1", SeriesNumber: "2"})
+	s.observeRemote(localRecord{ID: strings.Repeat("7", 32), SeriesAliases: []string{"Второй год"}})
+	for _, term := range []string{"Второй год", "Второй—год Vol 2 #2"} {
+		get("books?search_scope=device&q="+url.QueryEscape(term), &books)
+		if books.Total != 1 || books.Items[0].ID != strings.Repeat("7", 32) {
+			t.Fatalf("Вариант названия недоступен офлайн: %q %+v", term, books)
+		}
+	}
+	get("series?q="+url.QueryEscape("Второй год"), &groups)
+	if groups.Total != 1 || groups.Items[0].Name != "Injustice — Year Two" || groups.Items[0].Volume != "2" {
+		t.Fatalf("Вариант не находит том на устройстве: %+v", groups)
+	}
+	s.observeRemote(localRecord{ID: strings.Repeat("7", 32)})
+	get("books?q="+url.QueryEscape("Второй год #2"), &books)
+	if books.Total != 0 {
+		t.Fatalf("Отменённый вариант всё ещё находит выпуск: %+v", books)
+	}
 	get("books?search_scope=device&q="+url.QueryEscape("Injustice Year Two Vol 2 #2"), &books)
 	if books.Total != 1 || books.Items[0].Metadata.Title != "Невидимый пленник" || books.Items[0].Metadata.SeriesNumber != "002" {
 		t.Fatalf("Поиск выпуска на устройстве: %+v", books)
@@ -117,4 +135,86 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 	if books.Total != 1 || books.Items[0].ID != card.ID {
 		t.Fatalf("Поиск выпуска в открытом томе: %+v", books)
 	}
+}
+
+func TestOfflineComicAliasesRefreshOnReconnect(t *testing.T) {
+	const oldName, newName = "Orion Vol 2", "Night Coast"
+	id := strings.Repeat("a", 32)
+	const token = "test-token-at-least-24-characters"
+	var unreachable atomic.Bool
+	var name atomic.Value
+	name.Store(oldName)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/health" || r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if unreachable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		health := map[string]any{"version": "test", "ready": true}
+		if slices.Equal(r.URL.Query()["comic_alias_book"], []string{id}) {
+			health["comic_aliases"] = map[string][]string{id: {name.Load().(string)}}
+		}
+		offlineJSON(w, http.StatusOK, health)
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := pairing{origin: origin, token: token}
+	dataDir := t.TempDir()
+	open := func() *readerSession {
+		s := newReaderSession(t.Context(), pair, server.Client())
+		s.syncReady = make(chan struct{})
+		if _, err := openOfflineSession(s, dataDir); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		return s
+	}
+	s := open()
+	record := localRecord{ID: id, Format: "cbz", State: recordState{Status: "unread"},
+		Metadata: book.Metadata{Title: "Выпуск", Series: "Берег", SeriesVolume: "1", SeriesNumber: "007"}}
+	content := []byte("страница")
+	if err := os.WriteFile(filepath.Join(s.local.bookDir(record), localBookName(id, record.Format)), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.local.mu.Lock()
+	err = s.local.setLocked(id, localBook{Record: record, Bytes: int64(len(content))})
+	s.local.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := func(alias string, want int64) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
+			s.androidOrigin()+"/api/v1/books?device=true&search_scope=device&q="+url.QueryEscape(alias+" #7"), nil))
+		var page localDirectoryPage[localRecord]
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != 200 || page.Total != want ||
+			int64(len(page.Items)) != want || want == 1 && (page.Items[0].ID != id || page.Items[0].State.Status != "unread") {
+			t.Fatalf("поиск %q: HTTP %d %s (%v)", alias, response.Code, response.Body.Bytes(), err)
+		}
+	}
+	s.syncOffline()
+	found(oldName, 1)
+
+	unreachable.Store(true)
+	name.Store(newName)
+	s.nextAliasRefresh = time.Time{}
+	s.syncOffline()
+	found(oldName, 1)
+	found(newName, 0)
+
+	unreachable.Store(false)
+	s.syncOffline()
+	found(oldName, 0)
+	found(newName, 1)
+	s.close()
+	s = open()
+	found(oldName, 0)
+	found(newName, 1)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"libreshelf/book"
+	"libreshelf/catalog"
+	"libreshelf/jobs"
 	"libreshelf/service"
 	"libreshelf/source"
 )
@@ -145,10 +149,14 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	guestAddress := "192.168.45.10:7410"
 	guest := NewLANReader(app, netip.MustParseAddrPort(guestAddress), netip.MustParsePrefix("192.168.45.0/24"), "")
 	const enable = `{"maintain_inpx":true}`
+	const aliasPayload = `{"comic_series_aliases":[{"variant":"Night Coast","series":"Берег"}]}`
+	aliasPath := "/api/v1/sources/" + def.ID + "/comic-aliases"
 	requests := []struct{ method, endpoint, body string }{
 		{http.MethodGet, path, ""},
 		{http.MethodGet, path + "/books", ""},
 		{http.MethodPut, path, enable},
+		{http.MethodPut, aliasPath, aliasPayload},
+		{http.MethodPost, aliasPath + "/scan", "{}"},
 	}
 	for _, call := range requests {
 		req := httptest.NewRequestWithContext(ctx, call.method, "http://"+guestAddress+call.endpoint, strings.NewReader(call.body))
@@ -207,15 +215,16 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 		body := secure(http.MethodGet, "/api/v1/sources", bearer, cookie, "", http.StatusOK)
 		var payload struct {
 			Items []struct {
-				ID         string
-				INPXAccess bool `json:"inpx_access"`
+				ID               string
+				INPXAccess       bool `json:"inpx_access"`
+				ComicAliasAccess bool `json:"comic_alias_access"`
 			}
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
 			t.Fatal(err)
 		}
 		for _, item := range payload.Items {
-			if item.ID == def.ID && item.INPXAccess == allowed {
+			if item.ID == def.ID && item.INPXAccess == allowed && item.ComicAliasAccess == allowed {
 				return
 			}
 		}
@@ -262,5 +271,79 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	def.MaintainINPX = false
 	if saved, err := app.FindSource(def.ID); err != nil || !reflect.DeepEqual(def, saved) {
 		t.Fatalf("HTTPS-настройка не отключила автообновление: %+v %v", saved, err)
+	}
+
+	// Один PNG в несжатом RAR4, сформированном как в format/cbr/cbr_test.go.
+	const fixture = "UmFyIRoHAM+QcwAADQAAAAAAAABLoHQAgCUASQAAAEkAAAADRijihwAAAAAUMAUApIEAADEucG5niVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJgggSwewAABwA="
+	archive, err := base64.StdEncoding.DecodeString(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comics := t.TempDir()
+	const filename = "Night Coast 007.cbr"
+	original := filepath.Join(comics, filename)
+	if err := os.WriteFile(original, archive, 0400); err != nil {
+		t.Fatal(err)
+	}
+	comicSource, err := app.SaveSource(source.Definition{Path: comics, Kind: "files", Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err = app.ScanSource(comicSource.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+		t.Fatalf("первичный обход CBR: %+v %v", done, err)
+	}
+	comicID := catalog.ID(comicSource.ID, "file:"+filename)
+	secure(http.MethodPost, "/api/v1/books/"+comicID+"/open", owner, "", "{}", http.StatusOK)
+	before, err := app.Catalog.Get(ctx, comicID)
+	if err != nil || before.Format != "cbr" || before.Metadata.Series != "" || before.CoverSource != "embedded" {
+		t.Fatalf("исходный CBR без ComicInfo: %+v %v", before, err)
+	}
+	if _, err := app.Catalog.PatchState(ctx, comicID, catalog.StatePatch{Position: &book.Position{Page: 1, Fraction: .5}}); err != nil {
+		t.Fatal(err)
+	}
+	comicPath := "/api/v1/sources/" + comicSource.ID + "/comic-aliases"
+	secure(http.MethodPut, comicPath, owner, "", `{"comic_series_aliases":[],"path":"/other"}`, http.StatusBadRequest)
+	secure(http.MethodPut, comicPath, owner, "", aliasPayload, http.StatusOK)
+	for _, token := range []string{owner, device.Token, family.Token} {
+		list := secure(http.MethodGet, "/api/v1/sources", token, "", "", http.StatusOK)
+		if bytes.Contains(list, []byte("Night Coast")) != (token == owner) {
+			t.Fatal("список источников раскрыл варианты профилю без доступа")
+		}
+	}
+	comicSource.ComicSeriesAliases = []book.ComicSeriesAlias{{Variant: "Night Coast", Series: "Берег"}}
+	if saved, err := app.FindSource(comicSource.ID); err != nil || !reflect.DeepEqual(comicSource, saved) {
+		t.Fatalf("правка поменяла настройки сверх вариантов: %+v %v", saved, err)
+	}
+	var scan jobs.Snapshot
+	if err := json.Unmarshal(secure(http.MethodPost, comicPath+"/scan", owner, "", "{}", http.StatusOK), &scan); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, scan.ID); err != nil || done.State != "completed" {
+		t.Fatalf("обход CBR с вариантом: %+v %v", done, err)
+	}
+	var books catalog.Page[catalog.Record]
+	search := "/api/v1/books?q=" + url.QueryEscape("Night Coast #7")
+	if err := json.Unmarshal(secure(http.MethodGet, search, owner, "", "", http.StatusOK), &books); err != nil || books.Total != 1 || len(books.Items) != 1 {
+		t.Fatalf("поиск CBR по варианту: %+v %v", books, err)
+	}
+	updated := books.Items[0]
+	if updated.ID != comicID || updated.Metadata.Series != "Берег" || updated.Metadata.SeriesNumber != "007" ||
+		updated.CoverSource != before.CoverSource || updated.State.Position.Fraction != .5 {
+		t.Fatalf("обход потерял идентичность, обложку или прогресс: %+v", updated)
+	}
+	var reopened service.ReadingSession
+	if err := json.Unmarshal(secure(http.MethodPost, "/api/v1/books/"+updated.ID+"/open", owner, "", "{}", http.StatusOK), &reopened); err != nil || reopened.Pages != 1 {
+		t.Fatalf("повторное открытие CBR: %+v %v", reopened, err)
+	}
+	page := secure(http.MethodGet, "/api/v1/reader/"+reopened.ID+"/pages/1", owner, "", "", http.StatusOK)
+	if !bytes.HasPrefix(page, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("после обхода читалка не вернула страницу CBR")
+	}
+	if unchanged, err := os.ReadFile(original); err != nil || !bytes.Equal(unchanged, archive) {
+		t.Fatalf("обход изменил оригинал CBR: %v", err)
 	}
 }

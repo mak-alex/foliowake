@@ -75,6 +75,7 @@ type localRecord struct {
 	LibraryID      string         `json:"library_id,omitempty"`
 	Metadata       book.Metadata  `json:"metadata"`
 	Format         string         `json:"format"`
+	SeriesAliases  []string       `json:"series_aliases,omitempty"`
 	SeriesGroup    string         `json:"series_group,omitempty"`
 	TextEncoding   string         `json:"text_encoding,omitempty"`
 	Size           int64          `json:"size"`

@@ -14,13 +14,13 @@ const (
 	sourceINPXDownloadRoute = "GET /api/v1/sources/{id}/inpx/{kind}"
 )
 
-func (h *handler) canManageSourceINPX(r *http.Request) bool {
+func (h *handler) canManageLocalSource(r *http.Request) bool {
 	identity := requestCredentials(r)
 	return identity.owner && (r.TLS != nil || !h.mobile && identity.secure)
 }
 
 func (h *handler) requireSourceINPX(w http.ResponseWriter, r *http.Request) bool {
-	if h.canManageSourceINPX(r) {
+	if h.canManageLocalSource(r) {
 		return true
 	}
 	http.Error(w, "Индексы источника доступны владельцу в защищённом подключении", http.StatusForbidden)

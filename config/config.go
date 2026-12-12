@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"libreshelf/book"
 	"libreshelf/source"
 	"os"
 	"path/filepath"
@@ -227,6 +228,7 @@ func (c Config) Validate() error {
 	check(strings.TrimSpace(c.Server.Address) != "", "адрес сервера не может быть пустым")
 	check(!c.Server.AllowRemote || len(c.Server.Token) >= 24, "удалённый сервер требует токен не короче 24 символов")
 	ids := map[string]bool{}
+	aliasSources := map[string]int{}
 	for _, s := range c.Sources {
 		check(validID(s.ID), "идентификатор источника: 1–128 букв ASCII, цифр, дефисов или подчёркиваний")
 		check(!ids[s.ID], "идентификаторы источников должны различаться")
@@ -234,6 +236,19 @@ func (c Config) Validate() error {
 		check(s.Kind != "", "источник должен иметь тип")
 		check(!s.MaintainINPX || s.Kind == "files" && strings.TrimSpace(s.Path) != "", "для обновляемого INPX нужна локальная папка")
 		check(s.MaxPages >= 0 && s.MaxPages <= 1000, "число страниц OPDS: 0–1000")
+		if len(s.ComicSeriesAliases) > 0 {
+			check(s.Kind == "files", "варианты названий комиксов доступны для файловых источников")
+			if err := book.ValidateComicSeriesAliases(s.ComicSeriesAliases); err != nil {
+				errs = append(errs, err.Error())
+			} else {
+				for _, rule := range s.ComicSeriesAliases {
+					key := book.ComicSeriesNameKey(rule.Variant)
+					aliasSources[key]++
+					// Один из 500 членов UNION занимает обычный поиск.
+					check(aliasSources[key] <= 499, "один вариант названия допускается в 499 источниках")
+				}
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
@@ -303,6 +318,35 @@ func (s *Store) Snapshot() Config {
 	return c
 }
 
+// PreserveComicSeriesAliases сохраняет правила при записи настройками старого клиента.
+func (c *Config) PreserveComicSeriesAliases(previous Config) {
+	c.Sources = slices.Clone(c.Sources)
+	for i, def := range c.Sources {
+		if def.Kind != "files" || def.ComicSeriesAliases != nil {
+			continue
+		}
+		for _, old := range previous.Sources {
+			if old.ID == def.ID && old.Kind == def.Kind {
+				c.Sources[i].ComicSeriesAliases = old.ComicSeriesAliases
+				break
+			}
+		}
+	}
+}
+
+// ComicSeriesAliasRules копирует только подтверждённые соответствия файловых источников.
+func (s *Store) ComicSeriesAliasRules() map[string][]book.ComicSeriesAlias {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rules := map[string][]book.ComicSeriesAlias{}
+	for _, def := range s.value.Sources {
+		if len(def.ComicSeriesAliases) > 0 {
+			rules[def.ID] = slices.Clone(def.ComicSeriesAliases)
+		}
+	}
+	return rules
+}
+
 // WithSource удерживает настройки до конца короткой операции с текущим источником.
 func (s *Store) WithSource(id string, fn func(source.Definition) error) error {
 	s.mu.RLock()
@@ -310,6 +354,7 @@ func (s *Store) WithSource(id string, fn func(source.Definition) error) error {
 	for _, def := range s.value.Sources {
 		if def.ID == id {
 			def.Extensions = slices.Clone(def.Extensions)
+			def.ComicSeriesAliases = slices.Clone(def.ComicSeriesAliases)
 			return fn(def)
 		}
 	}

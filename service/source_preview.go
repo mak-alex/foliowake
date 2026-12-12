@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/config"
 	"libreshelf/jobs"
@@ -23,6 +24,7 @@ const (
 	sourcePreviewBooks    = 100
 	sourcePreviewArchives = 8
 	sourcePreviewPaths    = 2048
+	sourcePreviewComics   = 12
 )
 
 // SourcePreview содержит ограниченную выборку библиографических и файловых наблюдений.
@@ -39,6 +41,16 @@ type SourcePreview struct {
 	Conflicts       int               `json:"conflicts"`
 	CanSave         bool              `json:"can_save"`
 	Warnings        []string          `json:"warnings"`
+
+	ComicAmbiguityCount int                    `json:"comic_ambiguity_count,omitempty"`
+	ComicAmbiguities    []SourceComicAmbiguity `json:"comic_ambiguities,omitempty"`
+}
+
+type SourceComicAmbiguity struct {
+	book.ComicFilenameAmbiguity
+	File    string `json:"file"`
+	Archive string `json:"archive,omitempty"`
+	BookID  string `json:"book_id,omitempty"`
 }
 
 // PreviewSource проверяет локальные признаки источника без изменения каталога и без сетевых запросов.
@@ -52,6 +64,9 @@ func (a *App) PreviewSource(ctx context.Context, requested source.Definition) (S
 		def, err = proposedSourceLocation(current, requested.Path, requested.ArchiveRoot)
 		if err != nil {
 			return SourcePreview{}, err
+		}
+		if requested.ComicSeriesAliases != nil {
+			def.ComicSeriesAliases = requested.ComicSeriesAliases
 		}
 	}
 	return a.previewSource(ctx, def)
@@ -137,6 +152,9 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 	archiveLimit := a.Config().Storage.MaxArchiveEntries
 	switch def.Kind {
 	case "inpx":
+		if len(def.ComicSeriesAliases) > 0 {
+			return out, errors.New("варианты названий комиксов доступны для файловых источников")
+		}
 		out.Type = "inpx"
 		if def.ArchiveRoot == "" {
 			def.ArchiveRoot = root
@@ -151,6 +169,9 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 			return out, err
 		}
 	case "files":
+		if err := book.ValidateComicSeriesAliases(def.ComicSeriesAliases); err != nil {
+			return out, err
+		}
 		if !info.IsDir() && strings.EqualFold(filepath.Ext(def.Path), ".inpx") {
 			return out, errors.New("для файла INPX выберите соответствующий тип источника")
 		}
@@ -172,7 +193,13 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 		if len(observations) == sourcePreviewBooks {
 			return source.ErrLimitExceeded
 		}
-		observations = append(observations, source.Entry{Key: entry.Key, Format: entry.Format, Size: entry.Size, LibraryID: entry.LibraryID, Location: entry.Location})
+		observations = append(observations, source.Entry{
+			Key: entry.Key, Format: entry.Format, Size: entry.Size, LibraryID: entry.LibraryID,
+			Location: entry.Location, ComicAmbiguity: entry.ComicAmbiguity,
+		})
+		if def.ID == "" {
+			out.addComicAmbiguity(root, entry, nil)
+		}
 		return nil
 	})
 	if ctx.Err() != nil {
@@ -237,6 +264,7 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 			out.Checked++
 			previous, err := a.Catalog.Get(ctx, catalog.ID(def.ID, entry.Key))
 			if catalog.IsNotFound(err) {
+				out.addComicAmbiguity(root, entry, nil)
 				continue
 			}
 			if err != nil {
@@ -244,8 +272,10 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 			}
 			if previous.Format != entry.Format || previous.Size != entry.Size || previous.LibraryID != entry.LibraryID {
 				out.Conflicts++
+				out.addComicAmbiguity(root, entry, nil)
 			} else {
 				out.Matched++
+				out.addComicAmbiguity(root, entry, &previous)
 			}
 		}
 		previous, err := a.Catalog.Search(ctx, catalog.Query{SourceID: def.ID, IncludeDeleted: true, Limit: 1})
@@ -260,6 +290,34 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 		}
 	}
 	return out, nil
+}
+
+func (out *SourcePreview) addComicAmbiguity(root string, entry source.Entry, previous *catalog.Record) {
+	ambiguity := entry.ComicAmbiguity
+	if ambiguity == nil {
+		return
+	}
+	row := SourceComicAmbiguity{ComicFilenameAmbiguity: *ambiguity}
+	if previous != nil {
+		if previous.MetadataState == "manual" {
+			return
+		}
+		if previous.Location == entry.Location {
+			row.BookID = previous.ID
+		}
+	}
+	out.ComicAmbiguityCount++
+	if len(out.ComicAmbiguities) == sourcePreviewComics {
+		return
+	}
+	if entry.Location.Archive != "" {
+		relative, _ := filepath.Rel(root, entry.Location.Archive)
+		row.Archive, row.File = filepath.ToSlash(relative), entry.Location.Member
+	} else {
+		relative, _ := filepath.Rel(root, entry.Location.Path)
+		row.File = filepath.ToSlash(relative)
+	}
+	out.ComicAmbiguities = append(out.ComicAmbiguities, row)
 }
 
 func findPreviewINPX(ctx context.Context, folder string) ([]string, bool, error) {

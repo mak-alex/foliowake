@@ -1640,6 +1640,168 @@ test("browser-series-order Рекомендация открывает всю с
   await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
 });
 
+test("browser-comic-preview Проверка источника, исправление выпуска и поиск по варианту серии", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const root = join(temp, "Тихий порт");
+  const names = ["Тихий порт 02-03.cbz", "Тихий порт #04 и #05.cbz"];
+  const seventh = "Тихий порт #7";
+  await mkdir(root);
+  await runCLI("python3", ["-c", `import base64, sys, zipfile
+for filename in sys.argv[1:]:
+    with zipfile.ZipFile(filename, "w") as archive:
+        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII="))
+`, ...[...names, seventh + ".cbz"].map((name) => join(root, name))]);
+  const origin = new URL(page.url()).origin;
+  const catalog = async () => (await (await page.request.get(origin + "/api/v1/books")).json()).items;
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const check = dialog.getByRole("button", { name: "Проверить источник", exact: true });
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await dialog.locator('[name="path"]').fill(root);
+  await check.click();
+  await dialog.getByRole("heading", { name: "Неоднозначные имена комиксов", exact: true }).waitFor();
+  const range = dialog.getByRole("listitem").filter({ hasText: names[0] });
+  const multiple = dialog.getByRole("listitem").filter({ hasText: names[1] });
+  await range.getByText("Диапазон выпусков", { exact: true }).waitFor();
+  await multiple.getByText("Несколько номеров выпуска", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Уточнить сведения", exact: true }).count(), 0);
+  await multiple.getByRole("button", { name: "Пропустить", exact: true }).click();
+  await multiple.waitFor({ state: "detached" });
+  assert.equal((await catalog()).length, 0);
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  const bookID = await (await findBook(page, names[0].slice(0, -4))).getAttribute("data-book");
+  await page.goto(origin + "/#sources");
+  const openSource = async () => {
+    await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  };
+  await openSource();
+  await dialog.locator('[name="name"]').fill("Несохранённое имя");
+  await check.click();
+  await dialog.getByText("Сохраните настройки источника перед правкой выпуска.", { exact: true }).waitFor();
+  assert.equal(await range.getByRole("button", { name: "Уточнить сведения", exact: true }).count(), 0);
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  const edit = range.getByRole("button", { name: "Уточнить сведения", exact: true });
+  const details = `${origin}/api/v1/books/${bookID}`;
+  async function changeDuringLookup(change) {
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route(details, async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    const response = page.waitForResponse(details);
+    try {
+      await edit.click();
+      await requested.promise;
+      await change();
+    } finally {
+      release.resolve();
+    }
+    await (await response).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await dialog.getByRole("heading").first().textContent(), "Изменить источник");
+  }
+  await changeDuringLookup(() => dialog.locator('[name="name"]').fill("Новый черновик источника"));
+  assert.equal(await dialog.locator('[name="name"]').inputValue(), "Новый черновик источника");
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  await changeDuringLookup(async () => {
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    await openSource();
+    await dialog.locator('[name="name"]').fill("Черновик в новом окне");
+  });
+  assert.equal(await dialog.locator('[name="name"]').inputValue(), "Черновик в новом окне");
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  await edit.click();
+  const editor = page.getByRole("dialog", { name: "Сведения о книге", exact: true });
+  await editor.getByRole("textbox", { name: "Серия", exact: true }).fill("Тихий порт");
+  await editor.getByRole("spinbutton", { name: "Том", exact: true }).fill("1");
+  await editor.getByRole("textbox", { name: "Выпуск", exact: true }).fill("02");
+  await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Сведения обновлены", { exact: true }).waitFor();
+  const [unreviewed, corrected] = await Promise.all(names.slice().reverse().map(async (name) => {
+    const found = (await catalog()).find((item) => item.metadata.title === name.slice(0, -4));
+    assert.ok(found, name);
+    return found;
+  }));
+  assert.equal(unreviewed.metadata.series_number, undefined);
+  assert.equal(corrected.metadata.series_number, "02");
+  assert.equal(corrected.metadata.series_volume, "1");
+  assert.equal(corrected.metadata_state, "manual");
+
+  await openSource();
+  const aliases = dialog.getByRole("textbox", { name: /Варианты названий серий комиксов/ });
+  const variant = "Quiet Harbor Vol 2";
+  const rule = variant + " => Тихий порт";
+  await aliases.fill(rule);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Источник сохранён", { exact: true }).waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  await openSource();
+  assert.equal(await aliases.inputValue(), rule);
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+
+  async function searchAlias(query) {
+    const searched = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/v1/books" && url.searchParams.get("q") === query;
+    });
+    await catalogSearch(page).fill(query);
+    return (await searched).json();
+  }
+  const matches = await searchAlias(variant);
+  assert.equal(matches.total, 2);
+  const anotherIssue = page.locator(".book-card").getByText(seventh, { exact: true });
+  await anotherIssue.waitFor();
+  const exact = await searchAlias(variant + " #2");
+  assert.equal(exact.total, 1);
+  assert.equal(exact.items[0].id, bookID);
+  assert.equal(exact.items[0].metadata.series, "Тихий порт");
+  assert.equal(exact.items[0].metadata.series_number, "02");
+  await page.locator(".book-card").getByText(corrected.metadata.title, { exact: true }).waitFor();
+  await anotherIssue.waitFor({ state: "detached" });
+
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "reader" } });
+  });
+  await page.goto(origin + "/#sources");
+  await page.reload();
+  const card = page.locator(".source-card").filter({ hasText: "Мои комиксы" });
+  const protectedEditor = card.getByRole("button", { name: "Варианты названий серий комиксов", exact: true });
+  await protectedEditor.click();
+  assert.equal(await card.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
+  assert.equal(await aliases.inputValue(), rule);
+  const newRule = "Quiet Inlet => Тихий порт";
+  await aliases.fill(newRule);
+  const apply = dialog.getByRole("button", { name: "Обновить по именам файлов", exact: true });
+  await apply.click();
+  await page.getByText("Сохраните варианты серий перед обновлением.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Варианты серий сохранены", { exact: true }).waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  await protectedEditor.click();
+  assert.equal(await aliases.inputValue(), newRule);
+  const rescan = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/comic-aliases/scan"));
+  await apply.click();
+  assert.ok((await rescan).ok());
+  await dialog.waitFor({ state: "hidden" });
+
+  await page.route("**/api/v1/sources", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    for (const source of payload.items) delete source.comic_alias_access;
+    return route.fulfill({ response, json: payload });
+  });
+  await page.reload();
+  await card.waitFor();
+  assert.equal(await protectedEditor.count(), 0);
+});
+
 test("browser-15 Предпросмотр перепривязки сохраняет книгу и закладку", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const previous = join(temp, "первая папка");
