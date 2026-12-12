@@ -7,7 +7,7 @@
     "skip": "Перейти к содержимому",
     "features": "Возможности",
     "downloads": "Скачать",
-    "guide": "Вики",
+    "guide": "Руководство",
     "language": "Язык сайта",
     "repository": "Репозиторий GitHub"
   },
@@ -82,7 +82,7 @@
   },
   "footer": {
     "tagline": "Foliowake раньше назывался LibreShelf.",
-    "guide": "Вики",
+    "guide": "Руководство",
     "roadmap": "Дорожная карта",
     "source": "Исходный код",
     "release": "Релизы"
