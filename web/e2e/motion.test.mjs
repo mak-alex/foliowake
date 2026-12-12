@@ -9,7 +9,7 @@ async function motionFixture(browser, options) {
   const page = await browser.newPage(options);
   await page.setContent(`<div class="app-shell reader-focus"><div class="catalog-scroll catalog-enter">
     <div></div><h2>Каталог</h2><div class="book-grid"><div class="book-card">Книга</div></div>
-    <div class="skeleton" role="status">Загрузка</div>
+    <div class="catalog-placeholder" aria-hidden="true"><span class="skeleton"></span></div>
     <div class="progress-track indeterminate"><span></span></div>
     </div><div class="reader-focus-hint">Коснитесь страницы, чтобы вернуть интерфейс</div></div>
     <div id="layer"><div class="modal-backdrop"><div class="modal">Настройки</div></div></div>`);
@@ -24,14 +24,14 @@ test("browser-motion На сенсорном экране фон и списки
   const touch = await motionFixture(browser, { isMobile: true, hasTouch: true, viewport: { width: 400, height: 800 } });
   const styles = (page) => page.evaluate(() => ({
     result: getComputedStyle(document.querySelector(".book-grid")).animationName,
-    loading: getComputedStyle(document.querySelector(".skeleton")).animationName,
+    loading: getComputedStyle(document.querySelector(".catalog-placeholder")).animationName,
     card: getComputedStyle(document.querySelector(".book-card")).transitionDuration,
     backdrop: getComputedStyle(document.querySelector(".modal-backdrop")).backdropFilter,
     progress: getComputedStyle(document.querySelector(".progress-track > span")).animationName,
   }));
   assert.equal(await touch.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
   assert.deepEqual(await styles(touch), { result: "none", loading: "none", card: "0s", backdrop: "none", progress: "indeterminate" });
-  assert.deepEqual(await styles(desktop), { result: "catalog-enter", loading: "shimmer", card: "0.15s, 0.15s", backdrop: "blur(4px)", progress: "indeterminate" });
+  assert.deepEqual(await styles(desktop), { result: "catalog-enter", loading: "catalog-placeholder-pulse", card: "0.15s, 0.15s", backdrop: "blur(4px)", progress: "indeterminate" });
 });
 
 test("browser-motion Подсказка исчезает без плавного затухания на E-Ink и при уменьшении движения", async (t) => {

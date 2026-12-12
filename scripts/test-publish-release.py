@@ -23,11 +23,11 @@ class PublishReleaseTest(unittest.TestCase):
         self.directory.mkdir()
         for target in publisher.TARGETS:
             (self.directory / f"foliowake-1.2.3-{target}.zip").write_bytes(target.encode())
-        for name in ("foliowake-1.2.3-android.apk", "foliowake-1.2.3-android.apk.json", "SHA256SUMS"):
+        for name in ("foliowake-1.2.3-android.apk", "foliowake-1.2.3-android.apk.json", "foliowake-1.2.3-2002003-dsm7-v1000.spk", "SHA256SUMS"):
             (self.directory / name).write_bytes(name.encode())
         self.release = None
         self.writes = []
-        self.corrupt_digest = False
+        self.corrupt_digest = ""
         self.hidden_reads_after_create = 0
         self.hidden_release_reads = 0
         self.lose_create_reply = False
@@ -67,7 +67,7 @@ class PublishReleaseTest(unittest.TestCase):
             digest = hashlib.sha256(file.read_bytes()).hexdigest()
             asset = {
                 "name": file.name, "id": self.next_asset_id, "size": file.stat().st_size,
-                "digest": None if self.corrupt_digest and file.name.endswith(".apk") else "sha256:" + digest,
+                "digest": None if self.corrupt_digest and file.name.endswith(self.corrupt_digest) else "sha256:" + digest,
                 "state": "uploaded",
             }
             self.next_asset_id += 1
@@ -86,7 +86,7 @@ class PublishReleaseTest(unittest.TestCase):
         if args[:4] == ("api", "--method", "PATCH", self.release_id):
             self.writes.append("publish")
             self.assertTrue(self.release["draft"])
-            self.assertEqual(len(self.release["assets"]), 11)
+            self.assertEqual(len(self.release["assets"]), 12)
             self.assertIn("draft=false", args)
             self.assertIn("prerelease=false", args)
             self.assertIn("make_latest=legacy", args)
@@ -100,7 +100,7 @@ class PublishReleaseTest(unittest.TestCase):
 
     def test_publish_once_and_never_modify_a_published_release(self):
         self.publish()
-        writes = ["create"] + ["upload"] * 11 + ["publish"]
+        writes = ["create"] + ["upload"] * 12 + ["publish"]
         self.assertEqual(self.writes, writes)
         self.publish()
         (self.directory / "foliowake-1.2.3-android.apk").write_bytes(b"mismatch")
@@ -136,22 +136,34 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(self.writes, [])
 
     def test_corrupt_remote_asset_keeps_the_draft_and_allows_repair(self):
-        self.corrupt_digest = True
+        self.corrupt_digest = ".apk"
         with self.assertRaisesRegex(SystemExit, "не совпали"):
             self.publish()
         self.assertTrue(self.release["draft"])
-        writes = ["create"] + ["upload"] * 11
+        writes = ["create"] + ["upload"] * 12
         self.assertEqual(self.writes, writes)
-        self.corrupt_digest = False
+        self.corrupt_digest = ""
         self.publish()
         self.assertFalse(self.release["draft"])
         self.assertEqual(self.writes, writes + ["replace", "upload", "publish"])
 
-    def test_incomplete_local_release_never_calls_github(self):
-        (self.directory / "SHA256SUMS").unlink()
-        with self.assertRaisesRegex(SystemExit, "Неполный комплект"):
+    def test_corrupt_synology_asset_remains_in_the_draft(self):
+        self.corrupt_digest = ".spk"
+        with self.assertRaisesRegex(SystemExit, "не совпали"):
             self.publish()
-        self.assertEqual(self.writes, [])
+        self.assertTrue(self.release["draft"])
+        self.assertNotIn("publish", self.writes)
+
+    def test_incomplete_local_release_never_calls_github(self):
+        for name in ("SHA256SUMS", "foliowake-1.2.3-2002003-dsm7-v1000.spk"):
+            with self.subTest(asset=name):
+                asset = self.directory / name
+                content = asset.read_bytes()
+                asset.unlink()
+                with self.assertRaisesRegex(SystemExit, "Неполный комплект"):
+                    self.publish()
+                self.assertEqual(self.writes, [])
+                asset.write_bytes(content)
 
 
 if __name__ == "__main__":

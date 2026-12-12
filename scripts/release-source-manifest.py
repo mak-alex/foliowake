@@ -12,7 +12,7 @@ ROOT_FILES = (
 )
 ROOT_DIRS = (
     ".github", "apps", "assets", "book", "cache", "catalog", "cmd", "config", "demo",
-    "docs", "format", "httpapi", "instance", "jobs", "landiscovery", "metadata", "narration", "reader",
+    "docs", "format", "httpapi", "instance", "internal", "jobs", "landiscovery", "metadata", "narration", "reader",
     "registry", "scripts", "service", "source", "tests", "tui", "web",
 )
 EXCLUDED_DIRS = {

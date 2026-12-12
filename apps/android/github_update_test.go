@@ -207,3 +207,65 @@ func TestGitHubUpdateDownloadChecksRedirectDigestAndDisplayedVersion(t *testing.
 		})
 	}
 }
+
+func TestGitHubRateLimitUsesOnlyTheOfficialLatestRedirect(t *testing.T) {
+	const latest = "https://github.com/mak-alex/foliowake/releases/latest"
+	const stable = "https://github.com/mak-alex/foliowake/releases/tag/v0.3.1"
+	for _, tc := range []struct {
+		name, location, manifestVersion string
+		apiStatus, installed            int
+		wantLatest, wantManifest        bool
+		wantUpdate, wantErr             bool
+	}{
+		{name: "лимит запросов", apiStatus: 403, location: stable, wantLatest: true, wantManifest: true, wantUpdate: true},
+		{name: "относительный адрес", apiStatus: 429, location: "/mak-alex/foliowake/releases/tag/v0.3.1", wantLatest: true, wantManifest: true, wantUpdate: true},
+		{name: "уже установлена", apiStatus: 429, location: stable, installed: 301, wantLatest: true, wantManifest: true},
+		{name: "несовпадение версии", apiStatus: 403, location: stable, manifestVersion: "0.3.2", wantLatest: true, wantManifest: true, wantErr: true},
+		{name: "внешний хост", apiStatus: 403, location: "https://example.org/mak-alex/foliowake/releases/tag/v0.3.1", wantLatest: true, wantErr: true},
+		{name: "чужой репозиторий", apiStatus: 429, location: "https://github.com/other/foliowake/releases/tag/v0.3.1", wantLatest: true, wantErr: true},
+		{name: "снижение защиты", apiStatus: 429, location: "http://github.com/mak-alex/foliowake/releases/tag/v0.3.1", wantLatest: true, wantErr: true},
+		{name: "предварительный выпуск", apiStatus: 403, location: stable + "-beta", wantLatest: true, wantErr: true},
+		{name: "неоднозначный тег", apiStatus: 403, location: stable + "?tag=v0.3.2", wantLatest: true, wantErr: true},
+		{name: "сбой API", apiStatus: 503, wantErr: true},
+		{name: "выпуск отсутствует", apiStatus: 404},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := *githubUpdateClient
+			latestFetched, manifestFetched := false, false
+			client.Transport = shareTestTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+					t.Fatal("Запрос к GitHub получил данные авторизации")
+				}
+				switch req.URL.String() {
+				case githubLatestRelease:
+					return githubTestResponse(tc.apiStatus, "{}"), nil
+				case latest:
+					latestFetched = true
+					response := githubTestResponse(http.StatusFound, "")
+					response.Header.Set("Location", tc.location)
+					return response, nil
+				case testGitHubAPKURL + ".json":
+					manifestFetched = true
+					build := githubTestBuild()
+					if tc.manifestVersion != "" {
+						build.Version = tc.manifestVersion
+					}
+					body, _ := json.Marshal(build)
+					return githubTestResponse(http.StatusOK, string(body)), nil
+				default:
+					t.Fatalf("Неожиданный запрос к GitHub: %s", req.URL)
+					return nil, nil
+				}
+			})
+			installed := 300
+			if tc.installed != 0 {
+				installed = tc.installed
+			}
+			update, err := githubUpdate(t.Context(), &client, int64(installed))
+			if latestFetched != tc.wantLatest || manifestFetched != tc.wantManifest || (err != nil) != tc.wantErr ||
+				(update.apk != "") != tc.wantUpdate || (tc.wantUpdate && update.apk != testGitHubAPKURL) {
+				t.Fatalf("Страница=%t, описание=%t, APK=%q, ошибка=%v", latestFetched, manifestFetched, update.apk, err)
+			}
+		})
+	}
+}

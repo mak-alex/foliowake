@@ -29,6 +29,110 @@ before(async () => {
   });
 });
 
+test("browser-lan-reader Домашний каталог уточняет карточку и открывает читалку без входа", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const owner = new URL(page.url()).origin;
+  const title = "Книга в домашней сети";
+  const fallbackTitle = "00123";
+  const annotation = "Аннотация из файла книги";
+  const chapter = "Дальний берег";
+  const passage = "На горизонте зажёгся маяк.";
+  const path = join(temp, `${title}.fb2`);
+  await writeFile(path, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf_adventure</genre><book-title>${title}</book-title><annotation><p>${annotation}</p></annotation><lang>ru</lang></title-info></description><body><section><title><p>Первый раздел</p></title><p>Пролог.</p></section><section><title><p>${chapter}</p></title><p>${passage}</p></section></body></FictionBook>`);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  const id = await (await findBook(page, title)).getAttribute("data-book");
+  const guest = "http://foliowake-dsm.invalid";
+  const denied = [], withCredentials = [];
+  let guestCoverRequests = 0;
+  let detailsReady = false;
+  const reads = /^\/api\/v1\/(?:settings(?:\/schema)?|sources|facets|books(?:\/[a-f0-9]{32}(?:\/(?:cover|excerpt))?)?|reader\/[^/]+\/(?:chapters|resources|pages|search)(?:\/.*)?)$/;
+  await page.route(guest + "/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path.startsWith("/downloads/")) {
+      denied.push(`${method} ${path}`);
+      return route.fulfill({ status: 403 });
+    }
+    if (path.startsWith("/api/v1/")) {
+      if (request.headers().authorization || request.headers().cookie) withCredentials.push(path);
+      const allowed = method === "GET" && reads.test(path) || method === "POST" && path === `/api/v1/books/${id}/open` ||
+        method === "DELETE" && /^\/api\/v1\/reader\/[^/]+$/.test(path);
+      if (!allowed) {
+        denied.push(`${method} ${path}`);
+        return route.fulfill({ status: 403, json: { error: "Недоступно в режиме чтения" } });
+      }
+    }
+    const headers = { ...request.headers() };
+    delete headers.host;
+    delete headers.origin;
+    delete headers.referer;
+    delete headers.authorization;
+    delete headers.cookie;
+    const response = await route.fetch({ url: owner + path + url.search, headers });
+    if (path === "/api/v1/settings") {
+      return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "lan-reader" } });
+    }
+    if (path === `/api/v1/books/${id}/cover`) {
+      detailsReady = ++guestCoverRequests > 1;
+      return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Metadata-State": detailsReady ? "enriched" : "basic" } });
+    }
+    if (!detailsReady && path === "/api/v1/books") {
+      const catalog = await response.json();
+      for (const book of catalog.items) {
+        if (book.id === id) {
+          book.metadata = { title: fallbackTitle, language: "und" };
+          book.metadata_state = "basic";
+        }
+      }
+      return route.fulfill({ response, json: catalog });
+    }
+    return route.fulfill({ response });
+  });
+  const stored = "A".repeat(43);
+  await page.addInitScript(({ guest, stored }) => {
+    if (location.origin !== guest) return;
+    Object.defineProperty(navigator, "userAgent", { value: navigator.userAgent + " Android" });
+    if (!sessionStorage.getItem("libreshelf.token")) sessionStorage.setItem("libreshelf.token", stored);
+  }, { guest, stored });
+  await page.goto(guest + "/#access=" + "B".repeat(43));
+  await page.locator(".book-card").getByText(fallbackTitle, { exact: true }).waitFor();
+  await page.locator(".inspector").getByText(annotation, { exact: true }).waitFor();
+  assert.ok(guestCoverRequests > 1, "Карточка должна обновиться после фонового извлечения");
+  const card = await findBook(page, title);
+  assert.equal(await page.evaluate(() => location.hash), "");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(await page.locator(".topnav [data-view]").evaluateAll((buttons) => buttons.map((button) => button.dataset.view)), ["library", "reader"]);
+  assert.equal(await page.locator("[data-action=import-files],[data-action=favorite],[data-action=rate]").count(), 0);
+  await card.click({ button: "right" });
+  assert.equal(await page.getByRole("menuitem", { name: "Экспортировать файл", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await drawerToggle(page).click();
+  await page.getByText("Локальный доступ · чтение", { exact: true }).waitFor();
+  assert.equal(await page.locator('.sidebar [data-view="settings"]').count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator("#quick-theme").click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
+  await card.press("Enter");
+  await page.frameLocator("#book-frame").getByText("Пролог.", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-action=reader-bookmark],[data-action=narration-play]").count(), 0);
+  await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).fill("маяк");
+  await page.locator("[data-action=reader-result]").first().waitFor();
+  await page.locator(".reader-toc").getByRole("button", { name: chapter, exact: true }).click();
+  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена в этом браузере", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator(".reader-mobile-toolbar").waitFor();
+  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
+  assert.deepEqual(withCredentials, [], "Браузер не отправляет прежний токен гостевому серверу");
+  assert.deepEqual(denied, [], "Гостевой интерфейс использует только маршруты каталога и читалки");
+});
+
 test("browser-opds Навигация, OpenSearch и форматы OPDS доступны из каталога", { timeout: 30000 }, async (t) => {
   const searchable = `<link rel="search" href="/description.xml" type="application/opensearchdescription+xml"/>`;
   const pageFeed = (title, content) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${content}</feed>`;
@@ -526,6 +630,48 @@ test("browser-drawer Главная, шторка и быстрая смена �
   assert.equal(await drawer.isVisible(), false);
 });
 
+test("browser-theme-paper Переключатель оболочки сохраняет выбранную страницу", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { colorScheme: "dark" });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.getByRole("button", { name: "Настройки чтения", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Удобное чтение" });
+  await settings.getByRole("combobox", { name: "Тема страницы", exact: true }).selectOption("paper");
+  await settings.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await settings.waitFor({ state: "hidden" });
+  await readText(page);
+  const appearance = () => page.locator("#book-frame").evaluate((frame) => {
+    const root = getComputedStyle(document.documentElement);
+    const paper = frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement);
+    return {
+      shell: root.getPropertyValue("--bg").trim(),
+      chrome: document.querySelector('meta[name="theme-color"]').content,
+      paper: paper.backgroundColor,
+      ink: paper.color,
+      scheme: paper.colorScheme,
+    };
+  });
+  const palette = { paper: "rgb(250, 250, 250)", ink: "rgb(39, 42, 46)", scheme: "light" };
+  const graphite = { shell: "#10151c", chrome: "#10151c", ...palette };
+  const sepia = { shell: "#eee5d6", chrome: "#eee5d6", ...palette };
+  assert.deepEqual(await appearance(), graphite);
+  await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
+  assert.deepEqual(await appearance(), sepia);
+  await page.locator(".reader-toolbar [data-action=reader-focus]").click();
+  await page.locator(".app-shell.reader-focus").waitFor();
+  await readText(page);
+  assert.deepEqual(await appearance(), sepia);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await readText(page);
+  assert.deepEqual(await appearance(), sepia);
+  await page.getByRole("button", { name: "Ночной режим · графит", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "graphite");
+  assert.deepEqual(await appearance(), graphite);
+});
+
 for (const mobile of [false, true]) {
   test("browser-header-geometry " + (mobile ? "Android 360 px" : "настольный браузер"), { timeout: 35000 }, async (t) => {
     const { page } = await openLibrary(t, mobile ? {
@@ -778,7 +924,7 @@ def image(width):
 with ZipFile(argv[1], 'w') as archive:
     for number in (10, 1, 2):
         archive.writestr(f'pages/{number}.png', image(16 + number))
-    archive.writestr('ComicInfo.xml', '<ComicInfo><Title>Проверка режимов</Title><Series>Листы</Series><Number>1A</Number><Summary>Тестовый комикс.</Summary><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')`, file]);
+    archive.writestr('ComicInfo.xml', '<ComicInfo><Title>Проверка режимов</Title><Series>Листы</Series><Volume>0</Volume><Number>1A</Number><Summary>Тестовый комикс.</Summary><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')`, file]);
   const chooser = page.waitForEvent("filechooser");
   const uploaded = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/imports/books"));
   await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
@@ -787,7 +933,35 @@ with ZipFile(argv[1], 'w') as archive:
   assert.equal(item.format, "cbz");
   assert.equal(item.metadata.title, "Проверка режимов");
   assert.equal(item.metadata.series_number, "1A");
+  assert.equal(item.metadata.series_volume, "0");
   assert.equal(item.cover_source, "embedded");
+  const card = await findBook(page, "Проверка режимов");
+  await card.getByText("Листы · Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await card.click();
+  const inspector = page.locator(".inspector");
+  await inspector.getByText("Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Список", exact: true }).click();
+  await page.locator(".book-list").getByText("Листы · Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Порядок серии", exact: true }).click();
+  const entry = page.locator(".series-order-book");
+  await entry.getByText("Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await entry.getByRole("button", { name: "Изменить сведения о выпуске", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Сведения о книге" });
+  const volume = details.getByRole("spinbutton", { name: "Том", exact: true });
+  const issue = details.getByRole("textbox", { name: "Выпуск", exact: true });
+  assert.equal(await volume.inputValue(), "0");
+  assert.equal(await issue.inputValue(), "1A");
+  await volume.fill("4");
+  await issue.fill("002");
+  const changed = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(`/api/v1/books/${item.id}/metadata`));
+  await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const saved = await changed;
+  assert.ok(saved.ok(), await saved.text());
+  const payload = saved.request().postDataJSON();
+  assert.equal(payload.series_number, "002");
+  assert.equal(payload.series_volume, "4");
+  assert.equal(Object.hasOwn(payload, "series_index"), false);
+  await entry.getByText("Том 4 · Выпуск 002", { exact: true }).waitFor();
   const url = new URL(`/?book=${item.id}`, page.url()).href;
   await page.goto(url);
   const waitPage = (n, width) => page.waitForFunction(([number, expected]) => {
@@ -1171,7 +1345,12 @@ test("browser-series-order Рекомендация открывает всю с
   await rows.nth(2).getByRole("button", { name: "Изменить сведения о томе", exact: true }).click();
   const details = page.getByRole("dialog", { name: "Сведения о книге" });
   await details.getByRole("spinbutton", { name: "Номер в серии", exact: true }).fill("3");
+  const changed = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/metadata"));
   await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const payload = (await changed).postDataJSON();
+  assert.equal(payload.series_index, 3);
+  assert.equal(Object.hasOwn(payload, "series_number"), false);
+  assert.equal(Object.hasOwn(payload, "series_volume"), false);
   await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
 });
 
@@ -2727,6 +2906,7 @@ test("browser-mobile-apk Офлайн-старт и импорт ведут к �
   await openSettings(page);
   await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
   assert.equal(await page.getByRole("link", { name: "Подключить сервер", exact: true }).getAttribute("href"), "/android/connect");
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).count(), 0);
 
   await page.goto(backend);
   assert.equal(await page.locator('a[href="/android/import-downloads"], a[href="/android/import-storage"]').count(), 0);
@@ -2740,6 +2920,110 @@ test("browser-mobile-apk Офлайн-старт и импорт ведут к �
     return image?.src.startsWith("data:image/svg+xml,") && image.naturalWidth > 0;
   });
   assert.equal(await page.locator("#book-frame").count(), 0);
+});
+
+test("browser-android-grouped-search Поиск отделяет устройство, сервер и OPDS при обратном порядке ответов", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const book = (id, title, isbn) => ({
+    id: id.repeat(32), format: "epub", availability: "present", metadata: { title, isbn, language: "ru" },
+  });
+  const local = { ...book("a", "Комета на устройстве", "0306406152"), downloaded: true, device_book: true, search_remote_id: "b".repeat(32) };
+  const remoteAlias = book("b", "Комета, синхронизированный файл");
+  const remote = book("c", "Комета на сервере");
+  const otherEdition = book("d", "Комета на устройстве");
+  const uploadedBook = book("f", "Комета после отправки");
+  const opds = { id: "search-fixture", name: "Проверочный OPDS", kind: "opds", enabled: true, url: "https://catalog.example.test/opds" };
+  const entry = (id, title, isbn) => ({
+    key: id, metadata: { title, isbn, language: "ru" }, links: [{ format: "epub", url: opds.url + "/" + id }],
+  });
+  const opdsPage = { entries: [entry("same", "Комета с тем же ISBN", "9780306406157"), entry("unique", "Комета из OPDS")],
+    next: opds.url + "?page=2" };
+  const calls = { device: 0, server: 0, opds: 0 };
+  const waitForServer = Promise.withResolvers();
+  const staleStarted = Promise.withResolvers(), releaseStale = Promise.withResolvers();
+  let online = true;
+  let sent = 0;
+  t.after(() => waitForServer.resolve());
+  t.after(() => releaseStale.resolve());
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, auth_mode: "token", opds_available: true, downloaded: 1, imports: { sent } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [opds], offline: !online } });
+    if (pathname === "/api/v1/books") {
+      if (!searchParams.has("q")) return route.fulfill({ json: { items: [online ? remote : local], total: 1 } });
+      if (searchParams.get("q") === "Предыдущий запрос") {
+        if (searchParams.get("search_scope") === "server") {
+          staleStarted.resolve();
+          await releaseStale.promise;
+          return route.fulfill({ json: { items: [book("e", "Запоздавший ответ")], total: 1 } }).catch(() => {});
+        }
+        return route.fulfill({ json: { items: [], total: 0 } });
+      }
+      if (searchParams.get("search_scope") === "device") {
+        assert.equal(searchParams.get("device"), "true");
+        calls.device++;
+        return route.fulfill({ json: { items: [local], total: 1 } });
+      }
+      if (searchParams.get("search_scope") === "server") {
+        calls.server++;
+        await waitForServer.promise;
+        const offset = Number(searchParams.get("offset"));
+        return route.fulfill({ json: { items: offset ? [sent ? uploadedBook : otherEdition] : [remoteAlias, remote], total: 3, limit: 2, offset } });
+      }
+    }
+    if (pathname === "/api/v1/sources/" + opds.id + "/browse") {
+      if (searchParams.get("q") !== "Комета") return route.fulfill({ json: { entries: [] } });
+      calls.opds++;
+      return route.fulfill({ json: opdsPage });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  await page.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+  assert.equal(await page.locator("[data-search-group]").count(), 0);
+  try {
+    await catalogSearch(page).fill("Предыдущий запрос");
+    await staleStarted.promise;
+    await catalogSearch(page).fill("Комета");
+  } finally {
+    releaseStale.resolve();
+  }
+
+  const groups = page.locator("[data-search-group]");
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  const network = page.locator('[data-search-group="opds"]');
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  await network.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
+  assert.equal(await network.getByRole("heading", { name: "Комета с тем же ISBN", exact: true }).count(), 0);
+  assert.equal(await server.getByRole("row", { name: remote.metadata.title, exact: true }).count(), 0);
+
+  waitForServer.resolve();
+  await server.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(await groups.evaluateAll((nodes) => nodes.map((node) => node.dataset.searchGroup)), ["device", "server", "opds"]);
+  assert.equal(await server.getByRole("row", { name: remoteAlias.metadata.title, exact: true }).count(), 0);
+  assert.equal(await groups.getByRole("row", { name: "Запоздавший ответ", exact: true }).count(), 0);
+  await server.getByRole("button", { name: "Далее", exact: true }).tap();
+  await server.getByRole("row", { name: otherEdition.metadata.title, exact: true }).waitFor();
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 1, server: 2, opds: 1 });
+
+  sent = 1;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await server.getByRole("row", { name: uploadedBook.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 2, server: 3, opds: 1 });
+
+  online = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await server.getByText("Сервер недоступен", { exact: true }).waitFor();
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  await network.getByRole("button", { name: "Все результаты каталога", exact: true }).tap();
+  await page.waitForURL(/#opds$/);
+  await page.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 2, server: 3, opds: 1 });
 });
 
 test("browser-mobile-apk-opds OPDS остаётся доступен без домашнего сервера и показывает сохранённую книгу", { timeout: 30000 }, async (t) => {
@@ -2894,6 +3178,138 @@ test("browser-discovery-bounded Android ограничивает карточк�
   assert.equal(requests, 2);
 });
 
+test("browser-catalog-loading Загрузка сетки и обложки сохраняет размер карточки", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.evaluate(() => localStorage.setItem("libreshelf.coverSize", "187"));
+  const book = { id: "39491bd5d5d04bdca41381219c18dfa1", format: "epub", availability: "present",
+    metadata: { title: "Книга с медленной обложкой", authors: ["Тестовый автор"] } };
+  const catalog = Promise.withResolvers(), cover = Promise.withResolvers();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      const decoded = decode.call(this);
+      return this.closest(".cover-wrap") ? decoded.then(() => new Promise((resolve) => { window.finishCoverDecode = resolve; })) : decoded;
+    };
+  });
+  await page.route("**/api/v1/books?*", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { items: [book], total: 1 } });
+  });
+  await page.route(`**/api/v1/books/${book.id}/cover`, async (route) => {
+    await cover.promise;
+    await route.fulfill({ body: png, contentType: "image/png" });
+  });
+
+  try {
+    await page.reload();
+    const loading = page.locator(".book-grid.catalog-placeholder");
+    await loading.waitFor();
+    assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "true");
+    assert.equal(await loading.evaluate((grid) => getComputedStyle(grid).animationIterationCount), "2");
+    assert.equal(await loading.evaluate((grid) => getComputedStyle(grid).getPropertyValue("--cover-width")), "187px");
+    const bounds = await loading.locator(".cover-wrap").first().boundingBox();
+    catalog.resolve();
+    const image = page.locator(`[data-book="${book.id}"] .cover-wrap img`);
+    await image.locator("..").waitFor();
+    await page.waitForFunction((id) => document.querySelector(`[data-book="${id}"] img`).classList.contains("cover-loading"), book.id);
+    assert.deepEqual(await image.boundingBox(), bounds);
+    assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "false");
+
+    cover.resolve();
+    await page.waitForFunction(() => typeof window.finishCoverDecode === "function");
+    assert.equal(await image.evaluate((item) => item.classList.contains("cover-loading")), true);
+    await page.evaluate(() => window.finishCoverDecode());
+    await page.waitForFunction((id) => {
+      const image = document.querySelector(`[data-book="${id}"] img`);
+      return image?.classList.contains("cover-arrived") && image.naturalWidth > 0;
+    }, book.id);
+    assert.deepEqual(await image.boundingBox(), bounds);
+    assert.equal(await image.evaluate((item) => getComputedStyle(item).animationName), "cover-arrive");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await image.evaluate((item) => getComputedStyle(item).animationName), "none");
+  } finally {
+    catalog.resolve();
+    cover.resolve();
+  }
+});
+
+test("browser-catalog-loading-eink Первичная загрузка списка E-Ink статична, запасная обложка остаётся до замены", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const book = { id: "6fdd517ba90f4d87886577a8dc2ad414", format: "epub", availability: "present",
+    cover_source: "embedded", metadata_state: "enriched", metadata: { title: "Книга с запасной обложкой" } };
+  const catalog = Promise.withResolvers(), nextCover = Promise.withResolvers(), cover = Promise.withResolvers();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  let requests = 0;
+  await page.addInitScript(() => {
+    let covers = 0;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      const decoded = decode.call(this);
+      if (!this.isConnected && this.src.startsWith("blob:") && ++covers === 2) {
+        return decoded.then(() => new Promise((resolve) => { window.finishCoverDecode = resolve; }));
+      }
+      return decoded;
+    };
+  });
+  const geometry = (image) => image.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y: y + element.closest("#catalog-scroll").scrollTop, width, height };
+  });
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    const settings = await response.json();
+    settings.appearance.theme = "eink";
+    await route.fulfill({ response, json: settings });
+  });
+  await page.route("**/api/v1/books?*", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { items: [book], total: 1 } });
+  });
+  await page.route(`**/api/v1/books/${book.id}/cover`, async (route) => {
+    const first = ++requests === 1;
+    if (!first) {
+      nextCover.resolve();
+      await cover.promise;
+    }
+    await route.fulfill({ body: png, contentType: "image/png", headers: { "X-LibreShelf-Cover-State": first ? "fallback" : "ready" } });
+  });
+  try {
+    await page.reload();
+    const loading = page.locator(".book-list.catalog-placeholder");
+    await loading.waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "eink");
+    assert.equal(await loading.evaluate((table) => getComputedStyle(table).animationName), "none");
+    const row = loading.locator("tbody tr").first();
+    await row.scrollIntoViewIfNeeded();
+    const bounds = await geometry(row.locator(".list-cover"));
+    catalog.resolve();
+    const image = page.locator(`[data-book="${book.id}"] .list-cover`);
+    await image.waitFor();
+    await image.scrollIntoViewIfNeeded();
+    await page.waitForFunction((id) => document.querySelector(`[data-book="${id}"] img`)?.src.startsWith("blob:"), book.id);
+    const fallback = await image.getAttribute("src");
+    assert.equal(await image.evaluate((img) => img.classList.contains("cover-arrived")), false);
+
+    await nextCover.promise;
+    assert.equal(await image.getAttribute("src"), fallback);
+    assert.deepEqual(await geometry(image), bounds);
+    cover.resolve();
+    await page.waitForFunction(() => typeof window.finishCoverDecode === "function");
+    assert.equal(await image.getAttribute("src"), fallback);
+    await page.evaluate(() => window.finishCoverDecode());
+    await page.waitForFunction(({ id, fallback }) => {
+      const image = document.querySelector(`[data-book="${id}"] img`);
+      return image?.src.startsWith("blob:") && image.src !== fallback && image.naturalWidth > 0;
+    }, { id: book.id, fallback });
+    assert.equal(await image.evaluate((img) => getComputedStyle(img).animationName), "none");
+    assert.deepEqual(await geometry(image), bounds);
+  } finally {
+    catalog.resolve();
+    cover.resolve();
+  }
+});
+
 test("browser-covers-bounded Android ограничивает одновременную загрузку обложек в длинном списке", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -2944,6 +3360,122 @@ test("browser-covers-bounded Android ограничивает одновреме
   });
 });
 
+test("browser-filtered-drawer-count Все книги в шторке учитывают фильтры каталога и область устройства", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const books = [
+    ["Река", "fb2", "sf", "reading", true], ["Гора", "fb2", "sf", "unread", false],
+    ["Океан", "epub", "sf", "unread", true], ["Лес", "fb2", "history", "unread", true],
+    ["Город", "epub", "history", "unread", false],
+  ].map(([title, format, genre, status, downloaded], i) => ({
+    id: String(i + 1).padStart(32, "0"), format, downloaded, availability: "present",
+    metadata: { title, genres: [genre], language: "ru" }, state: { status },
+  }));
+  let online = true;
+  const started = Promise.withResolvers(), release = Promise.withResolvers(), late = Promise.withResolvers();
+  const offlineCount = Promise.withResolvers(), confirmOffline = Promise.withResolvers();
+  const received = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 3 } });
+    if (pathname === "/android/update" || pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
+    if (pathname === "/api/v1/facets") return route.fulfill({ json: {
+      total: online ? 5 : 3, offline: !online,
+      genres: [{ value: "sf", label: "Фантастика", count: 3 }],
+      formats: [{ value: "fb2", label: "FB2", count: 3 }], languages: [],
+    } });
+    if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 5 : 3, reading: 1 } });
+    if (pathname === "/api/v1/books") {
+      received.push(searchParams);
+      const q = searchParams.get("q") || "", status = searchParams.get("status");
+      const limit = Number(searchParams.get("limit") || 60), offset = Number(searchParams.get("offset") || 0);
+      const list = books.filter((book) => (online && searchParams.get("device") !== "true" || book.downloaded) &&
+        (!status || book.state.status === status) && book.metadata.title.toLowerCase().includes(q.toLowerCase()) &&
+        ["genre", "format"].every((key) => !searchParams.has(key) || searchParams.getAll(key).includes(key === "genre" ? book.metadata.genres[0] : book.format)));
+      const result = { json: { items: list.slice(offset, offset + limit), total: list.length } };
+      if (q === "река" && !status && limit === 1) {
+        started.resolve();
+        await release.promise;
+        await route.fulfill(result).catch(() => {});
+        late.resolve();
+        return;
+      }
+      if (!online && !status && limit === 1) {
+        offlineCount.resolve();
+        await confirmOffline.promise;
+      }
+      return route.fulfill(result);
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  try {
+    await page.goto(`${android}/#library`);
+    const catalogCount = page.locator(".catalog-main .result-count");
+    const side = page.locator(".sidebar");
+    const total = side.locator('[data-section="all"] .count');
+    const waitTotal = (number) => total.getByText(String(number), { exact: true }).waitFor();
+    await catalogCount.getByText("5 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(5);
+    await side.locator('[data-filter="genre"][value="sf"]').check();
+    await waitTotal(3);
+    await side.locator('[data-filter="format"][value="fb2"]').check();
+    await waitTotal(2);
+    assert.equal(await catalogCount.textContent(), "2 книг");
+
+    await side.locator('[data-section="reading"]').tap();
+    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(2);
+    assert.equal(await side.locator('[data-section="reading"] .count').textContent(), "1");
+    await drawerToggle(page).tap();
+    const matching = page.waitForResponse((response) => new URL(response.url()).searchParams.get("q") === "река");
+    await catalogSearch(page).fill("река");
+    await matching;
+    await drawerToggle(page).tap();
+    await started.promise;
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("нет совпадений");
+    await page.locator('[data-search-group="device"]').getByText("Совпадений нет", { exact: true }).waitFor();
+    await page.locator('[data-search-group="server"]').getByText("Совпадений нет", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(0);
+    release.resolve();
+    await late.promise;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await waitTotal(0);
+    assert.ok(received.some((params) => params.get("limit") === "1" && params.get("genre") === "sf" && params.get("format") === "fb2" && !params.has("status")));
+
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("");
+    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(2);
+    online = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await offlineCount.promise;
+    await total.waitFor({ state: "hidden" });
+    confirmOffline.resolve();
+    await waitTotal(1);
+    await drawerToggle(page).tap();
+    await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Сбросить фильтры", exact: true }).tap();
+    await catalogCount.getByText("3 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(3);
+
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("океан");
+    await findBook(page, "Океан");
+    await drawerToggle(page).tap();
+    await waitTotal(1);
+  } finally {
+    release.resolve();
+    confirmOffline.resolve();
+  }
+});
+
 test("browser-android-facets Фильтры переживают тайм-аут и переключаются между каталогами", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, listDefault: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -2966,7 +3498,7 @@ test("browser-android-facets Фильтры переживают тайм-аут
     if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 431583 : 1 } });
     if (pathname === "/api/v1/books") {
       const items = [online ? serverBook : localBook];
-      return route.fulfill({ json: { items, total: items.length } });
+      return route.fulfill({ json: { items, total: online ? 431583 : 1 } });
     }
     if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [{ id: "home", name: "Домашний каталог", kind: "files", enabled: true }] : [], offline: !online } });
     if (pathname === "/api/v1/facets") {
@@ -3451,6 +3983,7 @@ test("browser-android-share Локальная книга и публичный 
   online = false;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.getByText("Офлайн · сервер недоступен", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).getAttribute("href"), "/android/migrate-server");
   assert.equal(await page.getByRole("button", { name: "Пригласить устройство", exact: true }).count(), 0);
   await shareButton.tap();
   assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
@@ -3462,11 +3995,16 @@ test("browser-android-share Локальная книга и публичный 
     response.request().postDataJSON()?.kind === "book-file");
   await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
   assert.equal((await file).status(), 204);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  const archive = page.waitForResponse((response) => response.url() === android + "/android/share" &&
+    response.request().postDataJSON()?.kind === "book-zip");
+  await page.getByRole("menuitem", { name: "Поделиться в ZIP", exact: true }).tap();
+  assert.equal((await archive).status(), 204);
   assert.equal(await book.count(), 0);
   assert.equal(bookQRs, 1);
   assert.deepEqual(sent, [
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
-    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id },
+    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id }, { kind: "book-zip", id },
   ]);
 });
 
@@ -3705,10 +4243,16 @@ test("browser-37 Мобильные инструменты каталога за
   await dialog.getByRole("status").filter({ hasText: /Книг в выдаче: [1-9]/ }).waitFor();
   await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  const chips = page.locator(".filterbar");
-  await chips.getByRole("button", { name: "Сложное условие", exact: true }).waitFor();
-  assert.ok((await chips.boundingBox()).height <= 54);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const geometry = await page.waitForFunction(() => {
+    const chips = document.querySelector(".filterbar");
+    const rule = [...(chips?.querySelectorAll("button") || [])].find((button) => button.textContent.trim() === "Сложное условие");
+    return rule?.getClientRects().length && {
+      height: chips.getBoundingClientRect().height, width: document.documentElement.scrollWidth,
+    };
+  });
+  const { height, width } = await geometry.jsonValue();
+  assert.ok(height <= 54);
+  assert.equal(width, 320);
 });
 
 test("browser-mobile-drawer Касание вне панели фильтров закрывает её без открытия книги", { timeout: 30000 }, async (t) => {
@@ -4054,7 +4598,7 @@ test("browser-android-import-status Android объясняет отказ сер
 
   await page.goto(`${android}/#library`);
   await page.getByRole("button", { name: "Есть неотправленные книги" }).tap();
-  await page.getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
+  await page.locator("#android-server-settings").getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
   await page.getByText(/Сервер отклонил файлы/).waitFor();
   try {
     await page.goto(`${android}/#library`);
@@ -4075,6 +4619,64 @@ test("browser-android-import-status Android объясняет отказ сер
   } finally {
     releaseFacets.resolve();
   }
+});
+
+test("browser-android-import-bell Колокольчик показывает очередь, байты и подтверждение отправки", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const pending = { connected: true, online: false, downloaded: 1, pending: 1, imports: { pending: 1 } };
+  const active = { ...pending, online: true, imports: { pending: 1, active: 1 }, offline_writes: true };
+  const book = { book_id: "0123456789abcdef0123456789abcdef", title: "Тестовая книга", total: 8192 };
+  let status = pending;
+  const jobsBlocked = Promise.withResolvers(), releaseJobs = Promise.withResolvers();
+  t.after(() => releaseJobs.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/narration-model") return route.fulfill({ status: 404 });
+    if (pathname === "/api/v1/jobs" && status.online) {
+      jobsBlocked.resolve();
+      await releaseJobs.promise;
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#library`);
+  const bell = page.getByRole("button", { name: "Фоновые задачи" });
+  await bell.tap();
+  const panel = page.locator("#activity-android-imports");
+  await panel.getByText("Книг ждут отправки · 1").waitFor();
+  await panel.getByText("Отправка продолжится после восстановления соединения.").waitFor();
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const progress = panel.getByRole("progressbar", { name: "Отправка файла" });
+
+  status = { ...active, import_progress: { ...book, bytes: 3072 } };
+  await refresh();
+  await panel.getByText(book.title).waitFor();
+  await panel.getByText(/37%/).waitFor();
+  assert.equal(await progress.getAttribute("value"), "3072");
+  assert.equal(await progress.getAttribute("max"), "8192");
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+  const sendingBell = await bell.elementHandle();
+  await jobsBlocked.promise;
+
+  status = { ...active, import_progress: { ...book, bytes: book.total } };
+  await panel.getByText("Ждём подтверждения сервера").waitFor();
+  assert.equal(await progress.getAttribute("value"), "8192");
+  assert.equal(await sendingBell.evaluate((button) => button.isConnected), true);
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+
+  status = { ...pending, online: true, imports: { pending: 1, retry: 1 } };
+  await refresh();
+  await panel.getByText("Отправка не завершилась. Повторим автоматически.").waitFor();
+  assert.equal(await progress.count(), 0);
+  assert.equal(await panel.getByText("Книг ждут отправки · 1").count(), 1);
+
+  status = { ...active, pending: 0, imports: { sent: 1 } };
+  await refresh();
+  await panel.getByText("Книг отправлено · 1").waitFor();
+  assert.equal(await panel.getByText(/Книг ждут отправки|Ждём подтверждения сервера/).count(), 0);
+  releaseJobs.resolve();
 });
 
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {

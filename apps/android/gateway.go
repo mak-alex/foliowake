@@ -58,6 +58,7 @@ type readerSession struct {
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
 	offlineAuthFailed  atomic.Bool
+	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
 	playback           *nativePlayback
@@ -78,10 +79,10 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 		s.mux.HandleFunc(pattern, s.forward)
 	}
 	s.mux.HandleFunc("GET /android/update-progress", s.updateProgressStatus)
+	s.mux.HandleFunc("GET /diagnostics/crashes", crashDiagnostics(platformandroid.ExitHistory))
 	s.mux.HandleFunc("POST /api/v1/android/notes-export", func(w http.ResponseWriter, r *http.Request) {
 		s.saveNotesExport(w, r, mygo.Dialog.SaveCopy)
 	})
-	s.mux.HandleFunc("GET /diagnostics/crashes", crashDiagnostics(platformandroid.ExitHistory))
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		offlineError(w, http.StatusNotFound, "route_unavailable", "Эта функция недоступна в Android-версии LibreShelf")
 	})
@@ -99,6 +100,7 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
 	if err != nil {
+		authFailed = errors.Is(err, errLANReaderOnly)
 		return err
 	}
 	response, err := s.client.Do(req)
@@ -150,6 +152,13 @@ func (s *readerSession) newRequest(ctx context.Context, method, requestPath, raw
 	if s.pair.origin == nil {
 		return nil, errors.New("сервер не подключён")
 	}
+	if err := s.checkLegacyHTTP(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.online.Store(false)
+			s.offlineAuthFailed.Store(errors.Is(err, errLANReaderOnly))
+		}
+		return nil, err
+	}
 	target := *s.pair.origin
 	target.Path, target.RawQuery = requestPath, rawQuery
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
@@ -180,7 +189,18 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 			return nil
 		}
 	}
-	if s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+	query := r.URL.RawQuery
+	serverSearch := r.Pattern == "GET /api/v1/books" && r.URL.Query().Get("search_scope") == "server"
+	if serverSearch {
+		if !s.online.Load() {
+			offlineError(w, 503, "server_unavailable", "Сервер недоступен")
+			return nil
+		}
+		values := r.URL.Query()
+		values.Del("search_scope")
+		query = values.Encode()
+	}
+	if !serverSearch && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
 		return nil
 	}
 	if r.ContentLength > maxRequestBody {
@@ -204,8 +224,14 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		defer finish()
 		ctx = bounded
 	}
-	req, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, body)
+	req, err := s.newRequest(ctx, r.Method, r.URL.Path, query, body)
 	if err != nil {
+		if isLegacyHTTPConnectionError(err) {
+			if s.local == nil || !s.serveOffline(w, r) {
+				offlineError(w, http.StatusServiceUnavailable, "server_unavailable", err.Error())
+			}
+			return nil
+		}
 		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
 		return nil
 	}
@@ -229,7 +255,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		}
 		if s.local != nil && ctx.Err() != context.Canceled {
 			s.online.Store(false)
-			if s.serveOffline(w, r) {
+			if !serverSearch && s.serveOffline(w, r) {
 				return nil
 			}
 		}
@@ -241,7 +267,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	defer response.Body.Close()
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
-		if s.serveOffline(w, r) {
+		if !serverSearch && s.serveOffline(w, r) {
 			return nil
 		}
 	}

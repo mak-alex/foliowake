@@ -1,10 +1,13 @@
-package main
+// Package mobilehost запускает транспорт домашней библиотеки для локальной сети.
+package mobilehost
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"libreshelf/httpapi"
@@ -19,28 +22,34 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-type MobileServerStatus struct {
-	SecureURL   string   `json:"secure_url,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	SecureQR    string   `json:"secure_qr,omitempty"`
-	SecureError string   `json:"secure_error,omitempty"`
-	Running     bool     `json:"running"`
-	Addresses   []string `json:"addresses"`
-	URL         string   `json:"url,omitempty"`
-	Token       string   `json:"token,omitempty"`
-	QR          string   `json:"qr,omitempty"`
-	Error       string   `json:"error,omitempty"`
+type Status struct {
+	BrowserURL        string   `json:"browser_url,omitempty"`
+	CertificateSHA256 string   `json:"certificate_sha256,omitempty"`
+	SecureURL         string   `json:"secure_url,omitempty"`
+	Fingerprint       string   `json:"fingerprint,omitempty"`
+	SecureQR          string   `json:"secure_qr,omitempty"`
+	SecureError       string   `json:"secure_error,omitempty"`
+	Running           bool     `json:"running"`
+	Addresses         []string `json:"addresses"`
+	URL               string   `json:"url,omitempty"`
+	Token             string   `json:"token,omitempty"`
+	QR                string   `json:"qr,omitempty"`
+	Error             string   `json:"error,omitempty"`
 }
 
 type mobileListener struct {
+	certificateSHA256                             string
+	done                                          chan struct{}
 	secureListener                                net.Listener
 	secureURL, secureQR, fingerprint, secureError string
+	browserURL                                    string
 	listener                                      net.Listener
 	discovery                                     *net.UDPConn
 	server                                        *http.Server
@@ -50,18 +59,21 @@ type mobileListener struct {
 	qr                                            string
 }
 
-// MobileServer управляет отдельным сеансом доступа из локальной сети.
-type MobileServer struct {
+// Server управляет отдельным сеансом доступа из локальной сети.
+type Server struct {
 	app       *service.App
 	ctx       context.Context
 	apk       string
+	browser   *BrowserCertificate
 	mu        sync.Mutex
 	active    *mobileListener
+	done      <-chan struct{}
 	lastError string
 }
 
-func newMobileServer(ctx context.Context, app *service.App) *MobileServer {
-	return &MobileServer{ctx: ctx, app: app}
+// New создаёт слушатель для открытой библиотеки.
+func New(ctx context.Context, app *service.App, apk string, browser *BrowserCertificate) *Server {
+	return &Server{ctx: ctx, app: app, apk: apk, browser: browser}
 }
 
 func mobileAddresses() []string {
@@ -103,18 +115,19 @@ func orderedMobileAddresses(addresses []string, preferred string) []string {
 }
 
 // Status возвращает сведения о подключении только доверенной странице окна.
-func (m *MobileServer) Status() MobileServerStatus {
+func (m *Server) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.statusLocked(mobileAddresses())
 }
 
-func (m *MobileServer) statusLocked(addresses []string) MobileServerStatus {
-	value := MobileServerStatus{Addresses: addresses, Error: m.lastError}
+func (m *Server) statusLocked(addresses []string) Status {
+	value := Status{Addresses: addresses, Error: m.lastError}
 	if a := m.active; a != nil {
 		a.updateURL(addresses)
 		value.Running, value.URL, value.Token, value.QR = true, a.url, a.token, a.qr
 		value.SecureURL, value.Fingerprint, value.SecureQR, value.SecureError = a.secureURL, a.fingerprint, a.secureQR, a.secureError
+		value.CertificateSHA256, value.BrowserURL = a.certificateSHA256, a.browserURL
 	}
 	return value
 }
@@ -148,11 +161,11 @@ func (a *mobileListener) updateURL(addresses []string) {
 	}
 }
 
-func (m *MobileServer) tokenPath() string {
+func (m *Server) tokenPath() string {
 	return filepath.Join(m.app.DataDir, ".mobile-access")
 }
 
-func (m *MobileServer) token() (string, error) {
+func (m *Server) token() (string, error) {
 	data, err := os.ReadFile(m.tokenPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -182,36 +195,70 @@ func (m *MobileServer) token() (string, error) {
 }
 
 // Start открывает локальный адрес с сохранённым токеном подключённых устройств.
-func (m *MobileServer) Start(address string, port int) (MobileServerStatus, error) {
+func (m *Server) Start(address string, port int) (Status, error) {
+	return m.StartWithLANReader(address, port, false)
+}
+
+// StartWithLANReader дополнительно включает гостевое чтение на HTTP-слушателе.
+func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ Status, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer func() {
+		if err != nil {
+			m.lastError = err.Error()
+		}
+	}()
 	addresses := mobileAddresses()
 	if m.active != nil {
 		return m.statusLocked(addresses), nil
 	}
 	if address != "0.0.0.0" && !slices.Contains(addresses, address) {
-		return MobileServerStatus{}, errors.New("выберите доступный адрес локальной сети")
+		return Status{}, errors.New("выберите доступный адрес локальной сети")
 	}
 	if port < 0 || port > 65535 {
-		return MobileServerStatus{}, errors.New("порт должен быть в диапазоне 0–65535")
+		return Status{}, errors.New("порт должен быть в диапазоне 0–65535")
+	}
+	var subnet netip.Prefix
+	if lanWeb {
+		subnet, err = connectedLANPrefix(address)
+		if err != nil {
+			return Status{}, err
+		}
 	}
 	var config net.ListenConfig
 	listener, err := config.Listen(m.ctx, "tcp4", net.JoinHostPort(address, strconv.Itoa(port)))
 	if err != nil {
-		return MobileServerStatus{}, fmt.Errorf("не удалось запустить мобильный сервер: %w", err)
+		return Status{}, fmt.Errorf("не удалось запустить мобильный сервер: %w", err)
 	}
 	token, err := m.token()
 	if err != nil {
 		_ = listener.Close()
-		return MobileServerStatus{}, fmt.Errorf("ключ мобильного доступа: %w", err)
+		return Status{}, fmt.Errorf("ключ мобильного доступа: %w", err)
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	active := &mobileListener{listener: listener, cancel: cancel, token: token}
+	active := &mobileListener{listener: listener, cancel: cancel, token: token, done: make(chan struct{})}
 	active.server = &http.Server{
-		Handler: httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk), BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
 	}
-	m.active, m.lastError = active, ""
+	protected := httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk)
+	var guest http.Handler
+	if lanWeb {
+		bound := listener.Addr().(*net.TCPAddr).AddrPort()
+		guest = httpapi.NewLANReader(m.app, bound, subnet, m.apk)
+		active.browserURL = "http://" + bound.String()
+	}
+	active.server.Handler = protected
+	if guest != nil {
+		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil {
+				guest.ServeHTTP(w, r)
+				return
+			}
+			protected.ServeHTTP(w, r)
+		})
+	}
+	m.active, m.done, m.lastError = active, active.done, ""
 	// Защищённый вход под учётной записью не меняет адрес для прежних устройств.
 	securePort := 0
 	if port > 0 && port < 65535 {
@@ -223,8 +270,24 @@ func (m *MobileServer) Start(address string, port int) (MobileServerStatus, erro
 	}
 	if err == nil {
 		active.fingerprint = pin
-		active.server.Handler = httpapi.WithMobileOwnerProof(active.server.Handler, token, pin)
-		wrapped := tls.NewListener(active.secureListener, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
+		certificateDigest := sha256.Sum256(certificate.Certificate[0])
+		active.certificateSHA256 = hex.EncodeToString(certificateDigest[:])
+		protected = httpapi.WithMobileOwnerProof(protected, token, pin)
+		if guest == nil {
+			active.server.Handler = protected
+		}
+		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
+		if m.browser != nil {
+			active.browserURL = "https://" + net.JoinHostPort(m.browser.host, strconv.Itoa(active.secureListener.Addr().(*net.TCPAddr).Port))
+			tlsConfig.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				// Клиент Android закрепляет ключ одноэлементного сертификата с IP-адресом.
+				if strings.EqualFold(hello.ServerName, m.browser.host) {
+					return &m.browser.value, nil
+				}
+				return &certificate, nil
+			}
+		}
+		wrapped := tls.NewListener(active.secureListener, tlsConfig)
 		go func() { _ = active.server.Serve(wrapped) }()
 	} else {
 		active.secureError = fmt.Sprintf("Защищённый вход недоступен: %v", err)
@@ -241,7 +304,8 @@ func (m *MobileServer) Start(address string, port int) (MobileServerStatus, erro
 	return m.statusLocked(addresses), nil
 }
 
-func (m *MobileServer) serve(active *mobileListener) {
+func (m *Server) serve(active *mobileListener) {
+	defer close(active.done)
 	err := active.server.Serve(active.listener)
 	if active.discovery != nil {
 		_ = active.discovery.Close()
@@ -261,7 +325,7 @@ func (m *MobileServer) serve(active *mobileListener) {
 }
 
 // Stop останавливает только сетевой слушатель окна и аннулирует его токен.
-func (m *MobileServer) Stop() MobileServerStatus {
+func (m *Server) Stop() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closeLocked()
@@ -271,13 +335,21 @@ func (m *MobileServer) Stop() MobileServerStatus {
 	return m.statusLocked(mobileAddresses())
 }
 
-func (m *MobileServer) close() {
+// Done закрывается, когда завершается текущий слушатель.
+func (m *Server) Done() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.done
+}
+
+// Close завершает работу слушателя с сохранением ключей подключения.
+func (m *Server) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closeLocked()
 }
 
-func (m *MobileServer) closeLocked() {
+func (m *Server) closeLocked() {
 	if active := m.active; active != nil {
 		m.active = nil
 		active.cancel()
@@ -298,8 +370,8 @@ func (m *MobileServer) closeLocked() {
 }
 
 // BookURL формирует ссылку на текущий слушатель без данных аутентификации.
-func (m *MobileServer) BookURL(bookID string) (string, error) {
-	query, err := readerLaunchQuery(bookID, 0)
+func (m *Server) BookURL(bookID string) (string, error) {
+	query, err := ReaderLaunchQuery(bookID, 0)
 	if err != nil {
 		return "", err
 	}
@@ -313,4 +385,22 @@ func (m *MobileServer) BookURL(bookID string) (string, error) {
 	}
 	m.active.updateURL(mobileAddresses())
 	return m.active.url + "/?" + query.Encode(), nil
+}
+
+// ReaderLaunchQuery проверяет адрес книги для открытия из оболочки.
+func ReaderLaunchQuery(bookID string, page int) (url.Values, error) {
+	if page < 0 || (page > 0 && bookID == "") {
+		return nil, errors.New("физическая страница PDF требует --book-id и положительный номер")
+	}
+	if bookID == "" {
+		return nil, nil
+	}
+	if _, err := hex.DecodeString(bookID); err != nil || len(bookID) != 32 {
+		return nil, errors.New("неверный идентификатор книги")
+	}
+	query := url.Values{"book": {strings.ToLower(bookID)}}
+	if page > 0 {
+		query.Set("page", strconv.Itoa(page))
+	}
+	return query, nil
 }

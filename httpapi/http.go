@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/config"
 	"libreshelf/jobs"
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // New создаёт HTTP-представление без запуска слушателя и без зависимости от оконной среды.
@@ -113,12 +115,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)
 	mux.HandleFunc("POST /api/v1/reader/{session}/locate", h.locateAnnotation)
-	mux.HandleFunc("DELETE /api/v1/reader/{session}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := h.readerSession(r); err == nil {
-			app.Reader.CloseSession(r.PathValue("session"))
-		}
-		respond(w, map[string]bool{"ok": true})
-	})
+	mux.HandleFunc("DELETE /api/v1/reader/{session}", h.closeReader)
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
 		value, err := app.Facets(r.Context())
 		result(w, value, err)
@@ -210,12 +207,16 @@ type handler struct {
 	throttle profileThrottle
 }
 
+func setSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'")
+}
+
 func (h *handler) protect(next *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'")
+		setSecurityHeaders(w)
 		if h.mobile && !localNetworkPeer(r) {
 			http.Error(w, "Доступ разрешён только из локальной сети", http.StatusForbidden)
 			return
@@ -423,10 +424,35 @@ func (h *handler) metadata(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	metadata := record.Metadata
-	if err = decode(w, r, &metadata); err != nil {
+	patch := struct {
+		book.Metadata
+		SeriesNumber *string `json:"series_number"`
+		SeriesVolume *string `json:"series_volume"`
+	}{Metadata: record.Metadata}
+	if err = decode(w, r, &patch); err != nil {
 		failure(w, err)
 		return
+	}
+	metadata := patch.Metadata
+	comic := record.Format == "cbz" || record.Format == "cbr"
+	if patch.SeriesVolume != nil {
+		volume, valid := book.NormalizeSeriesVolume(*patch.SeriesVolume)
+		if !comic || !valid {
+			failure(w, errors.New("для тома комикса укажите целое неотрицательное число"))
+			return
+		}
+		metadata.SeriesVolume = volume
+	}
+	if patch.SeriesNumber != nil {
+		metadata.SeriesNumber = *patch.SeriesNumber
+		if comic {
+			metadata.SeriesNumber = strings.TrimSpace(metadata.SeriesNumber)
+			if len([]rune(metadata.SeriesNumber)) > 128 || strings.IndexFunc(metadata.SeriesNumber, unicode.IsControl) >= 0 {
+				failure(w, errors.New("недопустимый номер выпуска"))
+				return
+			}
+			metadata.SeriesIndex = book.ComicIssueIndex(metadata.SeriesNumber)
+		}
 	}
 	if err = h.app.Catalog.SetMetadata(r.Context(), record.ID, metadata, true); err != nil {
 		failure(w, err)
@@ -454,12 +480,18 @@ func (h *handler) cover(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	writeCover(w, data, mime, false)
+}
+
+func writeCover(w http.ResponseWriter, data []byte, mime string, detailsPending bool) {
 	w.Header().Set("Content-Type", mime)
 	if mime == "image/svg+xml" {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-LibreShelf-Cover-State", "fallback")
 	} else {
-		w.Header().Set("Cache-Control", "private, max-age=30")
+		if !detailsPending {
+			w.Header().Set("Cache-Control", "private, max-age=30")
+		}
 		w.Header().Set("X-LibreShelf-Cover-State", "ready")
 	}
 	_, _ = w.Write(data)
@@ -499,6 +531,13 @@ func (h *handler) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, prepared.Path)
 }
+func (h *handler) closeReader(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.readerSession(r); err == nil {
+		h.app.Reader.CloseSession(r.PathValue("session"))
+	}
+	respond(w, map[string]bool{"ok": true})
+}
+
 func (h *handler) readerSession(r *http.Request) (*reader.Session, error) {
 	session, err := h.app.Reader.Get(r.PathValue("session"))
 	if err == nil && session.ProfileID != catalog.ProfileID(r.Context()) {

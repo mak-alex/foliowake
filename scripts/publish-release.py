@@ -8,6 +8,8 @@ import sys
 import time
 from pathlib import Path
 
+from synology_spk import package_name
+
 TARGETS = (
     "darwin-arm64", "linux-386", "linux-amd64", "linux-arm64", "linux-armv7",
     "windows-386", "windows-amd64", "windows-arm64",
@@ -59,7 +61,7 @@ def create_draft(repo, tag, title, notes):
 def publish(repo, tag, directory, notes):
     version = tag.removeprefix("v")
     names = {f"foliowake-{version}-{target}.zip" for target in TARGETS}
-    names.update({f"foliowake-{version}-android.apk", f"foliowake-{version}-android.apk.json", "SHA256SUMS"})
+    names.update({f"foliowake-{version}-android.apk", f"foliowake-{version}-android.apk.json", package_name(version), "SHA256SUMS"})
     if {file.name for file in directory.iterdir()} != names or not notes.read_text(encoding="utf-8").strip():
         raise SystemExit("Неполный комплект выпуска или отсутствует описание изменений.")
 
