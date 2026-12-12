@@ -1155,6 +1155,7 @@ test("browser-genre-labels Каталог читает названия жанр
     ) } },
   });
   assert.ok(imported.ok(), await imported.text());
+  await page.addInitScript(() => { Object.hasOwn = undefined; });
   await page.reload();
   const card = await findBook(page, title);
   await card.getByText(title, { exact: true }).click();
