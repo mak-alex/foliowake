@@ -37,6 +37,8 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         val context = PluginHost.context
         when (method) {
             "version" -> reply.success(version(context.packageManager.getPackageInfo(context.packageName, 0)))
+            "exitHistory" -> CrashDiagnostics.history(context, reply)
+            "recordRendererExit" -> CrashDiagnostics.recordRendererExit(context, args.optString("detail"), reply)
             "noBackupPath" -> reply.success(context.noBackupFilesDir.absolutePath)
             // В ряде прошивок ONYX BOOX декодер Opus сообщает о воспроизведении, не выдавая звук.
             "useCompatibleAudio" -> reply.success(

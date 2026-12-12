@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"libreshelf-android/internal/platformandroid"
 	"libreshelf/web"
 )
 
@@ -75,6 +76,7 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 		s.mux.HandleFunc(pattern, s.forward)
 	}
 	s.mux.HandleFunc("GET /android/update-progress", s.updateProgressStatus)
+	s.mux.HandleFunc("GET /diagnostics/crashes", crashDiagnostics(platformandroid.ExitHistory))
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		offlineError(w, http.StatusNotFound, "route_unavailable", "Эта функция недоступна в Android-версии LibreShelf")
 	})

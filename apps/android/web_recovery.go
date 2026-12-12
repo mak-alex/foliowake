@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"log"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"libreshelf-android/internal/platformandroid"
 )
 
 func (a *mobileApp) newLibraryWindow() *mygo.Window {
@@ -24,7 +26,15 @@ func (a *mobileApp) recoverLibrary(window *mygo.Window, reason string) {
 	if a.library != window || window.IsDestroyed() || a.session == nil {
 		return
 	}
+	if reason != "crashed" && reason != "killed" {
+		reason = "unknown"
+	}
 	log.Printf("Android WebView остановлен: %s", reason)
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
+		defer cancel()
+		_ = platformandroid.RecordRendererExit(ctx, reason)
+	}()
 	if a.scanner != nil {
 		a.scanner.window.Destroy()
 	}
