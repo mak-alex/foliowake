@@ -65,6 +65,7 @@ type readerSession struct {
 	narrationMu        sync.Mutex
 	playback           *nativePlayback
 	preparation        *nativePreparation
+	nearbyTransfer     atomic.Bool
 }
 
 func newReaderSession(parent context.Context, pair pairing, client *http.Client) *readerSession {
