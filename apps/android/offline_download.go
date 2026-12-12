@@ -46,6 +46,13 @@ func (s *readerSession) prefetchReading() bool {
 			}
 			continue
 		}
+		if saved, ok := s.local.equivalentCopy(record.ID); ok {
+			s.observeRemote(record)
+			if len(saved.Notes) == 0 {
+				s.saveBookNotes(s.ctx, record.ID)
+			}
+			continue
+		}
 		if _, err := s.obtainBook(s.ctx, record.ID, &record); err == nil {
 			s.saveBookCover(s.ctx, record.ID)
 			s.saveBookNotes(s.ctx, record.ID)
@@ -391,14 +398,15 @@ func sameDownloadedBytes(ctx context.Context, input, saved *os.File, size int64)
 }
 
 func (s *readerSession) saveBookNotes(ctx context.Context, id string) {
+	revision := s.local.currentNotesRevision()
 	var notes json.RawMessage
 	if err := s.fetchJSON(ctx, "/api/v1/books/"+id+"/annotations", "", &notes); err != nil {
 		return
 	}
-	s.cacheBookNotes(id, notes)
+	s.cacheBookNotes(id, notes, revision)
 }
 
-func (s *readerSession) cacheBookNotes(id string, notes []byte) {
+func (s *readerSession) cacheBookNotes(id string, notes []byte, revision uint64) {
 	var page annotationPage
 	if err := json.Unmarshal(notes, &page); err != nil {
 		return
@@ -406,14 +414,18 @@ func (s *readerSession) cacheBookNotes(id string, notes []byte) {
 	l := s.local
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.notesRevision != revision {
+		return
+	}
 	for key, b := range l.books {
 		if b.remoteID() != id || len(b.NoteChanges) != 0 {
 			continue
 		}
-		for index := range page.Items {
-			page.Items[index].BookID = key
+		items := slices.Clone(page.Items)
+		for index := range items {
+			items[index] = b.localNote(items[index])
 		}
-		b.Notes, _ = json.Marshal(page)
+		b.Notes, _ = json.Marshal(annotationPage{Items: items})
 		_ = l.setLocked(key, b)
 	}
 }

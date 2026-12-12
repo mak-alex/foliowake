@@ -29,9 +29,10 @@ import (
 // ImportedBook представляет доступную книгу и результаты проверки перед чтением.
 type ImportedBook struct {
 	catalog.Record
-	Duplicate   bool   `json:"duplicate"`
-	MetadataJob string `json:"metadata_job,omitempty"`
-	Warning     string `json:"warning,omitempty"`
+	Duplicate         bool               `json:"duplicate"`
+	MetadataJob       string             `json:"metadata_job,omitempty"`
+	Warning           string             `json:"warning,omitempty"`
+	AnchorEquivalence *AnchorEquivalence `json:"anchor_equivalence,omitempty"`
 }
 
 type importFile struct {
@@ -43,11 +44,24 @@ type importFile struct {
 
 // ImportBook принимает отдельную книгу. Исходный файл вызывающей стороны не изменяется.
 func (a *App) ImportBook(ctx context.Context, filename string, input io.Reader) (ImportedBook, error) {
+	return a.importBook(ctx, filename, input, localEditionImport)
+}
+
+// ImportBookForSync ограничивает сверку EPUB возможностями синхронизирующего устройства.
+func (a *App) ImportBookForSync(ctx context.Context, filename string, input io.Reader, epubAnchors bool) (ImportedBook, error) {
+	mode := exactEPUBImport
+	if epubAnchors {
+		mode = equivalentEPUBImport
+	}
+	return a.importBook(ctx, filename, input, mode)
+}
+
+func (a *App) importBook(ctx context.Context, filename string, input io.Reader, mode editionImportMode) (ImportedBook, error) {
 	handler, err := a.Formats.ForPath(filename)
 	if err != nil {
 		return ImportedBook{}, err
 	}
-	return a.importPublication(ctx, filename, handler, book.Metadata{}, input, false, "")
+	return a.importPublication(ctx, filename, handler, book.Metadata{}, input, false, "", mode)
 }
 
 // ImportBookPath принимает отдельную поддерживаемую книгу, сохраняя прежний путь подключения коллекций.
@@ -97,10 +111,10 @@ func (a *App) Acquire(ctx context.Context, sourceID string, entry source.Entry) 
 		return ImportedBook{}, err
 	}
 	defer input.Close()
-	return a.importPublication(ctx, filename, handler, entry.Metadata, input, true, flibustaFB2ID(address))
+	return a.importPublication(ctx, filename, handler, entry.Metadata, input, true, flibustaFB2ID(address), localEditionImport)
 }
 
-func (a *App) importPublication(ctx context.Context, filename string, handler format.Handler, base book.Metadata, input io.Reader, remote bool, libraryID string) (ImportedBook, error) {
+func (a *App) importPublication(ctx context.Context, filename string, handler format.Handler, base book.Metadata, input io.Reader, remote bool, libraryID string, mode editionImportMode) (ImportedBook, error) {
 	dataDir := filepath.Join(a.DataDir, "imports")
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return ImportedBook{}, err
@@ -173,7 +187,7 @@ func (a *App) importPublication(ctx context.Context, filename string, handler fo
 		return ImportedBook{}, err
 	}
 	defer a.unlockManagedImport()
-	return a.publishPublication(ctx, file, handler.ID(), m, document, libraryID)
+	return a.publishPublication(ctx, file, handler, m, document, libraryID, mode)
 }
 
 func flibustaFB2ID(address *url.URL) string {
@@ -249,7 +263,8 @@ func (a *App) lockManagedImport(ctx context.Context) error {
 
 func (a *App) unlockManagedImport() { <-a.managedImport }
 
-func (a *App) publishPublication(ctx context.Context, file importFile, formatID string, m book.Metadata, document *book.Document, libraryID string) (ImportedBook, error) {
+func (a *App) publishPublication(ctx context.Context, file importFile, handler format.Handler, m book.Metadata, document *book.Document, libraryID string, mode editionImportMode) (ImportedBook, error) {
+	formatID := handler.ID()
 	dir := managedDirectory(a.DataDir)
 	profile := catalog.ProfileID(ctx)
 	sourceID := managedSource(ctx)
@@ -287,14 +302,12 @@ func (a *App) publishPublication(ctx context.Context, file importFile, formatID 
 			return ImportedBook{Record: duplicate, Duplicate: true}, nil
 		}
 	}
-	if formatID == "fb2" {
-		duplicate, err := a.findImportedFB2Edition(ctx, file, m)
-		if err != nil {
-			return ImportedBook{}, err
-		}
-		if duplicate.ID != "" {
-			return ImportedBook{Record: duplicate, Duplicate: true}, nil
-		}
+	duplicate, err := a.findImportedEdition(ctx, file, handler, m, mode)
+	if err != nil {
+		return ImportedBook{}, err
+	}
+	if duplicate.ID != "" {
+		return duplicate, nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return ImportedBook{}, err

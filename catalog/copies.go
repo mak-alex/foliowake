@@ -99,12 +99,12 @@ func (s *Store) ImportCopyCandidates(ctx context.Context, size int64, format, ti
 	return result, rows.Err()
 }
 
-// FB2EditionCandidates возвращает ограниченную группу одноимённых локальных изданий.
-func (s *Store) FB2EditionCandidates(ctx context.Context, title, language string) ([]Record, error) {
+// EditionCandidates возвращает ограниченную группу одноимённых локальных изданий одного формата.
+func (s *Store) EditionCandidates(ctx context.Context, formatID, title, language string) ([]Record, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+recordColumns+` FROM books b INDEXED BY books_title`+readingJoin+`
-		WHERE `+bookVisibility+` AND b.title_norm=? AND b.language=? AND b.format='fb2'
+		WHERE `+bookVisibility+` AND b.title_norm=? AND b.language=? AND b.format=?
 		AND b.index_present=1 AND b.index_deleted=0 AND b.availability IN ('present','unknown')
-		AND COALESCE(json_extract(b.location,'$.url'),'')='' ORDER BY b.id LIMIT ?`, ProfileID(ctx), ProfileID(ctx), title, language, maxCopyCandidates)
+		AND COALESCE(json_extract(b.location,'$.url'),'')='' ORDER BY b.id LIMIT ?`, ProfileID(ctx), ProfileID(ctx), title, language, formatID, maxCopyCandidates)
 	if err != nil {
 		return nil, err
 	}

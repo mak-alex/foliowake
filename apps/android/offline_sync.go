@@ -186,11 +186,13 @@ func (s *readerSession) syncBookPosition(id string) {
 		return
 	}
 	requested, original := b.Record.State, b.Remote
+	base := b.localState(original)
 	ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
 	defer cancel()
 	patch := localPatch{}
-	if requested.Position != original.Position {
-		patch.Position, patch.Base = &requested.Position, &original.Position
+	if requested.Position != base.Position {
+		outgoing := b.serverAnchor(requested.Position)
+		patch.Position, patch.Base = &outgoing, &original.Position
 	}
 	if requested.Status != original.Status && requested.Status != "" {
 		patch.Status = &requested.Status
@@ -246,17 +248,18 @@ func (s *readerSession) syncBookPosition(id string) {
 		return
 	}
 	current.Remote = remote.State
+	server := current.localState(remote.State)
 	// При потере ответа повторное чтение той же позиции подтверждает сохранение.
-	if code == http.StatusConflict && (readingChangedOnBoth(original.Position, requested.Position, remote.State.Position) ||
+	if code == http.StatusConflict && (readingChangedOnBoth(base.Position, requested.Position, server.Position) ||
 		readingChangedOnBoth(original.Status, requested.Status, remote.State.Status) ||
 		readingChangedOnBoth(original.Rating, requested.Rating, remote.State.Rating)) {
 		current.Conflict = true
 	} else if code == http.StatusOK {
-		current.Record.State = mergeReadingState(current.Record.State, requested, remote.State)
+		current.Record.State = mergeReadingState(current.Record.State, requested, server)
 	} else {
-		current.Record.State = mergeReadingState(current.Record.State, original, remote.State)
+		current.Record.State = mergeReadingState(current.Record.State, base, server)
 	}
-	current.Pending = !sameReadingState(current.Record.State, remote.State)
+	current.Pending = !sameReadingState(current.Record.State, server)
 	_ = l.setLocked(id, current)
 }
 
@@ -281,7 +284,7 @@ func (s *readerSession) observeRemote(record localRecord) {
 		}
 		if !b.Pending && b.Remote != record.State {
 			// Сведения о смене дистанционной позиции используются только в следующем открытии книги.
-			b.Record.State, b.Remote = record.State, record.State
+			b.Record.State, b.Remote = b.localState(record.State), record.State
 			changed = true
 		}
 		if changed {
@@ -304,8 +307,9 @@ func (s *readerSession) localConflicts(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for id, b := range l.books {
 		if b.Conflict {
-			items = append(items, map[string]any{"id": id, "title": b.Record.Metadata.Title, "local": b.Record.State.Position, "server": b.Remote.Position,
-				"local_state": b.Record.State, "server_state": b.Remote})
+			server := b.localState(b.Remote)
+			items = append(items, map[string]any{"id": id, "title": b.Record.Metadata.Title, "local": b.Record.State.Position, "server": server.Position,
+				"local_state": b.Record.State, "server_state": server})
 		}
 		for noteID, change := range b.NoteChanges {
 			if !change.Conflict {
@@ -351,7 +355,7 @@ func (s *readerSession) resolveLocalConflict(w http.ResponseWriter, r *http.Requ
 	}
 	b.Conflict = false
 	if choice.Keep == "server" {
-		b.Record.State = b.Remote
+		b.Record.State = b.localState(b.Remote)
 		b.Pending = false
 	}
 	if err := l.setLocked(id, b); err != nil {
@@ -393,6 +397,7 @@ func (s *readerSession) resolveLocalNoteConflict(w http.ResponseWriter, r *http.
 			offlineError(w, 500, "storage", "Не удалось сохранить выбор заметки")
 			return
 		}
+		l.notesRevision++
 		s.wakeOffline()
 		offlineJSON(w, 200, map[string]bool{"ok": true})
 		return

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -70,6 +71,9 @@ func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool
 			return s.changeLocalNote(w, r, id, "")
 		}
 		if item.Record.DeviceBook || len(item.NoteChanges) != 0 || !s.online.Load() {
+			if item.AnchorEquivalence != nil && len(item.NoteChanges) == 0 && s.online.Load() {
+				s.saveBookNotes(r.Context(), item.remoteID())
+			}
 			s.listLocalNotes(w, r, id)
 			return true
 		}
@@ -90,6 +94,9 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if validBookID(id) {
+		var selected localBook
+		var note localAnnotation
+		var selectedPending bool
 		for _, item := range l.books {
 			if r.Context().Err() != nil {
 				return false
@@ -103,16 +110,19 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 				continue
 			}
 			notes := localAnnotations(item)
-			if index := annotationIndex(notes, id); index >= 0 {
-				note := notes[index]
-				if r.URL.Query().Get("format") == "markdown" {
-					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-					_, _ = io.WriteString(w, localAnnotationMarkdown(r, note, item.Record).String())
-				} else {
-					offlineJSON(w, http.StatusOK, note)
-				}
-				return true
+			if index := annotationIndex(notes, id); index >= 0 && (selected.Record.ID == "" ||
+				pending && !selectedPending || pending == selectedPending && preferredLocalCopy(item.Record, selected.Record)) {
+				selected, note, selectedPending = item, notes[index], pending
 			}
+		}
+		if selected.Record.ID != "" {
+			if r.URL.Query().Get("format") == "markdown" {
+				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+				_, _ = io.WriteString(w, localAnnotationMarkdown(r, note, selected.Record).String())
+			} else {
+				offlineJSON(w, http.StatusOK, note)
+			}
+			return true
 		}
 		if online {
 			return false
@@ -120,6 +130,76 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 	}
 	offlineError(w, http.StatusNotFound, "not_found", "Заметка недоступна в текущем профиле")
 	return true
+}
+
+var errNotesChanged = errors.New("Заметки изменились во время загрузки")
+
+func (l *localLibrary) currentNotesRevision() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.notesRevision
+}
+
+func (b localBook) localNote(note localAnnotation) localAnnotation {
+	note.BookID, note.Position = b.Record.ID, b.localAnchor(note.Position)
+	return note
+}
+
+func (l *localLibrary) storeCachedNote(b localBook, id string, note *localAnnotation) error {
+	items := localAnnotations(b)
+	index := annotationIndex(items, id)
+	if note == nil {
+		if index < 0 {
+			return nil
+		}
+		items = slices.Delete(items, index, index+1)
+	} else if index >= 0 {
+		items[index] = b.localNote(*note)
+	} else if len(items) < 10000 {
+		items = append(items, b.localNote(*note))
+	} else {
+		return nil
+	}
+	data, _ := json.Marshal(annotationPage{Items: items})
+	if len(data) > 8<<20 {
+		// Если новая версия не помещается, прежняя больше не является свежим кешем.
+		if index < 0 {
+			return nil
+		}
+		data, _ = json.Marshal(annotationPage{Items: slices.Delete(items, index, index+1)})
+	}
+	b.Notes = data
+	return l.setLocked(b.Record.ID, b)
+}
+
+// updateEquivalentNote применяет ответ сервера только к локальным копиям текущего профиля.
+func (l *localLibrary) updateEquivalentNote(id string, serverNote *localAnnotation, revision uint64) (localAnnotation, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.notesRevision != revision {
+		return localAnnotation{}, false, errNotesChanged
+	}
+	if serverNote == nil {
+		l.notesRevision++
+	}
+	var best localBook
+	for _, b := range l.books {
+		if b.AnchorEquivalence == nil || b.ImportTarget != l.profileKey ||
+			(serverNote != nil && b.RemoteID != serverNote.BookID) {
+			continue
+		}
+		if _, pending := b.NoteChanges[id]; pending {
+			continue
+		}
+		if serverNote != nil && l.localPath(b) != "" && (best.Record.ID == "" || preferredLocalCopy(b.Record, best.Record)) {
+			best = b
+		}
+		_ = l.storeCachedNote(b, id, serverNote)
+	}
+	if serverNote != nil && best.Record.ID != "" {
+		return best.localNote(*serverNote), true, nil
+	}
+	return localAnnotation{}, false, nil
 }
 
 func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, id string) {
@@ -195,6 +275,38 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 		offlineError(w, 400, "invalid_request", "Достигнут предел количества заметок книги")
 		return true
 	}
+	positionOnly := strings.HasSuffix(r.URL.Path, "/position")
+	var positionBody json.RawMessage
+	if positionOnly {
+		var incoming book.Position
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+		if decoder.Decode(&positionBody) != nil || json.Unmarshal(positionBody, &incoming) != nil {
+			offlineError(w, 400, "invalid_request", "Некорректные сведения заметки")
+			return true
+		}
+		for id, saved := range l.books {
+			pair := saved.AnchorEquivalence
+			if pair == nil || saved.ImportTarget != l.profileKey || saved.RemoteID != item.remoteID() ||
+				incoming.ContentID != pair.UploadedContentID {
+				continue
+			}
+			candidate := localAnnotations(saved)
+			if at := annotationIndex(candidate, noteID); at >= 0 {
+				bookID, item, items, index = id, saved, candidate, at
+				break
+			}
+		}
+		if target := item.remoteID(); validBookID(target) {
+			for id, sibling := range l.books {
+				_, pending := sibling.NoteChanges[noteID]
+				if pending && id != bookID && sibling.remoteID() == target &&
+					(item.AnchorEquivalence != nil || sibling.AnchorEquivalence != nil) {
+					offlineError(w, 409, "note_conflict", "Сначала синхронизируйте правку заметки в другой копии книги")
+					return true
+				}
+			}
+		}
+	}
 	now := time.Now().UnixMilli()
 	var original localAnnotation
 	if index >= 0 {
@@ -219,8 +331,9 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 	} else {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
 		var err error
-		if strings.HasSuffix(r.URL.Path, "/position") {
-			err = decoder.Decode(&note.Position)
+		if positionOnly {
+			err = json.Unmarshal(positionBody, &note.Position)
+			note.Position = item.localAnchor(note.Position)
 		} else {
 			err = decoder.Decode(&note)
 		}
@@ -253,8 +366,9 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 		offlineError(w, 500, "storage", "Не удалось записать заметку на устройстве")
 		return true
 	}
+	l.notesRevision++
 	s.wakeOffline()
-	if change.Delete || strings.HasSuffix(r.URL.Path, "/position") {
+	if change.Delete || positionOnly {
 		offlineJSON(w, 200, map[string]bool{"ok": true})
 	} else {
 		offlineJSON(w, 200, note)
@@ -338,7 +452,7 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 			method, path = http.MethodPost, "/api/v1/books/"+remoteID+"/annotations"
 		}
 		note := items[index]
-		note.BookID = remoteID
+		note.BookID, note.Position = remoteID, b.serverAnchor(note.Position)
 		encoded, _ := json.Marshal(struct {
 			localAnnotation
 			Base int64 `json:"updated_at_base,omitempty"`
@@ -360,7 +474,7 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if at := annotationIndex(page.Items, noteID); at >= 0 {
 			remote = &page.Items[at]
 		}
-		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], *remote) {
+		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], b.localNote(*remote)) {
 			code = http.StatusOK
 		} else {
 			code = http.StatusConflict
@@ -370,26 +484,29 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(remote) != nil || remote.ID != noteID || remote.BookID != remoteID {
 			return
 		}
-		if change.Base == 0 && !sameLocalNote(items[index], *remote) {
+		if change.Base == 0 && !sameLocalNote(items[index], b.localNote(*remote)) {
 			code = http.StatusConflict
 		}
 	}
 	if code != http.StatusOK && code != http.StatusNoContent && code != http.StatusConflict && !(code == http.StatusNotFound && change.Delete) {
 		return
 	}
-	if remote != nil {
-		remote.BookID = id
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	current := l.books[id]
 	next, pending := current.NoteChanges[noteID]
-	if !pending || next.Base != change.Base || next.Conflict {
+	if !pending || next.Base != change.Base || next.Conflict || current.remoteID() != remoteID {
 		return
 	}
 	current.NoteChanges = maps.Clone(current.NoteChanges)
 	if code == http.StatusConflict {
-		next.Conflict, next.Server = true, remote
+		next.Conflict = true
+		if remote != nil {
+			projected := current.localNote(*remote)
+			next.Server = &projected
+		} else {
+			next.Server = nil
+		}
 		current.NoteChanges[noteID] = next
 	} else if next.Revision != change.Revision {
 		if remote != nil {
@@ -399,16 +516,34 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		}
 		current.NoteChanges[noteID] = next
 	} else {
+		// Сохраняем ожидающую правку, пока обновление кеша всех копий не завершилось.
+		if change.Delete || remote != nil {
+			for copyID, cached := range l.books {
+				if copyID == id || cached.remoteID() != remoteID ||
+					(cached.Record.DeviceBook && cached.ImportTarget != l.profileKey) ||
+					(cached.AnchorEquivalence == nil && current.AnchorEquivalence == nil) {
+					continue
+				}
+				if _, pending := cached.NoteChanges[noteID]; pending {
+					continue
+				}
+				if l.storeCachedNote(cached, noteID, remote) != nil {
+					return
+				}
+			}
+		}
 		delete(current.NoteChanges, noteID)
 		if remote != nil && !change.Delete {
 			items = localAnnotations(current)
 			if at := annotationIndex(items, noteID); at >= 0 {
-				items[at] = *remote
+				items[at] = current.localNote(*remote)
 				current.Notes, _ = json.Marshal(annotationPage{Items: items})
 			}
 		}
 	}
-	_ = l.setLocked(id, current)
+	if l.setLocked(id, current) == nil {
+		l.notesRevision++
+	}
 }
 
 func sameLocalNote(a, b localAnnotation) bool {

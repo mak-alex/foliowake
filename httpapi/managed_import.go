@@ -15,6 +15,9 @@ func (h *handler) importBooks(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	fromAndroid := r.Header.Get("X-LibreShelf-Client") == "android"
+	anchors := r.Header.Values("X-Foliowake-Anchor-Equivalence")
+	epubAnchors := len(anchors) == 1 && anchors[0] == service.EPUBCreatorOrderEquivalence
 	items := []service.ImportedBook{}
 	problems := []string{}
 	for count := 0; ; {
@@ -36,7 +39,12 @@ func (h *handler) importBooks(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		count++
-		item, err := h.app.ImportBook(r.Context(), name, part)
+		var item service.ImportedBook
+		if fromAndroid {
+			item, err = h.app.ImportBookForSync(r.Context(), name, part, epubAnchors)
+		} else {
+			item, err = h.app.ImportBook(r.Context(), name, part)
+		}
 		part.Close()
 		if err != nil {
 			problems = append(problems, name+": "+err.Error())

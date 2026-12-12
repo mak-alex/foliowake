@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"hash"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -25,6 +29,7 @@ type deviceImportProgress struct {
 
 type trackedImportReader struct {
 	source   io.Reader
+	digest   hash.Hash
 	library  *localLibrary
 	progress *deviceImportProgress
 }
@@ -35,6 +40,9 @@ func (r trackedImportReader) Read(buffer []byte) (int, error) {
 		r.library.mu.Lock()
 		if r.library.importActive == r.progress {
 			r.progress.Bytes += int64(n)
+			if r.digest != nil {
+				_, _ = r.digest.Write(buffer[:n])
+			}
 		}
 		r.library.mu.Unlock()
 	}
@@ -109,7 +117,12 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 		return "file"
 	}
 	parts := envelope.Bytes()
-	body := io.MultiReader(bytes.NewReader(parts[:start]), trackedImportReader{source: file, library: l, progress: progress}, bytes.NewReader(parts[start:]))
+	var digest hash.Hash
+	if b.Record.Format == "epub" {
+		digest = sha256.New()
+	}
+	stream := trackedImportReader{source: io.LimitReader(file, b.Bytes), digest: digest, library: l, progress: progress}
+	body := io.MultiReader(bytes.NewReader(parts[:start]), stream, bytes.NewReader(parts[start:]))
 	ctx, cancel := context.WithTimeout(s.ctx, 75*time.Second)
 	defer cancel()
 	request, err := s.newRequest(ctx, http.MethodPost, "/api/v1/imports/books", "", body)
@@ -119,6 +132,9 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 	request.ContentLength = b.Bytes + int64(len(parts))
 	request.Header.Set("Content-Type", form.FormDataContentType())
 	request.Header.Set("X-LibreShelf-Client", "android")
+	if b.Record.Format == "epub" {
+		request.Header.Set("X-Foliowake-Anchor-Equivalence", epubAnchorEquivalence)
+	}
 	response, err := s.client.Do(request)
 	if err != nil {
 		return "retry"
@@ -134,8 +150,12 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 		return "retry"
 	}
 	var result struct {
-		Items    []localRecord `json:"items"`
-		Problems []string      `json:"problems"`
+		Items []struct {
+			localRecord
+			Duplicate         bool               `json:"duplicate"`
+			AnchorEquivalence *anchorEquivalence `json:"anchor_equivalence"`
+		} `json:"items"`
+		Problems []string `json:"problems"`
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result) != nil {
 		return "retry"
@@ -152,24 +172,36 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if pair := remote.AnchorEquivalence; pair != nil {
+		if !remote.Duplicate || digest == nil || pair.Kind != epubAnchorEquivalence ||
+			progress.Bytes != b.Bytes || pair.UploadedContentID != "sha256:"+hex.EncodeToString(digest.Sum(nil)) ||
+			pair.RetainedContentID == pair.UploadedContentID || !validRawContentID(pair.RetainedContentID) {
+			return "rejected"
+		}
+	}
 	current := l.books[id]
 	if current.ImportTarget != b.ImportTarget || current.RemoteID != "" {
 		return ""
 	}
-	current.RemoteID = remote.ID
-	local := current.Record.State
-	if current.Pending && (readingChangedOnBoth(current.Remote.Position, local.Position, remote.State.Position) ||
-		readingChangedOnBoth(current.Remote.Status, local.Status, remote.State.Status) ||
-		readingChangedOnBoth(current.Remote.Rating, local.Rating, remote.State.Rating)) {
+	current.RemoteID, current.AnchorEquivalence = remote.ID, remote.AnchorEquivalence
+	local, base, server := current.Record.State, current.localState(current.Remote), current.localState(remote.State)
+	if current.Pending && (readingChangedOnBoth(base.Position, local.Position, server.Position) ||
+		readingChangedOnBoth(base.Status, local.Status, server.Status) ||
+		readingChangedOnBoth(base.Rating, local.Rating, server.Rating)) {
 		current.Conflict = true
 	}
-	current.Record.State = mergeReadingState(current.Record.State, current.Remote, remote.State)
+	current.Record.State = mergeReadingState(local, base, server)
 	current.Remote = remote.State
 	if l.setLocked(id, current) != nil {
 		return "retry"
 	}
 	l.importsSent++
 	return ""
+}
+
+func validRawContentID(id string) bool {
+	hexID, ok := strings.CutPrefix(id, "sha256:")
+	return ok && hexID == strings.ToLower(hexID) && validFingerprint(hexID)
 }
 
 func mergeReadingState(local, base, server recordState) recordState {

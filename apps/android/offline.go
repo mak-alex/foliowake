@@ -59,6 +59,8 @@ type localLibrary struct {
 	audioMu      sync.Mutex
 	audioFiles   map[string]nativeAudioEntry
 	audioBytes   int64
+
+	notesRevision uint64
 }
 
 type recordState struct {
@@ -94,18 +96,19 @@ type localRecord struct {
 }
 
 type localBook struct {
-	Record       localRecord                `json:"record"`
-	Bytes        int64                      `json:"bytes"`
-	CoverMIME    string                     `json:"cover_mime,omitempty"`
-	CoverChecked bool                       `json:"cover_checked,omitempty"`
-	Remote       recordState                `json:"remote"`
-	Pending      bool                       `json:"pending,omitempty"`
-	Conflict     bool                       `json:"conflict,omitempty"`
-	Notes        json.RawMessage            `json:"notes,omitempty"`
-	NoteChanges  map[string]localNoteChange `json:"note_changes,omitempty"`
-	ImportName   string                     `json:"import_name,omitempty"`
-	ImportTarget string                     `json:"import_target,omitempty"`
-	RemoteID     string                     `json:"remote_id,omitempty"`
+	Record            localRecord                `json:"record"`
+	Bytes             int64                      `json:"bytes"`
+	CoverMIME         string                     `json:"cover_mime,omitempty"`
+	CoverChecked      bool                       `json:"cover_checked,omitempty"`
+	Remote            recordState                `json:"remote"`
+	Pending           bool                       `json:"pending,omitempty"`
+	Conflict          bool                       `json:"conflict,omitempty"`
+	Notes             json.RawMessage            `json:"notes,omitempty"`
+	NoteChanges       map[string]localNoteChange `json:"note_changes,omitempty"`
+	ImportName        string                     `json:"import_name,omitempty"`
+	ImportTarget      string                     `json:"import_target,omitempty"`
+	RemoteID          string                     `json:"remote_id,omitempty"`
+	AnchorEquivalence *anchorEquivalence         `json:"anchor_equivalence,omitempty"`
 }
 
 func newOfflineSession(ctx context.Context, pair pairing, client *http.Client, dataDir string) (*readerSession, error) {
