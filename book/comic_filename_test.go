@@ -1,0 +1,41 @@
+package book
+
+import "testing"
+
+func TestInferComicFilename(t *testing.T) {
+	tests := []struct {
+		title                 string
+		folders               []string
+		series, volume, issue string
+		index                 float64
+	}{
+		{"Лунный порт № 02А — Над рекой", nil, "Лунный порт", "", "02А", 0},
+		{"Moon Keep Vol. 002 #2.5 - Arrival", []string{"Moon Keep"}, "Moon Keep", "2", "2.5", 2.5},
+		{"Moon Keep том 000 #0", nil, "Moon Keep", "0", "0", 0},
+		{"Moon Keep 009", []string{"(2024) Moon_Keep"}, "(2024) Moon_Keep", "", "009", 9},
+		{"Moon Keep 009", []string{"(2016) Moon_Keep"}, "(2016) Moon_Keep", "", "009", 9},
+		{"Moon-Keep 003B - An outer voyage", []string{"Volume 003", "Moon Keep"}, "Moon Keep", "3", "003B", 0},
+		{"#005", []string{"Vol 3", "Moon Keep"}, "Moon Keep", "3", "005", 5},
+		{"Moon Keep Year Two 002", []string{"Year Two", "Moon Keep"}, "Moon Keep — Year Two", "", "002", 2},
+		{"Moon Keep Year Three #002", []string{"Year Three", "Moon Keep"}, "Moon Keep — Year Three", "", "002", 2},
+		{"Moon Keep: Origins #01", []string{"Moon Keep"}, "Moon Keep: Origins", "", "01", 1},
+		{"Moon Keeper 008", []string{"Moon Keep"}, "", "", "", 0},
+		{"Moon Keep 008", []string{"Downloads"}, "", "", "", 0},
+		{"Moon Keep 2024", []string{"Moon Keep"}, "", "", "", 0},
+		{"Moon Keep (2025 Annual)", []string{"(2024) Moon Keep"}, "", "", "", 0},
+		{"Moon Keep v2 #003", []string{"Vol 1", "Moon Keep"}, "", "", "", 0},
+		{"Moon Keep #02-03", []string{"Moon Keep"}, "", "", "", 0},
+		{"Moon Keep #02 and #03", []string{"Moon Keep"}, "", "", "", 0},
+		{"Moon Keep 02 - 03", []string{"Moon Keep"}, "", "", "", 0},
+		{"#005", []string{"Downloads"}, "", "", "", 0},
+		{"2024 001", []string{"2024"}, "", "", "", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.title, func(t *testing.T) {
+			m := InferComicFilename(tc.title, tc.folders...)
+			if m.Title != tc.title || m.Series != tc.series || m.SeriesVolume != tc.volume || m.SeriesNumber != tc.issue || m.SeriesIndex != tc.index {
+				t.Fatalf("метаданные %q в %v: %+v", tc.title, tc.folders, m)
+			}
+		})
+	}
+}

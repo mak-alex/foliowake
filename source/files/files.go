@@ -96,6 +96,7 @@ func (p *Provider) Scan(ctx context.Context, def source.Definition, yield func(s
 	if !st.IsDir() {
 		base = filepath.Dir(root)
 	}
+	baseName := filepath.Base(base)
 	count := 0
 	emit := func(entry source.Entry) error {
 		if err := ctx.Err(); err != nil {
@@ -118,7 +119,7 @@ func (p *Provider) Scan(ctx context.Context, def source.Definition, yield func(s
 		rel = filepath.ToSlash(rel)
 		ext := source.NormalizeFormat(filepath.Ext(filename))
 		if ext == "zip" {
-			return p.scanZIP(ctx, sourceID, filename, rel, extensions, emit)
+			return p.scanZIP(ctx, sourceID, filename, rel, path.Join(baseName, path.Dir(rel)), extensions, emit)
 		}
 		if !extensions[ext] {
 			return nil
@@ -127,7 +128,7 @@ func (p *Provider) Scan(ctx context.Context, def source.Definition, yield func(s
 			Key: "file:" + rel, SourceID: sourceID, Location: source.Locator{Path: filename},
 			Format: ext, Size: info.Size(), Modified: info.ModTime().Unix(),
 			Revision:     fmt.Sprintf("%d:%s", info.ModTime().UnixNano(), fileRevision(info)),
-			Metadata:     book.Metadata{Title: strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))},
+			Metadata:     scannedMetadata(ext, info.Name(), rel, baseName),
 			Availability: "present",
 		})
 	}
@@ -197,7 +198,7 @@ func ZIPMemberKey(relativeArchive, member string) string {
 	return "zip:" + relativeArchive + "\x00" + member
 }
 
-func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel string, extensions map[string]bool, yield func(source.Entry) error) error {
+func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel, dir string, extensions map[string]bool, yield func(source.Entry) error) error {
 	zr, err := zip.OpenReader(filename)
 	if err != nil {
 		return fmt.Errorf("архив %s: %w", rel, err)
@@ -236,7 +237,7 @@ func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel string, 
 			Key: ZIPMemberKey(rel, name), SourceID: sourceID,
 			Location: source.Locator{Archive: filename, Member: name}, Format: ext,
 			Size: int64(f.UncompressedSize64), Modified: f.Modified.Unix(), CRC32: f.CRC32,
-			Metadata:     book.Metadata{Title: strings.TrimSuffix(path.Base(name), path.Ext(name))},
+			Metadata:     scannedMetadata(ext, path.Base(name), name, dir),
 			Availability: "present",
 		}
 		if err := yield(entry); err != nil {
@@ -244,4 +245,13 @@ func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel string, 
 		}
 	}
 	return nil
+}
+
+func scannedMetadata(format, name, relative, root string) book.Metadata {
+	title := strings.TrimSuffix(name, path.Ext(name))
+	if format == "cbr" || format == "cbz" {
+		dir := path.Join(root, path.Dir(relative))
+		return book.InferComicFilename(title, path.Base(dir), path.Base(path.Dir(dir)))
+	}
+	return book.Metadata{Title: title}
 }
