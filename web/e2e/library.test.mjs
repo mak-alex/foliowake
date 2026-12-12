@@ -3553,11 +3553,16 @@ test("browser-android-share Локальная книга и публичный 
     response.request().postDataJSON()?.kind === "book-file");
   await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
   assert.equal((await file).status(), 204);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  const archive = page.waitForResponse((response) => response.url() === android + "/android/share" &&
+    response.request().postDataJSON()?.kind === "book-zip");
+  await page.getByRole("menuitem", { name: "Поделиться в ZIP", exact: true }).tap();
+  assert.equal((await archive).status(), 204);
   assert.equal(await book.count(), 0);
   assert.equal(bookQRs, 1);
   assert.deepEqual(sent, [
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
-    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id },
+    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id }, { kind: "book-zip", id },
   ]);
 });
 

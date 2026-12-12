@@ -122,7 +122,11 @@ func importSharedFile(ctx context.Context, root *os.Root, path, staging string, 
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return false, errors.New("файл пуст или недоступен")
 	}
-	if info.Size() > offlineBookBytes {
+	limit := int64(offlineBookBytes)
+	if strings.EqualFold(filepath.Ext(path), ".zip") {
+		limit = maxLocalZIPBytes
+	}
+	if info.Size() > limit {
 		return false, source.ErrLimitExceeded
 	}
 	name := filepath.Base(path)
