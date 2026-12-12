@@ -3,7 +3,6 @@ package cbr
 import (
 	"context"
 	"encoding/xml"
-	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -19,6 +18,7 @@ type comicInfo struct {
 	XMLName     xml.Name `xml:"ComicInfo"`
 	Title       string   `xml:"Title"`
 	Series      string   `xml:"Series"`
+	Volume      string   `xml:"Volume"`
 	Number      string   `xml:"Number"`
 	Summary     string   `xml:"Summary"`
 	Writer      string   `xml:"Writer"`
@@ -60,14 +60,14 @@ func (a *archive) readInfo(ctx context.Context, options format.Options) comicInf
 }
 
 func (c comicInfo) metadata() book.Metadata {
+	volume, _ := book.NormalizeSeriesVolume(c.Volume)
 	m := book.Metadata{
 		Title: strings.TrimSpace(c.Title), Series: strings.TrimSpace(c.Series), SeriesNumber: strings.TrimSpace(c.Number),
-		Description: strings.TrimSpace(c.Summary), Language: strings.TrimSpace(c.Language), Publisher: strings.TrimSpace(c.Publisher),
+		SeriesVolume: volume,
+		Description:  strings.TrimSpace(c.Summary), Language: strings.TrimSpace(c.Language), Publisher: strings.TrimSpace(c.Publisher),
 		Authors: commaValues(c.Writer, c.Penciller, c.Inker, c.Colorist, c.CoverArtist, c.Letterer, c.Editor), Genres: commaValues(c.Genre),
 	}
-	if number, err := strconv.ParseFloat(m.SeriesNumber, 64); err == nil && number > 0 && !math.IsInf(number, 0) {
-		m.SeriesIndex = number
-	}
+	m.SeriesIndex = book.ComicIssueIndex(m.SeriesNumber)
 	return m
 }
 
