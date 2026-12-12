@@ -9040,10 +9040,18 @@ async function bootstrap() {
     pollTimer = setTimeout(pollJobs, 2000);
   }
 }
+async function pollAndroidStatus() {
+  try {
+    if (document.visibilityState !== "hidden") await refreshAndroidStatus();
+  } catch (e) {
+    if (e.name !== "AbortError") console.warn("Android status unavailable", e.message);
+  } finally {
+    setTimeout(pollAndroidStatus, 2500);
+  }
+}
 async function pollJobs() {
   try {
     if (document.visibilityState !== "hidden") {
-      await refreshAndroidStatus();
       if (androidClient && !S.android?.online) return;
       await loadJobs();
       await refreshVisibleCovers();
@@ -9058,6 +9066,7 @@ async function pollJobs() {
 }
 const started = bootstrap();
 fire(started);
+if (androidClient) setTimeout(pollAndroidStatus, 2000);
 window.mygo?.on?.("launcher-open-book", (id) => {
   if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id))
     fire(started.then(() => openBook(id)));
