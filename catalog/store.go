@@ -49,7 +49,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err = db.ExecContext(ctx, schema+textSchema+bibliographySchema+metadataHistorySchema+copySizeIndex+profileSchema); err != nil {
+	if _, err = db.ExecContext(ctx, schema+textSchema+bibliographySchema+metadataHistorySchema+copySizeIndex+profileSchema+inpxRevisionSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("схема каталога: %w", err)
 	}
