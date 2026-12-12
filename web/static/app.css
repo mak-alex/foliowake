@@ -1078,7 +1078,8 @@ small,
   gap: 18px 14px;
   align-content: start;
 }
-.book-card {
+.book-card,
+.catalog-placeholder-card {
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
@@ -1488,27 +1489,44 @@ small,
   justify-content: center;
   margin-top: 10px;
 }
-.skeleton-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
-  gap: 18px 14px;
+.catalog-placeholder {
+  pointer-events: none;
 }
-.skeleton {
-  height: 255px;
-  border-radius: 10px;
-  background: linear-gradient(
-    105deg,
-    var(--panel) 20%,
-    var(--raised) 40%,
-    var(--panel) 60%
-  );
-  background-size: 220% 100%;
-  animation: shimmer 1.6s infinite;
+.catalog-placeholder .skeleton,
+img.cover-loading {
+  background: var(--raised);
 }
-@keyframes shimmer {
-  to {
-    background-position: -220% 0;
+img.cover-loading {
+  color: transparent;
+}
+.catalog-placeholder span.skeleton:not(.list-cover) {
+  display: inline-block;
+  width: min(70%, 12em);
+  height: .65em;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.catalog-placeholder .book-author .skeleton,
+.catalog-placeholder .list-author .skeleton,
+.catalog-placeholder .book-bottom > .skeleton {
+  width: min(50%, 8em);
+}
+.catalog-placeholder .list-book-copy {
+  width: min(100%, 15em);
+}
+@media (hover: hover) and (pointer: fine) {
+  .catalog-placeholder {
+    animation: catalog-placeholder-pulse 1.25s ease-in-out 2;
   }
+}
+@keyframes catalog-placeholder-pulse {
+  50% { opacity: .75; }
+}
+img.cover-arrived {
+  animation: cover-arrive 160ms ease-out;
+}
+@keyframes cover-arrive {
+  from { opacity: .68; }
 }
 .mobile-only {
   display: none;
@@ -2155,8 +2173,7 @@ small,
   animation: catalog-enter 180ms cubic-bezier(.2, .7, .4, 1) both;
 }
 @keyframes catalog-enter {
-  from { opacity: .72; translate: 0 4px; }
-  to { opacity: 1; translate: 0 0; }
+  from { opacity: .72; }
 }
 .touch-shortcuts-off .keyhint {
   display: none;
@@ -3664,7 +3681,7 @@ small,
   .catalog-main .book-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--cover-width, 145px) * .9)), 1fr));
   }
-  .catalog-main .book-grid .book-card {
+  .catalog-main .book-grid :is(.book-card, .catalog-placeholder-card) {
     width: 100%;
     max-width: calc(var(--cover-width, 145px) * 1.08);
     justify-self: center;
@@ -3956,11 +3973,8 @@ small,
 }
 @media (any-pointer: coarse) {
   .catalog-scroll.catalog-enter > :nth-child(3),
-  .skeleton {
+  .catalog-placeholder {
     animation: none;
-  }
-  .skeleton {
-    background: var(--raised);
   }
   .book-card,
   .progress-track > span {
