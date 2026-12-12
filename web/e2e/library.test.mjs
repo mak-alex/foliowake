@@ -766,12 +766,15 @@ test("browser-07 Смена темы сохраняет временный яз�
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   await page.locator(".book-card").first().waitFor();
   const filters = page.getByRole("button", { name: "Все фильтры" });
-  await filters.click();
+  await page.evaluate(() => {
+    document.activeElement.blur();
+    document.getElementById("catalog-filters").click();
+  });
   const dialog = page.getByRole("dialog");
   await dialog.locator('input[name="language"][value="en"]').check();
   await dialog.getByRole("button", { name: "Применить фильтры" }).click();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(await filters.evaluate((button) => button === document.activeElement), true);
+  await page.waitForFunction(() => document.activeElement?.id === "catalog-filters", undefined, { timeout: 2000 });
   await openSettings(page);
   await page.getByRole("button", { name: "Сепия", exact: true }).click();
   await page.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
@@ -1140,7 +1143,10 @@ test("browser-20 Сложный фильтр показывает предвар
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   await page.locator(".book-card").nth(6).waitFor();
-  await page.getByRole("button", { name: "Сложный фильтр", exact: true }).click();
+  await page.evaluate(() => {
+    document.activeElement.blur();
+    document.getElementById("catalog-advanced-filter")?.click();
+  });
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Условие", exact: true }).first().selectOption("or");
   await dialog.getByRole("combobox", { name: "Поле", exact: true }).first().selectOption("format");
@@ -1166,6 +1172,7 @@ test("browser-20 Сложный фильтр показывает предвар
     await checking.promise;
     await dialog.waitFor({ state: "hidden", timeout: 2000 });
     await page.locator("#catalog-drawer").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.id === "catalog-advanced-filter", undefined, { timeout: 2000 });
   } finally {
     release.resolve();
   }
@@ -2726,7 +2733,7 @@ test("browser-android-device-facets Импортированный CBR дост�
     await applying.promise;
     await dialog.waitFor({ state: "hidden", timeout: 2000 });
     await page.locator("#catalog-drawer").waitFor({ state: "hidden" });
-    assert.ok(await filters.evaluate((button) => document.activeElement === button));
+    await page.waitForFunction(() => document.activeElement?.id === "catalog-filters", undefined, { timeout: 2000 });
   } finally {
     finishApply.resolve();
   }
