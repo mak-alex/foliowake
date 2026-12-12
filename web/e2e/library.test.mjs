@@ -2528,7 +2528,7 @@ test("browser-android-facets Фильтры переживают тайм-аут
     availability: "present", metadata_state: "enriched", state: { status: "unread" } };
   const localBook = { ...serverBook, id: "1234567890abcdef1234567890abcdef", format: "epub", metadata: { title: "Книга на устройстве", language: "en", genres: ["history"] } };
   const facetResult = (local) => ({
-    total: 1,
+    total: local ? 1 : 431583,
     genres: [{ value: local ? "history" : "sf", label: local ? "История" : "Фантастика", count: 1 }],
     languages: [{ value: local ? "en" : "ru", label: local ? "English" : "Русский", count: 1 }],
     formats: [{ value: local ? "epub" : "fb2", label: local ? "epub" : "fb2", count: 1 }],
@@ -2540,12 +2540,14 @@ test("browser-android-facets Фильтры переживают тайм-аут
   await page.route(`${android}/**`, async (route) => {
     const { pathname, search } = new URL(route.request().url());
     if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, auth_mode: "token", downloaded: 1 } });
+    if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 431583 : 1 } });
     if (pathname === "/api/v1/books") {
       const items = [online ? serverBook : localBook];
       return route.fulfill({ json: { items, total: items.length } });
     }
     if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [{ id: "home", name: "Домашний каталог", kind: "files", enabled: true }] : [], offline: !online } });
     if (pathname === "/api/v1/facets") {
+      if (new URLSearchParams(search).get("device") === "true") return route.fulfill({ json: facetResult(true) });
       const request = ++requests;
       if (request === 1) await first.promise;
       if (request <= 2 || facetFailure) return route.fulfill({ status: 504, json: { code: "server_timeout", error: "Сервер занят" } });
@@ -2560,17 +2562,23 @@ test("browser-android-facets Фильтры переживают тайм-аут
     await page.getByRole("row", { name: "Книга сервера", exact: true }).waitFor();
     await drawerToggle(page).tap();
     const sidebar = page.locator("#catalog-sidebar");
+    const remoteGenre = sidebar.locator('[data-filter="genre"][value="sf"]');
+    const localGenre = sidebar.locator('[data-filter="genre"][value="history"]');
     await sidebar.getByRole("button", { name: "Домашний каталог", exact: true }).waitFor();
-    await sidebar.getByText("Загружаем фильтры…", { exact: true }).waitFor({ timeout: 4000 });
+    await sidebar.getByText("Показаны значения с устройства", { exact: true }).waitFor();
+    await sidebar.getByText("Загружаем фильтры сервера…", { exact: true }).waitFor();
+    await localGenre.waitFor();
+    assert.match(await sidebar.locator('[data-section="all"]').innerText(), /431\s*583/);
     assert.equal(requests, 1, "Открытие шторки не прерывает первый запрос");
     first.resolve();
     const retry = sidebar.getByRole("button", { name: "Повторить загрузку фильтров", exact: true });
     await retry.waitFor();
+    await sidebar.getByText("Фильтры сервера временно недоступны", { exact: true }).waitFor();
+    assert.ok(await localGenre.isVisible(), "Локальные значения остаются после ошибки сервера");
     assert.equal(requests, 2, "После тайм-аута выполняется одна автоматическая попытка");
     await retry.tap();
-    const remoteGenre = sidebar.locator('[data-filter="genre"][value="sf"]');
-    const localGenre = sidebar.locator('[data-filter="genre"][value="history"]');
     await remoteGenre.waitFor();
+    assert.equal(await localGenre.count(), 0);
     for (const [kind, value] of [["language", "ru"], ["format", "fb2"]])
       await sidebar.locator(`[data-filter="${kind}"][value="${value}"]`).waitFor();
     assert.equal(await remoteGenre.locator("..").locator("small").innerText(), "1");
