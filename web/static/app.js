@@ -1048,7 +1048,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   previousDiscovery?.remove();
   previousCatalog?.remove();
   const sidebarScroll = document.querySelector(".sidebar-scroll")?.scrollTop ?? 0;
-  app.innerHTML = `<div class="app-shell ${androidClient ? "android-app" : ""} ${reading ? "reading-view" : ""} ${reading && S.reader.focus ? "reader-focus" : ""} ${shortcutsEnabled() ? "" : "touch-shortcuts-off"}">${topbar()}<div id="connection-state"></div><main id="workspace" class="workspace ${S.view === "settings" ? "settings-workspace" : ""}" tabindex="-1">${viewHTML(!!previousCatalog)}${drawerHTML()}</main></div>`;
+  app.innerHTML = `<div class="app-shell ${androidClient ? "android-app" : ""} ${reading && S.reader.focus ? "reader-focus" : ""} ${shortcutsEnabled() ? "" : "touch-shortcuts-off"}">${topbar()}${androidClient ? "" : '<div id="connection-state"></div>'}<main id="workspace" class="workspace ${S.view === "settings" ? "settings-workspace" : ""}" tabindex="-1">${viewHTML(!!previousCatalog)}${drawerHTML()}</main></div>`;
   const catalog = document.getElementById("catalog-scroll");
   if (previousCatalog) {
     catalog.replaceWith(previousCatalog);
@@ -1324,6 +1324,7 @@ function libraryHTML(keepCatalog = false) {
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
       <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
+    ${androidClient ? '<div id="connection-state"></div>' : ""}
     <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
@@ -4421,7 +4422,7 @@ const activityLabel = () => tr("Фоновые задачи", "Background tasks"
 function activityBell() {
   const reader = activityNarrationReader();
   const download = offlineVoiceActivity();
-  if (!serverVisible() && !reader && !download) return "";
+  if (!serverVisible() && !reader && !download) return '<span class="icon-btn notification-placeholder" aria-hidden="true"></span>';
   const narration = download || (reader ? narrationStatus(reader) : null);
   const busy = backgroundJobsActive() || narration?.busy;
   return ib("activity-bell", activityLabel(), "bell", `notification-button ${S.view === "jobs" ? "active" : ""}`, 'aria-describedby="bell-activity"')

@@ -526,6 +526,150 @@ test("browser-drawer Главная, шторка и быстрая смена �
   assert.equal(await drawer.isVisible(), false);
 });
 
+for (const mobile of [false, true]) {
+  test("browser-header-geometry " + (mobile ? "Android 360 px" : "настольный браузер"), { timeout: 35000 }, async (t) => {
+    const { page } = await openLibrary(t, mobile ? {
+      viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+    } : {});
+    const backend = new URL(page.url()).origin;
+    await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+    const id = await (await findBook(page, fixture)).getAttribute("data-book");
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    let pending = 1, online = false;
+    let delayedStatus;
+    if (mobile) {
+      const android = "http://reader.test.mygo.localhost";
+      await page.route(android + "/**", async (route) => {
+        const { pathname, search } = new URL(route.request().url());
+        if (pathname === "/android/status") {
+          if (online && delayedStatus) {
+            delayedStatus.started.resolve();
+            await delayedStatus.release.promise;
+          }
+          return route.fulfill({ json: { online, connected: true, pending } });
+        }
+        if (pathname === "/android/update") return route.fulfill({ status: 204 });
+        const headers = route.request().headers();
+        delete headers.origin;
+        return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+      });
+      await page.goto(android);
+    }
+    await page.route("**/api/v1/books/" + id + "/open", async (route) => {
+      requested.resolve();
+      await release.promise;
+      return route.fallback();
+    });
+    const nav = page.getByRole("navigation", { name: "Основные разделы" });
+    const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+    const header = page.locator(".topbar");
+    const iconPositions = () => page.evaluate(() => {
+      const element = document.querySelector(".topbar");
+      const icons = [...element.querySelectorAll("button:not(.notification-button)")].filter((button) => button.getClientRects().length);
+      return {
+        width: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        icons: icons.map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      };
+    });
+    if (mobile) {
+      await header.waitFor();
+      const offline = await iconPositions();
+      assert.equal(offline.scrollWidth, offline.width);
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      const status = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      delayedStatus = status;
+      online = true;
+      const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      try {
+        await refresh();
+        await status.started.promise;
+        assert.deepEqual(await iconPositions(), offline, "До ответа сервера шапка сохраняет координаты");
+      } finally {
+        delayedStatus = null;
+        status.release.resolve();
+      }
+      await bell.waitFor();
+      assert.deepEqual(await iconPositions(), offline, "После появления колокольчика иконки остаются на месте");
+      await openSettings(page);
+      await page.waitForURL(/#settings$/);
+      const settings = await iconPositions();
+      assert.deepEqual(settings, offline);
+      online = false;
+      await refresh();
+      await bell.waitFor({ state: "hidden" });
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      assert.deepEqual(await iconPositions(), settings, "В настройках пропажа колокольчика не сдвигает иконки");
+      online = true;
+      await refresh();
+      await bell.waitFor();
+      await nav.getByRole("button", { name: "Библиотека", exact: true }).tap();
+      assert.deepEqual(await iconPositions(), offline);
+    } else await bell.waitFor();
+    const readings = {};
+    t.after(() => t.diagnostic(JSON.stringify(readings)));
+    const measure = async (phase) => {
+      readings[phase] = await page.evaluate(() => {
+        const header = document.querySelector(".topbar").getBoundingClientRect();
+        const workspace = document.getElementById("workspace");
+        const content = workspace.firstElementChild;
+        const first = content.querySelector(":scope > :is(.catalog-toolbar, .reader-heading)") || content;
+        return {
+          header: header.height,
+          workspace: workspace.getBoundingClientRect().top,
+          first: first.getBoundingClientRect().top,
+        };
+      });
+    };
+    const book = await findBook(page, fixture);
+    if (mobile) await page.getByText("Синхронизация изменений", { exact: true }).waitFor();
+    await measure("library");
+    if (mobile) {
+      pending = 0;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.getByText("Синхронизация изменений", { exact: true }).waitFor({ state: "hidden" });
+      await measure("syncedLibrary");
+      pending = 1;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.getByText("Синхронизация изменений", { exact: true }).waitFor();
+    }
+    try {
+      if (mobile) {
+        await book.tap();
+        await page.getByRole("button", { name: "Начать чтение", exact: true }).tap();
+      } else await book.press("Enter");
+      await requested.promise;
+      await measure("opening");
+    } finally {
+      release.resolve();
+    }
+    await readText(page);
+    await measure("reader");
+    await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
+    await measure("theme");
+    await nav.getByRole("button", { name: "Заметки", exact: true }).click();
+    await page.waitForURL(/#notes$/);
+    await measure("notes");
+    await nav.getByRole("button", { name: "Коллекции", exact: true }).click();
+    await page.waitForURL(/#collections$/);
+    await measure("collections");
+    await page.getByRole("button", { name: "Создать коллекцию", exact: true }).click();
+    const modal = page.getByRole("dialog");
+    await modal.waitFor();
+    await modal.getByRole("button", { name: "Отмена", exact: true }).click();
+    await measure("closedDialog");
+    await nav.getByRole("button", { name: "Библиотека", exact: true }).click();
+    await page.waitForURL(/#library$/);
+    await measure("returned");
+    for (const [phase, bounds] of Object.entries(readings))
+      assert.deepEqual(bounds, readings.library, phase);
+  });
+}
+
 function fb2Book(title, chapters) {
   const sections = chapters.map((texts) => `<section>${texts.map((text) => `<p>${text}</p>`).join("")}</section>`);
   return `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>${title}</book-title><lang>ru</lang></title-info></description><body>${sections.join("")}</body></FictionBook>`;
