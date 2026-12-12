@@ -49,12 +49,17 @@ func checkUpdate(args []string) error {
 	flags.Visit(func(option *flag.Flag) { prepareRecovery = prepareRecovery || option.Name == "data" })
 	var installDir string
 	if *install {
-		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-			return errors.New("установка обновления доступна на macOS и Linux")
+		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+			return errors.New("установка обновления доступна на macOS, Linux и Windows")
 		}
 		if strings.TrimSpace(*profile) == "" {
 			return errors.New("для --install укажите --data PROFILE")
 		}
+		path, err := filepath.Abs(*profile)
+		if err != nil {
+			return err
+		}
+		*profile = path
 		executable, err := os.Executable()
 		if err != nil {
 			return err
@@ -63,8 +68,9 @@ func checkUpdate(args []string) error {
 		if err != nil {
 			return err
 		}
-		if filepath.Base(executable) != "foliowake" {
-			return errors.New("запустите ./foliowake из переносимой сборки")
+		name := service.PortableUpdateExecutableName()
+		if filepath.Base(executable) != name && !(runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), name)) {
+			return fmt.Errorf("запустите %s из переносимой сборки", name)
 		}
 		installDir = filepath.Dir(executable)
 	} else if prepareRecovery {
@@ -109,7 +115,10 @@ func checkUpdate(args []string) error {
 			return err
 		}
 		fmt.Printf("Установлен Foliowake %s: %s\nПредыдущая сборка: %s\nСнимок профиля: %s\n",
-			result.Version, installDir, updated.PreviousInstall, updated.RecoveryProfile)
+			result.Version, updated.Install, updated.PreviousInstall, updated.RecoveryProfile)
+		if runtime.GOOS == "windows" {
+			fmt.Printf("Запускайте выпуск из новой папки с тем же профилем: %s\n", *profile)
+		}
 		return nil
 	}
 	if *stage != "" {

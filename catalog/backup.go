@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"strings"
 )
@@ -29,7 +28,8 @@ func OpenSnapshotSource(ctx context.Context, path string) (*Store, error) {
 	if err := registerComicQueries(); err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
+	u := sqliteFileURL(path)
+	u.RawQuery = "mode=ro&_pragma=busy_timeout(5000)"
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err

@@ -36,11 +36,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	dbPath := filepath.ToSlash(path)
-	if filepath.VolumeName(path) != "" && !strings.HasPrefix(dbPath, "/") {
-		dbPath = "/" + dbPath
-	}
-	u := url.URL{Scheme: "file", Path: dbPath}
+	u := sqliteFileURL(path)
 	dsn := u.String() + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -69,6 +65,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{db: db}, nil
+}
+
+func sqliteFileURL(path string) url.URL {
+	dbPath := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" && !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
+	return url.URL{Scheme: "file", Path: dbPath}
 }
 
 func migrateInitial(ctx context.Context, db *sql.DB) error {
