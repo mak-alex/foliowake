@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"libreshelf/book"
 )
 
 func TestSaveFilteredNotesFromDevice(t *testing.T) {
@@ -17,8 +19,12 @@ func TestSaveFilteredNotesFromDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(session.close)
+	const citedID = "1732aac37bf643cea012790bb5cbce63"
 	fixtures := map[string][]localAnnotation{
-		"book-1": {{Kind: "note", Text: "Маяк на берегу", Tags: []string{"экспедиция"}}, {Kind: "bookmark", Text: "Маяк в закладке", Tags: []string{"экспедиция"}}},
+		"book-1": {
+			{ID: citedID, BookID: "book-1", Kind: "note", Text: "Маяк на берегу", Tags: []string{"экспедиция"}, Position: book.Position{Chapter: 7, Quote: "Порт"}},
+			{Kind: "bookmark", Text: "Маяк в закладке", Tags: []string{"экспедиция"}},
+		},
 		"book-2": {{Kind: "note", Text: "Маяк на карте", Tags: []string{"экспедиция"}}, {Kind: "note", Text: "Маяк в личных записях", Tags: []string{"личное"}}, {Kind: "note", Text: "Другой материал", Tags: []string{"экспедиция"}}},
 	}
 	session.local.mu.Lock()
@@ -28,7 +34,9 @@ func TestSaveFilteredNotesFromDevice(t *testing.T) {
 			session.local.mu.Unlock()
 			t.Fatal(err)
 		}
-		session.local.books[key] = localBook{Notes: raw}
+		session.local.books[key] = localBook{
+			Notes: raw, Record: localRecord{ID: key, Format: "pdf", Metadata: book.Metadata{Title: "Карта", Authors: []string{"Анна Лесная"}}},
+		}
 	}
 	session.local.mu.Unlock()
 	for format, ext := range map[string]string{"markdown": "md", "json": "json"} {
@@ -49,6 +57,19 @@ func TestSaveFilteredNotesFromDevice(t *testing.T) {
 				body := string(data)
 				if !strings.Contains(body, "Маяк на берегу") || !strings.Contains(body, "Маяк на карте") || strings.Contains(body, "в закладке") || strings.Contains(body, "личных") || strings.Contains(body, "Другой материал") {
 					t.Fatalf("в файл попала другая подборка: %s", body)
+				}
+				if format == "markdown" {
+					request := httptest.NewRequest(http.MethodGet, session.androidOrigin()+"/api/v1/annotations/"+citedID+"?format=markdown", nil)
+					recorder := httptest.NewRecorder()
+					if !session.readLocalNote(recorder, request, citedID) || recorder.Code != http.StatusOK {
+						t.Fatalf("копирование локальной цитаты: HTTP %d\n%s", recorder.Code, recorder.Body)
+					}
+					single := recorder.Body.String()
+					for _, fragment := range []string{"> Порт", "Анна Лесная · Карта · Страница 8", "libreshelf://annotation/" + citedID} {
+						if !strings.Contains(single, fragment) || !strings.Contains(body, single) {
+							t.Fatalf("копирование и выгрузка цитаты: %q, %s", fragment, body)
+						}
+					}
 				}
 				return "content://mock/" + name, nil
 			})

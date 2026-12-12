@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"unicode"
 
 	"libreshelf/book"
+	"libreshelf/web"
 )
 
 type localAnnotation struct {
@@ -104,7 +104,13 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 			}
 			notes := localAnnotations(item)
 			if index := annotationIndex(notes, id); index >= 0 {
-				offlineJSON(w, http.StatusOK, notes[index])
+				note := notes[index]
+				if r.URL.Query().Get("format") == "markdown" {
+					w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+					_, _ = io.WriteString(w, localAnnotationMarkdown(r, note, item.Record).String())
+				} else {
+					offlineJSON(w, http.StatusOK, note)
+				}
 				return true
 			}
 		}
@@ -148,11 +154,19 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = io.WriteString(w, "# Заметки LibreShelf\n\n")
 		for _, note := range items {
-			_, _ = fmt.Fprintf(w, "## %s — %s\n\n%s\n\n%s\n\n", note.BookTitle, note.Title, note.Position.Quote, note.Text)
+			_, _ = io.WriteString(w, localAnnotationMarkdown(r, note, l.books[note.BookID].Record).String())
 		}
 		return
 	}
 	offlineJSON(w, 200, annotationPage{Items: items})
+}
+
+func localAnnotationMarkdown(r *http.Request, a localAnnotation, record localRecord) web.AnnotationMarkdown {
+	return web.AnnotationMarkdown{
+		Title: a.Title, BookTitle: cmp.Or(record.Metadata.Title, a.BookTitle), Format: record.Format, Text: a.Text,
+		Author: strings.Join(record.Metadata.Authors, ", "), Position: a.Position, Tags: a.Tags,
+		Link: web.ExportAnnotationLink(r, a.ID),
+	}
 }
 
 func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, bookID, noteID string) bool {

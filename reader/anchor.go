@@ -20,6 +20,9 @@ func LocateAnnotation(ctx context.Context, doc *book.Document, original book.Pos
 	}
 	unresolved := AnnotationLocation{Status: "unresolved", Position: original}
 	if original.ContentID != "" && original.ContentID == doc.ContentID && validAnnotationPosition(doc, original) {
+		if doc.Format == "pdf" && doc.Pages > 0 && original.Page == 0 {
+			original.Page = original.Chapter + 1
+		}
 		return AnnotationLocation{Status: "exact", Position: original}, nil
 	}
 	if strings.TrimSpace(original.Quote) == "" {

@@ -84,7 +84,7 @@ func (s *Store) PersonalSnapshot(ctx context.Context, coverRoot string, maxBytes
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('annotations') WHERE name='tags')`).Scan(&tagsColumn); err != nil {
 		return data, 0, err
 	}
-	noteColumns := strings.Replace(annotationColumns, "b.title", "''", 1)
+	noteColumns := strings.Replace(annotationColumns, "b.title,b.author_text,b.format", "'','',''", 1)
 	if !tagsColumn {
 		noteColumns = strings.Replace(noteColumns, "a.tags", "'[]'", 1)
 	}

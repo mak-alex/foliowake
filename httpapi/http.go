@@ -669,6 +669,11 @@ func (h *handler) getAnnotation(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = h.app.Catalog.Get(r.Context(), value.BookID)
 	}
+	if err == nil && r.URL.Query().Get("format") == "markdown" {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		writeAnnotationMarkdown(w, r, value)
+		return
+	}
 	result(w, value, err)
 }
 func (h *handler) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
@@ -698,11 +703,15 @@ func (h *handler) exportAnnotations(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="libreshelf-notes.md"`)
 	_, _ = io.WriteString(w, "# Заметки LibreShelf\n\n")
 	for _, a := range items {
-		_, _ = fmt.Fprintf(w, "## %s — %s\n\n%s\n\n%s\n\n*%s · глава %d · страница %d*\n\n", a.BookTitle, a.Title, a.Position.Quote, a.Text, a.Kind, a.Position.Chapter+1, a.Position.Page)
-		if len(a.Tags) > 0 {
-			_, _ = fmt.Fprintf(w, "Теги: %s\n\n", strings.Join(a.Tags, ", "))
-		}
+		writeAnnotationMarkdown(w, r, a)
 	}
+}
+
+func writeAnnotationMarkdown(w io.Writer, r *http.Request, a catalog.Annotation) {
+	_, _ = io.WriteString(w, (web.AnnotationMarkdown{
+		Title: a.Title, BookTitle: a.BookTitle, Format: a.BookFormat, Author: a.BookAuthor, Text: a.Text,
+		Position: a.Position, Tags: a.Tags, Link: web.ExportAnnotationLink(r, a.ID),
+	}).String())
 }
 func (h *handler) collections(w http.ResponseWriter, r *http.Request) {
 	items, err := h.app.Catalog.Collections(r.Context())
