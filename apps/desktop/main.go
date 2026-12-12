@@ -126,7 +126,7 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 	}
 	mygo.BindAs("MobileServer", mobileServerIPC{mobile})
 	mygo.BindAs("DesktopCrash", &desktopCrash{dataDir: app.DataDir})
-	update := newDesktopUpdate(ctx, app.DataDir, configPath, apk, installReady, mobile.ListenAddress)
+	update := newDesktopUpdate(ctx, app.DataDir, configPath, apk, installReady, mobile.ListenAddress, app.CheckPortableUpdateLayout)
 	defer update.close()
 	mygo.BindAs("DesktopUpdate", update)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

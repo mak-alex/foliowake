@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"go/version"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -74,35 +73,17 @@ func preparePortableUpdate(ctx context.Context, installDir, profileDir string, s
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	installDir, err := realUpdateDirectory(installDir)
+	layout, err := inspectPortableUpdateLayout(installDir, profileDir, Version)
 	if err != nil {
 		return "", err
 	}
-	before, err := os.Stat(installDir)
-	if err != nil {
-		return "", err
-	}
-	if err := validatePortableInstall(installDir, Version); err != nil {
-		return "", err
-	}
-	profileDir, err = realUpdateDirectory(profileDir)
-	if err != nil {
-		return "", err
-	}
-	profile, err := os.Stat(profileDir)
-	if err != nil {
-		return "", err
-	}
-	parent := filepath.Dir(installDir)
-	if checkUpdateRecoveryParent(profile, parent) != nil || checkUpdateRecoveryParent(before, profileDir) != nil {
-		return "", errors.New("каталоги установки и профиля должны находиться отдельно друг от друга")
-	}
-	lock, err := lockPortableInstall(parent, filepath.Base(installDir))
+	parent := filepath.Dir(layout.installDir)
+	lock, err := lockPortableInstall(parent, filepath.Base(layout.installDir))
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
-	if err := sameUpdateDirectory(before, installDir); err != nil {
+	if err := sameUpdateDirectory(layout.installInfo, layout.installDir); err != nil {
 		return "", err
 	}
 	workspace, finish, err := makePortableUpdateWorkspace(parent, ".foliowake-prepared-")
@@ -117,7 +98,7 @@ func preparePortableUpdate(ctx context.Context, installDir, profileDir string, s
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := sameUpdateDirectory(before, installDir); err != nil {
+	if err := sameUpdateDirectory(layout.installInfo, layout.installDir); err != nil {
 		return "", err
 	}
 	prepared := filepath.Dir(path)

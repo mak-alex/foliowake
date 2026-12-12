@@ -127,7 +127,7 @@ esac
 	}
 }
 
-func TestPortableActivationRejectsOccupiedAndNestedProfilesBeforeStage(t *testing.T) {
+func TestPortableActivationRejectsOccupiedAndOverlappingRootsBeforeStage(t *testing.T) {
 	profile, install := portableActivationFixture(t)
 	release := portableActivationRelease()
 	neverStage := func(context.Context, releaseupdate.Result, string) (string, error) {
@@ -152,8 +152,8 @@ func TestPortableActivationRejectsOccupiedAndNestedProfilesBeforeStage(t *testin
 	if _, err := activatePortableUpdate(t.Context(), install, profile, Version, release, neverStage); !errors.Is(err, instance.ErrInUse) {
 		t.Fatalf("занятая установка принята: %v", err)
 	}
-	for _, pair := range [][2]string{{install, install}, {filepath.Dir(install), install}, {install, filepath.Dir(install)}} {
-		if _, err := activatePortableUpdate(t.Context(), pair[0], pair[1], Version, release, neverStage); err == nil || !strings.Contains(err.Error(), "отдельно") {
+	for _, profile := range []string{install, filepath.Dir(install)} {
+		if _, err := activatePortableUpdate(t.Context(), install, profile, Version, release, neverStage); err == nil || !strings.Contains(err.Error(), "совпадать с установкой или содержать её") {
 			t.Fatalf("пересекающиеся каталоги приняты: %v", err)
 		}
 	}

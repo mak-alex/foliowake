@@ -40,7 +40,7 @@ type desktopUpdate struct {
 	installPipe *os.File
 }
 
-func newDesktopUpdate(ctx context.Context, profile, config, apk, readyTicket string, listenAddress func() string) *desktopUpdate {
+func newDesktopUpdate(ctx context.Context, profile, config, apk, readyTicket string, listenAddress func() string, checkLayout func(string) error) *desktopUpdate {
 	update := &desktopUpdate{ctx: ctx, reveal: mygo.Shell.ShowItemInFolder, quit: mygo.App.Quit, profile: profile,
 		readyTicket: readyTicket, windowShown: make(chan struct{})}
 	executable, err := os.Executable()
@@ -67,6 +67,9 @@ func newDesktopUpdate(ctx context.Context, profile, config, apk, readyTicket str
 					current, err := os.Lstat(executable)
 					if err != nil || !os.SameFile(original, current) {
 						return nil, errors.New("исполняемый файл текущей установки переместился")
+					}
+					if err := checkLayout(install); err != nil {
+						return nil, err
 					}
 					plan := desktopInstallRequest{Profile: profile, Prepared: path, Version: version, MobileListen: listenAddress(), APK: apkPath, WorkingDir: workingDir}
 					return startDesktopInstallWorker(executable, install, plan)
