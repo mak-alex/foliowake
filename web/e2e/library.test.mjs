@@ -3063,6 +3063,48 @@ test("browser-android-update-legacy Обновление находится по
   await prompt.waitFor();
 });
 
+test("browser-android-update-github Подключение к домашнему серверу для обновления не требуется", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const version = "0.3.1", changes = ["Обновление доступно вне домашней сети."];
+  let checks = 0;
+  await page.clock.install();
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status")
+      return route.fulfill({ json: { online: false, connected: false, update_source: false, github_updates: true } });
+    if (pathname === "/android/update") {
+      checks++;
+      return checks === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { version, changes } });
+    }
+    if (pathname === "/android/update-progress")
+      return route.fulfill({ json: { stage: "idle", attempt: 0 } });
+    if (pathname === "/android/install-update") return route.fulfill({ status: 204 });
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  const initialCheck = page.waitForResponse(android + "/android/update");
+  await page.goto(android);
+  assert.equal((await initialCheck).status(), 503);
+  await page.locator("#catalog-scroll").waitFor();
+  await page.clock.fastForward(35_000);
+  const prompt = page.getByRole("dialog", { name: "Обновление Foliowake " + version, exact: true });
+  await prompt.waitFor();
+  assert.deepEqual(await prompt.getByRole("listitem").allTextContents(), changes);
+  await prompt.getByRole("button", { name: "Позже", exact: true }).tap();
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("server");
+  await page.locator("#android-server-settings").getByText("Работа на устройстве", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Что нового", exact: true }).tap();
+  const install = prompt.getByRole("link", { name: "Обновить", exact: true });
+  const path = "/android/install-update?version=" + version;
+  assert.equal(await install.getAttribute("href"), path);
+  const [response] = await Promise.all([page.waitForResponse(android + path), install.tap()]);
+  assert.equal(response.status(), 204);
+  assert.equal(checks, 2);
+});
+
 function narrationWave() {
   const sampleRate = 8000;
   const samples = sampleRate * 2;

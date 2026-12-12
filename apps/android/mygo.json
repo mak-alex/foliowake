@@ -4,5 +4,5 @@
   "identifier": "org.libreshelf.android",
   "urlSchemes": ["libreshelf"],
   "icon": "icon.png",
-  "version": "0.3.0"
+  "version": "0.3.1"
 }

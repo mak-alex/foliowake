@@ -122,7 +122,8 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 	}
 	event.PreventDefault()
 	u, err := url.Parse(event.URL)
-	if err != nil || !event.UserInitiated || u.User != nil || u.RawPath != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || !event.UserInitiated || u.User != nil || u.RawPath != "" || u.Fragment != "" ||
+		u.RawQuery != "" && u.Path != "/android/install-update" {
 		return
 	}
 	origin := u.Scheme + "://" + u.Host
@@ -141,7 +142,11 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 		case "/android/import-storage":
 			a.pickLocalBooks(importStorage)
 		case "/android/install-update":
-			a.installUpdate()
+			query, err := url.ParseQuery(u.RawQuery)
+			version := query.Get("version")
+			if err == nil && (u.RawQuery == "" || len(query) == 1 && len(query["version"]) == 1 && len(version) > 0 && len(version) <= 64) {
+				a.installUpdate(version)
+			}
 		case "/android/disconnect":
 			a.disconnect()
 		}

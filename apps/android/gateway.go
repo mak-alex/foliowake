@@ -43,6 +43,7 @@ type readerSession struct {
 	pair               pairing
 	host               string
 	client             *http.Client
+	githubUpdates      *http.Client
 	ctx                context.Context
 	close              context.CancelFunc
 	mux                *http.ServeMux
@@ -64,7 +65,7 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 	ctx, cancel := context.WithCancel(parent)
 	// Свой источник хранилища не смешивает черновики разных серверов.
 	sClient := pairingClient(client, pair)
-	s := &readerSession{pair: pair, host: "reader-" + strings.ToLower(rand.Text()), client: sClient, ctx: ctx, close: func() {
+	s := &readerSession{pair: pair, host: "reader-" + strings.ToLower(rand.Text()), client: sClient, githubUpdates: githubUpdateClient, ctx: ctx, close: func() {
 		cancel()
 		if pair.pin != "" {
 			sClient.CloseIdleConnections()

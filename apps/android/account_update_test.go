@@ -71,7 +71,7 @@ func TestDownloadUpdateVerifiesDigestBeforeReplacement(t *testing.T) {
 	s := newReaderSession(t.Context(), pairing{origin: origin}, lanClient())
 	defer s.close()
 	target := filepath.Join(t.TempDir(), "verified-update.apk")
-	update := androidUpdate{origin: origin, build: web.AndroidPackage{Version: "0.1.2", Code: 102, Size: int64(len(body)), SHA256: strings.Repeat("0", 64)}}
+	update := androidUpdate{apk: server.URL + web.AndroidPackagePath, client: s.client, build: web.AndroidPackage{Version: "0.1.2", Code: 102, Size: int64(len(body)), SHA256: strings.Repeat("0", 64)}}
 	if err := s.downloadUpdate(t.Context(), update, target, &androidUpdateProgress{}); err == nil {
 		t.Fatal("файл с неверной контрольной суммой принят")
 	}
@@ -121,6 +121,7 @@ func TestAPKCheckDistinguishesUnavailableFromNoUpdateWhenPairedOffline(t *testin
 			origin, _ := url.Parse(server.URL)
 			s := newReaderSession(t.Context(), pairing{origin: origin, token: strings.Repeat("p", 40)}, lanClient())
 			defer s.close()
+			s.githubUpdates = nil
 			s.setDiscoveredUpdateSource([]landiscovery.Server{{HTTP: netip.MustParseAddrPort("192.168.1.9:7410")}})
 			w := httptest.NewRecorder()
 			s.serveUpdateStatus(w, httptest.NewRequest(http.MethodGet, "/android/update", nil),
@@ -199,7 +200,7 @@ func TestUnpairedAPKCheckUsesOnePrivateServerAndKeepsVerifiedSource(t *testing.T
 	s.setDiscoveredUpdateSource([]landiscovery.Server{{HTTP: advertised}})
 	checkStatus(true)
 	update, err := s.updateInfo(t.Context(), func(context.Context) (int64, error) { return 201, nil })
-	if err != nil || update.origin == nil || update.origin.Host != advertised.String() {
+	if err != nil || update.apk != "http://"+advertised.String()+web.AndroidPackagePath {
 		t.Fatalf("проверка обнаруженного сервера: %v", err)
 	}
 	s.setDiscoveredUpdateSource([]landiscovery.Server{{HTTP: other}})

@@ -43,9 +43,12 @@ func (a *mobileApp) chooseEmail() {
 }
 
 type androidUpdate struct {
-	origin *url.URL
+	apk    string
+	client *http.Client
 	build  web.AndroidPackage
 }
+
+const androidUpdateCheckTimeout = 6 * time.Second
 
 type androidUpdateProgress struct {
 	Stage    string `json:"stage"`
@@ -84,44 +87,63 @@ func (s *readerSession) updateSource() *url.URL {
 	return s.discoveredAPK.Load()
 }
 
-func (u androidUpdate) request(ctx context.Context, path string) (*http.Request, error) {
-	target := url.URL{Scheme: u.origin.Scheme, Host: u.origin.Host, Path: path}
-	return http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-}
-
 func (s *readerSession) updateInfo(ctx context.Context, installedVersion func(context.Context) (int64, error)) (androidUpdate, error) {
-	update := androidUpdate{origin: s.updateSource()}
-	if update.origin == nil {
-		return androidUpdate{}, nil
-	}
 	version, err := installedVersion(ctx)
 	if err != nil || version < 1 {
-		return androidUpdate{}, errors.New("Не удалось определить установленную версию LibreShelf")
+		return androidUpdate{}, errors.New("Не удалось определить установленную версию Foliowake")
 	}
-	req, err := update.request(ctx, web.AndroidUpdatePath)
-	if err != nil {
-		return androidUpdate{}, errors.New("Не удалось подготовить проверку обновления")
+	var lanErr error
+	if origin := s.updateSource(); origin != nil {
+		target := url.URL{Scheme: origin.Scheme, Host: origin.Host, Path: web.AndroidUpdatePath}
+		lanCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		build, err := updateManifest(lanCtx, s.client, target.String())
+		cancel()
+		if err == nil && build.Code > version {
+			target.Path = web.AndroidPackagePath
+			return androidUpdate{apk: target.String(), client: s.client, build: build}, nil
+		}
+		lanErr = err
 	}
-	response, err := s.client.Do(req)
+	if s.githubUpdates != nil {
+		return githubUpdate(ctx, s.githubUpdates, version)
+	}
+	return androidUpdate{}, lanErr
+}
+
+func updateManifest(ctx context.Context, client *http.Client, address string) (web.AndroidPackage, error) {
+	var build web.AndroidPackage
+	found, err := updateJSON(ctx, client, address, &build, 4096)
+	if err != nil || !found {
+		return web.AndroidPackage{}, err
+	}
+	if !build.Valid() {
+		return web.AndroidPackage{}, errors.New("Сервер вернул некорректное описание обновления")
+	}
+	return build, nil
+}
+
+func updateJSON(ctx context.Context, client *http.Client, address string, target any, limit int64) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return androidUpdate{}, errors.New("Сервер обновлений недоступен. Повторите проверку позже")
+		return false, errors.New("Не удалось подготовить проверку обновления")
+	}
+	req.Header.Set("Accept", "application/json")
+	response, err := client.Do(req)
+	if err != nil {
+		return false, errors.New("Сервер обновлений недоступен. Повторите проверку позже")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusNoContent {
-		return androidUpdate{}, nil
+		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return androidUpdate{}, errors.New("Сервер не смог проверить обновление. Повторите проверку позже")
+		return false, errors.New("Сервер не смог проверить обновление. Повторите проверку позже")
 	}
-	const manifestLimit = 4096
-	data, err := io.ReadAll(io.LimitReader(response.Body, manifestLimit+1))
-	if err != nil || len(data) > manifestLimit || json.Unmarshal(data, &update.build) != nil || !update.build.Valid() {
-		return androidUpdate{}, errors.New("Сервер вернул некорректное описание обновления")
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || int64(len(data)) > limit || json.Unmarshal(data, target) != nil {
+		return false, errors.New("Сервер вернул некорректное описание обновления")
 	}
-	if update.build.Code <= version {
-		return androidUpdate{}, nil
-	}
-	return update, nil
+	return true, nil
 }
 
 func (s *readerSession) updateStatus(w http.ResponseWriter, r *http.Request) {
@@ -129,14 +151,14 @@ func (s *readerSession) updateStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *readerSession) serveUpdateStatus(w http.ResponseWriter, r *http.Request, installedVersion func(context.Context) (int64, error)) {
-	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), androidUpdateCheckTimeout)
 	defer cancel()
 	w.Header().Set("Cache-Control", "no-store")
 	update, err := s.updateInfo(ctx, installedVersion)
 	switch {
 	case err != nil:
 		offlineError(w, http.StatusServiceUnavailable, "update_unavailable", err.Error())
-	case update.origin == nil:
+	case update.apk == "":
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		// Данные проверки и адрес сервера используются только нативным установщиком.
@@ -144,7 +166,7 @@ func (s *readerSession) serveUpdateStatus(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (a *mobileApp) installUpdate() {
+func (a *mobileApp) installUpdate(version string) {
 	if a.updating || a.session == nil {
 		return
 	}
@@ -153,7 +175,7 @@ func (a *mobileApp) installUpdate() {
 	progress := session.beginUpdate()
 	file := filepath.Join(a.dataDir, "verified-update.apk")
 	go func() {
-		terminal := session.runUpdate(file, progress, platformandroid.Version, platformandroid.InstallUpdate)
+		terminal := session.runUpdate(file, version, progress, platformandroid.Version, platformandroid.InstallUpdate)
 		mygo.RunOnMain(func() {
 			a.updating = false
 			session.publishUpdate(terminal)
@@ -161,11 +183,11 @@ func (a *mobileApp) installUpdate() {
 	}()
 }
 
-func (s *readerSession) runUpdate(file string, progress androidUpdateProgress, installedVersion func(context.Context) (int64, error), install func(context.Context, string) error) androidUpdateProgress {
-	ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+func (s *readerSession) runUpdate(file, version string, progress androidUpdateProgress, installedVersion func(context.Context) (int64, error), install func(context.Context, string) error) androidUpdateProgress {
+	ctx, cancel := context.WithTimeout(s.ctx, androidUpdateCheckTimeout)
 	update, err := s.updateInfo(ctx, installedVersion)
 	cancel()
-	if err == nil && update.origin == nil {
+	if err == nil && (update.apk == "" || version != "" && update.build.Version != version) {
 		err = errors.New("Обновление сейчас недоступно. Проверьте наличие новой версии ещё раз")
 	}
 	if err == nil {
@@ -198,18 +220,18 @@ func (w updateProgressWriter) Write(p []byte) (int, error) {
 
 func (s *readerSession) downloadUpdate(ctx context.Context, update androidUpdate, destination string, progress *androidUpdateProgress) error {
 	build := update.build
-	if update.origin == nil || !build.Valid() {
+	if update.apk == "" || update.client == nil || !build.Valid() {
 		return errors.New("Сервер вернул некорректное описание обновления")
 	}
 	progress.Stage, progress.Total = "downloading", build.Size
 	s.publishUpdate(*progress)
-	req, err := update.request(ctx, web.AndroidPackagePath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, update.apk, nil)
 	if err != nil {
 		return err
 	}
-	response, err := s.client.Do(req)
+	response, err := update.client.Do(req)
 	if err != nil {
-		return errors.New("Не удалось скачать обновление с домашнего сервера")
+		return errors.New("Не удалось скачать обновление. Проверьте подключение")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.ContentLength != -1 && response.ContentLength != build.Size {

@@ -67,7 +67,7 @@ func TestUpdateProgressReportsStreamAndInstallerFailure(t *testing.T) {
 	installing := make(chan androidUpdateProgress, 1)
 	destination := filepath.Join(t.TempDir(), "verified-update.apk")
 	go func() {
-		done <- s.runUpdate(destination, start, func(context.Context) (int64, error) { return 299, nil }, func(_ context.Context, path string) error {
+		done <- s.runUpdate(destination, build.Version, start, func(context.Context) (int64, error) { return 299, nil }, func(_ context.Context, path string) error {
 			installing <- s.currentUpdateProgress()
 			if b, err := os.ReadFile(path); err != nil || string(b) != body {
 				return errors.New("в установщик передана неверная сборка")
@@ -106,7 +106,7 @@ func TestUpdateProgressReportsStreamAndInstallerFailure(t *testing.T) {
 		t.Fatalf("Повторная попытка не начала загрузку заново: %+v", retry)
 	}
 	release <- struct{}{}
-	s.publishUpdate(s.runUpdate(destination, retry, func(context.Context) (int64, error) { return 299, nil }, func(context.Context, string) error { return nil }))
+	s.publishUpdate(s.runUpdate(destination, build.Version, retry, func(context.Context) (int64, error) { return 299, nil }, func(context.Context, string) error { return nil }))
 	if got := read(); got.Stage != "handed_off" || got.Attempt != 2 || got.Received != build.Size || got.Error != "" {
 		t.Fatalf("Не отражена передача установщику Android: %+v", got)
 	}

@@ -172,7 +172,7 @@ const noData = (ic, title, description, actions = "") =>
   `<div class="empty-state"><div class="empty-icon">${icon(ic)}</div><h2>${esc(title)}</h2><p>${esc(description)}</p>${actions ? `<div class="row wrap">${actions}</div>` : ""}</div>`;
 let androidAPKAvailable = false;
 let androidUpdate = null, nextAndroidUpdate = 0, androidUpdateCheck = null, androidUpdateFailures = 0, androidInstall = null;
-const hasAndroidUpdateSource = (status = S.android) => !!(status?.connected || status?.update_source);
+const hasAndroidUpdateSource = (status = S.android) => androidClient && !!(status?.connected || status?.update_source || status?.github_updates);
 const currentAndroidInstall = () => androidInstall?.started && (androidInstall.active || !androidUpdate || androidInstall.build.version === androidUpdate.version) ? androidInstall : null;
 const androidUpdateHTML = () => currentAndroidInstall() ? btn("android-update-details", tr("Ход обновления", "Update progress"), "download", "small outline")
   : !hasAndroidUpdateSource() ? "" : androidUpdate
@@ -820,7 +820,7 @@ function paintAndroidInstall(state) {
   size.hidden = !state.active || (!total && !received);
   const sizeText = total ? `${Math.floor(percent)}% · ${fileSize(Math.min(received, total))} / ${fileSize(total)}` : fileSize(received);
   if (!size.hidden && size.textContent !== sizeText) size.textContent = sizeText;
-  const submit = dialog.querySelector('a[href="/android/install-update"]');
+  const submit = dialog.querySelector("footer a.primary");
   const blocked = state.attempt === null || state.active;
   submit.setAttribute("aria-disabled", String(blocked));
   submit.tabIndex = blocked ? -1 : 0;
@@ -857,6 +857,7 @@ async function monitorAndroidInstall(state) {
       state.attempt = report.attempt;
       state.active = active;
       state.report = report;
+      if (report.stage === "error" && S.android?.github_updates) void checkAndroidUpdate(true);
     }
   } catch {
     state.progressUnavailable = true;
@@ -885,7 +886,8 @@ function showAndroidUpdate(automatic = false) {
   const state = androidInstall = previous || { build, attempt: null, active: false };
   const notes = changes?.length
     ? `<ul>${changes.map((change) => `<li>${esc(change)}</li>`).join("")}</ul>`
-    : `<p>${esc(tr("Сервер не передал список изменений.", "The server supplied no release notes."))}</p>`;
+    : `<p>${esc(tr("Для этой версии нет списка изменений.", "This version has no release notes."))}</p>`;
+  const installURL = S.android?.github_updates ? "/android/install-update?version=" + encodeURIComponent(version) : "/android/install-update";
   showModal(
     tr("Обновление Foliowake ", "Foliowake update ") + version,
     "",
@@ -893,11 +895,11 @@ function showAndroidUpdate(automatic = false) {
       <div class="android-update-progress" hidden><p role="status"></p><div class="progress-track indeterminate" role="progressbar" aria-label="${esc(tr("Ход загрузки APK", "APK download progress"))}" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div><small class="android-update-progress-size muted" hidden></small></div>`,
     null,
     tr("Обновить", "Update"),
-    { className: "android-update-modal", cancelText: tr("Позже", "Later"), confirmLink: "/android/install-update", onCancel: acknowledge },
+    { className: "android-update-modal", cancelText: tr("Позже", "Later"), confirmLink: installURL, onCancel: acknowledge },
   );
   const dialog = layer.querySelector(".android-update-modal");
   dialog.dataset.updateVersion = version;
-  dialog.querySelector('a[href="/android/install-update"]').addEventListener("click", (event) => {
+  dialog.querySelector("footer a.primary").addEventListener("click", (event) => {
     if (state.attempt === null || state.active) {
       event.preventDefault();
       return;
@@ -924,13 +926,16 @@ function checkAndroidUpdate(force = false) {
     return await reply.json();
   }).then((build) => {
     androidUpdateFailures = 0;
-    nextAndroidUpdate = Date.now() + 60_000;
+    nextAndroidUpdate = Date.now() + (S.android?.github_updates ? 15 * 60_000 : 60_000);
     androidUpdate = hasAndroidUpdateSource() && build?.version ? build : null;
     return { build: androidUpdate };
   }).catch(() => {
-    androidUpdate = null;
-    nextAndroidUpdate = Date.now() + Math.min(60_000, 2500 * 2 ** Math.min(androidUpdateFailures++, 5));
-    if (!currentAndroidInstall() && layer.querySelector(".android-update-modal")) closeModal(false);
+    const github = S.android?.github_updates;
+    if (!github) {
+      androidUpdate = null;
+      if (!currentAndroidInstall() && layer.querySelector(".android-update-modal")) closeModal(false);
+    }
+    nextAndroidUpdate = Date.now() + Math.min(github ? 300_000 : 60_000, (github ? 30_000 : 2500) * 2 ** Math.min(androidUpdateFailures++, 5));
     return { error: true };
   }).finally(() => {
     androidUpdateCheck = null;
@@ -8337,7 +8342,10 @@ async function refreshAndroidStatus(checkNow = false) {
     nextAndroidUpdate = 0;
     androidUpdateFailures = 0;
     if (!currentAndroidInstall() && layer.querySelector(".android-update-modal")) closeModal(false);
-  } else void checkAndroidUpdate(checkNow || !!previous && !previous.online && next.online);
+  } else {
+    const localSourceAppeared = previous && (!previous.online && next.online || !previous.update_source && next.update_source);
+    void checkAndroidUpdate(localSourceAppeared || checkNow && !next.github_updates);
+  }
   updateConnection();
   showAndroidUpdate(true);
   if (!previous) return;
