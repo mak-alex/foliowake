@@ -11,6 +11,7 @@ import (
 	"libreshelf/config"
 	"libreshelf/httpapi"
 	"libreshelf/jobs"
+	"libreshelf/mobilehost"
 	"libreshelf/service"
 	"libreshelf/source"
 	"libreshelf/tui"
@@ -53,6 +54,12 @@ func run() error {
 	address := flags.String("addr", "", "адрес HTTP-сервера")
 	openBrowser := flags.Bool("open-browser", false, "открыть локальный каталог в браузере после запуска сервера")
 	apk := flags.String("apk", "", "путь к готовому APK для загрузки с телефона")
+	var webHost, webCert, webKey string
+	if command == "serve-mobile" {
+		flags.StringVar(&webHost, "web-host", "", "DNS-имя браузерного HTTPS")
+		flags.StringVar(&webCert, "web-cert", "", "файл сертификата и цепочки браузерного HTTPS")
+		flags.StringVar(&webKey, "web-key", "", "файл закрытого ключа браузерного HTTPS")
+	}
 	kind := flags.String("kind", "", "files, inpx или opds")
 	path := flags.String("path", "", "путь к файлу или папке")
 	archiveRoot := flags.String("archive-root", "", "каталог ZIP для INPX")
@@ -124,6 +131,12 @@ func run() error {
 	switch command {
 	case "tui":
 		return tui.Run(ctx, app)
+	case "serve-mobile":
+		certificate, err := mobilehost.LoadBrowserCertificate(webHost, webCert, webKey)
+		if err != nil {
+			return err
+		}
+		return serveMobile(ctx, app, *address, *apk, certificate)
 	case "serve":
 		c := app.Config()
 		if *apk == "" {
@@ -377,6 +390,8 @@ func usage() {
 
   libreshelf tui   --data DIR
   libreshelf serve --data DIR [--addr 127.0.0.1:7410] [--open-browser]
+  libreshelf serve-mobile --data DIR [--addr 0.0.0.0:7410] [--apk FILE]
+                        [--web-host NAME --web-cert CERT.pem --web-key KEY.pem]
   libreshelf demo  --data DIR
   libreshelf import --data DIR --path COLLECTION.inpx --archive-root BOOKS_DIR
   libreshelf import --data DIR --path BOOK_OR_DIRECTORY

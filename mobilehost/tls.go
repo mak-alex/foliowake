@@ -1,4 +1,4 @@
-package main
+package mobilehost
 
 import (
 	"crypto/ed25519"
@@ -21,6 +21,38 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 	"libreshelf/web"
 )
+
+// BrowserCertificate назначает отдельный сертификат точному DNS-имени браузерного клиента.
+type BrowserCertificate struct {
+	host  string
+	value tls.Certificate
+}
+
+// LoadBrowserCertificate проверяет имя и материалы защищённого браузерного подключения.
+func LoadBrowserCertificate(host, certificatePath, keyPath string) (*BrowserCertificate, error) {
+	if host == "" && certificatePath == "" && keyPath == "" {
+		return nil, nil
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || net.ParseIP(host) != nil || certificatePath == "" || keyPath == "" {
+		return nil, errors.New("для браузерного HTTPS укажите вместе DNS-имя, сертификат и ключ")
+	}
+	certificate, err := tls.LoadX509KeyPair(certificatePath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("загрузка сертификата браузерного HTTPS: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("проверка сертификата браузерного HTTPS: %w", err)
+	}
+	if err := leaf.VerifyHostname(host); err != nil {
+		return nil, fmt.Errorf("имя браузерного HTTPS: %w", err)
+	}
+	if now := time.Now(); now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return nil, errors.New("сертификат браузерного HTTPS находится вне срока действия")
+	}
+	return &BrowserCertificate{host: host, value: certificate}, nil
+}
 
 func mobileCertificate(dir string, addresses []string) (tls.Certificate, string, error) {
 	key, err := mobileKey(filepath.Join(dir, ".mobile-tls-key"))
@@ -89,7 +121,7 @@ func mobileKey(path string) (ed25519.PrivateKey, error) {
 }
 
 // InviteQR связывает одноразовое приглашение с доверенным ключом домашнего сервера.
-func (m *MobileServer) InviteQR(invite string) (map[string]string, error) {
+func (m *Server) InviteQR(invite string) (map[string]string, error) {
 	if len(invite) < 24 || len(invite) > 128 || strings.ContainsFunc(invite, func(r rune) bool {
 		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-')
 	}) {
@@ -109,7 +141,7 @@ func (m *MobileServer) InviteQR(invite string) (map[string]string, error) {
 }
 
 // DeviceInviteQR формирует ссылку на страницу подключения в локальной сети.
-func (m *MobileServer) DeviceInviteQR(invite string) (map[string]string, error) {
+func (m *Server) DeviceInviteQR(invite string) (map[string]string, error) {
 	code, err := base64.RawURLEncoding.Strict().DecodeString(invite)
 	if len(invite) != 43 || len(code) != 32 || err != nil {
 		return nil, errors.New("некорректное приглашение")
@@ -136,7 +168,7 @@ func (m *MobileServer) DeviceInviteQR(invite string) (map[string]string, error) 
 }
 
 // OwnerQR выдаёт защищённый QR исключительно доверенному окну владельца.
-func (m *MobileServer) OwnerQR() (map[string]string, error) {
+func (m *Server) OwnerQR() (map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active == nil {
