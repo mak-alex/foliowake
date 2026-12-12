@@ -14,8 +14,10 @@ import (
 
 func checkUpdate(args []string) error {
 	flags := flag.NewFlagSet("check-update", flag.ContinueOnError)
+	directory := flags.String("download", "", "существующий каталог для сохранения проверенного архива")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "foliowake check-update — проверить стабильную версию и показать переносимый архив.")
+		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -42,10 +44,22 @@ func checkUpdate(args []string) error {
 	}
 	fmt.Printf("\nВыпуск: %s\n", result.URL)
 	if result.Package == nil {
-		fmt.Println("Для этой системы в выпуске нет совместимого переносимого архива.")
+		message := "Для этой системы в выпуске нет совместимого переносимого архива."
+		if *directory != "" {
+			return errors.New(message)
+		}
+		fmt.Println(message)
 		return nil
 	}
 	fmt.Printf("Переносимый архив: %s (%d байт)\nСкачать: %s\nSHA-256: %s\n",
 		result.Package.Name, result.Package.Size, result.Package.URL, result.Package.SHA256)
+	if *directory != "" {
+		fmt.Fprintln(os.Stderr, "Скачиваем архив и проверяем SHA-256…")
+		path, err := releaseupdate.Download(ctx, result, *directory)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Проверенный архив сохранён: %s\n", path)
+	}
 	return nil
 }

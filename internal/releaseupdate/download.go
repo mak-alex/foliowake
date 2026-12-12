@@ -1,0 +1,127 @@
+package releaseupdate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const maxPortableArchiveBytes = 512 << 20
+
+var errDownloadRedirect = errors.New("GitHub перенаправил загрузку на неожиданный адрес")
+
+// Download сохраняет проверенный архив в новом каталоге внутри directory.
+func Download(ctx context.Context, release Result, directory string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	return download(ctx, &http.Client{CheckRedirect: checkDownloadRedirect}, release, currentPackageTarget(), directory)
+}
+
+func checkDownloadRedirect(request *http.Request, previous []*http.Request) error {
+	target := request.URL
+	if len(previous) == 1 && target.Scheme == "https" && target.User == nil && target.Fragment == "" &&
+		(target.Host == "release-assets.githubusercontent.com" || target.Host == "objects.githubusercontent.com") {
+		request.Header.Del("Referer")
+		return nil
+	}
+	return errDownloadRedirect
+}
+
+func download(ctx context.Context, client *http.Client, release Result, target, directory string) (string, error) {
+	archive := release.Package
+	if !release.Newer || archive == nil || target == "" {
+		return "", errors.New("нет нового совместимого переносимого архива")
+	}
+	name, address := portablePackage(release.Version, target)
+	if _, valid := releaseVersion(release.Version); !valid || archive.Name != name || archive.URL != address ||
+		archive.Size <= 0 || archive.Size > maxPortableArchiveBytes || !digestPattern.MatchString("sha256:"+archive.SHA256) {
+		return "", errors.New("некорректные сведения о переносимом архиве GitHub")
+	}
+	if directory == "" {
+		return "", errors.New("укажите каталог для сохранения архива")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept-Encoding", "identity")
+	response, err := client.Do(request)
+	if err != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if errors.Is(err, errDownloadRedirect) {
+			return "", errDownloadRedirect
+		}
+		// Ошибка транспорта может содержать подписанный адрес GitHub CDN.
+		return "", errors.New("не удалось скачать архив из GitHub. Проверьте подключение")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub вернул HTTP %d при скачивании архива", response.StatusCode)
+	}
+	if response.ContentLength >= 0 && response.ContentLength != archive.Size {
+		return "", errors.New("размер архива отличается от указанного GitHub")
+	}
+
+	dir, err := os.MkdirTemp(directory, "foliowake-update-")
+	if err != nil {
+		return "", err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = os.Remove(dir)
+		}
+	}()
+	file, err := os.CreateTemp(dir, ".archive-*.part")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = file.Close()
+		if !published {
+			_ = os.Remove(file.Name())
+		}
+	}()
+
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, archive.Size+1))
+	if contextErr := ctx.Err(); contextErr != nil {
+		return "", contextErr
+	}
+	if err != nil {
+		return "", fmt.Errorf("не удалось сохранить архив: %w", err)
+	}
+	if size != archive.Size {
+		return "", errors.New("размер архива отличается от указанного GitHub")
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != archive.SHA256 {
+		return "", errors.New("SHA-256 архива не совпадает со значением GitHub")
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	if err := os.Rename(file.Name(), path); err != nil {
+		return "", err
+	}
+	published = true
+	return path, nil
+}

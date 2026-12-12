@@ -48,6 +48,11 @@ type Result struct {
 func Check(ctx context.Context, current string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return check(ctx, client, current, currentPackageTarget())
+}
+
+func currentPackageTarget() string {
 	var goarm string
 	if runtime.GOARCH == "arm" {
 		if info, ok := debug.ReadBuildInfo(); ok {
@@ -59,8 +64,7 @@ func Check(ctx context.Context, current string) (Result, error) {
 			}
 		}
 	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return check(ctx, client, current, packageTarget(runtime.GOOS, runtime.GOARCH, goarm))
+	return packageTarget(runtime.GOOS, runtime.GOARCH, goarm)
 }
 
 func packageTarget(goos, arch, goarm string) string {
@@ -165,8 +169,7 @@ func check(ctx context.Context, client *http.Client, current, target string) (Re
 	if target == "" {
 		return result, nil
 	}
-	name := "foliowake-" + version + "-" + target + ".zip"
-	url := releases + "/download/" + release.Tag + "/" + name
+	name, url := portablePackage(version, target)
 	for _, asset := range release.Assets {
 		if asset.Name != name || asset.State != "uploaded" {
 			continue
@@ -177,4 +180,9 @@ func check(ctx context.Context, client *http.Client, current, target string) (Re
 		result.Package = &Package{Name: name, URL: url, Size: asset.Size, SHA256: strings.TrimPrefix(asset.Digest, "sha256:")}
 	}
 	return result, nil
+}
+
+func portablePackage(version, target string) (name, url string) {
+	name = "foliowake-" + version + "-" + target + ".zip"
+	return name, releases + "/download/v" + version + "/" + name
 }
