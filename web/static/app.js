@@ -1315,7 +1315,7 @@ function libraryHTML(keepCatalog = false) {
       ${ib("saved-views", tr("Представления", "Saved views"), "layers", "catalog-wide-action")}
       ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns"), "list", "catalog-wide-action") : ""}
       ${serverVisible() ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
-      <button type="button" class="icon-btn catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
+      <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
       ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action") : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
@@ -6255,7 +6255,7 @@ async function filterForm() {
       "Values within a group use OR; different groups use AND.",
     ),
     `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label></div>`,
-    async (data) => {
+    (data) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
       for (const k of ["status", "availability", "source_id", "collection_id"])
@@ -6263,7 +6263,8 @@ async function filterForm() {
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
       S.librarySection = S.filter.device ? "device" : "all";
-      await applyCatalogFilter();
+      closeCatalogFilterDialog();
+      fire(applyCatalogFilter());
     },
     tr("Применить фильтры", "Apply filters"),
     {
@@ -6280,15 +6281,36 @@ async function filterForm() {
 function advancedFilterForm() {
   const current = S.filter.rules ? JSON.parse(S.filter.rules) : null;
   let readRules;
-  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, async () => {
+  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
     const rules = readRules();
-    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }));
-    S.filter.rules = rules;
-    await applyCatalogFilter();
+    closeCatalogFilterDialog();
+    fire(applyAdvancedCatalogFilter(rules));
   }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
   readRules = mountRuleEditor(editor, current, tr);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
+}
+
+function closeCatalogFilterDialog() {
+  controllers.get("rules-preview")?.abort();
+  controllers.get("apply-rules")?.abort();
+  closeModal(false);
+  if (S.sidebar) setSidebar(false);
+}
+
+async function applyAdvancedCatalogFilter(rules) {
+  const view = S.view, scope = catalogScope(queryString(S.filter));
+  const signal = abort("apply-rules");
+  const current = () => !signal.aborted && S.view === view && scope === catalogScope(queryString(S.filter));
+  try {
+    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }), { signal, activity: "catalog" });
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  S.filter.rules = rules;
+  return applyCatalogFilter();
 }
 
 function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
