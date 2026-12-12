@@ -397,6 +397,7 @@ func (s *readerSession) resolveLocalNoteConflict(w http.ResponseWriter, r *http.
 			offlineError(w, 500, "storage", "Не удалось сохранить выбор заметки")
 			return
 		}
+		l.notesRevision++
 		s.wakeOffline()
 		offlineJSON(w, 200, map[string]bool{"ok": true})
 		return

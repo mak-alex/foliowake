@@ -59,6 +59,8 @@ type localLibrary struct {
 	audioMu      sync.Mutex
 	audioFiles   map[string]nativeAudioEntry
 	audioBytes   int64
+
+	notesRevision uint64
 }
 
 type recordState struct {

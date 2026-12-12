@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -131,13 +132,58 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 	return true
 }
 
-// updateEquivalentNote применяет ответ сервера только к локальным копиям текущего профиля.
-func (l *localLibrary) updateEquivalentNote(id string, serverNote *localAnnotation) (localAnnotation, bool) {
+var errNotesChanged = errors.New("Заметки изменились во время загрузки")
+
+func (l *localLibrary) currentNotesRevision() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.notesRevision
+}
+
+func (b localBook) localNote(note localAnnotation) localAnnotation {
+	note.BookID, note.Position = b.Record.ID, b.localAnchor(note.Position)
+	return note
+}
+
+func (l *localLibrary) storeCachedNote(b localBook, id string, note *localAnnotation) error {
+	items := localAnnotations(b)
+	index := annotationIndex(items, id)
+	if note == nil {
+		if index < 0 {
+			return nil
+		}
+		items = slices.Delete(items, index, index+1)
+	} else if index >= 0 {
+		items[index] = b.localNote(*note)
+	} else if len(items) < 10000 {
+		items = append(items, b.localNote(*note))
+	} else {
+		return nil
+	}
+	data, _ := json.Marshal(annotationPage{Items: items})
+	if len(data) > 8<<20 {
+		// Если новая версия не помещается, прежняя больше не является свежим кешем.
+		if index < 0 {
+			return nil
+		}
+		data, _ = json.Marshal(annotationPage{Items: slices.Delete(items, index, index+1)})
+	}
+	b.Notes = data
+	return l.setLocked(b.Record.ID, b)
+}
+
+// updateEquivalentNote применяет ответ сервера только к локальным копиям текущего профиля.
+func (l *localLibrary) updateEquivalentNote(id string, serverNote *localAnnotation, revision uint64) (localAnnotation, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.notesRevision != revision {
+		return localAnnotation{}, false, errNotesChanged
+	}
+	if serverNote == nil {
+		l.notesRevision++
+	}
 	var best localBook
-	var projected localAnnotation
-	for key, b := range l.books {
+	for _, b := range l.books {
 		if b.AnchorEquivalence == nil || b.ImportTarget != l.profileKey ||
 			(serverNote != nil && b.RemoteID != serverNote.BookID) {
 			continue
@@ -145,34 +191,15 @@ func (l *localLibrary) updateEquivalentNote(id string, serverNote *localAnnotati
 		if _, pending := b.NoteChanges[id]; pending {
 			continue
 		}
-		items := localAnnotations(b)
-		index := annotationIndex(items, id)
-		if serverNote == nil {
-			if index < 0 {
-				continue
-			}
-			items = slices.Delete(items, index, index+1)
-		} else {
-			note := *serverNote
-			note.BookID, note.Position = key, b.localAnchor(note.Position)
-			if l.localPath(b) != "" && (best.Record.ID == "" || preferredLocalCopy(b.Record, best.Record)) {
-				best, projected = b, note
-			}
-			if index >= 0 {
-				items[index] = note
-			} else if len(items) < 10000 {
-				items = append(items, note)
-			} else {
-				continue
-			}
+		if serverNote != nil && l.localPath(b) != "" && (best.Record.ID == "" || preferredLocalCopy(b.Record, best.Record)) {
+			best = b
 		}
-		data, _ := json.Marshal(annotationPage{Items: items})
-		if len(data) <= 8<<20 {
-			b.Notes = data
-			_ = l.setLocked(key, b)
-		}
+		_ = l.storeCachedNote(b, id, serverNote)
 	}
-	return projected, best.Record.ID != ""
+	if serverNote != nil && best.Record.ID != "" {
+		return best.localNote(*serverNote), true, nil
+	}
+	return localAnnotation{}, false, nil
 }
 
 func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, id string) {
@@ -339,6 +366,7 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 		offlineError(w, 500, "storage", "Не удалось записать заметку на устройстве")
 		return true
 	}
+	l.notesRevision++
 	s.wakeOffline()
 	if change.Delete || positionOnly {
 		offlineJSON(w, 200, map[string]bool{"ok": true})
@@ -446,10 +474,7 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if at := annotationIndex(page.Items, noteID); at >= 0 {
 			remote = &page.Items[at]
 		}
-		if remote != nil {
-			remote.BookID, remote.Position = id, b.localAnchor(remote.Position)
-		}
-		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], *remote) {
+		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], b.localNote(*remote)) {
 			code = http.StatusOK
 		} else {
 			code = http.StatusConflict
@@ -459,8 +484,7 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(remote) != nil || remote.ID != noteID || remote.BookID != remoteID {
 			return
 		}
-		remote.BookID, remote.Position = id, b.localAnchor(remote.Position)
-		if change.Base == 0 && !sameLocalNote(items[index], *remote) {
+		if change.Base == 0 && !sameLocalNote(items[index], b.localNote(*remote)) {
 			code = http.StatusConflict
 		}
 	}
@@ -471,12 +495,18 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 	defer l.mu.Unlock()
 	current := l.books[id]
 	next, pending := current.NoteChanges[noteID]
-	if !pending || next.Base != change.Base || next.Conflict {
+	if !pending || next.Base != change.Base || next.Conflict || current.remoteID() != remoteID {
 		return
 	}
 	current.NoteChanges = maps.Clone(current.NoteChanges)
 	if code == http.StatusConflict {
-		next.Conflict, next.Server = true, remote
+		next.Conflict = true
+		if remote != nil {
+			projected := current.localNote(*remote)
+			next.Server = &projected
+		} else {
+			next.Server = nil
+		}
 		current.NoteChanges[noteID] = next
 	} else if next.Revision != change.Revision {
 		if remote != nil {
@@ -486,16 +516,34 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		}
 		current.NoteChanges[noteID] = next
 	} else {
+		// Сохраняем ожидающую правку, пока обновление кеша всех копий не завершилось.
+		if change.Delete || remote != nil {
+			for copyID, cached := range l.books {
+				if copyID == id || cached.remoteID() != remoteID ||
+					(cached.Record.DeviceBook && cached.ImportTarget != l.profileKey) ||
+					(cached.AnchorEquivalence == nil && current.AnchorEquivalence == nil) {
+					continue
+				}
+				if _, pending := cached.NoteChanges[noteID]; pending {
+					continue
+				}
+				if l.storeCachedNote(cached, noteID, remote) != nil {
+					return
+				}
+			}
+		}
 		delete(current.NoteChanges, noteID)
 		if remote != nil && !change.Delete {
 			items = localAnnotations(current)
 			if at := annotationIndex(items, noteID); at >= 0 {
-				items[at] = *remote
+				items[at] = current.localNote(*remote)
 				current.Notes, _ = json.Marshal(annotationPage{Items: items})
 			}
 		}
 	}
-	_ = l.setLocked(id, current)
+	if l.setLocked(id, current) == nil {
+		l.notesRevision++
+	}
 }
 
 func sameLocalNote(a, b localAnnotation) bool {

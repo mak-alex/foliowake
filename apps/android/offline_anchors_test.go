@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"libreshelf/book"
 	"libreshelf/format"
@@ -322,24 +323,52 @@ func TestEquivalentEPUBReattachChoosesMatchingOriginal(t *testing.T) {
 	pathC, c := writeAnchorTestEPUB(t, first+second, "original archive comment")
 	_, a := writeAnchorTestEPUB(t, second+first)
 	var mutex sync.Mutex
+	var paused, deleted bool
+	started, release := make(chan struct{}), make(chan struct{})
+	var unblock sync.Once
+	notePath := "/api/v1/annotations/" + noteID
 	remote := localAnnotation{ID: noteID, BookID: remoteID, Kind: "bookmark", Color: "blue", Position: book.Position{ContentID: a.ContentID}, UpdatedAt: 1}
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != notePath {
+			t.Errorf("неожиданный запрос: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		mutex.Lock()
+		if r.Method == http.MethodGet {
+			snapshot, pause := remote, paused
+			paused = false
+			mutex.Unlock()
+			if pause {
+				close(started)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			offlineJSON(w, http.StatusOK, snapshot)
+			return
+		}
 		defer mutex.Unlock()
-		if r.Method != "PATCH" || r.URL.Path != "/api/v1/annotations/"+noteID {
-			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(400)
-			return
+		switch r.Method {
+		case http.MethodPatch:
+			if err := json.NewDecoder(r.Body).Decode(&remote); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			remote.UpdatedAt++
+			offlineJSON(w, http.StatusOK, remote)
+		case http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&remote); err != nil {
-			t.Error(err)
-			w.WriteHeader(400)
-			return
-		}
-		remote.UpdatedAt++
-		offlineJSON(w, 200, remote)
 	}))
 	defer target.Close()
+	defer unblock.Do(func() { close(release) })
 	origin, err := url.Parse(target.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +406,7 @@ func TestEquivalentEPUBReattachChoosesMatchingOriginal(t *testing.T) {
 		mutex.Lock()
 		cache, _ := json.Marshal(annotationPage{Items: []localAnnotation{remote}})
 		mutex.Unlock()
-		s.cacheBookNotes(remoteID, cache)
+		s.cacheBookNotes(remoteID, cache, s.local.currentNotesRevision())
 		position := book.Position{ContentID: b.ContentID, Block: 1, Offset: 7}
 		body, _ := json.Marshal(position)
 		w := httptest.NewRecorder()
@@ -393,11 +422,61 @@ func TestEquivalentEPUBReattachChoosesMatchingOriginal(t *testing.T) {
 			t.Fatalf("запись привязана к другой локальной копии: B=%t C=%t", pendingB, pendingC)
 		}
 		s.syncLocalNote(idB, noteID)
+		savedC, _ = s.local.get(idC)
+		sibling := localAnnotations(savedC)
+		if len(sibling) != 1 || sibling[0].Position.ContentID != c.ContentID || sibling[0].Position.Block != 1 ||
+			sibling[0].Position.Offset != 7 || sibling[0].BookID != idC {
+			t.Fatalf("подтверждённая правка не перенесена во вторую копию: %+v", sibling)
+		}
 		mutex.Lock()
 		got := remote.Position.ContentID
 		mutex.Unlock()
 		if got != a.ContentID {
 			t.Fatalf("reattachment from B sent B as the server raw identity when C was selected, attempt %d", i)
 		}
+	}
+
+	requestNote := func(method string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(method, s.androidOrigin()+notePath, nil))
+		return w
+	}
+	mutex.Lock()
+	paused = true
+	oldList, _ := json.Marshal(annotationPage{Items: []localAnnotation{remote}})
+	mutex.Unlock()
+	listRevision := s.local.currentNotesRevision()
+	oldResponse := make(chan *httptest.ResponseRecorder, 1)
+	go func() { oldResponse <- requestNote(http.MethodGet) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("чтение заметки не дошло до сервера")
+	}
+	if w := requestNote(http.MethodDelete); w.Code != http.StatusOK {
+		t.Fatalf("удаление заметки: HTTP %d %s", w.Code, w.Body)
+	}
+	s.syncLocalNote(idB, noteID)
+	s.syncLocalNote(idC, noteID)
+	mutex.Lock()
+	acknowledged := deleted
+	mutex.Unlock()
+	if !acknowledged {
+		t.Fatal("сервер не подтвердил удаление")
+	}
+	for _, id := range []string{idB, idC} {
+		cached, _ := s.local.get(id)
+		if len(localAnnotations(cached)) != 0 || len(cached.NoteChanges) != 0 {
+			t.Fatalf("после подтверждения удаления осталась заметка или ожидающая правка: %+v", cached)
+		}
+	}
+	unblock.Do(func() { close(release) })
+	if w := <-oldResponse; w.Code != http.StatusConflict {
+		t.Fatalf("просроченный ответ был принят: HTTP %d %s", w.Code, w.Body)
+	}
+	s.cacheBookNotes(remoteID, oldList, listRevision)
+	s.online.Store(false)
+	if w := requestNote(http.MethodGet); w.Code != http.StatusNotFound {
+		t.Fatalf("офлайн открылась удалённая заметка: HTTP %d %s", w.Code, w.Body)
 	}
 }
