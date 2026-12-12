@@ -1,0 +1,65 @@
+name: Synology package
+
+on:
+  workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the validated SPK artifact
+        value: ${{ jobs.package.outputs.artifact_id }}
+      sha256:
+        description: SHA-256 of the validated SPK file
+        value: ${{ jobs.package.outputs.sha256 }}
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/workflows/synology-package.yml'
+      - 'cmd/libreshelf/**'
+      - 'mobilehost/**'
+      - 'packaging/synology/**'
+      - 'scripts/build-synology-spk.sh'
+      - 'scripts/synology_spk.py'
+      - 'scripts/test-synology-spk.py'
+      - 'service/app.go'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build and validate Synology DSM v1000 package
+        id: build
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          python3 -B scripts/test-synology-spk.py
+          version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' service/app.go)"
+          revision="$(python3 -B scripts/synology_spk.py "$version")"
+          timestamp="$(git log -1 --format=%ct)"
+          spk="$(TAR_OPTIONS="--sort=name --mtime=@$timestamp" bash scripts/build-synology-spk.sh "$RUNNER_TEMP/foliowake-synology" "$revision")"
+          python3 -B scripts/synology_spk.py "$version" "$spk"
+          digest="$(sha256sum "$spk" | awk '{print $1}')"
+          printf 'path=%s\nsha256=%s\n' "$spk" "$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
+        with:
+          name: foliowake-synology-${{ github.run_attempt }}
+          path: ${{ steps.build.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0

@@ -22,6 +22,7 @@ type Selection struct {
 	Skipped    int    `json:"skipped"`
 	Limited    bool   `json:"limited"`
 	Selected   bool   `json:"selected"`
+	Multiple   bool   `json:"multiple"`
 	SharedRoot string `json:"sharedRoot"`
 	stage      string
 }
@@ -34,6 +35,16 @@ func Pick(ctx context.Context, folder bool) (Selection, error) {
 // Shared запрашивает доступ к загрузкам или к общей памяти устройства.
 func Shared(ctx context.Context, downloadsOnly bool) (Selection, error) {
 	return pick(ctx, "shared", map[string]any{"downloads": downloadsOnly})
+}
+
+func HasReceived(ctx context.Context) bool {
+	var pending bool
+	err := mygo.Native("libreshelfBookImport").Call(ctx, "hasReceived", nil, &pending)
+	return err == nil && pending
+}
+
+func Receive(ctx context.Context) (Selection, error) {
+	return pick(ctx, "receive", make(map[string]any))
 }
 
 func pick(ctx context.Context, method string, args map[string]any) (Selection, error) {

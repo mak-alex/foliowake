@@ -20,8 +20,8 @@ const readingJoin = ` LEFT JOIN reading_states r ON r.book_id=b.id AND r.account
 const getRecordSQL = `SELECT ` + recordColumns + recordFrom + `WHERE b.id=? AND ` + bookVisibility
 const cardHasDetails = `(cover_path<>'' OR trim(description,char(9,10,13,32,160))<>'')`
 const narrowCatalogPage = 4096
-const bookFacetCountsSQL = `SELECT language,format,source_id,count(*) FROM books b WHERE ` + bookVisibility +
-	` GROUP BY account_id,language,format,source_id`
+const bookFacetCountsGroup = ` GROUP BY account_id,language,format,source_id`
+const bookFacetCountsSQL = `SELECT language,format,source_id,count(*) FROM books b WHERE ` + bookVisibility + bookFacetCountsGroup
 
 type scanner interface{ Scan(...any) error }
 
@@ -160,11 +160,20 @@ func scopedWhere(ctx context.Context, q Query) (string, []any, error) {
 	profile := ProfileID(ctx)
 	where += ` AND ` + bookVisibility
 	args = append(args, profile)
+	where, args = restrictBookSources(where, args, q.AllowedSources)
 	if q.CollectionID != "" {
 		where += ` AND EXISTS(SELECT 1 FROM collections WHERE id=? AND account_id=?)`
 		args = append(args, q.CollectionID, profile)
 	}
 	return where, args, nil
+}
+
+func restrictBookSources(where string, args []any, sources []string) (string, []any) {
+	if sources == nil {
+		return where, args
+	}
+	ids, _ := json.Marshal(sources)
+	return where + ` AND b.source_id IN (SELECT value FROM json_each(?))`, append(args, string(ids))
 }
 
 func buildWhere(q Query) (string, []any, error) {
@@ -284,13 +293,25 @@ func searchTerms(q string) string {
 
 // Facets перечисляет только значения реально имеющихся записей.
 func (s *Store) Facets(ctx context.Context) (Facets, error) {
+	return s.sourceFacets(ctx, nil)
+}
+
+// FacetsForSources вычисляет фильтры только для явно опубликованных источников.
+func (s *Store) FacetsForSources(ctx context.Context, sources []string) (Facets, error) {
+	if sources == nil {
+		sources = []string{}
+	}
+	return s.sourceFacets(ctx, sources)
+}
+
+func (s *Store) sourceFacets(ctx context.Context, sources []string) (Facets, error) {
 	out := Facets{Languages: []Facet{}, Genres: []Facet{}, Formats: []Facet{}, Sources: []Facet{}, Statuses: []Facet{}}
 	profile := ProfileID(ctx)
-	if err := s.bookFacets(ctx, profile, &out); err != nil {
+	if err := s.bookFacets(ctx, profile, sources, &out); err != nil {
 		return out, err
 	}
-	read := func(query string, dst *[]Facet) error {
-		rows, err := s.db.QueryContext(ctx, query, profile)
+	read := func(query string, args []any, dst *[]Facet) error {
+		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -305,10 +326,17 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 		}
 		return rows.Err()
 	}
-	if err := read(`SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?) GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, &out.Genres); err != nil {
+	genreWhere := `SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?)`
+	args := []any{profile}
+	if sources != nil {
+		where, scopedArgs := restrictBookSources(bookVisibility, args, sources)
+		genreWhere = `SELECT genre,count(*) FROM book_genres WHERE book_id IN (SELECT b.id FROM books b WHERE ` + where + `)`
+		args = scopedArgs
+	}
+	if err := read(genreWhere+` GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, args, &out.Genres); err != nil {
 		return out, err
 	}
-	if err := read(`SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread' GROUP BY status`, &out.Statuses); err != nil {
+	if err := read(`SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread' GROUP BY status`, []any{profile}, &out.Statuses); err != nil {
 		return out, err
 	}
 	unread := out.Total
@@ -322,9 +350,10 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	return out, nil
 }
 
-func (s *Store) bookFacets(ctx context.Context, profile string, out *Facets) error {
+func (s *Store) bookFacets(ctx context.Context, profile string, allowedSources []string, out *Facets) error {
 	// Порядок группировки соответствует покрывающему индексу, чтобы SQLite не сортировала строки всей коллекции.
-	rows, err := s.db.QueryContext(ctx, bookFacetCountsSQL, profile)
+	query, args := restrictBookSources(strings.TrimSuffix(bookFacetCountsSQL, bookFacetCountsGroup), []any{profile}, allowedSources)
+	rows, err := s.db.QueryContext(ctx, query+bookFacetCountsGroup, args...)
 	if err != nil {
 		return err
 	}

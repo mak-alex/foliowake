@@ -23,6 +23,7 @@ const (
 	importFolder
 	importDownloads
 	importStorage
+	importReceived
 )
 
 type localImportReport struct {
@@ -36,6 +37,43 @@ func (r localImportReport) counts() string {
 	return fmt.Sprintf("Добавлено: %d\nУже в библиотеке: %d\nПропущено: %d", r.added, r.duplicates, r.skipped)
 }
 
+func (a *mobileApp) receivedBooks() {
+	a.receivedPending = true
+	a.drainReceivedBooks()
+}
+
+func (a *mobileApp) drainReceivedBooks() {
+	if !a.receivedPending || a.checkingReceived || a.importing || a.switching || a.deviceConnecting || a.session == nil || a.recoveryWindow != nil {
+		return
+	}
+	a.receivedPending = false
+	a.checkingReceived = true
+	session := a.session
+	go func() {
+		check, stop := context.WithTimeout(session.ctx, 2*time.Second)
+		available := bookimportandroid.HasReceived(check)
+		stop()
+		mygo.RunOnMain(func() {
+			a.checkingReceived = false
+			switch {
+			case !available || a.session != session:
+				a.drainReceivedBooks()
+			case a.importing || a.switching || a.deviceConnecting || a.recoveryWindow != nil:
+				a.receivedPending = true
+			default:
+				a.pickLocalBooks(importReceived)
+			}
+		})
+	}()
+}
+
+func (r localImportReport) receivedReaderID(selection bookimportandroid.Selection) string {
+	if !selection.Multiple && len(selection.Files) == 1 && r.added+r.duplicates == 1 && r.skipped == 0 && r.err == nil && !r.limited {
+		return r.lastID
+	}
+	return ""
+}
+
 func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 	if a.importing || a.switching || a.deviceConnecting || a.session == nil {
 		return
@@ -45,27 +83,21 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 	go func() {
 		ctx, cancel := context.WithCancel(session.ctx)
 		defer cancel()
-		var selection bookimportandroid.Selection
-		var pickErr error
-		if mode == importDownloads || mode == importStorage {
-			selection, pickErr = bookimportandroid.Shared(ctx, mode == importDownloads)
-		} else {
-			selection, pickErr = bookimportandroid.Pick(ctx, mode == importFolder)
-		}
-		defer selection.Cleanup()
-
 		var progress *mygo.Window
 		var status string
-		if pickErr == nil && selection.SharedRoot != "" {
+		showProgress := func(message string) {
 			mygo.RunOnMain(func() {
 				if a.session != session || ctx.Err() != nil || a.recoveryWindow != nil {
 					cancel()
 					return
 				}
-				status = "Ищем книги в памяти устройства…"
+				status = message
 				progress = mygo.NewWindow(mygo.WindowOptions{Title: "Импорт книг", Hidden: true, Content: ui.View(func(c *ui.Context) {
 					c.Root().Background(c.Theme().Background)
 					ui.Column(c).Fill().Padding(20).Gap(14).Children(func() {
+						if mode == importReceived {
+							ui.Spinner(c)
+						}
 						ui.Text(c, status)
 						ui.Button(c, "Остановить импорт").OnClick(func() { progress.Pop() })
 					})
@@ -75,8 +107,27 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 			})
 		}
 
+		var selection bookimportandroid.Selection
+		var pickErr error
+		switch mode {
+		case importReceived:
+			showProgress("Читаем полученный файл…")
+			selection, pickErr = bookimportandroid.Receive(ctx)
+		case importDownloads, importStorage:
+			selection, pickErr = bookimportandroid.Shared(ctx, mode == importDownloads)
+		default:
+			selection, pickErr = bookimportandroid.Pick(ctx, mode == importFolder)
+		}
+		defer selection.Cleanup()
+		if pickErr == nil && selection.SharedRoot != "" {
+			showProgress("Ищем книги в памяти устройства…")
+		}
+
 		var result localImportReport
 		if pickErr == nil && selection.Selected {
+			if mode == importReceived && progress != nil {
+				progress.Update(func() { status = "Сохраняем полученные книги в библиотеку…" })
+			}
 			result = session.importSelection(ctx, selection, func(result localImportReport) {
 				if progress == nil || ctx.Err() != nil {
 					return
@@ -85,8 +136,18 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 				progress.Update(func() { status = message })
 			})
 		}
+		cancelled := errors.Is(ctx.Err(), context.Canceled)
 		mygo.RunOnMain(func() {
 			a.importing = false
+			if mode == importReceived && selection.Selected {
+				a.receivedPending = true
+			}
+			showSummary := false
+			defer func() {
+				if !showSummary {
+					a.drainReceivedBooks()
+				}
+			}()
 			if progress != nil && !progress.IsDestroyed() {
 				progress.Pop()
 			}
@@ -95,10 +156,19 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 			}
 			title, message := "Импорт книг", ""
 			switch {
+			case mode == importReceived && cancelled:
+				message = "Импорт остановлен.\n\n" + result.counts()
 			case pickErr != nil:
 				title, message = "Не удалось открыть файлы", pickErr.Error()
 			case !selection.Selected:
 				return
+			case mode == importReceived && result.receivedReaderID(selection) != "":
+				if err := a.library.Page().LoadURL(session.appOrigin() + "/?book=" + url.QueryEscape(result.lastID)); err == nil {
+					return
+				}
+				message = "Книга сохранена. Откройте её из библиотеки."
+			case mode == importReceived && result.added+result.duplicates == 0 && result.err == nil && !result.limited:
+				message = "Полученный файл не удалось прочитать. Проверьте доступ к файлу и формат книги."
 			case errors.Is(result.err, context.Canceled):
 				message = "Импорт остановлен.\n\n" + result.counts()
 			case result.added+result.duplicates+result.skipped == 0 && !result.limited && result.err == nil:
@@ -116,8 +186,10 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 				message += "\n\nДостигнут предел размера, количества файлов или глубины поиска."
 			}
 			parent := a.library
+			showSummary = true
 			go func() {
 				_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageInfo, Title: title, Message: message})
+				mygo.RunOnMain(a.drainReceivedBooks)
 			}()
 		})
 	}()
@@ -160,11 +232,13 @@ func (s *readerSession) importSelection(ctx context.Context, selection bookimpor
 				return false
 			}
 			fail(err)
-		} else if duplicate {
-			out.duplicates++
 		} else {
 			out.lastID = id
-			out.added++
+			if duplicate {
+				out.duplicates++
+			} else {
+				out.added++
+			}
 		}
 		if update != nil && time.Since(lastUpdate) >= 350*time.Millisecond {
 			update(out)
