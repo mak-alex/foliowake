@@ -1,4 +1,4 @@
-package main
+package mobilehost
 
 import (
 	"bytes"
@@ -33,13 +33,13 @@ func TestMobileTokenSurvivesAppRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	first := newMobileServer(t.Context(), app)
+	first := New(t.Context(), app, "", nil)
 	initial, err := first.Start("0.0.0.0", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.close()
-	second := newMobileServer(t.Context(), app)
+	first.Close()
+	second := New(t.Context(), app, "", nil)
 	defer second.Stop()
 	restarted, err := second.Start("0.0.0.0", 0)
 	if err != nil || len(initial.Token) != 43 || restarted.Token != initial.Token ||
@@ -48,13 +48,13 @@ func TestMobileTokenSurvivesAppRestart(t *testing.T) {
 	}
 }
 
-func TestDesktopMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
+func TestMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
 	app, err := service.New(t.Context(), service.Options{DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	server := newMobileServer(t.Context(), app)
+	server := New(t.Context(), app, "", nil)
 	defer server.Stop()
 	initial := server.Status()
 	if initial.Running || initial.Token != "" || initial.URL != "" {
