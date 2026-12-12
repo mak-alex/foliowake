@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
 import { mountRuleEditor } from "./advanced-filter.js";
 import { readingAnchor, readingAnchorAtPoint, scrollToReadingAnchor, screenPages, showNarrationHighlight, clearNarrationHighlight } from "./reading-layout.js";
@@ -103,6 +104,42 @@ const pageSize = () =>
   Math.round(clamp(S.config.library.page_size || 60, 12, 200));
 const tr = (ru, en) => (S.config.appearance.language === "en" ? en : ru);
 const androidClient = location.protocol === "mygo:" || location.hostname.endsWith(".mygo.localhost");
+function canReportCrash() {
+  return androidClient || (["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function");
+}
+
+async function localCrashReport() {
+  const platform = androidClient ? "android" : "desktop";
+  const history = await (androidClient
+    ? withRequestTimeout(2500, async (signal) => {
+        const response = await fetch("/diagnostics/crashes", { signal, cache: "no-store" });
+        return response.ok ? response.json() : null;
+      })
+    : window.mygo.call("DesktopCrash.History")).catch(() => null);
+  return crashReport({ ...history, platform });
+}
+
+async function notifyAboutCrash() {
+  if (!canReportCrash()) return;
+  const report = await localCrashReport();
+  if (report.recent) toast(tr("Foliowake сохранил сведения о недавнем сбое", "Foliowake saved diagnostics from a recent crash"),
+    "error", showCrashReport, tr("Посмотреть", "Review"));
+}
+
+async function showCrashReport() {
+  const report = await localCrashReport();
+  showModal(
+    tr("Сообщить о сбое", "Report a crash"),
+    tr("Откроется черновик публичного Issue. На GitHub можно проверить данные, дописать шаги и отправить сообщение.", "A public GitHub issue draft will open. Review the details and add steps before submitting."),
+    (report.hasEvent ? "" : `<p class="muted">${esc(tr("Сохранённой записи о сбое нет. Случившееся можно описать в черновике.", "No crash was recorded. You can describe what happened in the draft."))}</p>`) +
+    field(tr("Диагностические данные", "Crash diagnostics"),
+      `<textarea readonly rows="7" aria-label="${esc(tr("Диагностические данные", "Crash diagnostics"))}">${esc(report.preview)}</textarea>`),
+    null,
+    tr("Открыть черновик на GitHub", "Open GitHub draft"),
+    { confirmLink: report.issue, cancelText: tr("Закрыть", "Close") },
+  );
+}
+
 const touchLayout = () => !!window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches;
 const shortcutsEnabled = () => !touchLayout() && !(S.mobileAccess && innerWidth <= 600);
 const serverVisible = () => !androidClient || !!S.android?.online;
@@ -1192,7 +1229,7 @@ function sidebar() {
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -2150,7 +2187,8 @@ function mobileServerHTML() {
       ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
       ${status?.pending ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending)}</p>` : ""}
       ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
-      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${status?.online ? btn("android-share-apk", tr("Поделиться приложением", "Share Foliowake"), "share", "outline") : ""}
+      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
+      ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "outline") : ""}
       ${status?.online && status.device_admin ? btn("device-list", tr("Подключённые устройства", "Connected devices"), "globe", "outline") : ""}<div id="android-update-option">${androidUpdateHTML()}</div></section>`;
   }
   if (!canManageLocalServer()) return androidDownloadHTML();
@@ -2202,8 +2240,8 @@ async function copyMobileServerValue(id) {
     field.select();
   }
 }
-async function showAndroidShare(kind, id, notice = "") {
-  if (!androidClient || !S.android?.online) return;
+async function showAndroidShare(kind, id) {
+  if (!androidClient || kind !== "app" && !S.android?.online) return;
   const request = id ? { kind, id } : { kind };
   const share = await withRequestTimeout(7000, async (signal) => {
     const response = await fetch("/android/share?" + new URLSearchParams(request), { cache: "no-store", signal });
@@ -2216,15 +2254,18 @@ async function showAndroidShare(kind, id, notice = "") {
       !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(share.qr)) {
     throw new Error(tr("Ссылка для отправки недоступна", "Share link unavailable"));
   }
-  const apk = kind === "apk";
+  const appSite = kind === "app", apk = kind === "apk";
   const book = id && (S.books.find((item) => item.id === id) || (S.selected?.id === id && S.selected));
-  const caption = apk ? tr("Скачивание APK Foliowake", "Foliowake APK download") : tr("Ссылка на книгу", "Book link");
-  const description = apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.") + (link.protocol === "https:"
+  const caption = appSite ? tr("Сайт Foliowake", "Foliowake website")
+    : apk ? tr("Скачивание APK Foliowake", "Foliowake APK download") : tr("Ссылка на книгу", "Book link");
+  const description = appSite ? tr("Отсканируйте QR-код, чтобы открыть сайт и выбрать сборку для своего устройства.", "Scan the QR code to open the website and choose a download for your device.")
+    : apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.") + (link.protocol === "https:"
     ? " " + tr("Браузер может запросить подтверждение сертификата домашнего сервера.", "The browser may ask you to trust the home server certificate.") : "")
     : tr("Ссылка откроет книгу у читателя с доступом к этой библиотеке в локальной сети.", "Readers with access to this library can open the book on the local network.");
-  showModal(apk ? tr("Поделиться приложением", "Share Foliowake") : tr("Поделиться книгой", "Share book"),
+  showModal(appSite ? tr("Поделиться приложением", "Share Foliowake")
+    : apk ? tr("Поделиться APK", "Share APK") : tr("Поделиться книгой", "Share book"),
     book ? bookTitle(book) : "",
-    `<div class="stack">${notice ? `<p class="info-box" role="status">${esc(notice)}</p>` : ""}<p>${esc(description)}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(caption)}">
+    `<div class="stack"><p>${esc(description)}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(caption)}">
       ${field(caption, input("share-link", link.href, "text", 'id="android-share-url" readonly spellcheck="false"'))}
       ${btn("mobile-server-copy", tr("Копировать ссылку", "Copy link"), "copy", "outline", 'data-target="android-share-url"')}</div>`,
     () => withRequestTimeout(8500, async (signal) => {
@@ -6550,8 +6591,11 @@ function catalogActions(anchor) {
     ...androidImportActions(),
     { href: "/android/import-storage", icon: "folder", label: tr("Найти во внутренней памяти", "Find in internal storage") },
   );
-  if (androidClient && S.android?.online)
-    items.push({ action: "android-share-apk", icon: "share", label: tr("Поделиться приложением", "Share Foliowake") });
+  if (androidClient) {
+    items.push({ action: "android-share-app", icon: "share", label: tr("Поделиться приложением", "Share Foliowake") });
+    if (S.android?.online && S.android.device_invites)
+      items.push({ action: "device-invite", icon: "plus", label: tr("Пригласить устройство", "Invite a device") });
+  }
   if (androidAPKAvailable)
     items.push({ action: "download-apk", icon: "download", label: tr("Скачать APK", "Download APK") });
   if (serverVisible()) items.push({ action: "refresh-library", icon: "refresh", label: tr("Обновить каталог", "Refresh library") });
@@ -7003,6 +7047,8 @@ async function action(name, el, event) {
       return commandPalette();
     case "shortcuts":
       return shortcutModal();
+    case "report-crash":
+      return showCrashReport();
     case "toggle-sidebar":
       if (!S.sidebar) document.querySelector(".sidebar").outerHTML = sidebar();
       setSidebar(!S.sidebar);
@@ -7631,12 +7677,8 @@ async function action(name, el, event) {
       return mobileServerCall("Status");
     case "mobile-server-copy":
       return copyMobileServerValue(el.dataset.target);
-    case "android-share-apk":
-      if (S.android?.device_invites) {
-        try { return await showDeviceInvite(); }
-        catch (error) { return showAndroidShare("apk", undefined, error.message); }
-      }
-      return showAndroidShare("apk");
+    case "android-share-app":
+      return showAndroidShare("app");
     case "android-share-apk-only":
       return showAndroidShare("apk");
     case "android-share-book":
@@ -8624,6 +8666,7 @@ async function bootstrap() {
     if (!["home", "sources", "collections", "stats", "health"].includes(S.view))
       fire(refreshOverview());
     if (S.view !== "jobs") fire(loadJobs());
+    void notifyAboutCrash();
     await initial;
     if (details && /^[a-f0-9]{32}$/i.test(details)) await selectBook(details.toLowerCase());
   } catch (e) {

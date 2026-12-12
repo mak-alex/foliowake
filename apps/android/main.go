@@ -122,8 +122,14 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 	}
 	event.PreventDefault()
 	u, err := url.Parse(event.URL)
-	if err != nil || !event.UserInitiated || u.User != nil || u.RawPath != "" || u.Fragment != "" ||
-		u.RawQuery != "" && u.Path != "/android/install-update" {
+	if err != nil || !event.UserInitiated || u.User != nil || u.RawPath != "" || u.Fragment != "" {
+		return
+	}
+	if crashIssueURL(u) {
+		go func() { _ = mygo.Shell.OpenExternal(u.String()) }()
+		return
+	}
+	if u.RawQuery != "" && u.Path != "/android/install-update" {
 		return
 	}
 	origin := u.Scheme + "://" + u.Host
@@ -151,6 +157,23 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 			a.disconnect()
 		}
 	}
+}
+
+func crashIssueURL(u *url.URL) bool {
+	if u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawPath != "" || u.Fragment != "" ||
+		u.Path != "/mak-alex/foliowake/issues/new" || len(u.RawQuery) > 2500 {
+		return false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(query) != 6 || query.Get("template") != "bug.yml" {
+		return false
+	}
+	for _, key := range []string{"template", "title", "version", "environment", "result", "attachments"} {
+		if len(query[key]) != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *mobileApp) showConnection(account bool) {

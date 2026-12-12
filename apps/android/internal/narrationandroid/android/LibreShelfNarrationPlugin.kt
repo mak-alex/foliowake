@@ -93,8 +93,10 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
             }
             val context = PluginHost.context
             try {
+                CrashDiagnostics.markNarration(NarrationPhase.START)
                 context.startForegroundService(Intent(context, LibreShelfNarrationService::class.java).setAction(START))
             } catch (failure: Exception) {
+                CrashDiagnostics.markNarration(NarrationPhase.FAILED)
                 pending = null
                 throw failure
             }
@@ -103,6 +105,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
         internal fun cancelStart(id: String) {
             val start = pending ?: return
             if (start.id == id && !start.cancelled) {
+                CrashDiagnostics.markNarration(NarrationPhase.STOP)
                 start.cancelled = true
                 start.reply.failure(PluginFailure("Stopped", "Запуск озвучивания отменён"))
             }
@@ -184,6 +187,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
             player.playWhenReady = true
             start.reply.success(publish())
         } catch (failure: Exception) {
+            CrashDiagnostics.markNarration(NarrationPhase.FAILED)
             Log.w("LibreShelfNarration", "Ошибка запуска озвучивания: ${failure.javaClass.simpleName}")
             start?.reply?.failure(PluginFailure("StartPlayback", "Не удалось запустить фоновое озвучивание"))
             stopSelf(startId)
@@ -234,6 +238,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
     }
 
     internal fun stop(): JSONObject {
+        CrashDiagnostics.markNarration(NarrationPhase.STOP)
         val status = publish(snapshot().put("wanted", false).put("playing", false).put("loading", false), false)
         id = ""
         player.stop()
@@ -253,7 +258,18 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
         publish()
     }
 
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (id.isNotEmpty() && !starting) {
+            CrashDiagnostics.markNarration(if (playWhenReady) NarrationPhase.PLAY else NarrationPhase.PAUSE)
+        }
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (id.isNotEmpty() && isPlaying) CrashDiagnostics.markNarration(NarrationPhase.PLAY)
+    }
+
     override fun onPlayerError(failure: PlaybackException) {
+        CrashDiagnostics.markNarration(NarrationPhase.FAILED)
         Log.w("LibreShelfNarration", "Ошибка проигрывателя: ${failure.errorCodeName}")
         error = "Не удалось воспроизвести фрагмент озвучивания"
         publish()
