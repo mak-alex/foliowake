@@ -3965,3 +3965,41 @@ test("browser-android-book-actions Android показывает рабочие �
   assert.equal(await page.getByRole("button", { name: "Обновить всё", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
 });
+
+test("browser-crash-report Диагностика видна до перехода к черновику Issue", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 744 } });
+  await drawerToggle(page).click();
+  assert.equal(await page.getByRole("button", { name: "Сообщить о сбое", exact: true }).count(), 0);
+  await page.addInitScript(() => {
+    window.mygo = {
+      call: async (method) => {
+        if (method !== "DesktopCrash.History") throw new Error(method);
+        return {
+          platform: "desktop", os: "linux", arch: "amd64", version: "0.3.2",
+          events: [{ reason: "go_fatal", timestamp_ms: Date.now() - 1000,
+            frames: ["libreshelf/reader.Open", "/home/test/Secret.epub"] }],
+        };
+      },
+    };
+  });
+  let drafts = 0;
+  await page.route("https://github.com/mak-alex/foliowake/issues/new?**", (route) => {
+    drafts++;
+    return route.fulfill({ body: "GitHub draft" });
+  });
+  await page.reload();
+  const notice = page.getByRole("alert").filter({ hasText: "Foliowake сохранил сведения о недавнем сбое" });
+  await notice.getByRole("button", { name: "Посмотреть", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Сообщить о сбое" });
+  const diagnostics = await dialog.getByRole("textbox", { name: "Диагностические данные" }).inputValue();
+  assert.match(diagnostics, /Linux · amd64/);
+  assert.match(diagnostics, /libreshelf\/reader.Open/);
+  assert.doesNotMatch(diagnostics, /Secret/);
+  assert.equal(drafts, 0);
+  await dialog.getByRole("link", { name: "Открыть черновик на GitHub" }).click();
+  await page.waitForURL("https://github.com/mak-alex/foliowake/issues/new?**");
+  const result = new URL(page.url());
+  assert.equal(result.searchParams.get("template"), "bug.yml");
+  assert.match(result.searchParams.get("attachments"), /libreshelf\/reader.Open/);
+  assert.equal(drafts, 1);
+});

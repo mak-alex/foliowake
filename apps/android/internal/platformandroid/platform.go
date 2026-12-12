@@ -12,6 +12,32 @@ func Version(ctx context.Context) (int64, error) {
 	return version, err
 }
 
+type ExitEvent struct {
+	Reason      string `json:"reason"`
+	TimestampMS int64  `json:"timestamp_ms"`
+	Foreground  *bool  `json:"foreground,omitempty"`
+	RSSKiB      int64  `json:"rss_kib,omitempty"`
+	Activity    string `json:"activity,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+type ExitHistoryResult struct {
+	Supported bool        `json:"supported"`
+	Version   string      `json:"version"`
+	OSVersion string      `json:"os_version"`
+	Events    []ExitEvent `json:"events"`
+}
+
+func ExitHistory(ctx context.Context) (ExitHistoryResult, error) {
+	var history ExitHistoryResult
+	err := mygo.Native("libreshelfPlatform").Call(ctx, "exitHistory", nil, &history)
+	return history, err
+}
+
+func RecordRendererExit(ctx context.Context, detail string) error {
+	return mygo.Native("libreshelfPlatform").Call(ctx, "recordRendererExit", map[string]string{"detail": detail}, nil)
+}
+
 func NoBackupPath(ctx context.Context) (string, error) {
 	var path string
 	err := mygo.Native("libreshelfPlatform").Call(ctx, "noBackupPath", nil, &path)
