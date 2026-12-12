@@ -9,24 +9,24 @@ import (
 
 const huffCompression = 0x4448
 
-func (p *publication) text(ctx context.Context, limit int64) (string, error) {
+func (p *publication) textBytes(ctx context.Context, limit int64) ([]byte, error) {
 	var huff *dictionary
 	if p.compression == huffCompression {
 		var err error
 		huff, err = p.dictionary(ctx)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	output := make([]byte, 0, min(p.textLength, 1<<20))
 	for i := 1; i <= p.recordCount; i++ {
-		data, err := p.record(ctx, i, min(limit, 1<<20))
+		data, err := p.record(ctx, p.start+i, min(limit, 1<<20))
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		data, err = stripTail(data, p.trailing)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		remaining := int(limit) - len(output)
 		switch p.compression {
@@ -36,21 +36,17 @@ func (p *publication) text(ctx context.Context, limit int64) (string, error) {
 			data, err = huff.decode(ctx, data, min(remaining, 65536), 0)
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if len(data) > remaining {
-			return "", fmt.Errorf("%w: распакованный текст MOBI", format.ErrLimit)
+			return nil, fmt.Errorf("%w: распакованный текст MOBI", format.ErrLimit)
 		}
 		output = append(output, data...)
 	}
 	if len(output) < p.textLength {
-		return "", invalid
+		return nil, invalid
 	}
-	text := p.decoded(output[:p.textLength])
-	if int64(len(text)) > limit {
-		return "", fmt.Errorf("%w: декодированный текст MOBI", format.ErrLimit)
-	}
-	return text, ctx.Err()
+	return output[:p.textLength], ctx.Err()
 }
 
 func stripTail(data []byte, flags uint16) ([]byte, error) {
