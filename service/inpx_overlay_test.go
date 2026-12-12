@@ -298,6 +298,18 @@ func TestOverlayINPXValidatesWholeIndexAndSkipsConflictingRows(t *testing.T) {
 		t.Fatalf("частично применён повреждённый индекс: %v", err)
 	}
 	writeIndex("Противоречивое название\x041\x04fb2\x04\x04\nКнига 2\x042\x04fb2\x04\x04\n")
+	_, err = app.overlayINPX(ctx, def.ID, index, "", false, func(processed, total int) error {
+		if total == 0 {
+			return nil
+		}
+		if processed != 0 || total != 129 {
+			t.Fatalf("первая отметка применения: %d из %d", processed, total)
+		}
+		return context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) || get("2") != "2" {
+		t.Fatalf("книга изменилась до контрольной точки: %v", err)
+	}
 	want := INPXOverlayResult{Scanned: 132, Matched: 129, Changed: 129, Conflicts: 1, Duplicates: 2, DryRun: true}
 	if got, err := app.OverlayINPX(ctx, def.ID, index, "", true); err != nil || got != want || get("2") != "2" {
 		t.Fatalf("предпросмотр: %+v %v", got, err)

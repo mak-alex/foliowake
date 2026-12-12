@@ -9,7 +9,7 @@ import (
 )
 
 // StageINPX проверяет взаимно противоречащие строки до обновления каталога.
-func StageINPX(ctx context.Context, scan func(func(source.Entry) error) error, visit func(source.Entry) error) (conflicts, duplicates int, err error) {
+func StageINPX(ctx context.Context, scan func(func(source.Entry) error) error, ready func(int) error, visit func(source.Entry) error) (conflicts, duplicates int, err error) {
 	// Пустое имя SQLite создаёт отдельную временную базу, удаляемую при закрытии.
 	db, err := sql.Open("sqlite", "")
 	if err != nil {
@@ -47,8 +47,12 @@ func StageINPX(ctx context.Context, scan func(func(source.Entry) error) error, v
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(conflict),0),COALESCE(SUM(duplicates),0) FROM entries`).Scan(&conflicts, &duplicates); err != nil {
+	var total int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(conflict),0),COALESCE(SUM(duplicates),0) FROM entries`).Scan(&total, &conflicts, &duplicates); err != nil {
 		return 0, 0, err
+	}
+	if err := ready(total - conflicts); err != nil {
+		return conflicts, duplicates, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT data FROM entries WHERE conflict=0 ORDER BY rowid`)
 	if err != nil {

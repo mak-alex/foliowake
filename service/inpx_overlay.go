@@ -52,7 +52,7 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 		root = filepath.Dir(root)
 	}
 	batch := make([]source.Entry, 0, 128)
-	processed := 0
+	processed, total := 0, 0
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -71,7 +71,7 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 		}
 		batch = batch[:0]
 		if checkpoint != nil {
-			return checkpoint(processed, result.Scanned)
+			return checkpoint(processed, total)
 		}
 		return nil
 	}
@@ -93,7 +93,13 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 			return collect(entry)
 		})
 	}
-	conflicts, duplicates, err := catalog.StageINPX(ctx, scan, func(entry source.Entry) error {
+	conflicts, duplicates, err := catalog.StageINPX(ctx, scan, func(count int) error {
+		total = count
+		if checkpoint != nil {
+			return checkpoint(0, total)
+		}
+		return nil
+	}, func(entry source.Entry) error {
 		batch = append(batch, entry)
 		if len(batch) == cap(batch) {
 			return flush()
