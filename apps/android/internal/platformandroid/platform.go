@@ -70,6 +70,10 @@ func ShareURL(ctx context.Context, address string) error {
 	return mygo.Native("libreshelfPlatform").Call(ctx, "shareURL", map[string]string{"url": address}, nil)
 }
 
+func ShareBookFile(ctx context.Context, path, name string) error {
+	return mygo.Native("libreshelfPlatform").Call(ctx, "shareBookFile", map[string]string{"path": path, "name": name}, nil)
+}
+
 func ShareDeviceInvitation(ctx context.Context, invitation, apk string) error {
 	return mygo.Native("libreshelfPlatform").Call(ctx, "shareDeviceInvitation", map[string]string{"url": invitation, "apk": apk}, nil)
 }

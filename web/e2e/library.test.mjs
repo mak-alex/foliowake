@@ -3255,7 +3255,7 @@ test("browser-mobile-apk-nearby Найденный сервер предлага
   await prompt.waitFor({ state: "hidden" });
 });
 
-test("browser-android-share Публичный QR сайта доступен офлайн и отделён от приглашения и книги", { timeout: 30000 }, async (t) => {
+test("browser-android-share Локальная книга и публичный QR сайта доступны офлайн", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
   const title = "The Geometry of Quiet";
@@ -3265,6 +3265,7 @@ test("browser-android-share Публичный QR сайта доступен о
   const address = "http://192.168.20.46:7410", website = "https://mak-alex.github.io/foliowake/?lang=auto";
   const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
   let online = true;
+  let bookQRs = 0;
   const sent = [];
   const fields = "invite=" + "A".repeat(43) + "&pin=" + "c".repeat(64) + "&server=https%3A%2F%2F192.168.20.46%3A7411";
   const invitation = address + "/connect/device#" + fields;
@@ -3286,6 +3287,7 @@ test("browser-android-share Публичный QR сайта доступен о
         const payload = request.postDataJSON();
         sent.push(payload);
         if (payload.kind === "device" && !payload.invitation) return route.fulfill({ json: { url: qrInvitation, qr: png, apk: installer } });
+        if (payload.kind === "book-file" && online) return route.fulfill({ status: 404, json: { code: "book_not_local" } });
         return route.fulfill({ status: 204 });
       }
       const kind = url.searchParams.get("kind");
@@ -3293,11 +3295,20 @@ test("browser-android-share Публичный QR сайта доступен о
         assert.equal(url.search, "?kind=app");
         return route.fulfill({ json: { url: website, qr: png } });
       }
-      if (kind === "book") assert.equal(url.searchParams.get("id"), id);
+      if (kind === "book") {
+        bookQRs++;
+        assert.equal(url.searchParams.get("id"), id);
+      }
       else assert.equal(kind, "apk");
       return route.fulfill({ json: { url: address + (kind === "apk" ? "/downloads/libreshelf.apk" : `/?book=${id}`), qr: png } });
     }
-    return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search }) });
+    const response = await route.fetch({ url: backend + url.pathname + url.search });
+    if (!online && url.pathname === "/api/v1/books") {
+      const result = await response.json();
+      result.items = result.items.map((book) => book.id === id ? { ...book, format: "cbr", downloaded: true, device_book: true } : book);
+      return route.fulfill({ response, json: result });
+    }
+    return route.fulfill({ response });
   });
   await page.goto(android);
   const actions = page.getByRole("button", { name: "Действия каталога", exact: true });
@@ -3350,9 +3361,17 @@ test("browser-android-share Публичный QR сайта доступен о
   assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
   await app.getByRole("button", { name: "Отправить ссылку" }).tap();
   await app.waitFor({ state: "hidden" });
+  await page.goto(android);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  const file = page.waitForResponse((response) => response.url() === android + "/android/share" &&
+    response.request().postDataJSON()?.kind === "book-file");
+  await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
+  assert.equal((await file).status(), 204);
+  assert.equal(await book.count(), 0);
+  assert.equal(bookQRs, 1);
   assert.deepEqual(sent, [
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
-    { kind: "apk" }, { kind: "book", id }, { kind: "app" },
+    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id },
   ]);
 });
 

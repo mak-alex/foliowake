@@ -120,6 +120,7 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                     }
                 }
             }
+            "shareBookFile" -> BookSharing.share(args, reply)
             "install" -> {
                 val activity = PluginHost.activity
                 if (activity == null) {
