@@ -262,6 +262,94 @@ func TestDeviceImportProgressWaitsForValidatedServerConfirmation(t *testing.T) {
 	}
 }
 
+func TestSyncedImportsCoalesceAfterFilteringWithoutChangingLocalBooks(t *testing.T) {
+	const profile, otherProfile = "primary-profile", "another-profile"
+	remoteID := strings.Repeat("a", 32)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/imports/books" {
+			t.Errorf("неожиданный запрос: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		offlineJSON(w, http.StatusOK, map[string]any{
+			"items": []map[string]any{{"id": remoteID, "format": "txt", "duplicate": true}},
+		})
+	}))
+	t.Cleanup(upstream.Close)
+	origin, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := newReaderSession(t.Context(), pairing{origin: origin}, upstream.Client())
+	t.Cleanup(session.close)
+	data := t.TempDir()
+	open := func(key string) *localLibrary {
+		t.Helper()
+		library, err := openLocalLibrary(data, key, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(library.reader.Close)
+		return library
+	}
+	session.local = open(profile)
+	older := discoveryFixture("1", "Первый экземпляр маяка", "ru", "", "", 0)
+	older.Record.State = recordState{Status: "reading", Position: book.Position{Fraction: .25}, Favorite: true, UpdatedAt: 10}
+	older.Notes = json.RawMessage(`{"items":[{"id":"проверочный","text":"Заметка первого экземпляра"}]}`)
+	newer := discoveryFixture("2", "Второй экземпляр маяка", "ru", "", "", 0)
+	newer.Record.State = recordState{Status: "reading", Position: book.Position{Fraction: .75}, UpdatedAt: 20}
+	for _, item := range []*localBook{&older, &newer} {
+		item.Record.DeviceBook, item.ImportName, item.ImportTarget = true, "Маяк.txt", profile
+		storeDiscoveryFixture(t, session.local, *item, true)
+	}
+	if items := session.local.localBooks(nil, false); len(items) != 2 {
+		t.Fatalf("неотправленные файлы должны отображаться отдельно: %+v", items)
+	}
+	for _, item := range []localBook{older, newer} {
+		if reason := session.syncDeviceImport(item.Record.ID); reason != "" {
+			t.Fatalf("синхронизация %s: %s", item.Record.ID, reason)
+		}
+	}
+	library := open(profile)
+	assertCard := func(query url.Values, continued bool, expected localRecord) {
+		t.Helper()
+		items := library.localBooks(query, continued)
+		if len(items) != 1 || items[0].ID != expected.ID || items[0].State != expected.State {
+			t.Fatalf("фильтр %v: ожидалась книга %s, получено %+v", query, expected.ID, items)
+		}
+		if query.Get("search_scope") == "device" && items[0].SearchRemoteID != remoteID {
+			t.Fatalf("поиск потерял подтверждённую привязку: %+v", items[0])
+		}
+	}
+	assertCard(nil, false, newer.Record)
+	assertCard(nil, true, newer.Record)
+	assertCard(url.Values{"favorite": {"true"}}, false, older.Record)
+	assertCard(url.Values{"q": {"Первый"}, "search_scope": {"device"}}, false, older.Record)
+	library.shelves["test-shelf"] = shelfSnapshot{Collection: localCollection{ID: "test-shelf"},
+		Changes: map[string]bool{older.Record.ID: true}}
+	assertCard(url.Values{"collection_id": {"test-shelf"}}, false, older.Record)
+
+	for _, item := range []localBook{older, newer} {
+		stored, ok := library.get(item.Record.ID)
+		if !ok || stored.RemoteID != remoteID || stored.Record.State != item.Record.State ||
+			string(stored.Notes) != string(item.Notes) || library.localPath(stored) == "" {
+			t.Fatalf("изменились локальный файл, прогресс или заметки: %+v", stored)
+		}
+	}
+	anotherEdition := discoveryFixture("3", "Другое издание маяка", "ru", "", "", 0)
+	anotherEdition.Record.DeviceBook, anotherEdition.ImportTarget, anotherEdition.RemoteID = true, profile, strings.Repeat("b", 32)
+	storeDiscoveryFixture(t, library, anotherEdition, true)
+	anotherTarget := discoveryFixture("4", "Маяк в другом профиле", "ru", "", "", 0)
+	anotherTarget.Record.DeviceBook, anotherTarget.ImportTarget, anotherTarget.RemoteID = true, otherProfile, remoteID
+	storeDiscoveryFixture(t, library, anotherTarget, true)
+	if items := open(profile).localBooks(nil, false); len(items) != 2 {
+		t.Fatalf("потерялось отдельное издание или появился другой профиль: %+v", items)
+	}
+	if items := open(otherProfile).localBooks(nil, false); len(items) != 1 || items[0].ID != anotherTarget.Record.ID {
+		t.Fatalf("другой профиль получил чужие книги: %+v", items)
+	}
+}
+
 func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	const remoteID = "01020304050607080900112233445566"
 	const contents = "Книга без подключения.\n\nВы нашли продолжение."

@@ -349,6 +349,7 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 			aliases[item.RemoteID] = struct{}{}
 		}
 	}
+	confirmedImports := map[string]int{}
 	for _, b := range l.books {
 		r := b.Record
 		if rule != nil && !rule.matches(b, 1) || r.IndexDeleted && query.Get("include_deleted") != "true" {
@@ -389,6 +390,15 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		}
 		if group != "books" {
 			r.SeriesGroup = group
+		}
+		if r.DeviceBook && b.RemoteID != "" && b.ImportTarget == l.profileKey {
+			if index, found := confirmedImports[b.RemoteID]; found {
+				if preferredLocalCopy(r, items[index]) {
+					items[index] = r
+				}
+				continue
+			}
+			confirmedImports[b.RemoteID] = len(items)
 		}
 		items = append(items, r)
 	}
