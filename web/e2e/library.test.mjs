@@ -3120,6 +3120,115 @@ test("browser-covers-bounded Android ограничивает одновреме
   });
 });
 
+test("browser-filtered-drawer-count Все книги в шторке учитывают фильтры каталога и область устройства", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const books = [
+    ["Река", "fb2", "sf", "reading", true], ["Гора", "fb2", "sf", "unread", false],
+    ["Океан", "epub", "sf", "unread", true], ["Лес", "fb2", "history", "unread", true],
+    ["Город", "epub", "history", "unread", false],
+  ].map(([title, format, genre, status, downloaded], i) => ({
+    id: String(i + 1).padStart(32, "0"), format, downloaded, availability: "present",
+    metadata: { title, genres: [genre], language: "ru" }, state: { status },
+  }));
+  let online = true;
+  const started = Promise.withResolvers(), release = Promise.withResolvers(), late = Promise.withResolvers();
+  const offlineCount = Promise.withResolvers(), confirmOffline = Promise.withResolvers();
+  const received = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 3 } });
+    if (pathname === "/android/update" || pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
+    if (pathname === "/api/v1/facets") return route.fulfill({ json: {
+      total: online ? 5 : 3, offline: !online,
+      genres: [{ value: "sf", label: "Фантастика", count: 3 }],
+      formats: [{ value: "fb2", label: "FB2", count: 3 }], languages: [],
+    } });
+    if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 5 : 3, reading: 1 } });
+    if (pathname === "/api/v1/books") {
+      received.push(searchParams);
+      const q = searchParams.get("q") || "", status = searchParams.get("status");
+      const limit = Number(searchParams.get("limit") || 60), offset = Number(searchParams.get("offset") || 0);
+      const list = books.filter((book) => (online && searchParams.get("device") !== "true" || book.downloaded) &&
+        (!status || book.state.status === status) && book.metadata.title.toLowerCase().includes(q.toLowerCase()) &&
+        ["genre", "format"].every((key) => !searchParams.has(key) || searchParams.getAll(key).includes(key === "genre" ? book.metadata.genres[0] : book.format)));
+      const result = { json: { items: list.slice(offset, offset + limit), total: list.length } };
+      if (q === "река" && !status && limit === 1) {
+        started.resolve();
+        await release.promise;
+        await route.fulfill(result).catch(() => {});
+        late.resolve();
+        return;
+      }
+      if (!online && !status && limit === 1) {
+        offlineCount.resolve();
+        await confirmOffline.promise;
+      }
+      return route.fulfill(result);
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  try {
+    await page.goto(`${android}/#library`);
+    const catalogCount = page.locator(".catalog-main .result-count");
+    const side = page.locator(".sidebar");
+    const total = side.locator('[data-section="all"] .count');
+    const waitTotal = (number) => total.getByText(String(number), { exact: true }).waitFor();
+    await catalogCount.getByText("5 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(5);
+    await side.locator('[data-filter="genre"][value="sf"]').check();
+    await waitTotal(3);
+    await side.locator('[data-filter="format"][value="fb2"]').check();
+    await waitTotal(2);
+    assert.equal(await catalogCount.textContent(), "2 книг");
+
+    await side.locator('[data-section="reading"]').tap();
+    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(2);
+    assert.equal(await side.locator('[data-section="reading"] .count').textContent(), "1");
+    await drawerToggle(page).tap();
+    const matching = page.waitForResponse((response) => new URL(response.url()).searchParams.get("q") === "река");
+    await catalogSearch(page).fill("река");
+    await matching;
+    await drawerToggle(page).tap();
+    await started.promise;
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("нет совпадений");
+    await catalogCount.getByText("0 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(0);
+    release.resolve();
+    await late.promise;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await waitTotal(0);
+    assert.ok(received.some((params) => params.get("limit") === "1" && params.get("genre") === "sf" && params.get("format") === "fb2" && !params.has("status")));
+
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("");
+    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(2);
+    online = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await offlineCount.promise;
+    await total.waitFor({ state: "hidden" });
+    confirmOffline.resolve();
+    await waitTotal(1);
+    await drawerToggle(page).tap();
+    await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Сбросить фильтры", exact: true }).tap();
+    await catalogCount.getByText("3 книг", { exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    await waitTotal(3);
+  } finally {
+    release.resolve();
+    confirmOffline.resolve();
+  }
+});
+
 test("browser-android-facets Фильтры переживают тайм-аут и переключаются между каталогами", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, listDefault: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -3142,7 +3251,7 @@ test("browser-android-facets Фильтры переживают тайм-аут
     if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 431583 : 1 } });
     if (pathname === "/api/v1/books") {
       const items = [online ? serverBook : localBook];
-      return route.fulfill({ json: { items, total: items.length } });
+      return route.fulfill({ json: { items, total: online ? 431583 : 1 } });
     }
     if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [{ id: "home", name: "Домашний каталог", kind: "files", enabled: true }] : [], offline: !online } });
     if (pathname === "/api/v1/facets") {
