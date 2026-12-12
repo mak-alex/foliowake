@@ -1,0 +1,43 @@
+[
+  {
+    "step_title": "Домашний сервер Foliowake",
+    "items": [
+      {
+        "type": "textfield",
+        "desc": "Для подключения Android укажите частный IPv4-адрес NAS. При обновлении пустое поле сохраняет прежний адрес.",
+        "subitems": [
+          { "key": "foliowake_bind", "desc": "IPv4-адрес NAS", "emptyText": "192.168.1.10" }
+        ]
+      },
+      {
+        "type": "textfield",
+        "desc": "Необязательно. Укажите DNS-имя, чтобы кнопка «Открыть» вела в библиотеку по доверенному HTTPS.",
+        "subitems": [
+          { "key": "foliowake_web_host", "desc": "DNS-имя браузера", "emptyText": "library.example.net" }
+        ]
+      }
+    ]
+  },
+  {
+    "step_title": "Папки с книгами",
+    "items": [
+      {
+        "desc": "Foliowake прочитает оригиналы в выбранных папках. Для папок нужен доступ на чтение у внутреннего пользователя Foliowake. После выдачи доступа перезапустите пакет."
+      },
+      {
+        "type": "textfield",
+        "desc": "Пути можно указать вручную, в том числе когда список общих папок недоступен. Дополнительные пути разделяйте точкой с запятой.",
+        "subitems": [
+          { "key": "foliowake_extra_folders", "desc": "Пути на NAS", "emptyText": "/volume3/Books; /volume3/Comics" }
+        ]
+      },
+      {
+        "type": "multiselect",
+        "desc": "Для пустой библиотеки можно добавить демонстрационные книги.",
+        "subitems": [
+          { "key": "foliowake_demo", "desc": "Добавить демонстрационные книги", "defaultValue": false }
+        ]
+      }
+    ]
+  }
+]

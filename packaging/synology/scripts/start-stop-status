@@ -1,0 +1,116 @@
+#!/bin/sh
+set -eu
+umask 077
+
+state=${SYNOPKG_PKGVAR:?}
+run=${SYNOPKG_PKGTMP:?}
+binary="$(cd -P "${SYNOPKG_PKGDEST:?}/bin" && pwd)/foliowake"
+pidfile="$run/foliowake.pid"
+logfile="$state/foliowake.log"
+profile="$state/profile"
+launcher="${SYNOPKG_PKGDEST}/ui/runtime.json"
+. "$(dirname "$0")/settings.sh"
+
+register_folders() {
+    [ -s "$state/pending-folders" ] || return 0
+    pending="$(mktemp "$state/.folders.XXXXXX")"
+    while IFS= read -r folder; do
+        if [ -r "$folder" ] && [ -x "$folder" ] &&
+           current="$(CDPATH= cd -P "$folder" 2>/dev/null && pwd -P)" &&
+           [ "$current" = "$folder" ] &&
+           "$binary" import --register-only --data "$profile" --kind files --path "$folder" >/dev/null 2>&1; then
+            touch "$state/scan-on-start"
+        else
+            printf '%s\n' "$folder" >> "$pending"
+        fi
+    done < "$state/pending-folders"
+    mv "$pending" "$state/pending-folders"
+    if [ -s "$state/pending-folders" ]; then
+        printf '%s\n' 'Некоторые папки не подключены. Проверьте путь и право чтения для Foliowake, затем перезапустите пакет.' >&2
+    fi
+}
+
+publish_launcher() {
+    public="$(mktemp "${SYNOPKG_PKGDEST}/ui/.runtime.XXXXXX" 2>/dev/null)" || return 1
+    if printf '{"android":"%s","browser":"%s"}\n' "$android_url" "$browser_url" > "$public" &&
+       chmod 0644 "$public" && mv "$public" "$launcher"; then
+        return 0
+    fi
+    rm -f "$public"
+    return 1
+}
+
+running() {
+    pid="$(cat "$pidfile" 2>/dev/null)" || return 1
+    case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$binary" ]
+}
+
+start_runtime() {
+    nohup "$binary" "$@" --data "$profile" </dev/null >"$logfile" 2>&1 &
+    started=$!
+    printf '%s\n' "$started" >"$pidfile"
+    elapsed=0
+    while kill -0 "$started" 2>/dev/null && [ "$elapsed" -lt 30 ]; do
+        # Сервер печатает адрес после открытия слушателя.
+        if running && grep -q '^Foliowake ' "$logfile"; then return 0; fi
+        elapsed=$((elapsed + 1))
+        sleep 1
+    done
+    return 1
+}
+
+case "${1:-}" in
+    start)
+        running && exit 0
+        bind="$(cat "$state/bind")"
+        web_host="$(cat "$state/web-host" 2>/dev/null || true)"
+        valid_bind "$bind" && valid_web_host "$web_host" || exit 1
+        android_url=''
+        browser_url=''
+        if [ -n "$bind" ]; then
+            set -- serve-mobile --addr "$bind:17410"
+            android_url="https://$bind:17411"
+        else
+            set -- serve --addr 127.0.0.1:17410
+        fi
+        rm -f "$pidfile"
+        rm -f "$launcher" 2>/dev/null || true
+        register_folders
+        if [ -f "$state/scan-on-start" ]; then set -- "$@" --scan-sources; fi
+        if [ -n "$bind" ] && [ -n "$web_host" ] && [ -r "$state/tls/fullchain.pem" ] && [ -r "$state/tls/privkey.pem" ]; then
+            if start_runtime "$@" --web-host "$web_host" --web-cert "$state/tls/fullchain.pem" --web-key "$state/tls/privkey.pem"; then
+                browser_url="https://$web_host:17411"
+            else
+                "$0" stop
+                mv "$logfile" "$state/browser-https.log"
+                printf '%s\n' 'Браузерный HTTPS недоступен. Перезапускаем домашний сервер для Android.' >&2
+            fi
+        fi
+        if [ -z "$browser_url" ] && ! start_runtime "$@"; then
+            "$0" stop
+            exit 1
+        fi
+        publish_launcher || printf '%s\n' 'Не удалось обновить ярлык Foliowake.' >&2
+        ;;
+    stop)
+        if running; then
+            kill -TERM "$pid" || ! running
+            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                running || break
+                sleep 1
+            done
+            if running; then exit 1; fi
+        fi
+        rm -f "$pidfile"
+        rm -f "$launcher" 2>/dev/null || true
+        ;;
+    status)
+        if running; then exit 0; fi
+        if [ -f "$pidfile" ]; then exit 1; fi
+        exit 3
+        ;;
+    *)
+        exit 1
+        ;;
+esac

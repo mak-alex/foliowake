@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+umask 077
+. "$(dirname "$0")/settings.sh"
+
+validate_settings
+state=${SYNOPKG_PKGVAR:?}
+profile="$state/profile"
+mkdir -p "$profile"
+if [ ! -f "$state/bind" ] || [ -n "${foliowake_bind:-}" ]; then
+    printf '%s\n' "${foliowake_bind:-}" > "$state/bind"
+fi
+if [ -n "${foliowake_web_host:-}" ]; then
+    printf '%s\n' "$foliowake_web_host" > "$state/web-host"
+fi
+folders="$(selected_folders)"
+if [ -n "$folders" ]; then
+    pending="$(mktemp "$state/.folders.XXXXXX")"
+    trap 'rm -f "$pending"' EXIT
+    {
+        if [ -f "$state/pending-folders" ]; then cat "$state/pending-folders"; fi
+        printf '%s\n' "$folders"
+    } | normalized_folders > "$pending"
+    mv "$pending" "$state/pending-folders"
+fi
+if [ "${foliowake_demo:-false}" = true ] && [ ! -f "$profile/settings.json" ]; then
+    printf '%s\n' '{"default_opds_disabled":true}' > "$profile/settings.json"
+    "${SYNOPKG_PKGDEST:?}/bin/foliowake" demo --data "$profile"
+fi

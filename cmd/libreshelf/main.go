@@ -76,6 +76,13 @@ func run() error {
 	preview := flags.Bool("preview", false, "проверить копию и показать её состав")
 	restoreMode := flags.String("mode", "new", "режим восстановления: new, merge или replace")
 	maxPages := flags.Int("max-pages", 1, "число последовательных страниц OPDS при сканировании")
+	var registerOnly, scanAtStart bool
+	if command == "import" {
+		flags.BoolVar(&registerOnly, "register-only", false, "сохранить источник без индексирования и копирования книг")
+	}
+	if command == "serve" || command == "serve-mobile" {
+		flags.BoolVar(&scanAtStart, "scan-sources", false, "проверить включённые локальные источники в фоне")
+	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -128,6 +135,15 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	if scanAtStart {
+		for _, def := range app.Config().Sources {
+			if def.Enabled && def.Kind != "opds" {
+				if _, err := app.ScanSource(def.ID); err != nil {
+					fmt.Fprintln(os.Stderr, "Не удалось запустить проверку источника:", err)
+				}
+			}
+		}
+	}
 	switch command {
 	case "tui":
 		return tui.Run(ctx, app)
@@ -207,7 +223,7 @@ func run() error {
 				return err
 			}
 		}
-		if *kind == "files" && *id == "" {
+		if *kind == "files" && *id == "" && !registerOnly {
 			imported, recognized, err := app.ImportBookPath(ctx, *path)
 			if recognized {
 				if err != nil {
@@ -224,9 +240,19 @@ func run() error {
 				return writeJSON(imported, *output)
 			}
 		}
+		if registerOnly && *id == "" {
+			for _, def := range app.Config().Sources {
+				if def.Kind == *kind && def.Path == *path && def.ArchiveRoot == *archiveRoot && def.URL == *remoteURL {
+					return writeJSON(def, *output)
+				}
+			}
+		}
 		def, err := app.SaveSource(source.Definition{ID: *id, Kind: *kind, Name: *name, Path: *path, ArchiveRoot: *archiveRoot, URL: *remoteURL, Enabled: true, Recursive: true, IncludeDeleted: *deleted, MaxPages: *maxPages})
 		if err != nil {
 			return err
+		}
+		if registerOnly {
+			return writeJSON(def, *output)
 		}
 		job, err := app.ScanSource(def.ID)
 		if err != nil {
@@ -394,7 +420,7 @@ func usage() {
                         [--web-host NAME --web-cert CERT.pem --web-key KEY.pem]
   libreshelf demo  --data DIR
   libreshelf import --data DIR --path COLLECTION.inpx --archive-root BOOKS_DIR
-  libreshelf import --data DIR --path BOOK_OR_DIRECTORY
+  libreshelf import --data DIR --path BOOK_OR_DIRECTORY [--register-only]
   libreshelf import --data DIR --kind opds --url https://example.org/opds
   libreshelf scan --data DIR [--id SOURCE_ID]
   libreshelf list --data DIR --q QUERY [--language ru] [--format epub]
@@ -409,6 +435,7 @@ func usage() {
   libreshelf restore --from backup.json --preview --data CLOSED_PROFILE
   libreshelf restore --from backup.json --mode merge|replace --data CLOSED_PROFILE
 
+Флаг --scan-sources запускает фоновое индексирование источников сервера.
 GUI MyGo собирается из apps/desktop. Все параметры сохраняются в settings.json.
 Флаг --data выбирает общий каталог GUI, TUI и сервера.`)
 }
