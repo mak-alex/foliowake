@@ -17,6 +17,14 @@ if [[ ! "$build" =~ ^[1-9][0-9]{0,8}$ ]]; then
   exit 2
 fi
 
+# DSM требует обе точки входа даже при обновлении без миграции.
+for hook in preupgrade postupgrade; do
+  if [[ ! -x "$root/packaging/synology/scripts/$hook" ]]; then
+    printf 'Отсутствует исполняемый сценарий обновления DSM: %s\n' "$hook" >&2
+    exit 2
+  fi
+done
+
 mkdir -p "$destination"
 destination="$(cd "$destination" && pwd)"
 stage="$(mktemp -d "$destination/.foliowake-spk.XXXXXX")"
