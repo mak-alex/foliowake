@@ -2806,6 +2806,110 @@ test("browser-mobile-apk Офлайн-старт и импорт ведут к �
   assert.equal(await page.locator("#book-frame").count(), 0);
 });
 
+test("browser-android-grouped-search Поиск отделяет устройство, сервер и OPDS при обратном порядке ответов", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const book = (id, title, isbn) => ({
+    id: id.repeat(32), format: "epub", availability: "present", metadata: { title, isbn, language: "ru" },
+  });
+  const local = { ...book("a", "Комета на устройстве", "0306406152"), downloaded: true, device_book: true, search_remote_id: "b".repeat(32) };
+  const remoteAlias = book("b", "Комета, синхронизированный файл");
+  const remote = book("c", "Комета на сервере");
+  const otherEdition = book("d", "Комета на устройстве");
+  const uploadedBook = book("f", "Комета после отправки");
+  const opds = { id: "search-fixture", name: "Проверочный OPDS", kind: "opds", enabled: true, url: "https://catalog.example.test/opds" };
+  const entry = (id, title, isbn) => ({
+    key: id, metadata: { title, isbn, language: "ru" }, links: [{ format: "epub", url: opds.url + "/" + id }],
+  });
+  const opdsPage = { entries: [entry("same", "Комета с тем же ISBN", "9780306406157"), entry("unique", "Комета из OPDS")],
+    next: opds.url + "?page=2" };
+  const calls = { device: 0, server: 0, opds: 0 };
+  const waitForServer = Promise.withResolvers();
+  const staleStarted = Promise.withResolvers(), releaseStale = Promise.withResolvers();
+  let online = true;
+  let sent = 0;
+  t.after(() => waitForServer.resolve());
+  t.after(() => releaseStale.resolve());
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, auth_mode: "token", opds_available: true, downloaded: 1, imports: { sent } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [opds], offline: !online } });
+    if (pathname === "/api/v1/books") {
+      if (!searchParams.has("q")) return route.fulfill({ json: { items: [online ? remote : local], total: 1 } });
+      if (searchParams.get("q") === "Предыдущий запрос") {
+        if (searchParams.get("search_scope") === "server") {
+          staleStarted.resolve();
+          await releaseStale.promise;
+          return route.fulfill({ json: { items: [book("e", "Запоздавший ответ")], total: 1 } }).catch(() => {});
+        }
+        return route.fulfill({ json: { items: [], total: 0 } });
+      }
+      if (searchParams.get("search_scope") === "device") {
+        assert.equal(searchParams.get("device"), "true");
+        calls.device++;
+        return route.fulfill({ json: { items: [local], total: 1 } });
+      }
+      if (searchParams.get("search_scope") === "server") {
+        calls.server++;
+        await waitForServer.promise;
+        const offset = Number(searchParams.get("offset"));
+        return route.fulfill({ json: { items: offset ? [sent ? uploadedBook : otherEdition] : [remoteAlias, remote], total: 3, limit: 2, offset } });
+      }
+    }
+    if (pathname === "/api/v1/sources/" + opds.id + "/browse") {
+      if (searchParams.get("q") !== "Комета") return route.fulfill({ json: { entries: [] } });
+      calls.opds++;
+      return route.fulfill({ json: opdsPage });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  await page.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+  assert.equal(await page.locator("[data-search-group]").count(), 0);
+  try {
+    await catalogSearch(page).fill("Предыдущий запрос");
+    await staleStarted.promise;
+    await catalogSearch(page).fill("Комета");
+  } finally {
+    releaseStale.resolve();
+  }
+
+  const groups = page.locator("[data-search-group]");
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  const network = page.locator('[data-search-group="opds"]');
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  await network.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
+  assert.equal(await network.getByRole("heading", { name: "Комета с тем же ISBN", exact: true }).count(), 0);
+  assert.equal(await server.getByRole("row", { name: remote.metadata.title, exact: true }).count(), 0);
+
+  waitForServer.resolve();
+  await server.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(await groups.evaluateAll((nodes) => nodes.map((node) => node.dataset.searchGroup)), ["device", "server", "opds"]);
+  assert.equal(await server.getByRole("row", { name: remoteAlias.metadata.title, exact: true }).count(), 0);
+  assert.equal(await groups.getByRole("row", { name: "Запоздавший ответ", exact: true }).count(), 0);
+  await server.getByRole("button", { name: "Далее", exact: true }).tap();
+  await server.getByRole("row", { name: otherEdition.metadata.title, exact: true }).waitFor();
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 1, server: 2, opds: 1 });
+
+  sent = 1;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await server.getByRole("row", { name: uploadedBook.metadata.title, exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 2, server: 3, opds: 1 });
+
+  online = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await server.getByText("Сервер недоступен", { exact: true }).waitFor();
+  await device.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  await network.getByRole("button", { name: "Все результаты каталога", exact: true }).tap();
+  await page.waitForURL(/#opds$/);
+  await page.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
+  assert.deepEqual(calls, { device: 2, server: 3, opds: 1 });
+});
+
 test("browser-mobile-apk-opds OPDS остаётся доступен без домашнего сервера и показывает сохранённую книгу", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin;
@@ -3217,7 +3321,8 @@ test("browser-filtered-drawer-count Все книги в шторке учиты
     await started.promise;
     await drawerToggle(page).tap();
     await catalogSearch(page).fill("нет совпадений");
-    await catalogCount.getByText("0 книг", { exact: true }).waitFor();
+    await page.locator('[data-search-group="device"]').getByText("Совпадений нет", { exact: true }).waitFor();
+    await page.locator('[data-search-group="server"]').getByText("Совпадений нет", { exact: true }).waitFor();
     await drawerToggle(page).tap();
     await waitTotal(0);
     release.resolve();
@@ -3243,6 +3348,12 @@ test("browser-filtered-drawer-count Все книги в шторке учиты
     await catalogCount.getByText("3 книг", { exact: true }).waitFor();
     await drawerToggle(page).tap();
     await waitTotal(3);
+
+    await drawerToggle(page).tap();
+    await catalogSearch(page).fill("океан");
+    await findBook(page, "Океан");
+    await drawerToggle(page).tap();
+    await waitTotal(1);
   } finally {
     release.resolve();
     confirmOffline.resolve();

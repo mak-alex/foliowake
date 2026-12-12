@@ -181,7 +181,18 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+	query := r.URL.RawQuery
+	serverSearch := r.Pattern == "GET /api/v1/books" && r.URL.Query().Get("search_scope") == "server"
+	if serverSearch {
+		if !s.online.Load() {
+			offlineError(w, 503, "server_unavailable", "Сервер недоступен")
+			return
+		}
+		values := r.URL.Query()
+		values.Del("search_scope")
+		query = values.Encode()
+	}
+	if !serverSearch && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
 		return
 	}
 	if r.ContentLength > maxRequestBody {
@@ -205,7 +216,7 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 		defer finish()
 		ctx = bounded
 	}
-	req, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, body)
+	req, err := s.newRequest(ctx, r.Method, r.URL.Path, query, body)
 	if err != nil {
 		if isLegacyHTTPConnectionError(err) {
 			if s.local == nil || !s.serveOffline(w, r) {
@@ -236,7 +247,7 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.local != nil && ctx.Err() != context.Canceled {
 			s.online.Store(false)
-			if s.serveOffline(w, r) {
+			if !serverSearch && s.serveOffline(w, r) {
 				return
 			}
 		}
@@ -248,7 +259,7 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	defer response.Body.Close()
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
-		if s.serveOffline(w, r) {
+		if !serverSearch && s.serveOffline(w, r) {
 			return
 		}
 	}
