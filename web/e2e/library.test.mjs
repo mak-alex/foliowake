@@ -2021,7 +2021,11 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
   const card = await findBook(page, "The Geometry of Quiet");
   const id = await card.getAttribute("data-book");
-  await card.press("Enter");
+  // Загрузка аннотаций заменяет область просмотра.
+  await Promise.all([
+    page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `/api/v1/books/${id}/annotations`),
+    card.press("Enter"),
+  ]);
   const viewport = page.locator("#pdf-viewport");
   const displayPage = page.locator("#pdf-page");
   await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
@@ -2033,26 +2037,31 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.getByRole("button", { name: "Уменьшить", exact: true }).tap();
   assert.equal(await page.locator("#pdf-zoom-value").textContent(), "100%");
   await tools.tap();
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll("#pdf-viewport .pdf-sheet-image")];
+    return images.length === 2 && images.every((image) => image.naturalWidth > 0);
+  });
   const client = await page.context().newCDPSession(page);
   const swipe = async (direction) => {
     const point = await viewport.boundingBox();
     const x = Math.round(point.x + point.width / 2);
-    const y = Math.round(point.y + point.height * (direction > 0 ? 0.8 : 0.2));
+    const y = Math.round(point.y + point.height * (direction > 0 ? 0.9 : 0.1));
     const stepSize = Math.floor(point.height / 10);
+    // Один жест проходит границу второй страницы без зависимости от инерции.
     await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    for (let step = 1; step <= 6; step++)
+    for (let step = 1; step <= 8; step++)
       await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - direction * step * stepSize }] });
     await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
   const waitPage = (number) => page.waitForFunction((p) => document.getElementById("pdf-page")?.value === p, String(number));
-  const saved = page.waitForResponse((response) => response.ok() && response.url().endsWith(`/books/${id}/state`) &&
-    response.request().method() === "PATCH" && response.request().postDataJSON()?.position?.page === 2);
-  saved.catch(() => {});
-  await swipe(1);
+  const waitSavedPage = (number) => page.waitForFunction(async ({ id, number }) => {
+    const response = await fetch(`/api/v1/books/${id}`, { cache: "no-store" });
+    return response.ok && (await response.json()).state?.position?.page === number;
+  }, { id, number }, { polling: 200 });
+  await waitPage(1);
   await swipe(1);
   await waitPage(2);
-  assert.equal(await displayPage.inputValue(), "2");
-  await saved;
+  await waitSavedPage(2);
   await page.getByRole("button", { name: "Только книга", exact: true }).tap();
   await page.locator(".reader-toolbar").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".reader-heading").isVisible(), false);
@@ -2062,8 +2071,8 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.locator(".reader-toolbar").waitFor({ state: "visible" });
   assert.equal(await displayPage.inputValue(), "2");
   await swipe(-1);
-  await swipe(-1);
   await waitPage(1);
+  await waitSavedPage(1);
 });
 
 test("browser-mobile-text-swipe Свайп перелистывает короткую главу, режим книги сохраняет это место", { timeout: 30000 }, async (t) => {
