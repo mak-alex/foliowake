@@ -3260,6 +3260,134 @@ test("browser-reading-list Отдельное удаление, сброс вс�
   assert.equal((await state(second.id)).status, "reading");
 });
 
+test("browser-reading-state Задержанный ответ не возвращает удаляемую книгу и счётчики", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").first().waitFor();
+  const origin = new URL(page.url()).origin;
+  const { items: [book] } = await (await page.request.get(`${origin}/api/v1/books?limit=1`)).json();
+  const stateURL = `${origin}/api/v1/books/${book.id}/state`;
+  const marked = await page.request.patch(stateURL, { headers: { "X-LibreShelf-Client": "test" }, data: { status: "reading", favorite: true } });
+  assert.ok(marked.ok());
+  const card = page.locator(`.book-card[data-book="${book.id}"]`);
+  const counter = (section) => page.locator(`.sidebar [data-section="${section}"] .count`);
+  const count = page.locator(".catalog-main .result-count");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await drawerToggle(page).click();
+  await page.locator('.sidebar [data-section="reading"]').click();
+  await card.waitFor();
+  await page.waitForFunction(() => document.querySelector('.sidebar [data-section="reading"] .count')?.textContent === "1");
+
+  let fail = true, signalPatch, releasePatch;
+  let patchStarted = new Promise((resolve) => { signalPatch = resolve; });
+  let patchGate = new Promise((resolve) => { releasePatch = resolve; });
+  await page.route(stateURL, async (route) => {
+    signalPatch();
+    await patchGate;
+    if (fail) return route.fulfill({ status: 503, json: { error: "Не удалось сохранить состояние" } });
+    return route.continue();
+  });
+  async function remove() {
+    await card.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Убрать из «Читаю»", exact: true }).click();
+    await patchStarted;
+    await card.waitFor({ state: "hidden", timeout: 1500 });
+    assert.equal(await counter("reading").textContent(), "0");
+    assert.equal(await count.textContent(), "0 книг");
+  }
+
+  try {
+    await remove();
+    const stalePage = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/books" && new URL(response.url()).searchParams.get("status") === "reading");
+    const staleStats = page.waitForResponse(`${origin}/api/v1/stats`);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    assert.equal((await (await stalePage).json()).total, 1);
+    assert.equal((await (await staleStats).json()).reading, 1);
+    assert.equal(await card.count(), 0);
+    assert.equal(await counter("reading").textContent(), "0");
+    releasePatch();
+    await page.locator(".toast").filter({ hasText: /Не удалось сохранить состояние/ }).waitFor();
+    await card.waitFor();
+    assert.equal(await counter("reading").textContent(), "1");
+    assert.equal(await count.textContent(), "1 книг");
+
+    fail = false;
+    patchStarted = new Promise((resolve) => { signalPatch = resolve; });
+    patchGate = new Promise((resolve) => { releasePatch = resolve; });
+    await remove();
+    await drawerToggle(page).click();
+    await page.locator('.sidebar [data-section="favorites"]').click();
+    await card.waitFor();
+    const saved = page.waitForResponse((response) => response.url() === stateURL && response.ok());
+    releasePatch();
+    await saved;
+    await page.getByText("Убрано из «Читаю»: 1", { exact: true }).waitFor();
+    assert.equal(await counter("reading").textContent(), "0");
+    assert.equal(await counter("favorites").textContent(), "1");
+    assert.equal(await count.textContent(), "1 книг");
+    await card.getByRole("button", { name: "Избранное", exact: true }).click();
+    await card.waitFor({ state: "hidden" });
+    assert.equal(await counter("favorites").textContent(), "0");
+    assert.equal(await count.textContent(), "0 книг");
+  } finally {
+    releasePatch();
+  }
+});
+
+test("browser-android-reading-state Офлайн-изменение сохраняется при возвращении в сеть до синхронизации", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const book = { id: "0123456789abcdef0123456789abcdef", format: "epub", availability: "present", downloaded: true,
+    metadata: { title: "Автономное чтение", language: "ru" }, metadata_state: "enriched" };
+  let online = false, remote = "reading", local = "reading";
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 1,
+      pending_book_states: local === remote ? [] : [book.id] } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === `/api/v1/books/${book.id}/state`) {
+      local = route.request().postDataJSON().status;
+      return route.fulfill({ json: { ...book, state: { status: local }, state_pending: local !== remote } });
+    }
+    const status = online ? remote : local;
+    if (pathname === "/api/v1/books") {
+      const items = searchParams.get("status") && searchParams.get("status") !== status ? [] : [{ ...book, state: { status } }];
+      return route.fulfill({ json: { items, total: items.length } });
+    }
+    if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: 1, reading: Number(status === "reading") } });
+    if (pathname === "/api/v1/facets") return route.fulfill({ json: { total: 1, genres: [], languages: [], formats: [], offline: !online } });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [] } });
+    if (pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#library`);
+  const counter = page.locator('.sidebar [data-section="reading"] .count');
+  const card = page.locator(`.book-card[data-book="${book.id}"]`);
+  await card.waitFor();
+  await page.waitForFunction(() => document.querySelector('.sidebar [data-section="reading"] .count')?.textContent === "1");
+  await drawerToggle(page).tap();
+  await page.locator('.sidebar [data-section="reading"]').tap();
+  await card.getByRole("button", { name: "Действия с книгой" }).tap();
+  await page.getByRole("menuitem", { name: "Убрать из «Читаю»", exact: true }).tap();
+  await page.getByText("Убрано из «Читаю»: 1", { exact: true }).waitFor();
+  assert.equal(await counter.textContent(), "0");
+  assert.equal(await card.count(), 0);
+
+  online = true;
+  const stats = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/stats" && response.ok());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal((await (await stats).json()).reading, 1);
+  assert.equal(await counter.textContent(), "0");
+  assert.equal(await card.count(), 0);
+
+  remote = local;
+  const sync = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/stats" && response.ok());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal((await (await sync).json()).reading, 0);
+  assert.equal(await counter.textContent(), "0");
+  assert.equal(await card.count(), 0);
+});
+
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
