@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -22,9 +23,95 @@ import (
 
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/config"
+	"libreshelf/format"
+	"libreshelf/format/txt"
+	"libreshelf/reader"
 	"libreshelf/service"
 	"libreshelf/source"
 )
+
+func TestOPDSDownloadRetainsActiveReaderWhenCacheIsBusy(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	library, err := catalog.Open(ctx, filepath.Join(root, "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer library.Close()
+	settings, err := config.Open(filepath.Join(root, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	def := source.Definition{ID: "books", Kind: "files", Path: folder, Enabled: true}
+	if err := settings.Update(func(value *config.Config) error {
+		value.Sources = []source.Definition{def}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registry := format.NewRegistry()
+	if err := registry.Register(txt.New(format.Options{MaxFileBytes: 16})); err != nil {
+		t.Fatal(err)
+	}
+	resolver := source.NewResolver(source.ResolveOptions{MaxBytes: 16})
+	defer resolver.Close()
+	manager, err := reader.New(registry, resolver, reader.Options{
+		CacheDir: filepath.Join(root, "cache"), MaxFileBytes: 16, MaxCacheBytes: 16, MaxDocuments: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	active := filepath.Join(folder, "active.txt")
+	download := filepath.Join(folder, "download.txt")
+	for path, text := range map[string]string{active: "Active book", download: "Downloaded book"} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, err := manager.Open(ctx, source.Locator{Path: active}, "txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := source.Entry{SourceID: def.ID, Key: "download", Location: source.Locator{Path: download},
+		Format: "txt", Size: 15, Availability: "present", Metadata: book.Metadata{Title: "Downloaded book"}}
+	if err := library.UpsertBatch(ctx, []source.Entry{entry}, 0); err != nil {
+		t.Fatal(err)
+	}
+	const password = "synthetic-opds-password"
+	_, _, key := opdsSourceRoot(def)
+	if err := library.SaveOPDSPublication(ctx, catalog.OPDSPublication{
+		PasswordHash: sha256.Sum256([]byte(password)), Sources: map[string]string{def.ID: key},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewMobile(&service.App{Catalog: library, Settings: settings, Reader: manager}, "synthetic-owner")
+	id := catalog.ID(entry.SourceID, entry.Key)
+	get := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest("GET", "/opds/books/"+id+"/download/"+id+".txt", nil)
+		request.Host = "127.0.0.1:7410"
+		request.RemoteAddr = "127.0.0.1:50100"
+		request.SetBasicAuth(opdsUsername, password)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	if blocked := get(); blocked.Code != http.StatusServiceUnavailable || blocked.Header().Get("Retry-After") == "" {
+		t.Errorf("занятый кэш: HTTP %d, Retry-After=%q", blocked.Code, blocked.Header().Get("Retry-After"))
+	}
+	if _, err := manager.Get(session.ID); err != nil {
+		t.Fatalf("скачивание вытеснило открытую книгу: %v", err)
+	}
+	if data, err := os.ReadFile(session.Path); err != nil || string(data) != "Active book" {
+		t.Fatalf("активный файл изменился: %q %v", data, err)
+	}
+	manager.CloseSession(session.ID)
+	if retry := get(); retry.Code != http.StatusOK || retry.Body.String() != "Downloaded book" {
+		t.Fatalf("после освобождения кэша: HTTP %d %q", retry.Code, retry.Body.String())
+	}
+}
 
 func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 	ctx := t.Context()

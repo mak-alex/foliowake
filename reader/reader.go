@@ -122,6 +122,11 @@ func (m *Manager) Acquire(ctx context.Context, loc source.Locator, formatID stri
 	return m.acquire(ctx, loc, formatID, true)
 }
 
+// AcquirePreservingSessions закрепляет копию до Close, сохраняя открытые книги.
+func (m *Manager) AcquirePreservingSessions(ctx context.Context, loc source.Locator, formatID string) (*PreparedFile, error) {
+	return m.acquire(ctx, loc, formatID, false)
+}
+
 func (m *Manager) acquire(ctx context.Context, loc source.Locator, formatID string, evictSessions bool) (*PreparedFile, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -580,7 +585,7 @@ func (m *Manager) inspect(ctx context.Context, loc source.Locator, formatID, enc
 			return ctx.Err()
 		}
 	}
-	prepared, err := m.acquire(ctx, loc, formatID, false)
+	prepared, err := m.AcquirePreservingSessions(ctx, loc, formatID)
 	if err != nil {
 		return err
 	}

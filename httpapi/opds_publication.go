@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"libreshelf/catalog"
+	"libreshelf/reader"
 	"libreshelf/source"
 )
 
@@ -361,7 +362,12 @@ func (h *handler) opdsDownload(w http.ResponseWriter, r *http.Request, scope opd
 		return
 	}
 	defer folder.Close()
-	prepared, err := h.app.Reader.Acquire(source.WithLocalFileRoot(r.Context(), folder), location, book.Format)
+	prepared, err := h.app.Reader.AcquirePreservingSessions(source.WithLocalFileRoot(r.Context(), folder), location, book.Format)
+	if errors.Is(err, reader.ErrCacheBusy) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Кэш занят, повторите скачивание позже", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
