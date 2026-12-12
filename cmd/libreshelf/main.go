@@ -64,14 +64,14 @@ func run() error {
 	}
 	kind := flags.String("kind", "", "files, inpx или opds")
 	path := flags.String("path", "", "путь к файлу или папке")
-	archiveRoot := flags.String("archive-root", "", "каталог ZIP для INPX")
+	archiveRoot := flags.String("archive-root", "", "каталог файлов книг и ZIP для INPX")
 	remoteURL := flags.String("url", "", "адрес OPDS")
 	name := flags.String("name", "", "название источника")
 	id := flags.String("id", "", "идентификатор книги или источника")
 	query := flags.String("q", "", "поисковый запрос")
 	limit := flags.Int("limit", 30, "число результатов")
 	lang := flags.String("language", "", "фильтр языка")
-	formatID := flags.String("format", "", "фильтр формата")
+	formatID := flags.String("format", "", "фильтр формата или books/comics для export-inpx")
 	deleted := flags.Bool("include-deleted", false, "показывать помеченные удалёнными")
 	output := flags.String("output", "", "файл результата")
 	settingsFile := flags.String("from", "", "файл настроек или резервной копии")
@@ -119,6 +119,26 @@ func run() error {
 		default:
 			result, err = service.RestoreBackupToProfile(ctx, backup, *dataDir, service.RestoreMode(*restoreMode))
 		}
+		if err != nil {
+			return err
+		}
+		return writeJSON(result, "")
+	}
+	if command == "export-inpx" {
+		database, err := filepath.Abs(filepath.Join(*dataDir, "catalog.sqlite"))
+		if err != nil {
+			return err
+		}
+		database = filepath.ToSlash(database)
+		if !strings.HasPrefix(database, "/") {
+			database = "/" + database
+		}
+		library, err := catalog.OpenSnapshotSource(ctx, database)
+		if err != nil {
+			return err
+		}
+		defer library.Close()
+		result, err := service.ExportINPX(ctx, library, *archiveRoot, *formatID, *output, *id)
 		if err != nil {
 			return err
 		}
@@ -431,6 +451,7 @@ func usage() {
   libreshelf sources|stats|doctor|verify --data DIR
   libreshelf settings --data DIR [--from settings.json] [--output file.json]
   libreshelf export-notes --data DIR [--id BOOK_ID] [--output notes.json]
+  libreshelf export-inpx --data DIR --archive-root BOOKS_DIR --format books|comics --output FILE.inpx [--id SOURCE_ID]
   libreshelf backup --data DIR --output backup.json
   libreshelf restore --from backup.json --preview
   libreshelf restore --from backup.json --data NEW_DIR
