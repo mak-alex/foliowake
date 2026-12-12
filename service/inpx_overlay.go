@@ -69,7 +69,7 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 				return err
 			}
 		}
-		if entry.IndexDeleted || !strings.EqualFold(filepath.Ext(entry.Location.Archive), ".zip") {
+		if !strings.EqualFold(filepath.Ext(entry.Location.Archive), ".zip") {
 			return nil
 		}
 		rel, err := filepath.Rel(root, entry.Location.Archive)
@@ -89,20 +89,18 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 	return result, err
 }
 
-func mergeINPXMetadata(current book.Metadata, entry source.Entry, fromINPX bool) book.Metadata {
+func mergeINPXMetadata(current book.Metadata, entry source.Entry) book.Metadata {
 	indexed := entry.Metadata
 	filename := strings.TrimSuffix(path.Base(entry.Location.Member), path.Ext(entry.Location.Member))
 	if indexed.Title == filename {
 		indexed.Title = ""
 	}
-	if current.Title == filename && indexed.Title != "" {
-		current.Title = ""
-	}
 	if undeterminedLanguage(indexed.Language) {
 		indexed.Language = current.Language
 	}
-	if fromINPX {
-		return mergeMetadata(indexed, current, false)
+	if indexed.Series == current.Series && indexed.SeriesIndex == 0 && indexed.SeriesNumber == "" {
+		indexed.SeriesIndex = current.SeriesIndex
+		indexed.SeriesNumber = current.SeriesNumber
 	}
-	return mergeMetadata(current, indexed, false)
+	return mergeMetadata(indexed, current, false)
 }

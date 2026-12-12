@@ -190,7 +190,10 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		if len(inpxFolders) > 0 {
 			a.setHealth(def.ID, "online")
 			if err := a.applyAdjacentINPX(ctx, def, inpxFolders, p); err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				p.Report("inpx", 0, 0, err.Error())
 			}
 		}
 	} else {

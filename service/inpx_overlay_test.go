@@ -31,7 +31,7 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 </title-info></description><body><section><p>Текст книги.</p></section></body>
 <binary id="cover.gif" content-type="image/gif">R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7</binary>
 </FictionBook>`
-	writeOverlayZIP(t, filepath.Join(nested, "volume.zip"), map[string]string{"4242.fb2": fb2, "4243.fb2": fb2})
+	writeOverlayZIP(t, filepath.Join(nested, "volume.zip"), map[string]string{"4242.fb2": fb2, "4243.fb2": fb2, "4244.fb2": fb2, "4245.fb2": fb2, "4246.fb2": fb2})
 	writeOverlayZIP(t, filepath.Join(alternate, "volume.zip"), map[string]string{"4242.fb2": fb2})
 	def, err := app.SaveSource(source.Definition{Kind: "files", Name: "Test books", Path: root, Enabled: true, Recursive: true})
 	if err != nil {
@@ -82,14 +82,16 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	}
 	index := filepath.Join(nested, "books.inpx")
 	writeIndex := func(title string) {
-		const fields = "AUTHOR;GENRE;TITLE;SERIES;SERNO;FILE;LIBID;DEL;EXT;LANG"
-		row := func(name, number, deleted string) string {
-			return strings.Join([]string{"Лесная,Ирина:", "sf:", name, "Пример", "3", number, number, deleted, "fb2", "ru"}, "\x04") + "\x04\n"
+		const fields = "AUTHOR;GENRE;TITLE;SERIES;SERNO;FILE;LIBID;DEL;EXT;LANG;SIZE"
+		row := func(name, number, deleted, size string) string {
+			return strings.Join([]string{"Лесная,Ирина:", "sf:", name, "Пример", "3", number, number, deleted, "fb2", "ru", size}, "\x04") + "\x04\n"
 		}
 		writeOverlayZIP(t, index, map[string]string{
 			"structure.info": fields,
-			"volume.inp":     row(title, "4242", "0") + row("Чужое исправление", "4243", "0") + row("Удалённая запись", "4242", "1"),
-			"unmatched.inp":  row("Другая книга", "4242", "0"),
+			"volume.inp": row(title, "4242", "0", "") + row("Чужое исправление", "4243", "0", "") +
+				row("Файл из архива с отметкой DEL", "4244", "1", "") + row("Старая версия файла", "4245", "0", "1") +
+				row("", "4246", "0", ""),
+			"unmatched.inp": row("Другая книга", "4242", "0", ""),
 		})
 	}
 	const title = "Настоящее название из индекса"
@@ -97,15 +99,15 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	checkOverlay := func(dry bool, changed int) {
 		t.Helper()
 		got, err := app.OverlayINPX(ctx, def.ID, index, "", dry)
-		if err != nil || got != (INPXOverlayResult{Scanned: 4, Matched: 2, Changed: changed, DryRun: dry}) {
+		if err != nil || got != (INPXOverlayResult{Scanned: 6, Matched: 4, Changed: changed, DryRun: dry}) {
 			t.Fatalf("overlay: %+v %v", got, err)
 		}
 	}
-	checkOverlay(true, 1)
+	checkOverlay(true, 3)
 	if record := get("collection", "4242.fb2"); record.Metadata.Title != initial.Metadata.Title {
 		t.Fatalf("dry-run edited a record: %+v", record.Metadata)
 	}
-	checkOverlay(false, 1)
+	checkOverlay(false, 3)
 	checkOverlay(false, 0)
 	scan()
 	record := get("collection", "4242.fb2")
@@ -117,6 +119,12 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	}
 	if record := get("collection", "4243.fb2"); record.Metadata.Title != "Ручное исправление" || record.MetadataState != "manual" {
 		t.Fatalf("manual record was changed: %+v", record)
+	}
+	if record := get("collection", "4244.fb2"); record.Metadata.Title != "Файл из архива с отметкой DEL" || record.IndexDeleted {
+		t.Fatalf("метаданные и доступность архивного файла: %+v", record)
+	}
+	if record := get("collection", "4245.fb2"); record.Metadata.Title != "4245" || record.MetadataSource != "catalog" {
+		t.Fatalf("применены сведения к записи с другим размером файла: %+v", record)
 	}
 	if record := get("alternate", "4242.fb2"); record.Metadata.Title != "4242" {
 		t.Fatalf("different physical archive was edited: %+v", record)
@@ -140,6 +148,9 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	done, err := app.Jobs.Wait(ctx, job.ID)
 	if err != nil || done.State != "completed" {
 		t.Fatalf("embedding: %+v %v", done, err)
+	}
+	if record := get("collection", "4246.fb2"); record.Metadata.Title != "Название в файле" || record.MetadataSource != catalog.MetadataOriginINPX {
+		t.Fatalf("название из FB2 не дополнило INPX: %+v", record)
 	}
 	const updatedTitle = "Уточнённое название из индекса"
 	writeIndex(updatedTitle)

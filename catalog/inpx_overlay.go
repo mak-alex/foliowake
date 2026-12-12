@@ -15,7 +15,7 @@ import (
 const MetadataOriginINPX = "inpx"
 
 // ApplyINPXBatch обновляет сведения только у уже проиндексированных записей.
-func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []source.Entry, dryRun bool, merge func(current book.Metadata, indexed source.Entry, fromINPX bool) book.Metadata) (matched, changed int, err error) {
+func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []source.Entry, dryRun bool, merge func(current book.Metadata, indexed source.Entry) book.Metadata) (matched, changed int, err error) {
 	if !dryRun {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
@@ -27,7 +27,7 @@ func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []s
 	defer tx.Rollback()
 	const find = `SELECT id,metadata,metadata_state,metadata_source FROM books b
 		WHERE b.source_id=? AND b.source_key=? AND b.archive=? AND b.member=? AND b.format=?
-		AND b.index_present=1 AND ` + bookVisibility
+		AND (b.size=0 OR ?=0 OR b.size=?) AND b.index_present=1 AND ` + bookVisibility
 	stmt, err := tx.PrepareContext(ctx, find)
 	if err != nil {
 		return 0, 0, err
@@ -35,7 +35,7 @@ func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []s
 	defer stmt.Close()
 	for _, entry := range entries {
 		var id, metadata, state, origin string
-		err = stmt.QueryRowContext(ctx, sourceID, entry.Key, entry.Location.Archive, entry.Location.Member, entry.Format, ProfileID(ctx)).Scan(&id, &metadata, &state, &origin)
+		err = stmt.QueryRowContext(ctx, sourceID, entry.Key, entry.Location.Archive, entry.Location.Member, entry.Format, entry.Size, entry.Size, ProfileID(ctx)).Scan(&id, &metadata, &state, &origin)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -43,14 +43,15 @@ func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []s
 			return 0, 0, err
 		}
 		matched++
-		if state == "manual" {
+		// Пометка DEL позволяет заполнить пустую карточку, сохраняя доступность файла и приоритет актуальной записи.
+		if state == "manual" || (entry.IndexDeleted && origin != "catalog") {
 			continue
 		}
 		var previous book.Metadata
 		if err = json.Unmarshal([]byte(metadata), &previous); err != nil {
 			return 0, 0, err
 		}
-		updated := merge(previous, entry, origin == MetadataOriginINPX)
+		updated := merge(previous, entry)
 		if reflect.DeepEqual(previous, updated) {
 			continue
 		}
