@@ -3,7 +3,8 @@
   <h1>Foliowake</h1>
   <p><strong>Домашняя библиотека и читалка с озвучкой</strong></p>
   <p>Соберите книги на компьютере или внешнем диске. Читайте на ПК, в браузере и на Android. Переключайтесь между текстом и голосом с одной позиции.</p>
-  <p><a href="#первый-запуск">Первый запуск</a> · <a href="#сборки">Сборки</a> · <a href="#возможности">Возможности</a> · <a href="CHANGELOG.md">Что нового</a></p>
+  <p><a href="https://github.com/mak-alex/foliowake/releases">Скачать</a> · <a href="#первый-запуск">Первый запуск</a> · <a href="#возможности">Возможности</a> · <a href="CHANGELOG.md">Что нового</a></p>
+  <p><a href="https://github.com/mak-alex/foliowake/wiki">Вики</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Дорожная карта</a> · <a href="CONTRIBUTING.md">Как помочь</a></p>
 </div>
 
 <p align="center">
@@ -97,3 +98,7 @@ make demo desktop
 ```
 
 Нужен Go 1.27.3 или новее. Встроенный интерфейс работает в системном WebView. Для сборки APK и запуска тестов понадобятся инструменты из руководства. [Сборка и проверки](docs/INSTALL.md) · [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Сторонние компоненты](docs/THIRD_PARTY.md)
+
+## About Foliowake
+
+Foliowake is a self-hosted ebook library and reader for desktop, web, and Android. Read EPUB, FB2, MOBI, TXT, and PDF, browse OPDS catalogs, and switch between reading and text-to-speech at the same position in supported text formats. Android works offline and syncs with your home server when it is available.
