@@ -1,4 +1,4 @@
-// Package inpx читает каталог INPX последовательно, не раскрывая архивы самих книг.
+// Package inpx читает и записывает каталог без распаковки архивов книг.
 package inpx
 
 import (
@@ -54,6 +54,8 @@ func New(options ...Options) *Provider {
 func (p *Provider) Kind() string { return "inpx" }
 
 var defaultFields = []string{"AUTHOR", "GENRE", "TITLE", "SERIES", "SERNO", "FILE", "SIZE", "LIBID", "DEL", "EXT", "DATE", "LANG", "LIBRATE", "KEYWORDS"}
+
+const looseField = "FOLIOWAKE_LOOSE"
 
 // Scan сохраняет удалённые записи независимо от IncludeDeleted: этот флаг задаёт политику отображения.
 func (p *Provider) Scan(ctx context.Context, def source.Definition, yield func(source.Entry) error) error {
@@ -232,17 +234,22 @@ func (p *Provider) scanMember(ctx context.Context, f *zip.File, fields map[strin
 
 func parseRecord(text string, fields map[string]int, inp, root, sourceID string) (source.Entry, error) {
 	parts := strings.Split(text, "\x04")
-	get := func(name string) string {
+	raw := func(name string) string {
 		i, ok := fields[name]
 		if !ok || i >= len(parts) {
 			return ""
 		}
-		return strings.TrimSpace(parts[i])
+		return parts[i]
 	}
+	get := func(name string) string { return strings.TrimSpace(raw(name)) }
 	if len(parts) <= fields["FILE"] || len(parts) <= fields["TITLE"] {
 		return source.Entry{}, fmt.Errorf("неполная запись")
 	}
+	storage := get(looseField)
 	member := get("FILE")
+	if storage != "" {
+		member = raw("FILE")
+	}
 	if member == "" {
 		return source.Entry{}, fmt.Errorf("пустое имя файла книги")
 	}
@@ -253,28 +260,50 @@ func parseRecord(text string, fields map[string]int, inp, root, sourceID string)
 	if ext == "" {
 		return source.Entry{}, fmt.Errorf("не указан формат книги")
 	}
-	if !strings.EqualFold(path.Ext(member), "."+ext) {
+	if storage != "" {
+		if storage != "0" && storage != "1" || raw("EXT") == "" {
+			return source.Entry{}, fmt.Errorf("неверное размещение файла INPX")
+		}
+		member += "." + raw("EXT")
+	} else if !strings.EqualFold(path.Ext(member), "."+ext) {
 		member += "." + ext
 	}
 	member, err := source.SafeMember(member)
 	if err != nil {
 		return source.Entry{}, err
 	}
-	archive := get("FOLDER")
-	if archive == "" {
-		archive = strings.TrimSuffix(inp, path.Ext(inp)) + ".zip"
+	archive := ""
+	var location source.Locator
+	if storage == "1" {
+		if folder := raw("FOLDER"); folder != "" {
+			folder, err = source.SafeMember(folder)
+			if err != nil {
+				return source.Entry{}, err
+			}
+			member = path.Join(folder, member)
+		}
+		location.Path, err = source.JoinUnder(root, member)
+	} else {
+		archive = get("FOLDER")
+		if storage == "0" {
+			archive = raw("FOLDER")
+		}
+		if archive == "" {
+			archive = strings.TrimSuffix(inp, path.Ext(inp)) + ".zip"
+		}
+		if strings.EqualFold(path.Ext(archive), ".inp") {
+			archive = strings.TrimSuffix(archive, path.Ext(archive)) + ".zip"
+		}
+		if path.Ext(archive) == "" {
+			archive += ".zip"
+		}
+		archive, err = source.SafeMember(archive)
+		if err != nil {
+			return source.Entry{}, err
+		}
+		location.Archive, err = source.JoinUnder(root, archive)
+		location.Member = member
 	}
-	if strings.EqualFold(path.Ext(archive), ".inp") {
-		archive = strings.TrimSuffix(archive, path.Ext(archive)) + ".zip"
-	}
-	if path.Ext(archive) == "" {
-		archive += ".zip"
-	}
-	archive, err = source.SafeMember(archive)
-	if err != nil {
-		return source.Entry{}, err
-	}
-	archivePath, err := source.JoinUnder(root, archive)
 	if err != nil {
 		return source.Entry{}, err
 	}
@@ -297,13 +326,14 @@ func parseRecord(text string, fields map[string]int, inp, root, sourceID string)
 	}
 	deleted := strings.ToLower(get("DEL"))
 	entry := source.Entry{
-		Key: key, LibraryID: libraryID, SourceID: sourceID, Location: source.Locator{Archive: archivePath, Member: member},
+		Key: key, LibraryID: libraryID, SourceID: sourceID, Location: location,
 		Format: ext, Size: size, Availability: "unknown",
 		IndexDeleted: deleted != "" && deleted != "0" && deleted != "false" && deleted != "no",
 		Metadata: book.Metadata{
 			Title: title, Authors: authors(get("AUTHOR")), Genres: colonList(get("GENRE")),
 			Language: strings.ToLower(strings.ReplaceAll(get("LANG"), "_", "-")), Series: get("SERIES"),
-			Description: get("ANNOTATION"), Publisher: get("PUBLISHER"), Year: get("YEAR"), ISBN: get("ISBN"),
+			SeriesNumber: get("SERIESNUMBER"), Description: get("ANNOTATION"), Publisher: get("PUBLISHER"),
+			Year: get("YEAR"), ISBN: get("ISBN"),
 		},
 	}
 	if n, err := strconv.ParseFloat(strings.ReplaceAll(get("SERNO"), ",", "."), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
