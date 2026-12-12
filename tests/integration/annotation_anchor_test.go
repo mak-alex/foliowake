@@ -94,8 +94,10 @@ func TestHTTPAnnotationAnchorAfterDocumentReplacement(t *testing.T) {
 			}
 			endpoint := "/api/v1/reader/" + newSession.ID + "/locate"
 			for i, note := range notes {
+				var linked catalog.Annotation
+				decodeResponse(t, apiRequest(t, handler, http.MethodGet, "/api/v1/annotations/"+note.ID, nil), &linked)
 				var found location
-				decodeResponse(t, apiRequest(t, handler, http.MethodPost, endpoint, note.Position), &found)
+				decodeResponse(t, apiRequest(t, handler, http.MethodPost, endpoint, linked.Position), &found)
 				if i == 0 {
 					p := found.Position
 					if found.Status != "reattached" || p.ContentID != newSession.ContentID || p.Chapter != test.chapter || p.Block != test.block || p.Offset != 3 || p.Quote != unique {

@@ -131,6 +131,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	mux.HandleFunc("POST /api/v1/books/{id}/annotations", h.addAnnotation)
 	mux.HandleFunc("GET /api/v1/annotations", h.annotations)
 	mux.HandleFunc("GET /api/v1/annotations/export", h.exportAnnotations)
+	mux.HandleFunc("GET /api/v1/annotations/{id}", h.getAnnotation)
 	mux.HandleFunc("PATCH /api/v1/annotations/{id}", h.updateAnnotation)
 	mux.HandleFunc("PATCH /api/v1/annotations/{id}/position", h.setAnnotationPosition)
 	mux.HandleFunc("DELETE /api/v1/annotations/{id}", h.deleteAnnotation)
@@ -606,6 +607,15 @@ func (h *handler) updateAnnotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err = h.app.Catalog.UpdateAnnotationCompare(r.Context(), r.PathValue("id"), payload.Annotation, payload.Base)
+	result(w, value, err)
+}
+
+func (h *handler) getAnnotation(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	value, err := h.app.Catalog.GetAnnotation(r.Context(), r.PathValue("id"))
+	if err == nil {
+		_, err = h.app.Catalog.Get(r.Context(), value.BookID)
+	}
 	result(w, value, err)
 }
 func (h *handler) deleteAnnotation(w http.ResponseWriter, r *http.Request) {

@@ -109,6 +109,19 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	}
 	var note catalog.Annotation
 	request("POST", id+"/annotations", first.Token, map[string]string{"kind": "note", "text": "Моя личная заметка."}, 200, &note)
+	var linked catalog.Annotation
+	notePath := "/annotations/" + note.ID
+	noteLookup := request("GET", notePath, first.Token, nil, 200, &linked)
+	if linked.ID != note.ID || linked.BookID != shared.ID || noteLookup.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("ссылка не открыла запись текущего профиля: %+v", linked)
+	}
+	for _, token := range []string{second.Token, owner} {
+		var detail map[string]string
+		request("GET", notePath, token, nil, 404, &detail)
+		if strings.Contains(detail["error"], note.Text) || detail["code"] != "not_found" {
+			t.Fatal("ответ раскрыл данные чужой записи")
+		}
+	}
 	request("PATCH", "/annotations/"+note.ID, second.Token, map[string]string{"text": "Чужая правка"}, 404, nil)
 	request("PATCH", "/annotations/"+note.ID, first.Token, map[string]any{"text": "Устаревшая правка", "updated_at_base": 0}, 409, nil)
 	var secondNotes struct{ Items []catalog.Annotation }

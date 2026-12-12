@@ -82,6 +82,15 @@ func readerLaunchQuery(bookID string, page int) (url.Values, error) {
 func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	mygo.App.SetName("Foliowake")
+	if dataDir == "" && configPath == "" && runtime.GOOS != "darwin" {
+		if !mygo.App.RequestSingleInstanceLock() {
+			return nil
+		}
+		if err := mygo.App.RegisterURLScheme("libreshelf"); err != nil {
+			log.Print("Системный обработчик ссылок Foliowake недоступен")
+		}
+	}
 	if dataDir == "" {
 		dataDir = service.DefaultDataDir()
 	}
@@ -147,12 +156,29 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 			cancel()
 		}
 	}()
-	mygo.App.SetName("Foliowake")
 	mygo.App.SetVersion(service.Version)
 	mygo.App.SetPath(mygo.PathUserData, filepath.Join(app.DataDir, "desktop"))
 	mygo.App.SetPath(mygo.PathCache, filepath.Join(app.DataDir, "cache", "desktop"))
+	var window *mygo.Window
+	mygo.App.OnOpenURL(func(raw string) {
+		fragment := web.AnnotationLinkFragment(raw)
+		if fragment == "" {
+			return
+		}
+		target := origin + "/" + fragment
+		if window == nil {
+			startURL = target
+			return
+		}
+		if err := window.Page().LoadURL(target); err != nil {
+			log.Print("Не удалось открыть ссылку на заметку")
+			return
+		}
+		window.Show()
+		window.Focus()
+	})
 	mygo.App.WhenReady(func() {
-		window := mygo.NewWindow(mygo.WindowOptions{
+		window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "Foliowake", URL: startURL, Width: 1550, Height: 980,
 			MinWidth: 420, MinHeight: 520, StateKey: "main",
 			Page: mygo.PageOptions{TrustedOrigins: []string{origin}, Autoplay: mygo.AutoplayAllow},
