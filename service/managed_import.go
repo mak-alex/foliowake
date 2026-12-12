@@ -287,6 +287,15 @@ func (a *App) publishPublication(ctx context.Context, file importFile, formatID 
 			return ImportedBook{Record: duplicate, Duplicate: true}, nil
 		}
 	}
+	if formatID == "fb2" {
+		duplicate, err := a.findImportedFB2Edition(ctx, file, m)
+		if err != nil {
+			return ImportedBook{}, err
+		}
+		if duplicate.ID != "" {
+			return ImportedBook{Record: duplicate, Duplicate: true}, nil
+		}
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return ImportedBook{}, err
 	}
