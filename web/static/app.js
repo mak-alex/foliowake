@@ -992,6 +992,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
     : null;
   const reading = S.view === "reader" && !!S.reader?.session;
   syncAndroidImmersive(reading && !!S.reader.focus);
+  const catalogScaleOpen = S.view === "library" && document.querySelector(".cover-scale.scale-open") !== null;
   const currentCatalog = S.view === "library" ? document.getElementById("catalog-scroll") : null;
   const previousCatalog = keepCatalog ? currentCatalog : null;
   const currentDiscovery = currentCatalog?.querySelector("#library-discovery");
@@ -1030,6 +1031,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   syncReaderPanelButtons();
   if (S.view === "reader")
     app.querySelector(".reading-surface")?.style.setProperty("--reader-paper", readerPalette(S.config.reader.theme)[0]);
+  if (catalogScaleOpen) setCatalogScaleOpen(true);
   focusRestore(before);
   if (S.view === "reader" && S.reader?.chapterData) mountChapter();
   if (S.view === "reader" && S.reader?.narration) paintNarration(S.reader);

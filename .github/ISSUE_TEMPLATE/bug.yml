@@ -1,0 +1,44 @@
+name: Ошибка
+description: Сообщить о проблеме в Foliowake
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Сообщение будет публичным. Уберите со снимков и из журналов пароли,
+        токены, ссылки-приглашения и личные данные.
+  - type: input
+    id: version
+    attributes:
+      label: Версия Foliowake
+      placeholder: Например, 0.3.1
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Где возникает ошибка?
+      description: Укажите приложение, ОС и её версию. Для Android добавьте модель устройства, для веба укажите браузер.
+      placeholder: Например, Android 13 на BOOX Palma или Firefox на Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить?
+      description: Опишите действия по порядку. Если это важно, укажите формат книги и доступность сети или сервера.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Что произошло и чего вы ожидали?
+      description: Приведите текст ошибки, если он появился. Укажите, повторяется ли проблема каждый раз.
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Снимки, журналы или пример файла
+      description: Прикрепите материалы, если они помогут повторить проблему и их можно опубликовать.
