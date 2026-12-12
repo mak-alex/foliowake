@@ -14,6 +14,7 @@ import (
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/source"
+	"libreshelf/source/files"
 	"libreshelf/source/inpx"
 )
 
@@ -178,6 +179,94 @@ func TestExportSeparateINPXFromCurrentCatalog(t *testing.T) {
 	}
 	if after, err := os.ReadFile(foreign); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("external INPX changed: %v", err)
+	}
+}
+
+func TestExportINPXRootAliases(t *testing.T) {
+	ctx := t.Context()
+	base := t.TempDir()
+	parent := filepath.Join(base, "storage")
+	root := filepath.Join(parent, "collection")
+	alias := filepath.Join(base, "mount")
+	aliasRoot := filepath.Join(alias, "collection")
+	subdir := filepath.Join("comics", "series")
+	if err := os.MkdirAll(filepath.Join(root, subdir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(parent, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	const member = "inside/nested issue.cbr"
+	loose := filepath.Join(subdir, "loose.cbz")
+	bundle := filepath.Join(subdir, "bundle.zip")
+	writeINPXExportFixture(t, filepath.Join(root, loose), "001.png", "loose comic")
+	writeINPXExportFixture(t, filepath.Join(root, bundle), member, "archived comic")
+	sibling := filepath.Join(parent, "collection-other")
+	if err := os.Mkdir(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(sibling, "outside.cbz")
+	writeINPXExportFixture(t, outside, "001.png", "other library")
+	if err := os.Symlink(sibling, filepath.Join(root, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "shortcut.cbz")); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(base, "Comics.inpx")
+	for _, pair := range [][2]string{{root, aliasRoot}, {aliasRoot, root}} {
+		scannedRoot, archiveRoot := pair[0], pair[1]
+		enumerate := func(ctx context.Context, _ string, _ bool, yield func(source.Entry) error) error {
+			for _, filename := range []string{outside, filepath.Join(scannedRoot, "outside", "outside.cbz"), filepath.Join(scannedRoot, "shortcut.cbz")} {
+				if err := yield(source.Entry{Location: source.Locator{Path: filename}, Format: "cbz"}); err != nil {
+					return err
+				}
+			}
+			return files.New().Scan(ctx, source.Definition{Path: scannedRoot, Recursive: true}, yield)
+		}
+		result, err := exportINPX(ctx, enumerate, archiveRoot, "comics", index, "", nil)
+		if err != nil || result.Records != 2 {
+			t.Fatalf("export from %q via %q: %+v %v", scannedRoot, archiveRoot, result, err)
+		}
+		want := map[source.Locator]bool{
+			{Path: filepath.Join(archiveRoot, loose)}:                     true,
+			{Archive: filepath.Join(archiveRoot, bundle), Member: member}: true,
+		}
+		err = inpx.New().Scan(ctx, source.Definition{Path: index, ArchiveRoot: archiveRoot}, func(entry source.Entry) error {
+			if !want[entry.Location] {
+				t.Fatalf("unexpected location: %+v", entry.Location)
+			}
+			delete(want, entry.Location)
+			return nil
+		})
+		if err != nil || len(want) != 0 {
+			t.Fatalf("re-read with missing locations %v: %v", want, err)
+		}
+	}
+	readIndex := func() []byte {
+		t.Helper()
+		data, err := os.ReadFile(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	before := readIndex()
+	enumerate := func(context.Context, string, bool, func(source.Entry) error) error {
+		if err := os.Rename(root, filepath.Join(parent, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		return os.Mkdir(root, 0700)
+	}
+	if _, err := exportINPX(ctx, enumerate, aliasRoot, "comics", index, "", nil); err == nil {
+		t.Fatal("accepted a root replaced during the export")
+	}
+	if !bytes.Equal(before, readIndex()) {
+		t.Fatal("root change replaced previous index")
+	}
+	empty := func(context.Context, string, bool, func(source.Entry) error) error { return nil }
+	if result, err := exportINPX(ctx, empty, aliasRoot, "comics", index, "", nil); err != nil || result.Records != 0 || bytes.Equal(before, readIndex()) {
+		t.Fatalf("legitimate empty export: %+v %v", result, err)
 	}
 }
 
