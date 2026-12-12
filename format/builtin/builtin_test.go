@@ -423,10 +423,10 @@ func TestTXTMalformedAndCancelled(t *testing.T) {
 
 func TestExplicitRegistryAndLongestExtension(t *testing.T) {
 	r := builtin.New(format.Options{})
-	if len(r.Handlers()) != 5 {
+	if len(r.Handlers()) != 6 {
 		t.Fatal("wrong registry size")
 	}
-	for name, want := range map[string]string{"/books/BOOK.FB2": "fb2", "book.Fb2.ZIP": "fb2", "novel.EPUB": "epub", "book.MOBI": "mobi", "kindle.AZW": "mobi", "legacy.PRC": "mobi", "notes.TxT": "txt", "paper.PDF": "pdf"} {
+	for name, want := range map[string]string{"/books/BOOK.FB2": "fb2", "book.Fb2.ZIP": "fb2", "novel.EPUB": "epub", "book.MOBI": "mobi", "kindle.AZW": "mobi", "legacy.PRC": "mobi", "notes.TxT": "txt", "paper.PDF": "pdf", "comic.CBR": "cbr"} {
 		h, e := r.ForPath(name)
 		if e != nil || h.ID() != want {
 			t.Fatalf("%s -> %v %v", name, h, e)

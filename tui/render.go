@@ -325,7 +325,7 @@ func (m *model) renderSearch() {
 	case readerView:
 		label = "/ Поиск в книге: "
 		value = m.bookQuery
-		if m.document != nil && m.document.Format == "pdf" && !m.document.Capabilities.Text {
+		if m.document != nil && m.document.Capabilities.FixedLayout && !m.document.Capabilities.Text {
 			value = "Нет текстового слоя · графические страницы доступны в GUI"
 		}
 	case collectionsView:
@@ -522,12 +522,16 @@ func (m *model) renderReader() {
 		title = m.document.Chapters[m.chapter].Title
 	}
 	m.box(area, title, m.focus == 0)
-	if m.document.Format == "pdf" && !m.document.Capabilities.Text {
+	if m.document.Capabilities.FixedLayout && !m.document.Capabilities.Text {
+		label := "PDF без доступного текстового слоя."
+		if m.document.Format == "cbr" {
+			label = "Комикс CBR содержит графические страницы."
+		}
 		hint := "Для графического просмотра требуется Poppler."
 		if m.document.Capabilities.PageRendering {
 			hint = "G — открыть эту страницу в графическом клиенте."
 		}
-		m.paragraph(rect{area.x + 3, area.y + 3, area.w - 6, area.h - 5}, "PDF без доступного текстового слоя.\n\n"+hint+"\n\n, / . меняют физическую страницу. Закладки и заметки доступны.", p.muted, 0)
+		m.paragraph(rect{area.x + 3, area.y + 3, area.w - 6, area.h - 5}, label+"\n\n"+hint+"\n\n, / . меняют физическую страницу. Закладки и заметки доступны.", p.muted, 0)
 	} else if len(m.lines) == 0 && !m.pending["layout"] {
 		m.put(area.x+3, area.y+3, area.w-6, "Раздел не содержит текстовых блоков", p.muted)
 	} else {

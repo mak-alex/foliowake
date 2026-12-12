@@ -1,0 +1,90 @@
+{
+  "meta": {
+    "title": "Foliowake · Ebook library, reader and text-to-speech",
+    "description": "Organize your ebook library, read and listen from the same position, and take books offline on Android. Available for desktop, web, and Android."
+  },
+  "nav": {
+    "skip": "Skip to content",
+    "features": "Features",
+    "downloads": "Downloads",
+    "guide": "Wiki in Russian",
+    "language": "Site language",
+    "repository": "GitHub repository"
+  },
+  "hero": {
+    "eyebrow": "Desktop · Web · Android",
+    "title": "Your library.",
+    "accent": "Read. Listen.",
+    "description": "Build a home library on your computer, open it in your browser, and take saved books with you on Android.",
+    "download": "Download Foliowake",
+    "showcase": "See it in action",
+    "previewAlt": "Foliowake desktop library with book covers, filters, and details for the selected book"
+  },
+  "experiences": {
+    "title": "One library, three ways to use it",
+    "description": "See how the desktop app, browser, and Android fit into your reading routine.",
+    "desktop": {
+      "label": "Desktop",
+      "title": "Organize your books",
+      "description": "Add folders, ZIP archives, or INPX collections. Browse by author, genre, or series, and group books into regular or smart collections.",
+      "alt": "Desktop catalog with book covers, filters, and a book details panel",
+      "play": "Play desktop demo",
+      "stop": "Stop demo"
+    },
+    "web": {
+      "label": "Browser",
+      "title": "Read and listen in the browser",
+      "description": "Open your home library in a browser. Follow the highlighted text during narration and keep notes and bookmarks in the reader.",
+      "alt": "Foliowake web reader with the current passage highlighted",
+      "play": "Play browser demo",
+      "stop": "Stop demo"
+    },
+    "android": {
+      "label": "Android",
+      "title": "Take your books offline",
+      "description": "Import files from your phone or download books from your home library. Open saved books even in airplane mode.",
+      "alt": "Android reader displaying a saved ebook and its reading progress",
+      "play": "Play Android demo",
+      "stop": "Stop demo"
+    }
+  },
+  "features": {
+    "title": "Reading, offline access, and sync",
+    "description": "Open EPUB, FB2, MOBI, TXT, and PDF. Adjust the reading layout, add notes, and switch to an E‑Ink theme.",
+    "reading": {
+      "title": "One position for reading and listening",
+      "description": "Switch between text and narration at the same spot in supported text formats. Choose a voice and playback speed."
+    },
+    "offline": {
+      "title": "Read and listen offline",
+      "description": "Save books on Android before going offline. With a Phonon-enabled ARM64 build, download Shtorm Slow Q8 or Fast Q8 once to listen offline in supported text formats."
+    },
+    "server": {
+      "title": "Connect to your home server",
+      "description": "Connect your Android device over Wi-Fi using the server address or a QR code. Reading positions, notes, and collections sync when your server is reachable."
+    }
+  },
+  "downloads": {
+    "title": "Download Foliowake",
+    "description": "Choose your operating system and processor. GitHub Releases hosts the archives, APK, and checksums.",
+    "latest": "Latest release",
+    "all": "All releases",
+    "checksums": "SHA-256 checksums",
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "android": "Android",
+    "desktop": "Desktop app",
+    "webCLI": "Browser and terminal",
+    "apk": "Android 8+",
+    "guide": "Installation guide in Russian",
+    "releaseUnavailable": "Open the latest release on GitHub to choose a package."
+  },
+  "footer": {
+    "tagline": "Foliowake was previously called LibreShelf.",
+    "guide": "Wiki in Russian",
+    "roadmap": "Roadmap",
+    "source": "Source code",
+    "release": "Releases"
+  }
+}

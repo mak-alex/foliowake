@@ -10,10 +10,91 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"libreshelf/book"
 )
+
+func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
+	const facetsURL = "/api/v1/facets"
+	reachable := atomic.Bool{}
+	reachable.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !reachable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/health":
+			io.WriteString(w, `{"version":"test","ready":true}`)
+		case facetsURL:
+			io.WriteString(w, `{"total":2,"genres":[{"value":"history","count":2}],"languages":[{"value":"en","count":2}],"formats":[{"value":"epub","count":2}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := newReaderSession(t.Context(), pairing{origin: origin}, server.Client())
+	defer session.close()
+	session.local, err = openLocalLibrary(t.TempDir(), "test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.local.reader.Close()
+
+	path := filepath.Join(t.TempDir(), "книга.fb2")
+	const fixture = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf</genre><book-title>Локальная книга</book-title><lang>ru</lang></title-info></description><body><section><p>Текст книги.</p></section></body></FictionBook>`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := session.importLocal(t.Context(), path, "книга.fb2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		online                  bool
+		total                   int64
+		genre, language, format string
+	}{{true, 2, "history", "en", "epub"}, {false, 1, "sf", "ru", "fb2"}, {true, 2, "history", "en", "epub"}} {
+		reachable.Store(want.online)
+		if err := session.probe(t.Context()); (err == nil) != want.online {
+			t.Fatalf("доступность сервера %t: %v", want.online, err)
+		}
+		w := httptest.NewRecorder()
+		session.ServeHTTP(w, httptest.NewRequest(http.MethodGet, session.androidOrigin()+facetsURL, nil))
+		type facetCount struct {
+			Value string
+			Count int64
+		}
+		var result struct {
+			Genres, Languages, Formats []facetCount
+			Total                      int64
+			Offline                    bool
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("фасеты: %d, %s, %v", w.Code, w.Body.String(), err)
+		}
+		matches := func(items []facetCount, value string) bool {
+			return len(items) == 1 && items[0].Value == value && items[0].Count == want.total
+		}
+		if result.Offline == want.online || result.Total != want.total || !matches(result.Genres, want.genre) ||
+			!matches(result.Languages, want.language) || !matches(result.Formats, want.format) {
+			t.Fatalf("доступность сервера %t: %s", want.online, w.Body.String())
+		}
+		if !want.online {
+			books := httptest.NewRecorder()
+			session.ServeHTTP(books, httptest.NewRequest(http.MethodGet, session.androidOrigin()+"/api/v1/books?genre=sf&language=ru&format=fb2", nil))
+			if books.Code != http.StatusOK || !strings.Contains(books.Body.String(), id) {
+				t.Fatalf("фильтр локальной книги: %d, %s", books.Code, books.Body.String())
+			}
+		}
+	}
+}
 
 func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	const id = "aabbccdd11223344556677889900aaaa"

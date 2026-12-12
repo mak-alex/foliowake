@@ -69,7 +69,7 @@ func eachLocalZIPBook(ctx context.Context, archivePath string, visit func(bookim
 		name = path.Base(name)
 		extension := strings.ToLower(path.Ext(name))
 		if err != nil || !member.Mode().IsRegular() || len(name) > 240 || member.UncompressedSize64 == 0 ||
-			(extension != ".fb2" && extension != ".epub" && extension != ".mobi" && extension != ".azw" && extension != ".prc") {
+			(extension != ".fb2" && extension != ".epub" && extension != ".mobi" && extension != ".azw" && extension != ".prc" && extension != ".cbr") {
 			skipped++
 			continue
 		}

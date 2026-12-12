@@ -74,7 +74,7 @@ func eachSharedBook(ctx context.Context, directory, staging string, visit func(b
 					continue
 				}
 				switch strings.ToLower(filepath.Ext(name)) {
-				case ".fb2", ".epub", ".mobi", ".azw", ".prc", ".zip":
+				case ".fb2", ".epub", ".mobi", ".azw", ".prc", ".cbr", ".zip":
 				default:
 					continue
 				}

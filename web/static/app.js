@@ -24,6 +24,8 @@ import {
   withRequestTimeout,
 } from "./core.js";
 
+const emptyFacets = () => ({ languages: [], genres: [], formats: [], sources: [] });
+
 // Состояние приложения содержит только ограниченную страницу каталога и открытую главу.
 const S = {
   config: defaultConfig(),
@@ -41,7 +43,7 @@ const S = {
   },
   books: [],
   total: 0,
-  facets: { languages: [], genres: [], formats: [], sources: [] },
+  facets: emptyFacets(),
   stats: {},
   sources: [],
   sourcesReady: false,
@@ -1175,6 +1177,13 @@ function facetHTML(kind, title, ic, items, limit = 9) {
       "",
     )}${(items || []).length > limit ? `<button class="btn small ghost wide" data-action="filters">${esc(tr("Все значения…", "All values…"))}</button>` : ""}</details>`;
 }
+function sidebarFacetStatus() {
+  if (facetFailed) return `<p class="muted" role="status">${esc(tr("Не удалось загрузить фильтры", "Could not load filters"))}</p>${btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"')}`;
+  if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…"))}</p>`;
+  if (![S.facets.genres, S.facets.languages, S.facets.formats].some((items) => items.length))
+    return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet"))}</p>`;
+  return "";
+}
 function sidebar() {
   const online = serverVisible();
   const disconnected = androidClient && S.android?.connected && !online;
@@ -1183,7 +1192,7 @@ function sidebar() {
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span></div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1649,11 +1658,84 @@ async function loadBooks({ reset = false, background = false, interactive = fals
     }
   }
 }
+const facetCache = new Map();
+let facetAccount, facetOnline, facetRequest, facetFailed = false;
+
+function selectFacetScope() {
+  const account = JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
+  const online = serverVisible();
+  if (account === facetAccount && online === facetOnline) return;
+  controllers.get("overview-facets")?.abort();
+  facetRequest = null;
+  if (account !== facetAccount) facetCache.clear();
+  facetAccount = account;
+  facetOnline = online;
+  S.facets = facetCache.get(online) || emptyFacets();
+  facetFailed = false;
+}
+
+function refreshFacets() {
+  selectFacetScope();
+  if (facetRequest) return facetRequest;
+  const signal = abort("overview-facets");
+  const fetchFacets = () => api("/facets", { signal });
+  if (facetFailed) {
+    facetFailed = false;
+    updateOverviewView();
+  }
+  facetRequest = fetchFacets().catch((error) => {
+    if (!signal.aborted && androidClient && [408, 504].includes(error.status)) return fetchFacets();
+    throw error;
+  }).then((result) => {
+    if (signal.aborted) return;
+    if (!Number.isInteger(result?.total) || ![result.genres, result.languages, result.formats].every(Array.isArray)) {
+      facetFailed = true;
+      return;
+    }
+    if (androidClient && (result.offline === true) === facetOnline) {
+      facetFailed = true;
+      fire(refreshAndroidStatus());
+      return;
+    }
+    facetCache.set(facetOnline, result);
+    S.facets = result;
+  }).catch(() => {
+    if (!signal.aborted) facetFailed = true;
+  }).finally(() => {
+    if (signal.aborted) return;
+    facetRequest = null;
+    updateOverviewView();
+  });
+  return facetRequest;
+}
+
+function updateOverviewView() {
+  if (S.sidebar || S.view === "library") {
+    const panel = document.querySelector(".sidebar");
+    const focused = document.activeElement;
+    const scroll = panel?.querySelector(".sidebar-scroll").scrollTop ?? 0;
+    const focusedInside = panel?.contains(focused);
+    const filter = focused?.dataset?.filter;
+    if (panel) panel.outerHTML = sidebar();
+    const sidebarScroll = document.querySelector(".sidebar-scroll");
+    if (sidebarScroll) sidebarScroll.scrollTop = scroll;
+    if (focusedInside) {
+      const target = filter
+        ? [...sidebarScroll.querySelectorAll("[data-filter]")]
+          .find((el) => el.dataset.filter === filter && el.value === focused.value)
+        : document.getElementById(focused.id || "catalog-sidebar-close");
+      target?.focus({ preventScroll: true });
+    }
+  }
+  if (!S.sidebar && ["sources", "stats", "health", "collections"].includes(S.view))
+    render();
+}
+
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
 async function refreshOverview() {
   const online = S.android?.online, auth = discoveryAccount();
-  await Promise.allSettled(
-    ["facets", "stats", "collections", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
+  await Promise.allSettled([refreshFacets(),
+    ...["stats", "collections", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
       const signal = abort("overview-" + key);
       let result;
       try {
@@ -1681,27 +1763,9 @@ async function refreshOverview() {
         searchLibraryOPDS();
         mountLibraryDiscovery();
       } else S[key] = key === "collections" ? result.items || [] : result;
-      if (S.sidebar || S.view === "library") {
-        const panel = document.querySelector(".sidebar");
-        const focused = document.activeElement;
-        const scroll = panel?.querySelector(".sidebar-scroll").scrollTop ?? 0;
-        const focusedInside = panel?.contains(focused);
-        const filter = focused?.dataset?.filter;
-        if (panel) panel.outerHTML = sidebar();
-        const sidebarScroll = document.querySelector(".sidebar-scroll");
-        if (sidebarScroll) sidebarScroll.scrollTop = scroll;
-        if (focusedInside) {
-          const target = filter
-            ? [...sidebarScroll.querySelectorAll("[data-filter]")]
-              .find((el) => el.dataset.filter === filter && el.value === focused.value)
-            : document.getElementById(focused.id || "catalog-sidebar-close");
-          target?.focus({ preventScroll: true });
-        }
-      }
-      if (!S.sidebar && ["sources", "stats", "health", "collections"].includes(S.view))
-        render();
+      updateOverviewView();
     }),
-  );
+  ]);
 }
 function updateInspector() {
   const inspector = document.querySelector(".inspector");
@@ -3021,8 +3085,7 @@ async function loadTextSearch({ background = false } = {}) {
 async function collectionForm(c = {}) {
   if (S.facets.total == null) {
     const view = S.view;
-    const loaded = await api("/facets").catch(() => null);
-    if (loaded) S.facets = loaded;
+    await refreshFacets();
     if (S.view !== view) return;
   }
   const { rules, sort, ...retained } = parseQuery(c.query || "");
@@ -4667,7 +4730,7 @@ function pdfHTML() {
   const pages = spread
     ? `<div class="pdf-page-pair" style="width:${r.zoom}%">${first}${pdfSheetHTML(r, r.page + 1, "pdf-facing-page-image")}</div>`
     : first;
-  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
+  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(r.book.format === "cbr" ? tr("Не удалось открыть изображение комикса.", "Could not open this comic page.") : tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
 }
 
 function rememberPDFScroll(r) {
@@ -6712,7 +6775,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.cbr,.txt,.text,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -6730,7 +6793,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|cbr|txt|text)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -6882,6 +6945,8 @@ async function action(name, el, event) {
       setSidebar(!S.sidebar);
       if (S.sidebar && S.facets.total == null) fire(refreshOverview());
       return;
+    case "retry-facets":
+      return refreshFacets();
     case "quick-theme":
       return toggleQuickTheme();
     case "close-inspector":
@@ -8250,7 +8315,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, PDF, TXT, ZIP и INPX", "EPUB, FB2, PDF, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP и INPX", "EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });
@@ -8361,6 +8426,7 @@ async function refreshAndroidStatus(checkNow = false) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
   if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded) {
+    selectFacetScope();
     clearFailedImages();
     if (previous.online !== next.online) {
       controllers.get("books")?.abort();

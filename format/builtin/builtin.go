@@ -3,6 +3,7 @@ package builtin
 
 import (
 	"libreshelf/format"
+	"libreshelf/format/cbr"
 	"libreshelf/format/epub"
 	"libreshelf/format/fb2"
 	"libreshelf/format/mobi"
@@ -13,7 +14,7 @@ import (
 // New создаёт независимый реестр встроенных форматов без побочных эффектов init.
 func New(options format.Options) *format.Registry {
 	registry := format.NewRegistry()
-	for _, handler := range []format.Handler{fb2.New(options), epub.New(options), mobi.New(options), txt.New(options), pdf.New(options)} {
+	for _, handler := range []format.Handler{fb2.New(options), epub.New(options), mobi.New(options), txt.New(options), pdf.New(options), cbr.New(options)} {
 		if err := registry.Register(handler); err != nil {
 			panic("внутреннее противоречие встроенного реестра: " + err.Error())
 		}

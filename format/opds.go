@@ -8,7 +8,7 @@ import (
 	"libreshelf/source"
 )
 
-// SelectOPDSArchiveMember выбирает единственную публикацию в ZIP; EPUB возвращается целиком.
+// SelectOPDSArchiveMember выбирает единственную публикацию в ZIP. Контейнеры EPUB и CBR возвращаются целиком.
 func (r *Registry) SelectOPDSArchiveMember(ctx context.Context, archive *zip.Reader, hint Handler, maxEntries int, maxBytes int64) (*zip.File, Handler, error) {
 	if len(archive.File) > maxEntries {
 		return nil, nil, source.ErrLimitExceeded
@@ -34,6 +34,9 @@ func (r *Registry) SelectOPDSArchiveMember(ctx context.Context, archive *zip.Rea
 			return nil, nil, errors.New("загрузка OPDS содержит несколько книг; выберите одну публикацию")
 		}
 		member, detected = entry, candidate
+	}
+	if member == nil && hint != nil && hint.ID() == "cbr" {
+		return nil, hint, nil
 	}
 	if member == nil {
 		return nil, nil, errors.New("публикация отсутствует внутри загруженного ZIP")

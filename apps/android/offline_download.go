@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"libreshelf/book"
@@ -248,7 +249,10 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	if err != nil {
 		return "", false, err
 	}
-	if opds.Title != "" && handler.ID() == "txt" {
+	if handler.ID() == "cbr" {
+		metadata.Title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	}
+	if opds.Title != "" && (handler.ID() == "txt" || handler.ID() == "cbr") {
 		metadata.Title = opds.Title
 	}
 	if metadata.Title == "" {

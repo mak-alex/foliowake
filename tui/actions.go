@@ -659,7 +659,7 @@ func (m *model) readerKey(e *tcell.EventKey) {
 		case 'R':
 			m.reanchorAnnotation()
 		case 'G':
-			m.showPDFHandoff()
+			m.showPageHandoff()
 		case 'K':
 			if m.session.BookID != "" {
 				m.showTextEncoding(m.session.BookID)

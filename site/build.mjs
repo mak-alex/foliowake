@@ -1,0 +1,174 @@
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { latestRelease, packages, repository } from "./releases.mjs";
+
+const output = new URL("../dist/site/", import.meta.url);
+const root = new URL("../", import.meta.url);
+const siteURL = "https://mak-alex.github.io/foliowake/";
+const languages = { en: ["English", "", "en_US"], ru: ["Русский", "ru/", "ru_RU"], kk: ["Қазақша", "kk/", "kk_KZ"] };
+const previews = {
+  desktop: ["desktop-library.webp", "desktop-catalog.gif", 1440, 911],
+  web: ["reader-web.webp", "web-reader.gif", 1240, 820],
+  android: ["android-reader.webp", "android-reader.gif", 500, 1112],
+};
+const media = new Set(Object.values(previews).flatMap(([poster, clip]) => [poster, clip]));
+const guide = repository + "/wiki";
+const roadmap = repository + "/issues/13";
+const arrows = {
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/>',
+  right: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  external: '<path d="M7 17 17 7M7 7h10v10"/>',
+  play: '<path d="m9 5 11 7-11 7z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z"/>',
+  reading: '<path d="M3 5c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2zM12 7v14"/>',
+  offline: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2m-4-7 2 2 4-4"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01m5-10h5m-5 10h5"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${arrows[name]}</svg>`;
+const esc = (value) => value.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]);
+
+function render(t, locale, release) {
+  const [language, folder, ogLanguage] = languages[locale];
+  const upstream = folder ? "../" : "./";
+  const asset = (name) => upstream + "assets/" + name;
+  const canonical = siteURL + folder;
+  const navigation = Object.entries(languages).map(([code, [label, path]]) =>
+    `<a data-language href="${upstream + path || "./"}" lang="${code}" hreflang="${code}"${code === locale ? ' aria-current="page"' : ""}>${label}</a>`).join("");
+  const demoCards = Object.entries(previews).map(([type, [poster, clip, width, height]]) => {
+    const demo = t.experiences[type];
+    return `<article class="demo-card">
+          <div class="demo-card-copy"><p class="eyebrow">${esc(demo.label)}</p>
+            <h3>${esc(demo.title)}</h3><p>${esc(demo.description)}</p>
+          </div>
+          <div class="demo-visual demo-visual-${type}">
+            <img id="demo-${type}" src="${asset(poster)}" width="${width}" height="${height}" alt="${esc(demo.alt)}" loading="lazy" decoding="async">
+          </div>
+          <button class="demo-toggle" type="button" hidden aria-controls="demo-${type}" data-poster="${asset(poster)}" data-clip="${asset(clip)}" data-stop="${esc(demo.stop)}">${icon("play")}<span>${esc(demo.play)}</span></button>
+        </article>`;
+  }).join("");
+  const featureCards = ["reading", "offline", "server"].map((type) =>
+    `<article class="feature-card"><span class="feature-icon">${icon(type)}</span><h3>${esc(t.features[type].title)}</h3><p>${esc(t.features[type].description)}</p></article>`).join("");
+  const downloads = Object.entries(packages).map(([platform, targets]) => {
+    const items = targets.flatMap(([arch, key, title]) => {
+      const url = release.downloads.get(key);
+      const label = [t.downloads[platform], arch, t.downloads[title]].join(" · ");
+      return url ? [`<li><a href="${esc(url)}" aria-label="${esc(label)}"><span><span class="architecture">${arch}</span><span class="package-kind">${esc(t.downloads[title])}</span></span>${icon("download")}</a></li>`] : [];
+    });
+    return items.length ? `<article class="download-card"><h3>${esc(t.downloads[platform])}</h3><ul>${items.join("")}</ul></article>` : "";
+  }).join("");
+  const checksum = release.downloads.get("SHA256SUMS");
+  return `<!doctype html>
+<html lang="${locale}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${esc(t.meta.title)}</title>
+  <meta name="description" content="${esc(t.meta.description)}">
+  <meta name="theme-color" content="#f7f2ea">
+  <link rel="canonical" href="${canonical}">
+  ${Object.entries(languages).map(([code, [, path]]) => `<link rel="alternate" hreflang="${code}" href="${siteURL + path}">`).join("\n  ")}
+  <link rel="alternate" hreflang="x-default" href="${siteURL}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Foliowake">
+  <meta property="og:locale" content="${ogLanguage}">
+  <meta property="og:url" content="${canonical}">
+  <meta property="og:title" content="${esc(t.meta.title)}">
+  <meta property="og:description" content="${esc(t.meta.description)}">
+  <meta property="og:image" content="${siteURL}assets/desktop-library.webp">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="911">
+  <meta property="og:image:alt" content="${esc(t.hero.previewAlt)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image:alt" content="${esc(t.hero.previewAlt)}">
+  <link rel="icon" href="${asset("favicon.svg")}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="${asset("touch-icon.png")}">
+  <link rel="stylesheet" href="${asset("styles.css")}">
+  <script defer src="${asset("interactions.js")}"></script>
+</head>
+<body>
+  <a class="skip" href="#main">${esc(t.nav.skip)}</a>
+  <header class="masthead">
+    <div class="container masthead-inner">
+      <a class="brand" href="${upstream + folder}"><img src="${asset("touch-icon.png")}" alt="" width="32" height="32">Foliowake</a>
+      <nav class="page-nav">
+        <a href="#features">${esc(t.nav.features)}</a>
+        <a href="#downloads">${esc(t.nav.downloads)}</a>
+        <a href="${guide}">${esc(t.nav.guide)}</a>
+      </nav>
+      <nav class="languages" aria-label="${esc(t.nav.language)}" title="${language}">${icon("globe")}${navigation}</nav>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">${esc(t.hero.eyebrow)}</p>
+          <h1>${esc(t.hero.title)} <em>${esc(t.hero.accent)}</em></h1>
+          <p class="hero-description">${esc(t.hero.description)}</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#downloads">${icon("download")}${esc(t.hero.download)}</a>
+            <a class="text-link" href="#showcase">${esc(t.hero.showcase)}${icon("right")}</a>
+          </div>
+        </div>
+        <div class="hero-media">
+          <img class="hero-desktop" src="${asset("desktop-library.webp")}" width="1440" height="911" alt="${esc(t.hero.previewAlt)}" fetchpriority="high">
+          <img class="hero-phone" src="${asset("android-reader.webp")}" width="500" height="1112" alt="">
+        </div>
+      </div>
+    </section>
+    <section class="section container" id="showcase">
+      <div class="section-heading"><h2>${esc(t.experiences.title)}</h2><p>${esc(t.experiences.description)}</p></div>
+      <div class="demo-grid">${demoCards}</div>
+    </section>
+    <section class="feature-section" id="features">
+      <div class="section container">
+        <div class="section-heading"><h2>${esc(t.features.title)}</h2><p>${esc(t.features.description)}</p></div>
+        <div class="feature-grid">${featureCards}</div>
+      </div>
+    </section>
+    <section class="section container" id="downloads">
+      <div class="downloads">
+        <div class="section-heading">
+          <h2>${esc(t.downloads.title)}</h2>
+          <p>${esc(t.downloads.description)}</p>
+          <a class="version" href="${esc(release.page)}">${esc(t.downloads.latest)}${release.version ? " · " + esc(release.version) : ""}${icon("external")}</a>
+        </div>
+        ${downloads ? `<div class="download-grid">${downloads}</div>` : `<p class="release-fallback">${esc(t.downloads.releaseUnavailable)}</p>`}
+        <div class="release-links">
+          <a href="${repository}/releases">${esc(t.downloads.all)} ${icon("external")}</a>
+          <a href="${guide}">${esc(t.downloads.guide)} ${icon("external")}</a>
+          ${checksum ? `<a href="${esc(checksum)}">${esc(t.downloads.checksums)} ${icon("download")}</a>` : ""}
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="container footer">
+    <div><a class="brand" href="${upstream + folder}"><img src="${asset("touch-icon.png")}" alt="" width="32" height="32">Foliowake</a><p>${esc(t.footer.tagline)}</p></div>
+    <nav>
+      <a href="${guide}">${esc(t.footer.guide)}</a>
+      <a href="${roadmap}">${esc(t.footer.roadmap)}</a>
+      <a href="${repository}" aria-label="${esc(t.nav.repository)}">${esc(t.footer.source)} ${icon("external")}</a>
+      <a href="${esc(release.page)}">${esc(t.footer.release)}</a>
+    </nav>
+  </footer>
+</body>
+</html>
+`;
+}
+
+const release = await latestRelease();
+await mkdir(new URL("assets/", output), { recursive: true });
+const files = [
+  ...[...media].map((name) => ["docs/media/" + name, name]),
+  ...["favicon.svg", "touch-icon.png"].map((name) => ["web/static/" + name, name]),
+  ...["roboto-flex-latin.woff2", "roboto-flex-latin-ext.woff2", "roboto-flex-cyrillic.woff2", "roboto-flex-cyrillic-ext.woff2", "OFL.txt"]
+    .map((name) => ["web/static/reader-font/" + name, name]),
+  ...["styles.css", "interactions.js"].map((name) => ["site/" + name, name]),
+];
+await Promise.all(files.map(([source, destination]) => copyFile(new URL(source, root), new URL("assets/" + destination, output))));
+await Promise.all(Object.entries(languages).map(async ([locale, [, folder]]) => {
+  const strings = JSON.parse(await readFile(new URL("locales/" + locale + ".json", import.meta.url), "utf8"));
+  const directory = new URL(folder, output);
+  await mkdir(directory, { recursive: true });
+  await writeFile(new URL("index.html", directory), render(strings, locale, release));
+}));
+console.log("dist/site · EN / RU / KK · " + (release.version || "GitHub Releases"));
