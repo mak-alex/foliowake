@@ -741,17 +741,20 @@ function updateConnection() {
 let androidEInkAppearance = false;
 function applyAppearance(config = S.config) {
   const a = config.appearance || {};
-  const eink = a.theme === "eink";
+  const theme = a.theme || "graphite";
+  const eink = theme === "eink";
   if (androidClient && androidEInkAppearance !== eink) {
     androidEInkAppearance = eink;
     androidImmersiveRequest = androidImmersiveRequest.then(() => fetch("/android/appearance", {
       method: "POST", headers: { "X-LibreShelf-Client": "android" }, body: String(eink),
     })).catch(() => {});
   }
-  const chromeTheme = document.querySelector('meta[name="theme-color"]');
-  const chromeColor = eink ? "#ffffff" : "#10151c";
-  if (chromeTheme && chromeTheme.content !== chromeColor) chromeTheme.content = chromeColor;
-  document.documentElement.dataset.theme = a.theme || "graphite";
+  const root = document.documentElement;
+  if (root.dataset.theme !== theme) {
+    root.dataset.theme = theme;
+    const chromeTheme = document.querySelector('meta[name="theme-color"]');
+    if (chromeTheme) chromeTheme.content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  }
   document.documentElement.dataset.density = a.density || "comfortable";
   document.documentElement.dataset.reduceMotion = String(!!a.reduce_motion);
   document.documentElement.style.setProperty(
@@ -1192,14 +1195,9 @@ async function toggleQuickTheme() {
   try {
     const saved = await updateReadingPreferences((settings) => {
       settings.appearance.theme = theme;
-      settings.reader.theme = "system";
     });
     S.config.appearance.theme = saved.appearance.theme;
-    S.config.reader.theme = saved.reader.theme;
-    if (S.settingsDraft) {
-      S.settingsDraft.appearance.theme = saved.appearance.theme;
-      S.settingsDraft.reader.theme = saved.reader.theme;
-    }
+    if (S.settingsDraft) S.settingsDraft.appearance.theme = saved.appearance.theme;
   } finally {
     quickThemePending = false;
     const current = document.getElementById("quick-theme");
