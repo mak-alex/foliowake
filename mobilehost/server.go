@@ -121,6 +121,16 @@ func (m *Server) Status() Status {
 	return m.statusLocked(mobileAddresses())
 }
 
+// ListenAddress возвращает фактический адрес слушателя для перезапуска приложения.
+func (m *Server) ListenAddress() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == nil {
+		return ""
+	}
+	return m.active.listener.Addr().String()
+}
+
 func (m *Server) statusLocked(addresses []string) Status {
 	value := Status{Addresses: addresses, Error: m.lastError}
 	if a := m.active; a != nil {

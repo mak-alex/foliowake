@@ -27,6 +27,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == desktopInstallWorkerArg {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		executable, err := os.Executable()
+		if err == nil {
+			err = runDesktopInstallWorker(ctx, os.Stdin, executable)
+		}
+		if err != nil {
+			log.Print(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == desktopCrashMonitorArg {
 		if err := captureDesktopCrash(os.Stdin, os.Args[2]); err != nil {
 			os.Exit(1)
@@ -39,11 +51,16 @@ func main() {
 	page := flag.Int("page", 0, "Физическая страница PDF, начиная с единицы")
 	mobileAddress := flag.String("mobile-listen", "0.0.0.0:7410", "Адрес доступа с телефона, пустое значение отключает автозапуск")
 	apk := flag.String("apk", "", "Путь к готовому APK для загрузки с телефона")
+	installReady := flag.String("foliowake-install-ready", "", "Идентификатор запуска после обновления")
 	version := flag.Bool("version", false, "Показать версию")
 	flag.Parse()
 	if *version {
 		fmt.Println("Foliowake", service.Version, "· MyGo v0.7.4")
 		return
+	}
+	if *installReady != "" && !validDesktopLaunchTicket(*installReady) {
+		log.Print("Неверный идентификатор запуска после обновления")
+		os.Exit(1)
 	}
 	launch, err := mobilehost.ReaderLaunchQuery(*bookID, *page)
 	var mobile netip.AddrPort
@@ -51,7 +68,7 @@ func main() {
 		mobile, err = netip.ParseAddrPort(*mobileAddress)
 	}
 	if err == nil {
-		err = run(*dataDir, *configPath, launch, mobile, *apk, flag.NFlag() == 0)
+		err = run(*dataDir, *configPath, launch, mobile, *apk, *installReady, flag.NFlag() == 0)
 	}
 	if err != nil {
 		log.Print(err)
@@ -73,7 +90,7 @@ type mobileServerControls interface {
 type mobileServerIPC struct{ mobileServerControls }
 
 // run ограничивает слушатель loopback-интерфейсом и закрывает ресурсы после оконного цикла.
-func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string, defaultLaunch bool) error {
+func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk, installReady string, defaultLaunch bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	mygo.App.SetName("Foliowake")
@@ -109,6 +126,9 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 	}
 	mygo.BindAs("MobileServer", mobileServerIPC{mobile})
 	mygo.BindAs("DesktopCrash", &desktopCrash{dataDir: app.DataDir})
+	update := newDesktopUpdate(ctx, app.DataDir, configPath, apk, installReady, mobile.ListenAddress, app.CheckPortableUpdateLayout)
+	defer update.close()
+	mygo.BindAs("DesktopUpdate", update)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("локальный транспорт: %w", err)
@@ -201,6 +221,12 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 			}
 		})
 		setupDesktopLauncher(ctx, app, window, mobile.BookURL)
+		if installReady != "" {
+			window.Show()
+			if window.IsVisible() {
+				close(update.windowShown)
+			}
+		}
 	})
 	go func() {
 		<-ctx.Done()

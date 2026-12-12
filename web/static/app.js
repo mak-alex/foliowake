@@ -963,6 +963,113 @@ function scheduleDesktopReleaseCheck(delay = 5000) {
   }, delay);
 }
 
+const desktopPreparationStages = {
+  checking: ["Проверяем выпуск…", "Checking the release…"],
+  downloading: ["Скачиваем пакет…", "Downloading the package…"],
+  verifying: ["Проверяем целостность и происхождение…", "Checking integrity and provenance…"],
+  unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…"],
+};
+
+function mountDesktopPreparation(scope) {
+  const section = scope.querySelector("[data-prepare-release]");
+  if (!section) return;
+  const version = section.dataset.prepareRelease;
+  section.innerHTML = `<p role="status" hidden></p><progress aria-label="${esc(tr("Скачивание пакета", "Package download"))}" hidden></progress>
+    <div class="row wrap">
+      <button class="btn primary" type="button" data-prepare="Prepare" hidden>${esc(tr("Подготовить пакет", "Prepare package"))}</button>
+      <button class="btn ghost" type="button" data-prepare="Cancel" hidden>${esc(tr("Отменить подготовку", "Cancel preparation"))}</button>
+      <button class="btn primary" type="button" data-prepare="Install" hidden>${esc(tr("Установить и перезапустить", "Install and restart"))}</button>
+      <button class="btn outline" type="button" data-prepare="Reveal" hidden>${esc(tr("Показать папку выпуска", "Show release folder"))}</button>
+    </div>`;
+  const status = section.querySelector("[role=status]");
+  const progress = section.querySelector("progress");
+  const prepare = section.querySelector('[data-prepare="Prepare"]');
+  const cancel = section.querySelector('[data-prepare="Cancel"]');
+  const install = section.querySelector('[data-prepare="Install"]');
+  const reveal = section.querySelector('[data-prepare="Reveal"]');
+  let timer, pending, current;
+  const paint = (state) => {
+    const stage = desktopPreparationStages[state.phase];
+    const matching = state.version === version;
+    const ready = matching && state.phase === "ready";
+    const installing = state.phase === "installing";
+    const unavailable = state.phase === "unavailable";
+    const text = stage ? tr(...stage)
+      : unavailable ? tr("Обновите эту установку её штатным способом.", "Use this installation’s usual update method.")
+      : installing ? tr("Закрываем Foliowake для установки…", "Closing Foliowake to install…")
+      : ready && state.error ? state.error
+      : ready && state.can_install ? tr("Пакет проверен. Для установки Foliowake закроется и создаст снимок профиля.", "Package verified. Foliowake will close and create a profile snapshot to install it.")
+      : ready ? tr("Пакет проверен и подготовлен для установки вручную.", "The verified package is ready for manual installation.")
+      : matching && state.phase === "error" ? state.error
+      : matching && state.phase === "canceled" ? tr("Подготовка отменена.", "Preparation canceled.") : "";
+    if (status.textContent !== text) status.textContent = text;
+    status.hidden = !text;
+    progress.hidden = state.phase !== "downloading" || !state.total;
+    if (!progress.hidden) {
+      progress.max = state.total;
+      progress.value = state.downloaded || 0;
+    }
+    prepare.hidden = unavailable || ready && !state.error || installing || !!stage;
+    prepare.textContent = ready ? tr("Подготовить заново", "Prepare again") : tr("Подготовить пакет", "Prepare package");
+    cancel.hidden = !stage;
+    install.hidden = !ready || !state.can_install;
+    reveal.hidden = !ready;
+    if (stage || installing) timer = setTimeout(() => void request("Status"), 400);
+  };
+  async function request(method) {
+    if (!section.isConnected || pending) return;
+    clearTimeout(timer);
+    pending = true;
+    const actionButtons = method === "Status" ? [] : [prepare, cancel, install, reveal];
+    for (const button of actionButtons) button.disabled = true;
+    try {
+      if (method === "Install") {
+        if (S.settingsDirty) throw new Error(tr("Сохраните изменения настроек перед перезапуском.", "Save settings changes before restarting."));
+        if (S.view === "reader" && S.reader?.session) {
+          await stopNarration(S.reader);
+          await saveReaderPosition();
+          if (localStorage.getItem("libreshelf.pendingPosition." + S.reader.book.id)) {
+            throw new Error(tr("Дождитесь сохранения позиции перед перезапуском.", "Wait for the reading position to save before restarting."));
+          }
+        }
+      }
+      current = await window.mygo.call("DesktopUpdate." + method, ...(method === "Prepare" ? [version] : []));
+      if (section.isConnected) paint(current);
+    } catch (error) {
+      if (section.isConnected && current) {
+        paint(current);
+        status.textContent = error.message || String(error);
+        status.hidden = false;
+      }
+    } finally {
+      for (const button of actionButtons) button.disabled = false;
+      pending = false;
+    }
+  }
+  section.addEventListener("click", (event) => {
+    const method = event.target.closest("button[data-prepare]")?.dataset.prepare;
+    if (method) void request(method);
+  });
+  void request("Status");
+}
+
+async function notifyDesktopInstall() {
+  if (!S.automaticReleaseCheck || !canManageLocalServer()) return;
+  const report = await window.mygo.call("DesktopUpdate.Outcome").catch(() => null);
+  if (!report?.version) return;
+  const problem = report.pending ? tr("Установка обновления не завершилась.", "The update installation did not finish.") : report.error;
+  const title = problem ? tr("Не удалось завершить обновление", "Could not finish the update")
+    : `${tr("Установлен Foliowake", "Installed Foliowake")} ${report.version}`;
+  const details = () => showModal(title, "",
+    `${problem ? `<p>${esc(problem)}</p>` : ""}${report.install ?
+      `<p>${esc(tr("Папка установленного выпуска", "Installed release folder"))} <strong>${esc(report.install)}</strong></p>` : ""}${report.previous ?
+      `<p>${esc(tr("Предыдущая сборка", "Previous release"))} <strong>${esc(report.previous)}</strong></p>` : ""}${report.recovery ?
+      `<p>${esc(tr("Снимок профиля", "Profile snapshot"))} <strong>${esc(report.recovery)}</strong></p>` : ""}${report.install && report.install !== report.previous ?
+      `<p>${esc(tr("Для следующих запусков используйте установленный выпуск из указанной папки.", "Use the installed release in the folder shown for future launches."))}</p>` : ""}`, null, "",
+    { cancelText: tr("Закрыть", "Close") });
+  toast(title, problem ? "error" : "success", details, tr("Подробнее", "Details"));
+}
+
 function showReleaseCheck() {
   if (!S.releaseVersion) return;
   let controller;
@@ -972,9 +1079,18 @@ function showReleaseCheck() {
   const releaseLabel = (release) => release.newer ? tr("Доступно обновление", "Update available") : tr("Новых обновлений нет", "No updates available");
   const releaseDetails = (release) => {
     const url = safeURL(release.release_url);
-    return `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${release.notes ?
+    const size = release.package_size;
+    let packageDetails = "";
+    if (S.automaticReleaseCheck && release.newer && Number.isSafeInteger(size) && size >= 0) {
+      packageDetails = size
+        ? `<p>${esc(tr("Размер пакета", "Package size"))} <strong>${esc(fileSize(size))}</strong></p>`
+        : `<p>${esc(tr("Для этой системы нет совместимого переносимого пакета.", "No compatible portable package is available for this system."))}</p>`;
+    }
+    const preparation = S.automaticReleaseCheck && canManageLocalServer() && release.newer && size > 0
+      ? `<section data-prepare-release="${esc(release.latest)}"></section>` : "";
+    return `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${packageDetails}${release.notes ?
       `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
-      link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}`;
+      link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}${preparation}`;
   };
   const known = S.automaticReleaseCheck && desktopRelease?.current === S.releaseVersion ? desktopRelease : null;
   showModal(tr("Обновления Foliowake", "Foliowake updates"), "",
@@ -994,6 +1110,7 @@ function showReleaseCheck() {
         form.querySelector("#release-installed").textContent = release.current;
         status.textContent = releaseLabel(release);
         details.innerHTML = releaseDetails(release);
+        mountDesktopPreparation(details);
       } catch (error) {
         if (!form.isConnected) return;
         status.textContent = "";
@@ -1004,7 +1121,8 @@ function showReleaseCheck() {
         clearTimeout(timer);
       }
     }, tr("Проверить обновления", "Check for updates"),
-    { keepOpen: true, cancelText: tr("Закрыть", "Close"), onCancel: () => controller?.abort() });
+    { keepOpen: true, cancelText: S.automaticReleaseCheck ? tr("Позже", "Later") : tr("Закрыть", "Close"), onCancel: () => controller?.abort() });
+  mountDesktopPreparation(layer);
 }
 
 const androidInstallStages = {
@@ -10198,6 +10316,7 @@ async function bootstrap() {
     void notifyAboutCrash();
     const annotation = linkedAnnotation ? openAnnotationLink(linkedAnnotation) : null;
     await Promise.all([initial, annotation]);
+    if (!S.error) void notifyDesktopInstall();
     if (details && /^[a-f0-9]{32}$/i.test(details)) await selectBook(details.toLowerCase());
   } catch (e) {
     S.loading = false;

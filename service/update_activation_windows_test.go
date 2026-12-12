@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -53,7 +52,7 @@ func TestWindowsPortableInstallPreservesProfileAndPreviousRelease(t *testing.T) 
 	release := portableActivationRelease()
 	stem := "foliowake-" + release.Version + "-windows-" + runtime.GOARCH
 	next := filepath.Join(parent, stem)
-	nativeCLI := buildWindowsPortableProbe(t)
+	nativeCLI := buildPortableProbe(t)
 	stage := func(_ context.Context, _ releaseupdate.Result, stageDir string) (string, error) {
 		candidate := filepath.Join(stageDir, stem)
 		if err := os.Mkdir(candidate, 0700); err != nil {
@@ -117,42 +116,4 @@ func TestWindowsPortableInstallPreservesProfileAndPreviousRelease(t *testing.T) 
 	if _, err := restored.OpenBook(t.Context(), imported.ID); err != nil {
 		t.Fatalf("книга не открывается после возврата снимка на исходный путь: %v", err)
 	}
-}
-
-func buildWindowsPortableProbe(t *testing.T) []byte {
-	t.Helper()
-	directory := t.TempDir()
-	source := filepath.Join(directory, "main.go")
-	const stub = `package main
-
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-)
-
-func main() {
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("Foliowake 2.0.0")
-		return
-	}
-	if len(os.Args) != 4 || os.Args[1] != "verify" || os.Args[2] != "--data" ||
-		os.Getenv("FOLIOWAKE_TEST_WINDOWS_PORTABLE_PROBE_FAIL") != "" {
-		os.Exit(1)
-	}
-	for _, name := range []string{"catalog.sqlite", "settings.json"} {
-		if _, err := os.Stat(filepath.Join(os.Args[3], name)); err != nil {
-			os.Exit(2)
-		}
-	}
-}`
-	if err := os.WriteFile(source, []byte(stub), 0600); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(directory, "probe.exe")
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", binary, source)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("сборка тестового EXE: %v\n%s", err, output)
-	}
-	return readUpdateRecoveryTestFile(t, binary)
 }

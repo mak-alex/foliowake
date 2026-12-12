@@ -36,6 +36,27 @@ func ActivatePortableUpdate(ctx context.Context, installDir, profileDir string, 
 	return activatePortableUpdate(ctx, installDir, profileDir, Version, release, releaseupdate.StageVerified)
 }
 
+// ActivatePreparedPortableUpdate повторно проверяет готовый ZIP перед заменой установки.
+func ActivatePreparedPortableUpdate(ctx context.Context, installDir, profileDir, expected, prepared string) (PortableUpdateResult, error) {
+	release, err := requestedPortableRelease(ctx, expected)
+	if err != nil {
+		return PortableUpdateResult{}, err
+	}
+	prepared, err = realUpdateDirectory(prepared)
+	if err != nil {
+		return PortableUpdateResult{}, err
+	}
+	parent := filepath.Dir(prepared)
+	if filepath.Dir(parent) != filepath.Dir(installDir) || !strings.HasPrefix(filepath.Base(parent), "foliowake-prepared-") ||
+		filepath.Base(prepared) != strings.TrimSuffix(release.Package.Name, ".zip") {
+		return PortableUpdateResult{}, errors.New("папка подготовленного выпуска изменилась")
+	}
+	archive := filepath.Join(parent, release.Package.Name)
+	return activatePortableUpdate(ctx, installDir, profileDir, Version, release, func(ctx context.Context, release releaseupdate.Result, destination string) (string, error) {
+		return releaseupdate.StageVerifiedArchive(ctx, release, destination, archive)
+	})
+}
+
 func activatePortableUpdate(ctx context.Context, installDir, profileDir, installedVersion string, release releaseupdate.Result, stage func(context.Context, releaseupdate.Result, string) (string, error)) (result PortableUpdateResult, err error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return result, errors.New("установка переносимого обновления доступна на macOS, Linux и Windows")
@@ -46,31 +67,12 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 	if !release.Newer || version.Compare("go"+release.Version, "go"+installedVersion) <= 0 || release.Package == nil {
 		return result, errors.New("нет нового переносимого выпуска для установки")
 	}
-	installDir, err = realUpdateDirectory(installDir)
+	layout, err := inspectPortableUpdateLayout(installDir, profileDir, installedVersion)
 	if err != nil {
 		return result, err
 	}
-	profileDir, err = realUpdateDirectory(profileDir)
-	if err != nil {
-		return result, err
-	}
-	installInfo, err := os.Stat(installDir)
-	if err != nil {
-		return result, err
-	}
-	profileInfo, err := os.Stat(profileDir)
-	if err != nil {
-		return result, err
-	}
-	if !installInfo.IsDir() || !profileInfo.IsDir() {
-		return result, errors.New("установка и профиль должны быть каталогами")
-	}
-	if checkUpdateRecoveryParent(profileInfo, installDir) != nil || checkUpdateRecoveryParent(installInfo, profileDir) != nil {
-		return result, errors.New("каталоги установки и профиля должны находиться отдельно друг от друга")
-	}
-	if err := validatePortableInstall(installDir, installedVersion); err != nil {
-		return result, err
-	}
+	installDir, profileDir = layout.installDir, layout.profileDir
+	installInfo, profileInfo := layout.installInfo, layout.profileInfo
 	parent := filepath.Dir(installDir)
 	admin, err := lockPortableInstall(parent, filepath.Base(installDir))
 	if err != nil {
@@ -82,20 +84,7 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 	}
 
 	err = withUpdateProfile(profileDir, func(profile *os.Root) error {
-		locked, err := profile.Stat(".")
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(profileInfo, locked) {
-			return errors.New("каталог профиля переместился до получения блокировки")
-		}
-		checkSetup := func() error {
-			if err := checkPortableUpdateSources(ctx, profile, installDir, installInfo); err != nil {
-				return err
-			}
-			return checkPortableInstallEntries(installDir)
-		}
-		if err := checkSetup(); err != nil {
+		if err := layout.checkSetup(ctx, profile); err != nil {
 			return err
 		}
 		workspace, finish, err := makePortableUpdateWorkspace(parent, ".foliowake-update-")
@@ -139,17 +128,22 @@ func activatePortableUpdate(ctx context.Context, installDir, profileDir, install
 		if err := sameUpdateDirectory(profileInfo, profile.Name()); err != nil {
 			return err
 		}
-		if err := checkSetup(); err != nil {
-			return err
-		}
-		if runtime.GOOS == "windows" {
-			target := filepath.Join(parent, filepath.Base(candidate))
-			result, err = publishPortableUpdateBesideInstall(ctx, previous, target, installDir, recovery)
-			keep = err == nil
+		if err := layout.checkSetup(ctx, profile); err != nil {
 			return err
 		}
 		syncParents := func() error { return errors.Join(syncUpdateRecoveryPath(workspace), syncUpdateRecoveryPath(parent)) }
 		if err := syncParents(); err != nil {
+			return err
+		}
+		if runtime.GOOS == "windows" || layout.profileEntry != "" {
+			target := filepath.Join(parent, filepath.Base(candidate))
+			result, err = publishPortableUpdateBesideInstall(ctx, previous, target, installDir, recovery)
+			keep = err == nil
+			if keep {
+				if syncErr := syncParents(); syncErr != nil {
+					return fmt.Errorf("новая сборка и снимок профиля сохранены, ошибка синхронизации: %w", syncErr)
+				}
+			}
 			return err
 		}
 		swapped, attempted, err := exchangePortableInstall(ctx, previous, installDir, syncParents)
@@ -180,7 +174,14 @@ func publishPortableUpdateBesideInstall(ctx context.Context, staged, target, cur
 	return PortableUpdateResult{Install: target, PreviousInstall: current, RecoveryProfile: recovery}, nil
 }
 
-func checkPortableUpdateSources(ctx context.Context, profile *os.Root, installDir string, install os.FileInfo) error {
+func checkPortableUpdateSources(ctx context.Context, profile *os.Root, layout portableUpdateLayout) error {
+	info, err := profile.Lstat("settings.json")
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("файл профиля settings.json должен быть обычным файлом")
+	}
 	settings, err := profile.Open("settings.json")
 	if err != nil {
 		return err
@@ -216,11 +217,11 @@ func checkPortableUpdateSources(ctx context.Context, profile *os.Root, installDi
 			treeRoot = def.Path
 		}
 
-		if updateSourceInsideInstall(def.Path, install) || updateSourceInsideInstall(archiveRoot, install) {
-			return fmt.Errorf("источник %q использует каталог установки; файлы источника должны находиться вне пакета", def.ID)
+		if !layout.allowsSource(def.Path) || !layout.allowsSource(archiveRoot) {
+			return fmt.Errorf("источник %q использует каталог установки вне защищённого профиля", def.ID)
 		}
 		if treeRoot != "" {
-			if info, err := os.Stat(treeRoot); err == nil && info.IsDir() && updateSourceHasAncestor(installDir, info) {
+			if info, err := os.Stat(treeRoot); err == nil && info.IsDir() && updateSourceHasAncestor(layout.installDir, info) {
 				return fmt.Errorf("источник %q охватывает каталог установки; перенесите установку за пределы папки источника или укажите отдельную папку книг", def.ID)
 			}
 		}
@@ -306,13 +307,16 @@ func validatePortableInstall(path, installedVersion string) error {
 	return nil
 }
 
-func checkPortableInstallEntries(dir string) error {
+func checkPortableInstallEntries(dir, profileEntry string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	// Штатный состав верхнего уровня архива определяет build-releases.sh.
 	for _, entry := range entries {
+		if entry.IsDir() && (entry.Name() == profileEntry || runtime.GOOS == "windows" && strings.EqualFold(entry.Name(), profileEntry)) {
+			continue
+		}
 		var allowed bool
 		switch entry.Name() {
 		case "docs":

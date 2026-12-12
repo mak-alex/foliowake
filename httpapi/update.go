@@ -26,7 +26,8 @@ type releaseCheckCache struct {
 
 func (h *handler) releaseStatus(w http.ResponseWriter, r *http.Request) {
 	automatic := r.URL.Query().Get("background") == "1"
-	if automatic && (!h.desktop || !requestCredentials(r).local) {
+	desktop := h.desktop && requestCredentials(r).local
+	if automatic && !desktop {
 		authError(w, http.StatusForbidden, "release_check_desktop", errors.New("фоновая проверка доступна в локальном настольном приложении"))
 		return
 	}
@@ -50,11 +51,20 @@ func (h *handler) releaseStatus(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusBadGateway, "release_check_unavailable", err)
 		return
 	}
+	var packageSize *int64
+	if desktop && value.Newer {
+		var bytes int64
+		if value.Package != nil {
+			bytes = value.Package.Size
+		}
+		packageSize = &bytes
+	}
 	respond(w, struct {
-		Current string `json:"current"`
-		Latest  string `json:"latest"`
-		URL     string `json:"release_url"`
-		Notes   string `json:"notes"`
-		Newer   bool   `json:"newer"`
-	}{service.Version, value.Version, value.URL, value.Notes, value.Newer})
+		Current     string `json:"current"`
+		Latest      string `json:"latest"`
+		URL         string `json:"release_url"`
+		Notes       string `json:"notes"`
+		Newer       bool   `json:"newer"`
+		PackageSize *int64 `json:"package_size,omitempty"`
+	}{service.Version, value.Version, value.URL, value.Notes, value.Newer, packageSize})
 }

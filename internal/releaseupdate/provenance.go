@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -13,7 +14,11 @@ func provenanceVerifier(ctx context.Context, version string) (func(context.Conte
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	gh, err := exec.LookPath("gh")
+	var fallback []string
+	if runtime.GOOS == "darwin" {
+		fallback = []string{"/opt/homebrew/bin/gh", "/usr/local/bin/gh"}
+	}
+	gh, err := findGitHubCLI(fallback...)
 	if err != nil {
 		return nil, errors.New("для проверки происхождения установите GitHub CLI версии 2.102.0 или новее")
 	}
@@ -49,4 +54,18 @@ func provenanceVerifier(ctx context.Context, version string) (func(context.Conte
 		}
 		return nil
 	}, nil
+}
+
+func findGitHubCLI(fallback ...string) (string, error) {
+	path, err := exec.LookPath("gh")
+	if !errors.Is(err, exec.ErrNotFound) {
+		return path, err
+	}
+	// Finder может запустить приложение без каталогов Homebrew в PATH.
+	for _, candidate := range fallback {
+		if path, err := exec.LookPath(candidate); err == nil {
+			return path, nil
+		}
+	}
+	return "", err
 }
