@@ -51,7 +51,7 @@ type localLibrary struct {
 	downloadSlot chan struct{}
 	wake         chan struct{}
 	syncMu       sync.Mutex
-	importActive string
+	importActive *deviceImportProgress
 	importFailed map[string]importFailure
 	importsSent  int
 	remoteMu     sync.Mutex

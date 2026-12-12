@@ -2332,6 +2332,27 @@ async function showAndroidConflicts() {
   };
   showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
 }
+function importStage(progress) {
+  return progress?.total > 0 && progress.bytes >= progress.total
+    ? tr("Ждём подтверждения сервера", "Waiting for server confirmation")
+    : tr("Отправляем книгу…", "Uploading a book…");
+}
+function androidImportStatusLines(status) {
+  const imports = status?.imports;
+  if (!imports?.pending) return [];
+  return [
+    tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
+    !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
+    imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.")
+      : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
+    status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
+    imports.active ? importStage(status.import_progress) : "",
+    imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
+    imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.") + ` · ${n(imports.rejected)}` : "",
+    imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.") + ` · ${n(imports.access)}` : "",
+    imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.") + ` · ${n(imports.file)}` : "",
+  ].filter(Boolean);
+}
 function mobileServerHTML() {
   if (androidClient) {
     const status = S.android;
@@ -2340,18 +2361,7 @@ function mobileServerHTML() {
         : status?.server_found ? tr("Найден сервер Foliowake в локальной сети", "Foliowake server found on this network")
           : tr("Работа на устройстве", "Reading on this device");
     const imports = status?.imports;
-    const importStatus = imports?.pending ? [
-      tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
-      !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
-      imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.")
-        : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
-      status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
-      imports.active ? tr("Отправляем книгу…", "Uploading a book…") : "",
-      imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
-      imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.") + ` · ${n(imports.rejected)}` : "",
-      imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.") + ` · ${n(imports.access)}` : "",
-      imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.") + ` · ${n(imports.file)}` : "",
-    ].filter(Boolean).map((line) => `<p class="muted">${esc(line)}</p>`).join("") : "";
+    const importStatus = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
     return `<section id="android-server-settings" class="panel settings-section stack"><h3>${esc(tr("Домашний сервер", "Home server"))}</h3><p role="status">${esc(label)}</p>
       ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
       ${importStatus}
@@ -4542,31 +4552,72 @@ const offlineVoiceActivity = () => {
 };
 const backgroundJobsActive = () => S.jobs.some((job) => ["running", "queued", "paused"].includes(job.state));
 const activityLabel = () => tr("Фоновые задачи", "Background tasks");
-function activityBell() {
+function androidImportActivity() {
+  const status = androidClient ? S.android : null;
+  const imports = status?.imports;
+  if (!imports?.pending && !imports?.sent) return null;
+  return {
+    busy: !!imports.active,
+    text: imports.active ? importStage(status.import_progress)
+      : imports.pending ? `${tr("Книг ждут отправки", "Books waiting to upload")} · ${n(imports.pending)}`
+        : `${tr("Книг отправлено", "Books uploaded")} · ${n(imports.sent)}`,
+  };
+}
+function paintAndroidImports() {
+  const section = document.getElementById("activity-android-imports");
+  if (!section) return;
+  const status = S.android, imports = status?.imports, progress = status?.import_progress;
+  const active = imports?.active && progress?.total > 0;
+  const value = active ? Math.max(0, Math.min(progress.bytes, progress.total)) : 0;
+  const lines = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
+  const markup = `<h3>${esc(tr("Синхронизация книг", "Book sync"))}</h3>
+    ${active ? `<strong>${esc(progress.title || tr("Книга", "Book"))}</strong>
+      <progress class="android-import-progress" max="${progress.total}" value="${value}" aria-label="${esc(tr("Отправка файла", "File upload"))}"></progress>
+      <p class="muted">${Math.floor(100 * value / progress.total)}% · ${fileSize(value)} / ${fileSize(progress.total)}</p>` : ""}
+    ${lines}
+    ${imports?.sent ? `<p>${esc(tr("Книг отправлено", "Books uploaded"))} · ${n(imports.sent)}</p>` : ""}
+    ${imports?.pending && (imports.auth || imports.access || !status.connected)
+      ? `<a class="btn outline small" href="/android/connect">${esc(tr("Настроить подключение", "Manage connection"))}</a>` : ""}`;
+  const visible = !!androidImportActivity();
+  section.hidden = !visible;
+  if (visible && section.innerHTML !== markup) section.innerHTML = markup;
+}
+function bellActivity() {
   const reader = activityNarrationReader();
-  const download = offlineVoiceActivity();
-  if (!serverVisible() && !reader && !download) return '<span class="icon-btn notification-placeholder" aria-hidden="true"></span>';
-  const narration = download || (reader ? narrationStatus(reader) : null);
-  const busy = backgroundJobsActive() || narration?.busy;
+  const narration = offlineVoiceActivity() || (reader ? narrationStatus(reader) : null);
+  const imports = androidImportActivity();
+  return {
+    visible: serverVisible() || !!(reader || narration || imports),
+    busy: backgroundJobsActive() || narration?.busy || imports?.busy,
+    text: [narration?.text, imports?.text].filter(Boolean).join(" · "),
+  };
+}
+function activityBell({ visible, busy, text } = bellActivity()) {
+  if (!visible) return '<span class="icon-btn notification-placeholder" aria-hidden="true"></span>';
   return ib("activity-bell", activityLabel(), "bell", `notification-button ${S.view === "jobs" ? "active" : ""}`, 'aria-describedby="bell-activity"')
-    .replace("</button>", `<span id="bell-activity" hidden>${esc(narration?.text || "")}</span><span class="dot ${busy ? "busy" : ""}" aria-hidden="true" ${busy ? "" : "hidden"}></span></button>`);
+    .replace("</button>", `<span id="bell-activity" hidden>${esc(text)}</span><span class="dot ${busy ? "busy" : ""}" aria-hidden="true" ${busy ? "" : "hidden"}></span></button>`);
 }
 function paintActivityBell() {
-  const reader = activityNarrationReader();
-  const status = offlineVoiceActivity() || (reader ? narrationStatus(reader) : null);
-  const button = document.querySelector(".notification-button");
-  if (button) {
-    const busy = backgroundJobsActive() || !!status?.busy;
-    const dot = button.querySelector(".dot");
-    dot.hidden = !busy;
-    dot.classList.toggle("busy", busy);
-    document.getElementById("bell-activity").textContent = status?.text || "";
-    button.title = status ? `${activityLabel()} · ${status.text}` : activityLabel();
+  const activity = bellActivity();
+  let button = document.querySelector(".notification-button");
+  if (activity.visible !== !!button) {
+    const slot = button || document.querySelector(".notification-placeholder");
+    if (slot) slot.outerHTML = activityBell(activity);
+    button = document.querySelector(".notification-button");
   }
+  if (button) {
+    const dot = button.querySelector(".dot");
+    dot.hidden = !activity.busy;
+    dot.classList.toggle("busy", !!activity.busy);
+    document.getElementById("bell-activity").textContent = activity.text;
+    button.title = activity.text ? `${activityLabel()} · ${activity.text}` : activityLabel();
+  }
+  paintAndroidImports();
   const message = document.getElementById("activity-narration-status");
   const modalReader = message?.narrationReader;
   if (modalReader) {
     const modalStatus = narrationStatus(modalReader);
+    message.hidden = !modalStatus.text;
     if (message.textContent !== modalStatus.text) message.textContent = modalStatus.text;
     document.getElementById("activity-narration-retry").hidden = !modalStatus.retry;
     document.getElementById("activity-narration-prepare").hidden = !canPrepareNarration(modalReader);
@@ -4612,14 +4663,17 @@ function loadOfflineVoices(voice) {
 }
 function showNarrationActivity() {
   const reader = activityNarrationReader();
-  const status = reader ? narrationStatus(reader) : offlineVoiceActivity() || { text: "" };
+  const voice = offlineVoiceActivity();
+  const status = reader ? narrationStatus(reader) : voice || { text: "" };
   const retry = androidClient && !narrationOnline() ? tr("Проверить сохранённую озвучку", "Check saved narration") : tr("Проверить голоса снова", "Check voices again");
-  showModal(activityLabel(), tr("Озвучка книги", "Book narration"),
-    `<div class="stack"><p id="activity-narration-status" role="status">${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
+  showModal(activityLabel(), androidImportActivity() ? "" : tr("Озвучка книги", "Book narration"),
+    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
     null, undefined, { cancelText: tr("Готово", "Done") });
   document.getElementById("activity-narration-status").narrationReader = reader;
-  paintOfflineVoices();
-  void loadOfflineVoices();
+  if (reader || voice) {
+    paintOfflineVoices();
+    void loadOfflineVoices();
+  }
   paintActivityBell();
 }
 
@@ -8120,7 +8174,7 @@ async function action(name, el, event) {
     case "reader-listen":
       return toggleNarration(S.reader);
     case "activity-bell":
-      return activityNarrationReader() || downloadingOfflineVoice() ? showNarrationActivity() : navigate("jobs");
+      return activityNarrationReader() || downloadingOfflineVoice() || androidImportActivity() ? showNarrationActivity() : navigate("jobs");
     case "activity-jobs":
       closeModal(false);
       return navigate("jobs");
@@ -8813,6 +8867,7 @@ async function refreshAndroidStatus(checkNow = false) {
     void checkAndroidUpdate(localSourceAppeared || checkNow && !next.github_updates);
   }
   updateConnection();
+  paintActivityBell();
   showAndroidUpdate(true);
   if (!previous) return;
   if (S.view === "collections" && previous.online === next.online &&

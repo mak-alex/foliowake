@@ -140,6 +140,128 @@ func TestRejectedImportsDoNotBlockQueueOrLoseOriginals(t *testing.T) {
 	}
 }
 
+func TestDeviceImportProgressWaitsForValidatedServerConfirmation(t *testing.T) {
+	const remoteID = "11020304050607080900112233445566"
+	contents := strings.Repeat("Этот файл доступен на устройстве.\n", 1200)
+	received := make(chan struct{})
+	result := make(chan bool)
+	stop := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		form, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		part, err := form.NextPart()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		data, err := io.ReadAll(part)
+		if err != nil || part.FormName() != "files" || string(data) != contents || r.ContentLength <= int64(len(data)) {
+			t.Errorf("оригинал или обрамление формы: %d, %d, %v", len(data), r.ContentLength, err)
+		}
+		select {
+		case received <- struct{}{}:
+		case <-stop:
+			return
+		}
+		select {
+		case accept := <-result:
+			if !accept {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []localRecord{{ID: remoteID, Format: "txt"}}})
+		case <-stop:
+		}
+	}))
+	defer server.Close()
+	defer close(stop)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin}, server.Client())
+	t.Cleanup(s.close)
+	dir := t.TempDir()
+	s.local, err = openLocalLibrary(dir, "primary", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.local.reader.Close)
+	path := filepath.Join(t.TempDir(), "book.txt")
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.importLocal(t.Context(), path, "Оригинал.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func() (map[string]int, *deviceImportProgress) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.localStatus(response, httptest.NewRequest(http.MethodGet, "/android/status", nil))
+		var snapshot struct {
+			Imports  map[string]int
+			Progress *deviceImportProgress `json:"import_progress"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &snapshot); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("снимок отправки: %s; %v", response.Body, err)
+		}
+		return snapshot.Imports, snapshot.Progress
+	}
+	for _, accept := range []bool{false, true} {
+		if ids := s.pendingImports(); len(ids) != 1 || ids[0] != id {
+			t.Fatalf("очередь: %v", ids)
+		}
+		done := make(chan string, 1)
+		go func() { done <- s.syncDeviceImport(id) }()
+		select {
+		case <-received:
+		case <-time.After(5 * time.Second):
+			t.Fatal("сервер не получил оригинал")
+		}
+		imports, progress := status()
+		b, _ := s.local.get(id)
+		if progress == nil || progress.BookID != id || progress.Title != b.Record.Metadata.Title ||
+			progress.Bytes != int64(len(contents)) || progress.Total != progress.Bytes ||
+			imports["active"] != 1 || imports["pending"] != 1 || imports["sent"] != 0 || b.RemoteID != "" {
+			t.Fatalf("до подтверждения: %+v, %+v, %s", imports, progress, b.RemoteID)
+		}
+		result <- accept
+		reason := <-done
+		imports, progress = status()
+		if accept {
+			if reason != "" || progress != nil || imports["active"] != 0 || imports["pending"] != 0 || imports["sent"] != 1 {
+				t.Fatalf("после подтверждения: %+v, %+v, %s", imports, progress, reason)
+			}
+		} else {
+			if reason != "retry" || progress != nil || imports["pending"] != 1 || imports["retry"] != 1 || imports["sent"] != 0 {
+				t.Fatalf("после временного отказа: %+v, %+v, %s", imports, progress, reason)
+			}
+			if ids := s.pendingImports(); len(ids) != 0 {
+				t.Fatalf("повтор без задержки: %v", ids)
+			}
+			s.local.mu.Lock()
+			failure := s.local.importFailed[id]
+			failure.retry = time.Time{}
+			s.local.importFailed[id] = failure
+			s.local.mu.Unlock()
+		}
+	}
+	reopened, err := openLocalLibrary(dir, "primary", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.reader.Close()
+	if b, ok := reopened.get(id); !ok || b.RemoteID != remoteID || reopened.localPath(b) == "" {
+		t.Fatalf("подтверждение и локальный оригинал после перезапуска: %+v", b)
+	}
+}
+
 func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	const remoteID = "01020304050607080900112233445566"
 	const contents = "Книга без подключения.\n\nВы нашли продолжение."
