@@ -75,6 +75,30 @@ test("browser-release-check Владелец проверяет стабильн
   assert.equal(checks, 3);
 });
 
+test("browser-lan-reader-policy Владелец сохраняет выбранные гостевые источники", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  for (const [id, name] of [["books", "Книги"], ["comics", "Комиксы"]]) {
+    const response = await page.request.post(origin + "/api/v1/sources", {
+      headers: { "X-LibreShelf-Client": "test" },
+      data: { id, name, kind: "files", path: temp, enabled: true },
+    });
+    assert.ok(response.ok(), await response.text());
+  }
+  await page.goto(origin + "/#settings");
+  const label = "Источники веб-читалки по HTTP";
+  const control = page.getByRole("button", { name: label, exact: true });
+  const dialog = page.getByRole("dialog", { name: label, exact: true });
+  await control.click();
+  await dialog.getByRole("checkbox", { name: "Комиксы", exact: true }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.reload();
+  await control.click();
+  assert.equal(await dialog.getByRole("checkbox", { name: "Книги", exact: true }).isChecked(), true);
+  assert.equal(await dialog.getByRole("checkbox", { name: "Комиксы", exact: true }).isChecked(), false);
+});
+
 test("browser-lan-reader Домашний каталог уточняет карточку и открывает читалку без входа", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const owner = new URL(page.url()).origin;

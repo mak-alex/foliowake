@@ -163,6 +163,211 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 	call(request("GET", "/api/v1/reader/"+unclosed.ID+"/chapters/0"), 400)
 }
 
+func TestLANReaderOwnerChoosesSourcesOverHTTPS(t *testing.T) {
+	ctx := t.Context()
+	data := t.TempDir()
+	app, err := service.New(ctx, service.Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	for _, id := range []string{"books", "comics", "managed-books"} {
+		directory := t.TempDir()
+		if _, err := app.SaveSource(source.Definition{ID: id, Name: id, Kind: "files", Path: directory, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Join(directory, "publication.txt")
+		if err := os.WriteFile(name, []byte("Тестовая книга"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		entry := source.Entry{SourceID: id, Key: "file:publication.txt", Format: "txt", Availability: "present",
+			Location: source.Locator{Path: name}, Metadata: book.Metadata{Title: id}}
+		if err := app.Catalog.UpsertBatch(ctx, []source.Entry{entry}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const host = "192.168.45.20:17410"
+	newGuest := func() http.Handler {
+		return NewLANReader(app, netip.MustParseAddrPort(host), netip.MustParsePrefix("192.168.45.0/24"), "")
+	}
+	guest := newGuest()
+	guestCall := func(method, path string, expected int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, path, nil).WithContext(ctx)
+		r.Host, r.RemoteAddr = host, "192.168.45.21:60000"
+		r.Header.Set("X-LibreShelf-Client", "web")
+		w := httptest.NewRecorder()
+		guest.ServeHTTP(w, r)
+		if w.Code != expected {
+			t.Fatalf("%s %s: HTTP %d вместо %d: %s", method, path, w.Code, expected, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	assertGuestBooks := func(total int64) {
+		t.Helper()
+		var page catalog.Page[catalog.Record]
+		if err := json.Unmarshal(guestCall("GET", "/api/v1/books", 200), &page); err != nil || page.Total != total {
+			t.Fatalf("гостевой каталог: %+v, %v", page, err)
+		}
+	}
+	assertGuestBooks(2)
+	comic := "/api/v1/books/" + catalog.ID("comics", "file:publication.txt")
+	var reading service.ReadingSession
+	if err := json.Unmarshal(guestCall("POST", comic+"/open", 200), &reading); err != nil || reading.ID == "" {
+		t.Fatalf("гостевой сеанс не открыт: %v", err)
+	}
+	guestCall("GET", lanReaderPolicyPath, 403)
+	owner := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	deviceToken := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	device, err := app.Catalog.ConnectDevice(ctx, deviceToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(NewMobile(app, owner))
+	t.Cleanup(server.Close)
+	protected := func(method, path, token, body string, expected int) http.Header {
+		t.Helper()
+		r, err := http.NewRequestWithContext(ctx, method, server.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("X-LibreShelf-Client", "web")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		response, err := server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != expected {
+			t.Fatalf("%s %s: HTTP %d вместо %d", method, path, response.StatusCode, expected)
+		}
+		return response.Header
+	}
+	if got := protected("GET", "/api/v1/settings", owner, "", 200).Get(lanReaderPolicyFlag); got != "1" {
+		t.Fatal("владелец не получил настройку гостевого доступа")
+	}
+	if got := protected("GET", "/api/v1/settings", device.Token, "", 200).Get(lanReaderPolicyFlag); got != "" {
+		t.Fatal("устройство получило настройку гостевого доступа")
+	}
+	protected("PUT", lanReaderPolicyPath, device.Token, `{"selected":["books"]}`, 403)
+	protected("PUT", lanReaderPolicyPath, owner, `{"selected":["managed-books"]}`, 400)
+	previousSettings := app.Config()
+	protected("PUT", lanReaderPolicyPath, owner, `{"selected":["books"]}`, 200)
+	if err := app.SaveSettings(previousSettings); err != nil {
+		t.Fatal(err)
+	}
+	assertGuestBooks(1)
+	guestCall("GET", comic, 404)
+	guestCall("GET", "/api/v1/reader/"+reading.ID+"/chapters/0", 400)
+	protected("PUT", lanReaderPolicyPath, owner, `{"selected":[]}`, 200)
+	server.Close()
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := service.New(ctx, service.Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = reopened
+	guest = newGuest()
+	assertGuestBooks(0)
+}
+
+func TestLANReaderRebindExcludesStaleLocators(t *testing.T) {
+	for _, kind := range []string{"directory", "file", "inpx"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			app, err := service.New(ctx, service.Options{DataDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer app.Close()
+			parent := t.TempDir()
+			oldRoot := filepath.Join(parent, "Books-old")
+			newRoot := filepath.Join(parent, "Books")
+			def := source.Definition{ID: "shelf", Kind: "files", Path: oldRoot, Enabled: true}
+			old := source.Locator{Path: filepath.Join(oldRoot, "private.txt")}
+			fresh := source.Locator{Path: filepath.Join(newRoot, "shared.txt")}
+			newPath, newArchiveRoot := newRoot, ""
+			switch kind {
+			case "file":
+				old.Path = fresh.Path + "-old"
+				def.Path, newPath = old.Path, fresh.Path
+			case "inpx":
+				def.Kind, def.Path = "inpx", filepath.Join(oldRoot, "books.inpx")
+				newPath, newArchiveRoot = def.Path, newRoot
+				old = source.Locator{Archive: filepath.Join(oldRoot, "volume.zip"), Member: "private.txt"}
+				fresh = source.Locator{Archive: filepath.Join(newRoot, "volume.zip"), Member: "shared.txt"}
+			}
+			save := func() {
+				t.Helper()
+				if _, err := app.SaveSource(def); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seed := func(key string, location source.Locator) string {
+				t.Helper()
+				entry := source.Entry{SourceID: def.ID, Key: key, Format: "txt", Location: location,
+					Metadata: book.Metadata{Title: key, Language: key, Genres: []string{key}}}
+				if err := app.Catalog.UpsertBatch(ctx, []source.Entry{entry}, 1); err != nil {
+					t.Fatal(err)
+				}
+				return catalog.ID(def.ID, key)
+			}
+			save()
+			stale := seed("private", old)
+			const host = "192.168.45.20:17410"
+			guest := NewLANReader(app, netip.MustParseAddrPort(host), netip.MustParsePrefix("192.168.45.0/24"), "")
+			call := func(method, path string, status int) []byte {
+				t.Helper()
+				r := httptest.NewRequest(method, path, nil).WithContext(ctx)
+				r.Host, r.RemoteAddr = host, "192.168.45.21:60000"
+				r.Header.Set("X-LibreShelf-Client", "web")
+				w := httptest.NewRecorder()
+				guest.ServeHTTP(w, r)
+				if w.Code != status {
+					t.Fatalf("%s %s: HTTP %d вместо %d: %s", method, path, w.Code, status, w.Body.String())
+				}
+				return w.Body.Bytes()
+			}
+			path := "/api/v1/books/" + stale
+			call("GET", path, http.StatusOK)
+			def.Path, def.ArchiveRoot = newPath, newArchiveRoot
+			save()
+			shared := seed("shared", fresh)
+			for _, query := range []string{"", "?count=false", "?q=private"} {
+				var page catalog.Page[catalog.Record]
+				if err := json.Unmarshal(call("GET", "/api/v1/books"+query, http.StatusOK), &page); err != nil {
+					t.Fatal(err)
+				}
+				if query == "?q=private" {
+					if len(page.Items) != 0 || page.Total != 0 {
+						t.Fatalf("поиск нашёл закрытую книгу: %+v", page)
+					}
+				} else if len(page.Items) != 1 || page.Items[0].ID != shared || (query == "" && page.Total != 1) {
+					t.Fatalf("неправильная область гостевого каталога: %+v", page)
+				}
+			}
+			var facets catalog.Facets
+			if err := json.Unmarshal(call("GET", "/api/v1/facets", http.StatusOK), &facets); err != nil ||
+				facets.Total != 1 || len(facets.Languages) != 1 || facets.Languages[0].Value != "shared" ||
+				len(facets.Genres) != 1 || facets.Genres[0].Value != "shared" {
+				t.Fatalf("закрытая книга попала в фасеты: %+v, %v", facets, err)
+			}
+			for _, suffix := range []string{"", "/cover", "/excerpt"} {
+				call("GET", path+suffix, http.StatusNotFound)
+			}
+			call("POST", path+"/open", http.StatusNotFound)
+			call("GET", "/api/v1/books/"+shared, http.StatusOK)
+			if record, err := app.Catalog.Get(ctx, stale); err != nil || record.Location != old {
+				t.Fatalf("прежняя карточка владельца потеряна: %+v, %v", record, err)
+			}
+		})
+	}
+}
+
 func TestLANReaderRepairsVisibleEmbeddedMetadataAndEvictedCover(t *testing.T) {
 	var requests atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

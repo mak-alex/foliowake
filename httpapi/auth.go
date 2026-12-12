@@ -122,7 +122,12 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 		authError(w, http.StatusForbidden, "release_check_owner", errors.New("проверка обновлений доступна владельцу в защищённом подключении"))
 		return r, false
 	}
-	if h.mobile && !isAuth && pattern != releaseCheckRoute && !mobileRoute(pattern) {
+	lanPolicy := pattern == lanReaderPolicyGet || pattern == lanReaderPolicyPut
+	if lanPolicy && (!identity.owner || !secure) {
+		authError(w, http.StatusForbidden, "lan_reader_policy_owner", errors.New("гостевыми источниками управляет владелец в защищённом подключении"))
+		return r, false
+	}
+	if h.mobile && !isAuth && pattern != releaseCheckRoute && !lanPolicy && !mobileRoute(pattern) {
 		http.Error(w, "Это действие доступно на компьютере", http.StatusForbidden)
 		return r, false
 	}

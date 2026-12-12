@@ -41,7 +41,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 		respond(w, map[string][]source.Definition{"items": lanReaderScope(r).sources})
 	})
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
-		value, err := app.Catalog.FacetsForSources(r.Context(), lanReaderScope(r).ids)
+		value, err := app.Catalog.Facets(r.Context())
 		result(w, value, err)
 	})
 	mux.HandleFunc("GET /api/v1/books", func(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +55,6 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 			failure(w, err)
 			return
 		}
-		query.AllowedSources = lanReaderScope(r).ids
 		query.IncludeDeleted = false
 		if values.Get("count") == "false" {
 			items, err := app.Catalog.SearchItems(r.Context(), query)
@@ -70,7 +69,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 	bookRoute := func(pattern string, action func(http.ResponseWriter, *http.Request, catalog.Record)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			book, err := app.Catalog.Get(r.Context(), r.PathValue("id"))
-			if err != nil || book.IndexDeleted || book.Location.URL != "" || !slices.Contains(lanReaderScope(r).ids, book.SourceID) {
+			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
@@ -144,6 +143,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 			}
 			scope := publishedLANScope(app)
 			ctx := catalog.WithProfile(r.Context(), guest+":"+peer.Addr().String()+":"+scope.revision)
+			ctx = catalog.WithLocalSourceScope(ctx, scope.definitions)
 			r = r.WithContext(context.WithValue(ctx, lanReaderScopeKey{}, scope))
 		}
 		assets.ServeHTTP(w, r)
@@ -172,9 +172,9 @@ func lanReaderHeaders(r *http.Request, origin string) bool {
 type lanReaderScopeKey struct{}
 
 type lanScope struct {
-	sources  []source.Definition
-	ids      []string
-	revision string
+	sources     []source.Definition
+	definitions []source.Definition
+	revision    string
 }
 
 func lanReaderScope(r *http.Request) lanScope {
@@ -182,25 +182,35 @@ func lanReaderScope(r *http.Request) lanScope {
 }
 
 func publishedLANScope(app *service.App) lanScope {
-	scope := lanScope{sources: []source.Definition{}, ids: []string{}}
-	var locations []struct{ ID, Path, ArchiveRoot string }
-	for _, def := range app.SourceDefinitions() {
-		if def.Enabled && def.Path != "" && (def.Kind == "files" || def.Kind == "inpx") &&
-			def.ID != "managed-books" && !strings.HasPrefix(def.ID, "managed-books-") {
-			name := strings.TrimSpace(def.Name)
-			if name == "" || name == def.Path || name == def.ArchiveRoot {
-				name = filepath.Base(def.Path)
-			}
-			scope.sources = append(scope.sources, source.Definition{ID: def.ID, Name: name, Kind: def.Kind, Enabled: true})
-			scope.ids = append(scope.ids, def.ID)
-			locations = append(locations, struct{ ID, Path, ArchiveRoot string }{def.ID, def.Path, def.ArchiveRoot})
+	scope := lanScope{sources: []source.Definition{}}
+	var locations []struct{ ID, Kind, Path, ArchiveRoot string }
+	cfg := app.Config()
+	for _, def := range cfg.Sources {
+		if !eligibleLANReaderSource(def) || cfg.LANReaderSources != nil && !slices.Contains(cfg.LANReaderSources, def.ID) {
+			continue
 		}
+		scope.sources = append(scope.sources, lanReaderSourceSummary(def))
+		scope.definitions = append(scope.definitions, def)
+		locations = append(locations, struct{ ID, Kind, Path, ArchiveRoot string }{def.ID, def.Kind, def.Path, def.ArchiveRoot})
 	}
 	// Изменение списка или расположения источников закрывает доступ через прежние сеансы чтения.
 	raw, _ := json.Marshal(locations)
 	fingerprint := sha256.Sum256(raw)
 	scope.revision = hex.EncodeToString(fingerprint[:])
 	return scope
+}
+
+func eligibleLANReaderSource(def source.Definition) bool {
+	return def.Enabled && def.Path != "" && (def.Kind == "files" || def.Kind == "inpx") &&
+		def.ID != "managed-books" && !strings.HasPrefix(def.ID, "managed-books-")
+}
+
+func lanReaderSourceSummary(def source.Definition) source.Definition {
+	name := strings.TrimSpace(def.Name)
+	if name == "" || name == def.Path || name == def.ArchiveRoot {
+		name = filepath.Base(def.Path)
+	}
+	return source.Definition{ID: def.ID, Name: name, Kind: def.Kind, Enabled: true}
 }
 
 func redactLANBooks(items []catalog.Record) {

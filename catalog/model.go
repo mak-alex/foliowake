@@ -63,7 +63,6 @@ type Query struct {
 	Status         string
 	Favorite       *bool
 	SourceID       string
-	AllowedSources []string
 	CollectionID   string
 	IncludeDeleted bool
 	IndexDeleted   *bool
