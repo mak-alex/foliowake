@@ -883,6 +883,7 @@ function showReleaseCheck() {
   let controller;
   const currentLabel = tr("Текущая версия", "Current version");
   const latestLabel = tr("Последняя стабильная версия", "Latest stable version");
+  const link = (url, label) => `<a class="btn outline" href="${esc(url)}" ${canManageLocalServer() ? "" : 'target="_blank" rel="noopener noreferrer"'}>${esc(label)}</a>`;
   showModal(tr("Обновления Foliowake", "Foliowake updates"), "",
     `<p>${esc(currentLabel)} <strong id="release-installed">${esc(S.releaseVersion)}</strong></p><p id="release-status" role="status"></p><div id="release-details"></div>`,
     async (_, form) => {
@@ -901,10 +902,11 @@ function showReleaseCheck() {
         const url = safeURL(release.release_url);
         details.innerHTML = `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${release.notes ?
           `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
-          `<a class="btn outline" href="${esc(url)}" ${canManageLocalServer() ? "" : 'target="_blank" rel="noopener noreferrer"'}>${esc(tr("Открыть выпуск на GitHub", "Open release on GitHub"))}</a>` : ""}`;
+          link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}`;
       } catch (error) {
         if (!form.isConnected) return;
         status.textContent = "";
+        details.innerHTML = link("https://github.com/mak-alex/foliowake/releases", tr("Выпуски на GitHub", "Releases on GitHub"));
         if (request.signal.aborted) throw new Error(tr("Проверка обновлений заняла слишком много времени. Попробуйте ещё раз.", "Checking for updates took too long. Try again."));
         throw error;
       } finally {

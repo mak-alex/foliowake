@@ -50,6 +50,7 @@ test("browser-release-check Владелец проверяет стабильн
   const check = dialog.getByRole("button", { name: "Проверить обновления", exact: true });
   await check.click();
   await dialog.getByText("GitHub недоступен", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Выпуски на GitHub", exact: true }).getAttribute("href"), "https://github.com/mak-alex/foliowake/releases");
   assert.equal(await check.isEnabled(), true);
   await check.click();
   await dialog.getByText("Доступно обновление", { exact: true }).waitFor();
