@@ -6950,7 +6950,7 @@ let importPreview = null;
 
 function importPreviewActions(book, item) {
   const pending = item.metadata_job && !S.jobs.some((job) => job.id === item.metadata_job && ["completed", "failed", "cancelled"].includes(job.state));
-  const notice = item.duplicate ? tr("Этот файл уже есть в библиотеке.", "This file is already in your library.")
+  const notice = item.duplicate ? tr("Книга уже есть в библиотеке.", "This book is already in your library.")
     : pending ? tr("Ищем недостающие сведения…", "Looking for missing details…")
       : tr("Книга добавлена в библиотеку.", "Book added to the library.");
   const id = `data-id="${esc(book.id)}"`;

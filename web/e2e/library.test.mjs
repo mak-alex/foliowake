@@ -610,7 +610,7 @@ test("browser-cbr Диалог импорта сохраняет комикс с
     assert.equal(item.cover_source, "embedded");
     if (id) assert.equal(item.id, id);
     id = item.id;
-    const message = duplicate ? "Этот файл уже есть в библиотеке." : "Книга добавлена в библиотеку.";
+    const message = duplicate ? "Книга уже есть в библиотеке." : "Книга добавлена в библиотеку.";
     await page.getByRole("region", { name: "Предпросмотр импорта" }).getByText(message, { exact: true }).waitFor();
   }
   const cover = await page.request.get(new URL(`/api/v1/books/${id}/cover`, page.url()).href);
@@ -2277,7 +2277,7 @@ test("browser-mobile-apk-opds OPDS остаётся доступен без до
   const download = page.getByRole("button", { name: "Скачать FB2", exact: true });
   const preview = page.getByRole("dialog", { name: "Предпросмотр книги" });
   await download.tap();
-  await preview.getByText("Этот файл уже есть в библиотеке.", { exact: true }).waitFor();
+  await preview.getByText("Книга уже есть в библиотеке.", { exact: true }).waitFor();
   await preview.getByRole("button", { name: "Отмена", exact: true }).tap();
 
   online = false;
@@ -2953,7 +2953,7 @@ test("browser-35 Импорт открывается при активном я�
   const duplicateChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
   await (await duplicateChooser).setFiles(file);
-  await preview.getByText("Этот файл уже есть в библиотеке.", { exact: true }).waitFor();
+  await preview.getByText("Книга уже есть в библиотеке.", { exact: true }).waitFor();
   assert.equal(await page.locator(".book-card").count(), 1);
   const after = await (await page.request.get(settingsURL)).json();
   assert.deepEqual(after.library.languages, ["ru"]);
