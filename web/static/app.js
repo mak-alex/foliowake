@@ -770,7 +770,7 @@ function showModal(
 ) {
   closeMenu();
   if (layer.firstChild) closeModal(true);
-  modalFocus = document.activeElement;
+  modalFocus = options.returnFocus || document.activeElement;
   modalSubmit = submit;
   modalCancel = options.onCancel || null;
   const confirm = options.confirmLink
@@ -1316,7 +1316,7 @@ function libraryHTML(keepCatalog = false) {
       ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns"), "list", "catalog-wide-action") : ""}
       ${serverVisible() ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
       <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
-      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action") : ""}
+      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
@@ -6240,7 +6240,7 @@ function typographyForm() {
   preview();
 }
 
-async function filterForm() {
+async function filterForm(returnFocus) {
   if (androidClient && S.filter.device) {
     const view = S.view;
     await refreshFacets();
@@ -6270,6 +6270,7 @@ async function filterForm() {
     {
       wide: true,
       className: "catalog-filter-modal",
+      returnFocus,
       hint: tr(
         "Условия можно сохранить в умную подборку",
         "Save these filters as a smart collection",
@@ -6278,14 +6279,14 @@ async function filterForm() {
   );
 }
 
-function advancedFilterForm() {
+function advancedFilterForm(returnFocus) {
   const current = S.filter.rules ? JSON.parse(S.filter.rules) : null;
   let readRules;
   showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
     const rules = readRules();
     closeCatalogFilterDialog();
     fire(applyAdvancedCatalogFilter(rules));
-  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("rules-preview")?.abort() });
+  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", returnFocus, onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
   readRules = mountRuleEditor(editor, current, tr);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
@@ -7413,9 +7414,9 @@ async function action(name, el, event) {
       return loadBooks({ reset: true });
     case "filters":
       if (S.sidebar) setSidebar(false);
-      return filterForm();
+      return filterForm(el.id === "catalog-filters" ? el : document.activeElement);
     case "advanced-filter":
-      return advancedFilterForm();
+      return advancedFilterForm(el.id === "catalog-advanced-filter" ? el : undefined);
     case "search-series": {
       const metadata = S.selected?.metadata;
       if (metadata?.series) return openDirectoryBooks("series", { name: metadata.series, author: metadata.authors?.[0], language: metadata.language });
