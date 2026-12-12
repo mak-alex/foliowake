@@ -1839,7 +1839,33 @@ test("browser-21 Очередь метаданных показывает про
   await page.getByRole("button", { name: "Далее", exact: true }).click();
   await page.getByText("61–63 / 63", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Извлечь из файла", exact: true }).count(), 3);
+
+  const backStarted = Promise.withResolvers();
+  const releaseBack = Promise.withResolvers();
+  let heldBack, jobCompleted = false;
+  const metadataRequest = (request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.has("rules");
+  };
+  await page.route("**/api/v1/books?*", async (route) => {
+    if (metadataRequest(route.request()) && !heldBack && Number(new URL(route.request().url()).searchParams.get("offset")) === 0) {
+      heldBack = route.request();
+      backStarted.resolve();
+      await Promise.race([releaseBack.promise, delay(5000)]);
+    }
+    await route.fallback();
+  });
+  await page.route("**/api/v1/jobs", (route) => jobCompleted
+    ? route.fulfill({ json: { items: [{ id: "metadata-scan", kind: "scan", state: "completed" }] } })
+    : route.fallback());
   await page.getByRole("button", { name: "Назад", exact: true }).click();
+  await backStarted.promise;
+  const refresh = page.waitForRequest((request) => request !== heldBack && metadataRequest(request));
+  jobCompleted = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const pageAfterJob = await refresh;
+  releaseBack.resolve();
+  assert.equal(new URL(pageAfterJob.url()).searchParams.get("offset") || "0", "0");
   await page.getByText("1–60 / 63", { exact: true }).waitFor();
 });
 
@@ -2437,18 +2463,27 @@ test("browser-catalog-scale Масштаб каталога и обложки в
         .replace("<title-info>", `<title-info><author><first-name>${author}</first-name></author>`)) } },
   });
   assert.ok(imported.ok());
+  const filteredPage = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("q") === title && response.ok();
+  });
   const card = await findBook(page, title);
+  await filteredPage;
+  await page.locator('.catalog-scroll[aria-busy="false"]').waitFor();
   const scale = page.getByRole("slider", { name: "Размер обложек" });
   const toggle = page.getByRole("button", { name: "Размер обложек" });
-  const checkFit = (element) => element.evaluate((book) => {
+  const measure = (element) => element.evaluateAll(([book]) => {
+    if (!book) return { width: 0, cover: 0, fits: false };
     const rect = book.getBoundingClientRect();
+    const catalog = book.closest(".catalog-scroll");
     const children = [...book.querySelectorAll("img, .book-title, .list-title, button")];
-    return document.documentElement.scrollWidth === innerWidth &&
-      book.closest(".catalog-scroll").scrollWidth <= book.closest(".catalog-scroll").clientWidth &&
+    const fits = document.documentElement.scrollWidth === innerWidth &&
+      catalog.scrollWidth <= catalog.clientWidth &&
       children.every((child) => {
         const box = child.getBoundingClientRect();
         return !box.width || (box.left >= rect.left - 1 && box.right <= rect.right + 1);
       });
+    return { width: rect.width, fits, cover: book.querySelector(".list-cover")?.getBoundingClientRect().width || 0 };
   });
   let previousWidths;
   for (const width of [320, 390, 1550]) {
@@ -2462,8 +2497,9 @@ test("browser-catalog-scale Масштаб каталога и обложки в
         await scale.tap({ position: { x: limit === 125 ? 2 : width - 2, y: height / 2 } });
       } else await scale.press(limit === 125 ? "Home" : "End");
       assert.equal(await scale.inputValue(), String(limit));
-      widths.push((await card.boundingBox()).width);
-      assert.ok(await checkFit(card));
+      const geometry = await measure(card);
+      assert.ok(geometry.width > 0 && geometry.fits);
+      widths.push(geometry.width);
     }
     assert.ok(widths[1] > widths[0] && widths[1] <= width);
     if (width < 600) {
@@ -2474,7 +2510,7 @@ test("browser-catalog-scale Масштаб каталога и обложки в
   await page.reload();
   await card.waitFor();
   assert.equal(await scale.inputValue(), "230");
-  assert.ok(Math.abs((await card.boundingBox()).width - previousWidths[1]) < 1);
+  assert.ok(Math.abs((await measure(card)).width - previousWidths[1]) < 1);
   await page.setViewportSize({ width: 320, height: 800 });
   await page.getByRole("button", { name: "Действия каталога" }).tap();
   await page.getByRole("menuitem", { name: "Список", exact: true }).tap();
@@ -2482,13 +2518,14 @@ test("browser-catalog-scale Масштаб каталога и обложки в
   const cover = row.locator(".list-cover");
   await cover.waitFor();
   await page.waitForFunction(() => document.querySelector(".list-cover")?.naturalWidth > 0);
-  const enlarged = await cover.boundingBox();
+  const enlarged = (await measure(row)).cover;
   await toggle.tap();
   await scale.press("Home");
-  assert.ok((await cover.boundingBox()).width < enlarged.width);
+  const compact = await measure(row);
+  assert.ok(compact.cover > 0 && compact.cover < enlarged);
   assert.equal(await row.locator(".list-title").getAttribute("title"), title);
   assert.equal(await row.locator(".list-author").getAttribute("title"), author);
-  assert.ok(await checkFit(row));
+  assert.ok(compact.fits);
 });
 
 test("browser-32 Узкое окно оставляет одну область ридера", { timeout: 35000 }, async (t) => {

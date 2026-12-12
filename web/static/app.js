@@ -76,7 +76,7 @@ const S = {
   reader: null,
   opds: null,
   metadataBooks: [],
-  metadataPage: { offset: 0, total: 0, loading: false, error: "" },
+  metadataPage: { offset: 0, requestedOffset: null, total: 0, loading: false, error: "" },
   textSearch: { query: "", source: "", offset: 0, total: 0, items: [], loading: false },
   authors: { query: "", offset: 0, items: [] },
   series: { query: "", offset: 0, items: [], author: "" },
@@ -3921,14 +3921,16 @@ function healthHTML() {
 }
 const metadataPageSize = 60;
 const missingMetadataRule = JSON.stringify({ op: "or", children: ["has_description", "has_cover"].map((field) => ({ op: "eq", field, value: false })) });
-async function loadMetadataBooks(offset = S.metadataPage.offset) {
+async function loadMetadataBooks(offset = S.metadataPage.requestedOffset ?? S.metadataPage.offset) {
   const page = S.metadataPage;
+  page.requestedOffset = offset;
   page.loading = true;
   page.error = "";
   const signal = abort("metadata-books");
   if (S.view === "metadata") render();
   try {
     const res = await api("/books?" + queryString({ rules: missingMetadataRule, sort: "added", limit: metadataPageSize, offset }), { signal });
+    if (signal.aborted) return;
     if (offset > 0 && offset >= res.total) return loadMetadataBooks(Math.max(0, Math.floor((res.total - 1) / metadataPageSize) * metadataPageSize));
     S.metadataBooks = res.items || [];
     page.total = res.total;
@@ -3938,6 +3940,7 @@ async function loadMetadataBooks(offset = S.metadataPage.offset) {
     page.error = error.message;
   }
   page.loading = false;
+  page.requestedOffset = null;
   if (S.view === "metadata") render();
 }
 function metadataHTML() {
