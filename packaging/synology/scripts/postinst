@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+umask 077
+
+state=${SYNOPKG_PKGVAR:?}
+profile="$state/profile"
+mkdir -p "$profile"
+if [ ! -f "$state/bind" ]; then
+    printf '%s\n' "${foliowake_bind:-}" > "$state/bind"
+fi
+if [ "${foliowake_demo:-false}" = true ] && [ ! -f "$profile/settings.json" ]; then
+    printf '%s\n' '{"default_opds_disabled":true}' > "$profile/settings.json"
+    "${SYNOPKG_PKGDEST:?}/bin/foliowake" demo --data "$profile"
+fi

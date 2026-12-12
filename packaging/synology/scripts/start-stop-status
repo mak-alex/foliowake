@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+umask 077
+
+state=${SYNOPKG_PKGVAR:?}
+run=${SYNOPKG_PKGTMP:?}
+binary="$(cd -P "${SYNOPKG_PKGDEST:?}/bin" && pwd)/foliowake"
+pidfile="$run/foliowake.pid"
+logfile="$state/foliowake.log"
+profile="$state/profile"
+
+running() {
+    pid="$(cat "$pidfile" 2>/dev/null)" || return 1
+    case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$binary" ]
+}
+
+case "${1:-}" in
+    start)
+        running && exit 0
+        bind="$(cat "$state/bind")"
+        if [ -n "$bind" ]; then
+            set -- serve-mobile --addr "$bind:17410"
+        else
+            set -- serve --addr 127.0.0.1:17410
+        fi
+        rm -f "$pidfile"
+        nohup "$binary" "$@" --data "$profile" </dev/null >"$logfile" 2>&1 &
+        started=$!
+        printf '%s\n' "$started" >"$pidfile"
+        elapsed=0
+        while kill -0 "$started" 2>/dev/null && [ "$elapsed" -lt 30 ]; do
+            # Сервер печатает адрес после открытия слушателя.
+            if running && grep -q '^Foliowake ' "$logfile"; then exit 0; fi
+            elapsed=$((elapsed + 1))
+            sleep 1
+        done
+        "$0" stop
+        exit 1
+        ;;
+    stop)
+        if running; then
+            kill -TERM "$pid" || ! running
+            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                running || break
+                sleep 1
+            done
+            if running; then exit 1; fi
+        fi
+        rm -f "$pidfile"
+        ;;
+    status)
+        if running; then exit 0; fi
+        if [ -f "$pidfile" ]; then exit 1; fi
+        exit 3
+        ;;
+    *)
+        exit 1
+        ;;
+esac
