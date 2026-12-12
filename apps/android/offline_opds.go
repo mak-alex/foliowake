@@ -221,7 +221,7 @@ func (s *readerSession) acquireLocalOPDS(ctx context.Context, def source.Definit
 	if name == "" {
 		name = strings.TrimSuffix(path.Base(address.Path), path.Ext(address.Path))
 	}
-	id, _, err := s.importLocalBook(ctx, content, name+"."+handler.ID(), entry.Metadata)
+	id, _, err := s.importLocalBook(ctx, content, name+"."+handler.ID(), entry.Metadata, false)
 	return id, err
 }
 

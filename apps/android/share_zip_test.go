@@ -45,8 +45,8 @@ func TestSharedZIPImportsOriginalBookOrFindsExistingCopy(t *testing.T) {
 
 	session := openCoverTestLibrary(t, t.TempDir())
 	selection := bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: archive, Name: name + ".zip"}}}
-	first := session.importSelection(t.Context(), selection, nil)
-	second := session.importSelection(t.Context(), selection, nil)
+	first := session.importSelection(t.Context(), importReceived, selection, nil)
+	second := session.importSelection(t.Context(), importReceived, selection, nil)
 	if id := first.receivedReaderID(selection); id == "" || second.receivedReaderID(selection) != id || second.duplicates != 1 {
 		t.Fatalf("ZIP не открыл ту же книгу: %+v, %+v", first, second)
 	}

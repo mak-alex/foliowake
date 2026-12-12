@@ -128,7 +128,7 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 			if mode == importReceived && progress != nil {
 				progress.Update(func() { status = "Сохраняем полученные книги в библиотеку…" })
 			}
-			result = session.importSelection(ctx, selection, func(result localImportReport) {
+			result = session.importSelection(ctx, mode, selection, func(result localImportReport) {
 				if progress == nil || ctx.Err() != nil {
 					return
 				}
@@ -195,13 +195,14 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 	}()
 }
 
-func (s *readerSession) importSelection(ctx context.Context, selection bookimportandroid.Selection, update func(localImportReport)) localImportReport {
+func (s *readerSession) importSelection(ctx context.Context, mode localImportMode, selection bookimportandroid.Selection, update func(localImportReport)) localImportReport {
 	out := localImportReport{skipped: selection.Skipped, limited: selection.Limited}
 	var processed int
 	var totalBytes int64
 	var batchFull bool
 	lastUpdate := time.Now()
 	shared := selection.SharedRoot != ""
+	reuseDownload := mode == importReceived && !selection.Multiple && len(selection.Files) == 1
 	fail := func(err error) {
 		if out.err == nil {
 			out.err = err
@@ -226,7 +227,7 @@ func (s *readerSession) importSelection(ctx context.Context, selection bookimpor
 			processed++
 			totalBytes += info.Size()
 		}
-		id, duplicate, err := s.importLocalBook(ctx, file.Path, file.Name, book.Metadata{})
+		id, duplicate, err := s.importLocalBook(ctx, file.Path, file.Name, book.Metadata{}, reuseDownload)
 		if err != nil {
 			if ctx.Err() != nil {
 				return false
