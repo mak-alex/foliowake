@@ -862,7 +862,7 @@ def image(width):
 with ZipFile(argv[1], 'w') as archive:
     for number in (10, 1, 2):
         archive.writestr(f'pages/{number}.png', image(16 + number))
-    archive.writestr('ComicInfo.xml', '<ComicInfo><Title>Проверка режимов</Title><Series>Листы</Series><Number>1A</Number><Summary>Тестовый комикс.</Summary><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')`, file]);
+    archive.writestr('ComicInfo.xml', '<ComicInfo><Title>Проверка режимов</Title><Series>Листы</Series><Volume>0</Volume><Number>1A</Number><Summary>Тестовый комикс.</Summary><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')`, file]);
   const chooser = page.waitForEvent("filechooser");
   const uploaded = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/imports/books"));
   await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
@@ -871,7 +871,35 @@ with ZipFile(argv[1], 'w') as archive:
   assert.equal(item.format, "cbz");
   assert.equal(item.metadata.title, "Проверка режимов");
   assert.equal(item.metadata.series_number, "1A");
+  assert.equal(item.metadata.series_volume, "0");
   assert.equal(item.cover_source, "embedded");
+  const card = await findBook(page, "Проверка режимов");
+  await card.getByText("Листы · Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await card.click();
+  const inspector = page.locator(".inspector");
+  await inspector.getByText("Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Список", exact: true }).click();
+  await page.locator(".book-list").getByText("Листы · Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Порядок серии", exact: true }).click();
+  const entry = page.locator(".series-order-book");
+  await entry.getByText("Том 0 · Выпуск 1A", { exact: true }).waitFor();
+  await entry.getByRole("button", { name: "Изменить сведения о выпуске", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Сведения о книге" });
+  const volume = details.getByRole("spinbutton", { name: "Том", exact: true });
+  const issue = details.getByRole("textbox", { name: "Выпуск", exact: true });
+  assert.equal(await volume.inputValue(), "0");
+  assert.equal(await issue.inputValue(), "1A");
+  await volume.fill("4");
+  await issue.fill("002");
+  const changed = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(`/api/v1/books/${item.id}/metadata`));
+  await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const saved = await changed;
+  assert.ok(saved.ok(), await saved.text());
+  const payload = saved.request().postDataJSON();
+  assert.equal(payload.series_number, "002");
+  assert.equal(payload.series_volume, "4");
+  assert.equal(Object.hasOwn(payload, "series_index"), false);
+  await entry.getByText("Том 4 · Выпуск 002", { exact: true }).waitFor();
   const url = new URL(`/?book=${item.id}`, page.url()).href;
   await page.goto(url);
   const waitPage = (n, width) => page.waitForFunction(([number, expected]) => {
@@ -1214,7 +1242,12 @@ test("browser-series-order Рекомендация открывает всю с
   await rows.nth(2).getByRole("button", { name: "Изменить сведения о томе", exact: true }).click();
   const details = page.getByRole("dialog", { name: "Сведения о книге" });
   await details.getByRole("spinbutton", { name: "Номер в серии", exact: true }).fill("3");
+  const changed = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith("/metadata"));
   await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const payload = (await changed).postDataJSON();
+  assert.equal(payload.series_index, 3);
+  assert.equal(Object.hasOwn(payload, "series_number"), false);
+  assert.equal(Object.hasOwn(payload, "series_volume"), false);
   await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
 });
 
