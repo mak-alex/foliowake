@@ -1,27 +1,4 @@
 #!/bin/sh
 set -eu
-
-bind=${foliowake_bind:-}
-if [ -z "$bind" ]; then
-    exit 0
-fi
-
-# Привязка ограничена конкретным частным адресом NAS.
-if printf '%s\n' "$bind" | awk -F '[.]' '
-    NR > 1 { exit 1 }
-    NF != 4 { exit 1 }
-    {
-        for (i = 1; i <= 4; i++)
-            if ($i !~ /^(0|[1-9][0-9]*)$/ || length($i) > 3 || $i + 0 > 255) exit 1
-        if (!($1 == 10 || ($1 == 192 && $2 == 168) || ($1 == 172 && $2 >= 16 && $2 <= 31))) exit 1
-    }
-'; then
-    exit 0
-fi
-message='Укажите частный IPv4-адрес NAS (например, 192.168.1.10) или оставьте поле пустым.'
-if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
-    printf '%s\n' "$message" > "$SYNOPKG_TEMP_LOGFILE"
-else
-    printf '%s\n' "$message" >&2
-fi
-exit 1
+. "$(dirname "$0")/settings.sh"
+validate_settings

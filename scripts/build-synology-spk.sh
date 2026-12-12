@@ -29,6 +29,15 @@ mkdir -p "$stage/payload/bin" "$stage/spk"
 )
 cp -R "$root/packaging/synology/." "$stage/spk"
 cp "$root/CHANGELOG.md" "$stage/payload/"
+wizard="$stage/spk/WIZARD_UIFILES"
+cp "$wizard/render-uifile.sh" "$wizard/install_uifile.sh"
+mv "$wizard/render-uifile.sh" "$wizard/upgrade_uifile.sh"
+mv "$stage/spk/ui" "$stage/payload/ui"
+mkdir "$stage/payload/ui/images"
+for size in 16 24 32 48 64 72; do
+  cp "$stage/spk/PACKAGE_ICON.PNG" "$stage/payload/ui/images/app_$size.png"
+done
+cp "$stage/spk/PACKAGE_ICON_256.PNG" "$stage/payload/ui/images/app_256.png"
 # Метаданные архива не содержат имя пользователя сборочной машины.
 export COPYFILE_DISABLE=1
 if tar --version | grep -q '^bsdtar'; then
@@ -36,7 +45,7 @@ if tar --version | grep -q '^bsdtar'; then
 else
   ownership=(--owner=0 --group=0 --numeric-owner)
 fi
-tar "${ownership[@]}" --format=ustar -czf "$stage/spk/package.tgz" -C "$stage/payload" bin CHANGELOG.md
+tar "${ownership[@]}" --format=ustar -czf "$stage/spk/package.tgz" -C "$stage/payload" bin CHANGELOG.md ui
 digest="$(openssl dgst -md5 -r "$stage/spk/package.tgz" | awk '{print $1}')"
 cat > "$stage/spk/INFO" <<INFO
 package="Foliowake"
@@ -48,6 +57,8 @@ arch="v1000"
 maintainer="Foliowake"
 maintainer_url="https://github.com/mak-alex/foliowake"
 thirdparty="yes"
+dsmuidir="ui"
+dsmappname="com.foliowake.DSM"
 checksum="$digest"
 INFO
 
