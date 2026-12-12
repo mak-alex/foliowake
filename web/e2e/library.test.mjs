@@ -2623,6 +2623,81 @@ test("browser-android-facets Фильтры переживают тайм-аут
   }
 });
 
+test("browser-android-device-facets Импортированный CBR доступен в фильтрах устройства при активном сервере", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, listDefault: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const serverBook = { id: "0123456789abcdef0123456789abcdef", format: "epub", metadata: { title: "Книга сервера" },
+    availability: "present", metadata_state: "enriched", state: { status: "unread" } };
+  const comic = { ...serverBook, id: "1234567890abcdef1234567890abcdef", format: "cbr",
+    metadata: { title: "Комикс в очереди импорта" }, device_book: true, pending: true };
+  let imported = false, holdServer = false;
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  t.after(() => finish.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, searchParams, search } = new URL(route.request().url());
+    const device = searchParams.get("device") === "true";
+    if (pathname === "/android/status")
+      return route.fulfill({ json: { online: true, connected: true, auth_mode: "token", downloaded: Number(imported) } });
+    if (pathname === "/android/import") {
+      imported = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (pathname === "/api/v1/books") {
+      const items = device ? (imported ? [comic] : []) : [serverBook];
+      return route.fulfill({ json: { items, total: items.length } });
+    }
+    if (pathname === "/api/v1/facets") {
+      if (!device && holdServer) {
+        started.resolve();
+        await finish.promise;
+      }
+      const format = device ? "cbr" : "epub";
+      const formats = (!device || imported) ? [{ value: format, label: format, count: 1 }] : [];
+      return route.fulfill({ json: { total: formats.length, genres: [], languages: [], formats, offline: device } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  await page.getByRole("row", { name: serverBook.metadata.title, exact: true }).waitFor();
+  const sidebar = page.locator("#catalog-sidebar");
+  const serverFormat = sidebar.locator('[data-filter="format"][value="epub"]');
+  const localFormat = sidebar.locator('[data-filter="format"][value="cbr"]');
+  await drawerToggle(page).tap();
+  await serverFormat.waitFor();
+  assert.equal(await localFormat.count(), 0);
+  await sidebar.getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+  const completedImport = page.waitForResponse((response) => new URL(response.url()).pathname === "/android/import");
+  await page.getByRole("menuitem", { name: "Выбрать файлы", exact: true }).tap();
+  assert.equal((await completedImport).status(), 204);
+
+  holdServer = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await started.promise;
+  const cancelledServer = page.waitForEvent("requestfailed", (request) => new URL(request.url()).pathname === "/api/v1/facets" && !new URL(request.url()).search);
+  await drawerToggle(page).tap();
+  await sidebar.locator('[data-section="device"]').tap();
+  await cancelledServer;
+  finish.resolve();
+  holdServer = false;
+  await page.getByRole("row", { name: comic.metadata.title, exact: true }).waitFor();
+  await drawerToggle(page).tap();
+  await localFormat.waitFor();
+  await sidebar.getByText("Фильтры по книгам на устройстве", { exact: true }).waitFor();
+  assert.equal(await localFormat.locator("..").locator("small").innerText(), "1");
+  assert.equal(await serverFormat.count(), 0);
+  const filteredDevice = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("device") === "true" && url.searchParams.get("format") === "cbr";
+  });
+  await localFormat.check();
+  await filteredDevice;
+  await sidebar.locator('[data-section="all"]').tap();
+  await drawerToggle(page).tap();
+  await serverFormat.waitFor();
+  assert.equal(await localFormat.count(), 0);
+});
+
 test("browser-discovery-android Ленты сохраняются при переподключении и обновлении каталога", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
