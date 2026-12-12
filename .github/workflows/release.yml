@@ -2,7 +2,7 @@ name: Build release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
           version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' service/app.go)"
           android_version="$(jq -er '.version' apps/android/mygo.json)"
           notes_version="$(awk '/^## / {print $2; exit}' CHANGELOG.md)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$android_version" != "$version" || "$notes_version" != "$version" ]]; then
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$android_version" != "$version" || "$notes_version" != "$version" ]]; then
             printf '%s\n' 'Версии Go, Android и верхнего раздела CHANGELOG.md должны совпадать.' >&2
             exit 1
           fi
@@ -38,6 +38,8 @@ jobs:
             exit 1
           fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Test release publishing
+        run: python3 -B scripts/test-publish-release.py
 
   checks:
     uses: ./.github/workflows/release-check.yml
@@ -153,20 +155,8 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           compression-level: 0
-      - name: Create GitHub release draft
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+      - name: Publish the verified stable release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
-            if [[ "$draft" != true ]]; then
-              printf '%s\n' 'Выпуск уже опубликован.' >&2
-              exit 1
-            fi
-            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/"* --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/"* \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "Foliowake $RELEASE_VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
-          fi
+        run: python3 scripts/publish-release.py "$RUNNER_TEMP/release" "$RUNNER_TEMP/release-notes.md"

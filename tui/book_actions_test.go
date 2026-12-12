@@ -92,8 +92,10 @@ func TestSimulationRatingBatchHighlightAndOriginalExport(t *testing.T) {
 		}
 	}
 	s.key(tcell.KeyF2)
-	waitFrame(t, s, "Тестовая книга")
-	s.key(tcell.KeyHome)
+	s.typeText("/")
+	s.typeText("Тестовая книга")
+	s.key(tcell.KeyEnter)
+	waitFrame(t, s, "Найдено: 1")
 	s.key(tcell.KeyEnter)
 	waitFrame(t, s, "Читаемая строка 0")
 	s.typeText("h")

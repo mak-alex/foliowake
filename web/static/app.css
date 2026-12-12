@@ -1800,6 +1800,7 @@ small,
 }
 .library-opds {
   padding: 8px 0 16px;
+  overflow-wrap: anywhere;
 }
 .library-opds h2, .library-opds h3, .library-opds > p {
   margin: 0;
@@ -1831,6 +1832,16 @@ small,
   align-items: start;
   padding: 16px 0;
   border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+:is(.opds-entry, .library-opds) .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+:is(.opds-entry, .library-opds) .btn > span {
+  min-width: 0;
 }
 .opds-entry:first-child {
   padding-top: 0;

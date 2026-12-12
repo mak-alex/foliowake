@@ -74,13 +74,15 @@ def linux_driver(pid, pdf):
         click(wait_for("Начать чтение"))
         wait_for("Foliowake — Чтение")
         wait_for("Текст книги")
+        # Текст должен появиться в документе главы до открытия результатов поиска.
+        wait_for(BOOK_TEXT, text=True)
         search = wait_for("Поиск в книге", expected_role="entry")
         component = search.queryComponent()
         if not component.grabFocus():
             bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
             pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
         pyatspi.Registry.generateKeyboardEvent(0, PROBE, pyatspi.KEY_STRING)
-        wait_for(BOOK_TEXT, text=True)
+        wait_for(BOOK_TEXT, expected_role="push button")
     click(wait_for("Закладки", expected_role="toggle button"))
     click(wait_for("Добавить закладку", expected_role="push button"))
     wait_for("Изменить запись", expected_role="push button")
