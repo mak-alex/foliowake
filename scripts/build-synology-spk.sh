@@ -25,6 +25,12 @@ for hook in preupgrade postupgrade; do
   fi
 done
 
+ui="$root/packaging/synology/ui"
+if [[ ! -s "$ui/index.html" ]] || ! grep -Eq '^[[:space:]]*"url":[[:space:]]*"/webman/3rdparty/Foliowake/index\.html",?[[:space:]]*$' "$ui/config"; then
+  printf 'В ярлыке DSM требуется абсолютный адрес страницы Foliowake в /webman/3rdparty.\n' >&2
+  exit 2
+fi
+
 mkdir -p "$destination"
 destination="$(cd "$destination" && pwd)"
 stage="$(mktemp -d "$destination/.foliowake-spk.XXXXXX")"

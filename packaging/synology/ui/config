@@ -5,7 +5,7 @@
       "icon": "images/app_{0}.png",
       "title": "Foliowake",
       "desc": "Домашняя библиотека",
-      "url": "3rdparty/Foliowake/index.html",
+      "url": "/webman/3rdparty/Foliowake/index.html",
       "allUsers": false
     }
   }
