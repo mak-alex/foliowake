@@ -16,14 +16,65 @@ import (
 
 const maxPortableArchiveEntries = 2048
 
-// StageVerified распаковывает проверенный выпуск в новый каталог, не открывая профиль.
-func StageVerified(ctx context.Context, release Result, directory string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	return stagePortable(ctx, release, currentPackageTarget(), directory, DownloadVerified)
+type StageProgress struct {
+	Phase      string `json:"phase"`
+	Downloaded int64  `json:"downloaded,omitempty"`
+	Total      int64  `json:"total,omitempty"`
 }
 
-func stagePortable(ctx context.Context, release Result, target, directory string, download func(context.Context, Result, string) (string, error)) (string, error) {
+// StageVerified распаковывает проверенный выпуск в новый каталог, не открывая профиль.
+func StageVerified(ctx context.Context, release Result, directory string) (string, error) {
+	return StageVerifiedWithProgress(ctx, release, directory, nil)
+}
+
+func StageVerifiedWithProgress(ctx context.Context, release Result, directory string, progress func(StageProgress)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	return stagePortable(ctx, release, currentPackageTarget(), directory, func(ctx context.Context, release Result, directory string) (string, error) {
+		return downloadPortable(ctx, release, directory, true, progress)
+	}, progress)
+}
+
+// StageVerifiedArchive проверяет копию ZIP в закрытой рабочей папке перед распаковкой.
+func StageVerifiedArchive(ctx context.Context, release Result, directory, archivePath string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	verify, err := provenanceVerifier(ctx, release.Version)
+	if err != nil {
+		return "", err
+	}
+	return stagePortable(ctx, release, currentPackageTarget(), directory, func(ctx context.Context, release Result, destination string) (string, error) {
+		return storePreparedArchive(ctx, release.Package, archivePath, destination, verify)
+	}, nil)
+}
+
+func storePreparedArchive(ctx context.Context, archive *Package, archivePath, destination string, verify func(context.Context, string) error) (string, error) {
+	if archive.Size <= 0 || archive.Size > maxPortableArchiveBytes {
+		return "", errors.New("недопустимый размер подготовленного архива")
+	}
+	info, err := os.Lstat(archivePath)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() != archive.Size {
+		return "", errors.New("размер или тип подготовленного архива изменился")
+	}
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(info, opened) {
+		return "", errors.New("подготовленный архив изменился")
+	}
+	return storeVerifiedArchive(ctx, file, archive, destination, verify, nil)
+}
+
+func stagePortable(ctx context.Context, release Result, target, directory string, download func(context.Context, Result, string) (string, error), progress func(StageProgress)) (string, error) {
 	name, _ := portablePackage(release.Version, target)
 	if _, valid := releaseVersion(release.Version); !valid || !release.Newer || target == "" || release.Package == nil || release.Package.Name != name {
 		return "", errors.New("нет нового совместимого переносимого архива")
@@ -66,6 +117,9 @@ func stagePortable(ctx context.Context, release Result, target, directory string
 	preparing := filepath.Join(workspace, ".unpacking")
 	if err := os.Mkdir(preparing, 0700); err != nil {
 		return "", err
+	}
+	if progress != nil {
+		progress(StageProgress{Phase: "unpacking"})
 	}
 	if err := unpackPortable(ctx, filepath.Join(workspace, name), preparing, stem, target); err != nil {
 		return "", err

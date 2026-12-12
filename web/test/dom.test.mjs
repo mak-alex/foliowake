@@ -33,7 +33,7 @@ test("каталог, фильтры, чтение, настройки, заме
   const releaseTimers = new Map();
   const windowSetTimeout = w.setTimeout.bind(w);
   w.setTimeout = (fn, delay, ...args) => {
-    if ([5000, 60000, 3600000, 86400000].includes(delay)) {
+    if ([400, 5000, 60000, 3600000, 86400000].includes(delay)) {
       releaseTimers.set(delay, async () => {
         releaseTimers.delete(delay);
         await fn(...args);
@@ -44,6 +44,7 @@ test("каталог, фильтры, чтение, настройки, заме
   };
   let desktopUpdates = false, releaseOffline = false, networkOnline = true, latestRelease = "0.3.5";
   let opdsEnabled = false;
+  let desktopPackageSize = 2 * 1024 * 1024;
   Object.defineProperty(w.navigator, "onLine", { get: () => networkOnline });
   const config = defaultConfig();
   config.library.view = "grid";
@@ -157,6 +158,7 @@ test("каталог, фильтры, чтение, настройки, заме
         current: "0.3.4", latest: latestRelease, newer: true, notes: "Улучшения читалки",
         release_url: "https://github.com/mak-alex/foliowake/releases/tag/v" + latestRelease,
       };
+      if (desktopUpdates) value.package_size = desktopPackageSize;
     } else if (route === "/settings/schema")
       value = {
         groups: [
@@ -360,23 +362,91 @@ test("каталог, фильтры, чтение, настройки, заме
     const notice = [...w.document.querySelectorAll("#toasts .toast")].find((el) => /Доступно обновление · 0\.3\.5/.test(el.textContent));
     assert.ok(notice);
     assert.equal(w.document.querySelector("#release-status"), null, "диалог не открывается автоматически");
+    let preparation = { phase: "unavailable" };
+    const desktopCalls = [];
+    w.mygo = { call: async (method, ...args) => {
+      desktopCalls.push([method, args]);
+      if (method === "DesktopUpdate.Prepare") preparation = {
+        phase: "downloading", downloaded: 1024, total: 2048, version: args[0],
+      };
+      if (method === "DesktopUpdate.Install") preparation = { phase: "installing", version: "0.3.5" };
+      return preparation;
+    }};
     click(notice.querySelector(".btn"));
     assert.match(w.document.querySelector("#release-details").textContent, /Улучшения читалки/);
+    assert.match(w.document.querySelector("#release-details").textContent, /Размер пакета 2\.0 MB/);
+    assert.equal(w.document.querySelector("#release-installed").textContent, "0.3.4");
     assert.equal(releaseRequests(), 2, "описание использует результат фоновой проверки");
+    const preparedSection = () => w.document.querySelector("[data-prepare-release]");
+    const prepare = () => preparedSection().querySelector('button[data-prepare="Prepare"]:not([hidden])');
+    await until(() => /штатным способом/.test(preparedSection().textContent));
+    assert.equal(prepare(), null);
+    assert.deepEqual(desktopCalls, [["DesktopUpdate.Status", []]]);
+    click(w.document.querySelector('.modal-footer [data-action="modal-close"]'));
+    preparation = { phase: "idle" };
+    await w.__test.action("release-check", w.document.body);
+    await until(prepare);
+    click(prepare());
+    const downloadProgress = () => preparedSection().querySelector("progress:not([hidden])");
+    await until(downloadProgress);
+    assert.equal(downloadProgress().value, 1024);
+    assert.equal(downloadProgress().max, 2048);
+    preparation = { phase: "error", error: "GitHub CLI не подтвердил происхождение архива.", version: "0.3.5" };
+    await releaseTimers.get(400)();
+    await until(() => /не подтвердил происхождение/.test(preparedSection().textContent));
+    click(prepare());
+    await until(downloadProgress);
+    preparation = { phase: "ready", version: "0.3.5", can_install: true };
+    await releaseTimers.get(400)();
+    const revealPackage = () => preparedSection().querySelector('button[data-prepare="Reveal"]:not([hidden])');
+    await until(revealPackage);
+    click(revealPackage());
+    await until(() => desktopCalls.some(([method]) => method === "DesktopUpdate.Reveal"));
+    assert.equal(desktopCalls.filter(([method]) => method === "DesktopUpdate.Install").length, 0);
+    const installPackage = () => preparedSection().querySelector('button[data-prepare="Install"]:not([hidden]):not([disabled])');
+    await until(installPackage);
+    w.__test.S.settingsDirty = true;
+    click(installPackage());
+    assert.match(preparedSection().textContent, /Сохраните изменения настроек перед перезапуском/);
+    assert.equal(desktopCalls.filter(([method]) => method === "DesktopUpdate.Install").length, 0);
+    w.__test.S.settingsDirty = false;
+    click(installPackage());
+    await until(() => /Закрываем Foliowake для установки/.test(preparedSection().textContent));
+    assert.deepEqual(desktopCalls.filter(([method]) => method === "DesktopUpdate.Install"), [["DesktopUpdate.Install", []]]);
+    assert.deepEqual(desktopCalls.filter(([method]) => method === "DesktopUpdate.Prepare"), [
+      ["DesktopUpdate.Prepare", ["0.3.5"]],
+      ["DesktopUpdate.Prepare", ["0.3.5"]],
+    ]);
     await releaseTimers.get(86400000)();
     assert.equal(releaseRequests(), 3);
     assert.equal(w.document.querySelector("#toasts .toast"), null, "тот же выпуск повторно не показывается");
     latestRelease = "0.3.6";
+    desktopPackageSize = 0;
     const releaseForm = w.document.querySelector("#modal-form");
     releaseForm.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
     await until(() => /0\.3\.6/.test(w.document.querySelector("#release-details")?.textContent));
+    assert.match(w.document.querySelector("#release-details").textContent, /нет совместимого переносимого пакета/);
+    assert.equal(preparedSection(), null);
     assert.equal(releaseRequests(), 4);
     assert.equal(calls.filter(({ route }) => route === "/updates/check").at(-1).query.has("background"), false);
-    click(w.document.querySelector('[data-action="modal-close"]'));
+    const closeRelease = () => w.document.querySelector('.modal-footer [data-action="modal-close"]');
+    assert.equal(closeRelease().textContent.trim(), "Позже");
+    click(closeRelease());
     await w.__test.action("release-check", w.document.body);
     assert.match(w.document.querySelector("#release-details").textContent, /0\.3\.6/);
     assert.equal(releaseRequests(), 4);
-    click(w.document.querySelector('[data-action="modal-close"]'));
+    click(closeRelease());
+    desktopUpdates = false;
+    await w.__test.api("/settings");
+    await w.__test.action("release-check", w.document.body);
+    w.document.querySelector("#modal-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    await until(() => /Улучшения читалки/.test(w.document.querySelector("#release-details")?.textContent));
+    assert.doesNotMatch(w.document.querySelector("#release-details").textContent, /Размер пакета|нет совместимого переносимого пакета/);
+    assert.equal(preparedSection(), null);
+    assert.equal(closeRelease().textContent.trim(), "Закрыть");
+    assert.equal(releaseRequests(), 5);
+    click(closeRelease());
+    delete w.mygo;
     w.__test.mobileServerState.current = {
       browser_url: "http://192.168.1.20:17410",
       secure_url: "https://192.168.1.20:17411",

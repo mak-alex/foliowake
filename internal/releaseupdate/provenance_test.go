@@ -46,7 +46,7 @@ exit "$TEST_GH_STATUS"
 			if err != nil {
 				t.Fatal(err)
 			}
-			path, err := download(t.Context(), client, release, downloadTestTarget, directory, verify)
+			path, err := download(t.Context(), client, release, downloadTestTarget, directory, verify, nil)
 			files, readErr := os.ReadDir(directory)
 			if readErr != nil {
 				t.Fatal(readErr)

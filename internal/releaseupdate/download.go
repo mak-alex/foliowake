@@ -19,15 +19,15 @@ var errDownloadRedirect = errors.New("GitHub перенаправил загру
 
 // Download сохраняет проверенный архив в новом каталоге внутри directory.
 func Download(ctx context.Context, release Result, directory string) (string, error) {
-	return downloadPortable(ctx, release, directory, false)
+	return downloadPortable(ctx, release, directory, false, nil)
 }
 
 // DownloadVerified дополнительно проверяет происхождение файла до публикации.
 func DownloadVerified(ctx context.Context, release Result, directory string) (string, error) {
-	return downloadPortable(ctx, release, directory, true)
+	return downloadPortable(ctx, release, directory, true, nil)
 }
 
-func downloadPortable(ctx context.Context, release Result, directory string, verifyProvenance bool) (string, error) {
+func downloadPortable(ctx context.Context, release Result, directory string, verifyProvenance bool, progress func(StageProgress)) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	var verify func(context.Context, string) error
@@ -38,7 +38,7 @@ func downloadPortable(ctx context.Context, release Result, directory string, ver
 			return "", err
 		}
 	}
-	return download(ctx, &http.Client{CheckRedirect: checkDownloadRedirect}, release, currentPackageTarget(), directory, verify)
+	return download(ctx, &http.Client{CheckRedirect: checkDownloadRedirect}, release, currentPackageTarget(), directory, verify, progress)
 }
 
 func checkDownloadRedirect(request *http.Request, previous []*http.Request) error {
@@ -51,7 +51,7 @@ func checkDownloadRedirect(request *http.Request, previous []*http.Request) erro
 	return errDownloadRedirect
 }
 
-func download(ctx context.Context, client *http.Client, release Result, target, directory string, verify func(context.Context, string) error) (string, error) {
+func download(ctx context.Context, client *http.Client, release Result, target, directory string, verify func(context.Context, string) error, progress func(StageProgress)) (string, error) {
 	archive := release.Package
 	if !release.Newer || archive == nil || target == "" {
 		return "", errors.New("нет нового совместимого переносимого архива")
@@ -72,6 +72,9 @@ func download(ctx context.Context, client *http.Client, release Result, target, 
 		return "", err
 	}
 	request.Header.Set("Accept-Encoding", "identity")
+	if progress != nil {
+		progress(StageProgress{Phase: "downloading", Total: archive.Size})
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		if err := ctx.Err(); err != nil {
@@ -90,7 +93,10 @@ func download(ctx context.Context, client *http.Client, release Result, target, 
 	if response.ContentLength >= 0 && response.ContentLength != archive.Size {
 		return "", errors.New("размер архива отличается от указанного GitHub")
 	}
+	return storeVerifiedArchive(ctx, response.Body, archive, directory, verify, progress)
+}
 
+func storeVerifiedArchive(ctx context.Context, input io.Reader, archive *Package, directory string, verify func(context.Context, string) error, progress func(StageProgress)) (string, error) {
 	dir, err := os.MkdirTemp(directory, "foliowake-update-")
 	if err != nil {
 		return "", err
@@ -113,12 +119,19 @@ func download(ctx context.Context, client *http.Client, release Result, target, 
 	}()
 
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, archive.Size+1))
+	writer := io.MultiWriter(file, hash)
+	if progress != nil {
+		writer = io.MultiWriter(writer, &downloadProgress{report: progress, total: archive.Size})
+	}
+	size, err := io.Copy(writer, io.LimitReader(stageReader{ctx, input}, archive.Size+1))
 	if contextErr := ctx.Err(); contextErr != nil {
 		return "", contextErr
 	}
 	if err != nil {
 		return "", fmt.Errorf("не удалось сохранить архив: %w", err)
+	}
+	if progress != nil {
+		progress(StageProgress{Phase: "verifying"})
 	}
 	if size != archive.Size {
 		return "", errors.New("размер архива отличается от указанного GitHub")
@@ -143,10 +156,21 @@ func download(ctx context.Context, client *http.Client, release Result, target, 
 			return "", err
 		}
 	}
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, archive.Name)
 	if err := os.Rename(file.Name(), path); err != nil {
 		return "", err
 	}
 	published = true
 	return path, nil
+}
+
+type downloadProgress struct {
+	report          func(StageProgress)
+	received, total int64
+}
+
+func (p *downloadProgress) Write(data []byte) (int, error) {
+	p.received += int64(len(data))
+	p.report(StageProgress{Phase: "downloading", Downloaded: min(p.received, p.total), Total: p.total})
+	return len(data), nil
 }

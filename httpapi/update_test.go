@@ -41,6 +41,9 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 	}
 	const owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const releaseURL = "https://github.com/mak-alex/foliowake/releases/tag/v0.4.0"
+	const archiveSize = 2 << 20
+	release := releaseupdate.Result{Version: "0.4.0", URL: releaseURL, Notes: "Улучшения читалки", Newer: true,
+		Package: &releaseupdate.Package{Size: archiveSize}}
 	checks := 0
 	unavailable := false
 	check := func(ctx context.Context, installed string) (releaseupdate.Result, error) {
@@ -51,7 +54,7 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 		if unavailable {
 			return releaseupdate.Result{}, errors.New("GitHub недоступен")
 		}
-		return releaseupdate.Result{Version: "0.4.0", URL: releaseURL, Notes: "Улучшения читалки", Newer: true}, nil
+		return release, nil
 	}
 	remote := func() config.Server { return config.Server{AllowRemote: true, Token: owner} }
 	loopback := newHandler(app, func() config.Server { return config.Server{} }, false, true, check)
@@ -126,10 +129,26 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 				result["current"] != service.Version || result["latest"] != "0.4.0" || result["release_url"] != releaseURL || result["notes"] != "Улучшения читалки" || result["newer"] != true {
 				t.Fatalf("неверный контракт проверки: %s (%v)", w.Body, err)
 			}
+			if size, exists := result["package_size"]; exists != tc.automatic || tc.automatic && size != float64(archiveSize) {
+				t.Fatalf("размер пакета: %s", w.Body)
+			}
+			if tc.automatic && automatic.Body.String() != w.Body.String() {
+				t.Fatalf("фоновый результат отличается: %s", automatic.Body)
+			}
 		})
 	}
-	unavailable = true
+	release.Package = nil
 	w := call(loopback, http.MethodPost, localURL+"/api/v1/updates/check", localPeer, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"package_size":0`) {
+		t.Fatalf("нет совместимого пакета: HTTP %d %s", w.Code, w.Body)
+	}
+	release.Version, release.Newer = service.Version, false
+	w = call(loopback, http.MethodPost, localURL+"/api/v1/updates/check", localPeer, "")
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"package_size"`) {
+		t.Fatalf("версия актуальна: HTTP %d %s", w.Code, w.Body)
+	}
+	unavailable = true
+	w = call(loopback, http.MethodPost, localURL+"/api/v1/updates/check", localPeer, "")
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "GitHub недоступен") {
 		t.Fatalf("недоступность GitHub: HTTP %d %s", w.Code, w.Body)
 	}

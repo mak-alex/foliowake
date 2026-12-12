@@ -57,7 +57,7 @@ func TestMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
 	server := New(t.Context(), app, "", nil)
 	defer server.Stop()
 	initial := server.Status()
-	if initial.Running || initial.Token != "" || initial.URL != "" {
+	if initial.Running || initial.Token != "" || initial.URL != "" || server.ListenAddress() != "" {
 		t.Fatal("мобильный сервер сам запустился")
 	}
 	if len(initial.Addresses) == 0 {
@@ -73,7 +73,8 @@ func TestMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
 	if err != nil || !running.Running || len(running.Token) < 24 || !strings.HasPrefix(running.QR, "data:image/png;base64,") {
 		t.Fatalf("запуск мобильного сервера: %v", err)
 	}
-	if !strings.HasPrefix(server.active.listener.Addr().String(), "0.0.0.0:") || !strings.HasPrefix(running.URL, "http://"+initial.Addresses[0]+":") {
+	if bound := server.ListenAddress(); bound != server.active.listener.Addr().String() ||
+		!strings.HasPrefix(bound, "0.0.0.0:") || !strings.HasPrefix(running.URL, "http://"+initial.Addresses[0]+":") {
 		t.Fatalf("ожидается общий слушатель и адрес конкретного интерфейса: %s", running.URL)
 	}
 	grant, err := app.Catalog.CreateDeviceInvite(t.Context())
@@ -124,7 +125,7 @@ func TestMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
 	if record, err := app.Catalog.Get(t.Context(), id); err != nil || !record.State.Favorite {
 		t.Fatalf("состояние не сохранилось в общей библиотеке: %v", err)
 	}
-	if stopped := server.Stop(); stopped.Running || stopped.Token != "" || stopped.QR != "" {
+	if stopped := server.Stop(); stopped.Running || stopped.Token != "" || stopped.QR != "" || server.ListenAddress() != "" {
 		t.Fatal("после остановки мобильный сервер сохранил доступ")
 	}
 	if _, err := call(http.MethodGet, running.URL, "/health", running.Token, nil); err == nil {

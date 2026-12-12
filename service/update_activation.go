@@ -36,6 +36,27 @@ func ActivatePortableUpdate(ctx context.Context, installDir, profileDir string, 
 	return activatePortableUpdate(ctx, installDir, profileDir, Version, release, releaseupdate.StageVerified)
 }
 
+// ActivatePreparedPortableUpdate повторно проверяет готовый ZIP перед заменой установки.
+func ActivatePreparedPortableUpdate(ctx context.Context, installDir, profileDir, expected, prepared string) (PortableUpdateResult, error) {
+	release, err := requestedPortableRelease(ctx, expected)
+	if err != nil {
+		return PortableUpdateResult{}, err
+	}
+	prepared, err = realUpdateDirectory(prepared)
+	if err != nil {
+		return PortableUpdateResult{}, err
+	}
+	parent := filepath.Dir(prepared)
+	if filepath.Dir(parent) != filepath.Dir(installDir) || !strings.HasPrefix(filepath.Base(parent), "foliowake-prepared-") ||
+		filepath.Base(prepared) != strings.TrimSuffix(release.Package.Name, ".zip") {
+		return PortableUpdateResult{}, errors.New("папка подготовленного выпуска изменилась")
+	}
+	archive := filepath.Join(parent, release.Package.Name)
+	return activatePortableUpdate(ctx, installDir, profileDir, Version, release, func(ctx context.Context, release releaseupdate.Result, destination string) (string, error) {
+		return releaseupdate.StageVerifiedArchive(ctx, release, destination, archive)
+	})
+}
+
 func activatePortableUpdate(ctx context.Context, installDir, profileDir, installedVersion string, release releaseupdate.Result, stage func(context.Context, releaseupdate.Result, string) (string, error)) (result PortableUpdateResult, err error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return result, errors.New("установка переносимого обновления доступна на macOS, Linux и Windows")

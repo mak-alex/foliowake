@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,15 +35,25 @@ func TestStageVerifiedPackage(t *testing.T) {
 	}
 	release, archive := stageFixture(t)
 	verified := 0
+	var phases []StageProgress
+	progress := func(event StageProgress) { phases = append(phases, event) }
 	download := stageFixtureDownloader(archive, func(context.Context, string) error {
 		verified++
 		return nil
-	})
-	first, err := stagePortable(t.Context(), release, stageTestTarget, dir, download)
+	}, progress)
+	first, err := stagePortable(t.Context(), release, stageTestTarget, dir, download, progress)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := stagePortable(t.Context(), release, stageTestTarget, dir, download)
+	if want := []StageProgress{
+		{Phase: "downloading", Total: release.Package.Size},
+		{Phase: "downloading", Downloaded: release.Package.Size, Total: release.Package.Size},
+		{Phase: "verifying"},
+		{Phase: "unpacking"},
+	}; !slices.Equal(phases, want) {
+		t.Fatalf("неверный ход подготовки: %+v", phases)
+	}
+	second, err := stagePortable(t.Context(), release, stageTestTarget, dir, download, nil)
 	if err != nil || first == second || verified != 2 {
 		t.Fatalf("подготовлено %q и %q, проверок %d, ошибка %v", first, second, verified, err)
 	}
@@ -98,7 +109,7 @@ func TestStageRejectsBadPackages(t *testing.T) {
 					return errors.New("attestation not found")
 				}
 				return nil
-			})
+			}, nil)
 			if test.cancel {
 				verifiedDownload := download
 				download = func(ctx context.Context, release Result, directory string) (string, error) {
@@ -107,7 +118,7 @@ func TestStageRejectsBadPackages(t *testing.T) {
 					return path, err
 				}
 			}
-			path, err := stagePortable(ctx, release, stageTestTarget, dir, download)
+			path, err := stagePortable(ctx, release, stageTestTarget, dir, download, nil)
 			if path != "" || err == nil || (test.cancel && !errors.Is(err, context.Canceled)) {
 				t.Fatalf("принят повреждённый архив: %q (%v)", path, err)
 			}
@@ -115,6 +126,40 @@ func TestStageRejectsBadPackages(t *testing.T) {
 				t.Fatalf("после сбоя остались файлы: %v (%v)", files, err)
 			}
 		})
+	}
+}
+
+func TestStagePreparedArchiveVerifiesPrivateCopy(t *testing.T) {
+	release, archive := stageFixture(t)
+	source := filepath.Join(t.TempDir(), release.Package.Name)
+	dest := t.TempDir()
+	verified := 0
+	stage := func(ctx context.Context, release Result, directory string) (string, error) {
+		return storePreparedArchive(ctx, release.Package, source, directory, func(_ context.Context, path string) error {
+			verified++
+			if path == source {
+				t.Fatal("проверяется открытая копия ZIP")
+			}
+			return nil
+		})
+	}
+	changed := bytes.Clone(archive)
+	changed[len(changed)-1] ^= 1
+	if err := os.WriteFile(source, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := stagePortable(t.Context(), release, stageTestTarget, dest, stage, nil); path != "" || err == nil ||
+		!strings.Contains(err.Error(), "SHA-256") || verified != 0 {
+		t.Fatalf("заменённый ZIP принят: %q, %v, проверок %d", path, err, verified)
+	}
+	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+		t.Fatalf("после отказа остались файлы: %v (%v)", entries, err)
+	}
+	if err := os.WriteFile(source, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := stagePortable(t.Context(), release, stageTestTarget, dest, stage, nil); path == "" || err != nil || verified != 1 {
+		t.Fatalf("проверенная копия ZIP не распакована: %q, %v, проверок %d", path, err, verified)
 	}
 }
 
@@ -193,11 +238,11 @@ func stageArchive(t *testing.T, target string, paths ...string) (Result, []byte)
 	}}, data
 }
 
-func stageFixtureDownloader(data []byte, verify func(context.Context, string) error) func(context.Context, Result, string) (string, error) {
+func stageFixtureDownloader(data []byte, verify func(context.Context, string) error, progress func(StageProgress)) func(context.Context, Result, string) (string, error) {
 	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
 		return assetResponse(http.StatusOK, string(data), int64(len(data))), nil
 	})}
 	return func(ctx context.Context, release Result, directory string) (string, error) {
-		return download(ctx, client, release, stageTestTarget, directory, verify)
+		return download(ctx, client, release, stageTestTarget, directory, verify, progress)
 	}
 }
