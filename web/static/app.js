@@ -1146,7 +1146,7 @@ function viewHTML(keepCatalog) {
   }
 }
 function navItem(section, label, ic, count) {
-  return `<button class="navitem ${S.librarySection === section ? "active" : ""}" data-action="library-section" data-section="${section}">${icon(ic)}<span>${esc(label)}</span>${count == null ? "" : `<span class="count">${n(count)}</span>`}</button>`;
+  return `<button class="navitem ${S.librarySection === section ? "active" : ""}" data-action="library-section" data-section="${section}">${icon(ic)}<span>${esc(label)}</span>${count == null ? "" : `<span class="count">${n(Math.max(0, count))}</span>`}</button>`;
 }
 function drawerHTML() {
   return `<div id="catalog-drawer" class="catalog-drawer" ${S.sidebar ? "" : "hidden"}><button type="button" class="sidebar-backdrop" data-action="toggle-sidebar" tabindex="-1" aria-label="${esc(tr("Закрыть навигацию и фильтры", "Close navigation and filters"))}"></button>${sidebar()}</div>`;
@@ -1253,7 +1253,8 @@ function libraryHTML(keepCatalog = false) {
   const selection = S.selectedIDs.size;
   const filtersLabel = tr("Все фильтры", "All filters");
   const pageKnown = catalogPageKey === catalogScope(queryString(S.filter));
-  const clearReading = onReadingList() && ((pageKnown && S.total) || S.stats.reading)
+  const { books, total } = visibleCatalogPage();
+  const clearReading = onReadingList() && ((pageKnown && total) || S.stats.reading > 0)
     ? btn("clear-reading-list", tr("Очистить «Читаю»", "Clear reading list"), "", "small ghost") : "";
   const chips = activeChips();
   const reset = !clearReading || chips || S.filter.q
@@ -1275,11 +1276,11 @@ function libraryHTML(keepCatalog = false) {
     </div>
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
-      <span class="result-count" aria-live="polite">${pageKnown ? `${n(S.total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent()}</div></section>`;
+      <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
-function catalogContent() {
-  if (S.loading && !S.books.length)
+function catalogContent(books, total) {
+  if (S.loading && !books.length)
     return `<div class="skeleton-grid" aria-label="${esc(tr("Загрузка каталога", "Loading catalog"))}">${Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("")}</div>`;
   if (S.error)
     return noData(
@@ -1288,14 +1289,14 @@ function catalogContent() {
       S.error,
       btn("refresh-library", tr("Повторить", "Retry"), "refresh", "primary"),
     );
-  if (!S.books.length)
+  if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
   const grid = S.config.library.view !== "list";
   return (
     (grid
-      ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${S.books.map(bookCard).join("")}</div>`
-      : bookTable()) +
-    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(S.total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= S.total ? "disabled" : "")}</div>` +
+      ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
+      : bookTable(books)) +
+    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
     (S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
   );
 }
@@ -1409,7 +1410,8 @@ async function loadRecommendations() {
 function bookCard(b) {
   const p = progress(b),
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
-  return `<article class="book-card ${selected ? "selected" : ""}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}"`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  const saving = !!bookStateChange(b.id)?.writing;
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
@@ -1421,12 +1423,12 @@ function tableColumns() {
   return S.config.library.table_columns?.length ? S.config.library.table_columns
     : ["title", "language", "format", "progress"].map((key) => ({ key, width: 0 }));
 }
-function bookTable() {
+function bookTable(books) {
   const columns = tableColumns();
   const labels = columnLabels();
   const widths = columns.map(({ key, width }) => `<col class="list-col-${esc(key)}"${width > 0 ? ` style="width:${clamp(width, 52, 1200)}px"` : ""}>`).join("");
   const headings = columns.map(({ key }) => `<th scope="col" class="list-col-${esc(key)}">${esc(labels[key])}</th>`).join("");
-  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${S.books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
+  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
 }
 function bookRow(b, columns) {
   const cells = {
@@ -1440,7 +1442,7 @@ function bookRow(b, columns) {
   cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
-  return `<tr data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
+  return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
 }
 function columnsForm() {
   const labels = columnLabels();
@@ -1535,7 +1537,7 @@ async function showBookCopies(id) {
   }
 }
 function inspectorHTML() {
-  const b = S.selected;
+  const b = visibleBookState(S.selected);
   if (!b)
     return `<aside class="inspector"><div class="empty-state" style="min-height:80%;padding:20px"><div class="empty-icon">${icon("book")}</div><h2 style="font-size:18px">${esc(tr("История за каждой обложкой", "A story behind every cover"))}</h2><p>${esc(tr("Выберите книгу, чтобы узнать больше и начать читать.", "Select a book to learn more and start reading."))}</p><small>${esc(tr("Двойной щелчок открывает ридер", "Double-click opens the reader"))}</small></div></aside>`;
   const m = b.metadata || {},
@@ -1606,9 +1608,10 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   if (S.view === "library" && !background) render({ keepCatalog });
   const filter = queryString(S.filter);
   const connection = catalogConnection();
+  const stateVersion = bookStateVersion;
   catalogRequests++;
   const signal = abort("books");
-  const isCurrent = () => !signal.aborted && connection === catalogConnection() && filter === queryString(S.filter);
+  const isCurrent = () => !signal.aborted && stateVersion === bookStateVersion && connection === catalogConnection() && filter === queryString(S.filter);
   const fetchPage = () => api("/books?" + filter, { signal, activity: background ? "background" : "catalog" });
   try {
     const result = await fetchPage().catch((error) => {
@@ -1734,6 +1737,7 @@ function updateOverviewView() {
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
 async function refreshOverview() {
   const online = S.android?.online, auth = discoveryAccount();
+  const stateVersion = bookStateVersion;
   await Promise.allSettled([refreshFacets(),
     ...["stats", "collections", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
       const signal = abort("overview-" + key);
@@ -1747,7 +1751,14 @@ async function refreshOverview() {
         }
         throw error;
       }
-      if (signal.aborted || online !== S.android?.online || (key === "sources" && auth !== discoveryAccount())) return;
+      if (signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
+      if (key === "stats") {
+        if (stateVersion !== bookStateVersion) return;
+        if ([...bookStateChanges.values()].some((change) => change.scope === bookStateScope() && (change.writing || online))) {
+          const { reading, finished, favorites } = S.stats;
+          result = { ...result, reading, finished, favorites };
+        }
+      }
       if (key === "sources") {
         const items = result.items || [];
         discoverySourcesFailed = false;
@@ -1821,43 +1832,128 @@ function replaceBook(b) {
   if (S.selected?.id === b.id) S.selected = b;
   if (S.reader?.book.id === b.id) S.reader.book = b;
 }
-async function changeBookState(id, patch, undoable = true) {
-  const current =
-    S.books.find((b) => b.id === id) ||
-    (S.selected?.id === id && S.selected) ||
-    (S.reader?.book.id === id && S.reader.book);
-  const previous = {};
-  for (const k of Object.keys(patch))
-    previous[k] =
-      current?.state?.[k] ??
-      (k === "favorite" ? false : k === "rating" ? 0 : "unread");
-  const updated = await api(`/books/${encodeURIComponent(id)}/state`, {
-    method: "PATCH",
-    body: patch,
+const bookStateChanges = new Map();
+const bookStateDefaults = { status: "unread", favorite: false, rating: 0 };
+// Время запуска запроса каталога определяет, допустим ли его снимок после записи.
+let bookStateVersion = 0;
+const bookStateScope = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
+
+function bookStateChange(id) {
+  const change = bookStateChanges.get(id);
+  return change && change.scope === bookStateScope() ? change : undefined;
+}
+
+function visibleBookState(book) {
+  const change = book && bookStateChange(book.id);
+  return change ? { ...book, state: { ...book.state, ...change.values } } : book;
+}
+
+function stateMatchesCatalog(state) {
+  return (!S.filter.status || (state?.status || "unread") === S.filter.status) &&
+    (!S.filter.favorite || !!state?.favorite);
+}
+
+function visibleCatalogPage() {
+  if (!bookStateChanges.size) return { books: S.books, total: S.total };
+  const books = S.books.flatMap((book) => {
+    const visible = visibleBookState(book);
+    return visible === book || stateMatchesCatalog(visible.state) ? [visible] : [];
   });
+  return { books, total: Math.max(0, S.total - (S.books.length - books.length)) };
+}
+
+function adjustBookCounters(before, after) {
+  for (const [key, test] of [["reading", (state) => state.status === "reading"],
+    ["finished", (state) => state.status === "finished"], ["favorites", (state) => !!state.favorite]]) {
+    if (Number.isInteger(S.stats[key])) S.stats[key] += Number(test(after)) - Number(test(before));
+  }
+}
+
+function renderBookState() {
+  if (S.view === "library") render({ keepScroll: true });
+  else updateOverviewView();
+}
+
+function commitBookState(updated) {
   replaceBook(updated);
-  if (onReadingList() && patch.status && updated.state.status !== "reading")
-    await refreshReadingList([id]);
-  else if (S.view === "library") render();
-  if (undoable)
-    toast(tr("Сохранено", "Saved"), "success", () =>
-      changeBookState(id, previous, false),
-    );
+  if (catalogPageKey !== catalogScope(queryString(S.filter)) || stateMatchesCatalog(updated.state)) return;
+  const rows = S.books.filter((book) => book.id !== updated.id);
+  S.total = Math.max(0, S.total - (S.books.length - rows.length));
+  S.books = rows;
+}
+
+async function writeBookState(id, patch, reauthenticate = true) {
+  const oldChange = bookStateChange(id);
+  if (oldChange?.writing) return;
+  const current = visibleBookState(S.books.find((book) => book.id === id) ||
+    (S.selected?.id === id && S.selected) || (S.reader?.book.id === id && S.reader.book));
+  const before = { ...bookStateDefaults, ...current?.state };
+  const fieldNames = Object.keys(bookStateDefaults).filter((key) => key in patch);
+  const values = Object.fromEntries(fieldNames.map((key) => [key, patch[key]]));
+  const after = { ...before, ...values };
+  const change = { scope: bookStateScope(), writing: true, values: { ...oldChange?.values, ...values } };
+  bookStateChanges.set(id, change);
+  if (current) {
+    adjustBookCounters(before, after);
+    renderBookState();
+  }
+  try {
+    const updated = await api(`/books/${encodeURIComponent(id)}/state`, { method: "PATCH", body: patch, reauthenticate });
+    if (change.scope !== bookStateScope()) return;
+    if (current) adjustBookCounters(after, updated.state);
+    if (androidClient && S.android?.connected && updated.state_pending) {
+      // Снимки сервера могут содержать старый статус до синхронизации локальной правки.
+      change.writing = false;
+      change.checkFrom = androidStatusRequest + 1;
+      for (const key of Object.keys(change.values)) change.values[key] = updated.state[key];
+      replaceBook(updated);
+    } else {
+      bookStateChanges.delete(id);
+      commitBookState(updated);
+    }
+    return { updated, previous: Object.fromEntries(fieldNames.map((key) => [key, before[key]])) };
+  } catch (error) {
+    if (change.scope === bookStateScope()) {
+      if (current) adjustBookCounters(after, before);
+      if (oldChange) bookStateChanges.set(id, oldChange);
+      else bookStateChanges.delete(id);
+    }
+    throw error;
+  } finally {
+    if (change.scope === bookStateScope()) {
+      bookStateVersion++;
+      renderBookState();
+    } else if (bookStateChanges.get(id) === change) bookStateChanges.delete(id);
+  }
+}
+
+function refreshBookState() {
+  if (S.view === "library") fire(loadBooks({ background: true }));
+  else catalogDirty = true;
   fire(refreshOverview());
-  return updated;
+}
+
+async function changeBookState(id, patch, undoable = true) {
+  try {
+    const saved = await writeBookState(id, patch);
+    if (saved && patch.status && saved.updated.state.status !== "reading") closeReadingInspector([id]);
+    if (saved && undoable) toast(tr("Сохранено", "Saved"), "success", () => changeBookState(id, saved.previous, false));
+    return saved?.updated;
+  } finally {
+    refreshBookState();
+  }
 }
 
 let readingListBusy = false;
 const readingListChunk = 200;
 const onReadingList = () => S.view === "library" && S.librarySection === "reading";
 
-async function refreshReadingList(removed) {
-  if (removed.includes(S.selected?.id)) {
+function closeReadingInspector(removed) {
+  if (onReadingList() && removed.includes(S.selected?.id)) {
     closeInspector();
     S.selected = null;
     S.selectedAnnotations = [];
   }
-  await loadBooks({ reset: true });
 }
 
 async function readingListIDs(path, query, ids) {
@@ -1877,20 +1973,19 @@ async function changeReadingList(ids, status) {
   const base = status === "unread" ? "reading" : "unread";
   for (let offset = 0; offset < ids.length; offset += 6) {
     const results = await Promise.allSettled(ids.slice(offset, offset + 6).map((id) =>
-      api(`/books/${encodeURIComponent(id)}/state`, {
-        method: "PATCH", body: { status, status_base: base }, reauthenticate: false,
-      })));
+      writeBookState(id, { status, status_base: base }, false)));
     for (const result of results) {
-      if (result.status === "fulfilled") {
-        replaceBook(result.value);
-        updated.push(result.value.id);
-      } else failures.push(result.reason);
+      if (result.status === "rejected") failures.push(result.reason);
+      else if (result.value) updated.push(result.value.updated.id);
     }
     if (failures.some((error) => !error.status || error.status === 401 || error.status === 403 || error.status >= 500)) break;
   }
-  if (onReadingList()) await refreshReadingList(status === "unread" ? updated : []);
-  else if (S.view === "library") render();
-  fire(refreshOverview());
+  if (onReadingList() && updated.length) {
+    if (status === "unread") closeReadingInspector(updated);
+    if (S.filter.offset && !visibleCatalogPage().books.length) S.filter.offset = 0;
+  }
+  refreshBookState();
+  if (ids.length === 1 && failures.length) throw failures[0];
   const count = n(updated.length);
   const message = failures.length
     ? `${tr("Обновлено книг", "Books updated")}: ${count}. ${tr("Часть изменений не применена.", "Some changes could not be applied.")}`
@@ -6562,9 +6657,10 @@ function catalogActions(anchor) {
   showMenu(items, anchor);
 }
 function bookMenu(id, anchor) {
-  const b = S.books.find((x) => x.id === id) || S.selected;
+  const b = visibleBookState(S.books.find((x) => x.id === id) || S.selected);
   if (!b) return;
   const attr = `data-id="${esc(b.id)}"`;
+  const stateAttrs = bookStateChange(b.id)?.writing ? attr + " disabled" : attr;
   if (touchLayout()) window.getSelection()?.removeAllRanges();
   showMenu(
     [
@@ -6583,7 +6679,7 @@ function bookMenu(id, anchor) {
         label: b.state?.favorite
           ? tr("Убрать из избранного", "Remove from favorites")
           : tr("Добавить в избранное", "Add to favorites"),
-        attrs: attr,
+        attrs: stateAttrs,
       },
       {
         action: "add-to-collection",
@@ -6598,7 +6694,7 @@ function bookMenu(id, anchor) {
         action: "set-book-status",
         icon: status === "finished" ? "check" : status === "unread" && b.state?.status === "reading" ? "close" : "book",
         label: status === "unread" && b.state?.status === "reading" ? tr("Убрать из «Читаю»", "Remove from Reading") : stateLabel(status),
-        attrs: attr + ` data-status="${status}"`,
+        attrs: stateAttrs + ` data-status="${status}"`,
       })),
       { separator: true },
       {
@@ -7126,7 +7222,7 @@ async function action(name, el, event) {
       libraryScroll = 0;
       return loadBooks({ interactive: true });
     case "next-page":
-      if (S.filter.offset + S.filter.limit < S.total) {
+      if (S.filter.offset + S.filter.limit < visibleCatalogPage().total) {
         S.filter.offset += S.filter.limit;
         libraryScroll = 0;
         return loadBooks({ interactive: true });
@@ -7206,7 +7302,7 @@ async function action(name, el, event) {
     case "cancel-open":
       return navigate("library");
     case "favorite": {
-      const b = S.books.find((b) => b.id === id) || S.selected;
+      const b = visibleBookState(S.books.find((b) => b.id === id) || S.selected);
       if (b) return changeBookState(b.id, { favorite: !b.state?.favorite });
       return;
     }
@@ -7214,12 +7310,12 @@ async function action(name, el, event) {
       if (S.selected) {
         const rating = Number(el.dataset.rating);
         return changeBookState(S.selected.id, {
-          rating: S.selected.state?.rating === rating ? 0 : rating,
+          rating: visibleBookState(S.selected).state?.rating === rating ? 0 : rating,
         });
       }
       return;
     case "set-book-status": {
-      const book = S.books.find((b) => b.id === id) || S.selected;
+      const book = visibleBookState(S.books.find((b) => b.id === id) || S.selected);
       if (el.dataset.status === "unread" && book?.state?.status === "reading")
         return changeReadingList([id], "unread");
       return changeBookState(id, { status: el.dataset.status });
@@ -7449,18 +7545,13 @@ async function action(name, el, event) {
           const failures = [];
           for (const bookID of ids) {
             try {
-              const updated = await api(`/books/${encodeURIComponent(bookID)}/state`, {
-                method: "PATCH",
-                body: { favorite: true },
-              });
-              replaceBook(updated);
-              S.selectedIDs.delete(bookID);
+              if (await writeBookState(bookID, { favorite: true })) S.selectedIDs.delete(bookID);
             } catch (e) {
               failures.push(e.message);
             }
           }
           render();
-          fire(refreshOverview());
+          refreshBookState();
           toast(
             `${tr("Добавлено в избранное: ", "Added to favorites: ")}${ids.length - failures.length}/${ids.length}${failures.length ? " · " + failures[0] : ""}`,
             failures.length ? "error" : "success",
@@ -8458,6 +8549,22 @@ window.addEventListener("hashchange", () => {
   if (location.hash !== lastLocation) restoreView(history.state);
 });
 let androidStatusRequest = 0, androidStatusApplied = 0;
+function settleAndroidBookStates(next, request) {
+  if (!bookStateChanges.size || !Array.isArray(next.pending_book_states)) return;
+  const unsynced = new Set(next.pending_book_states);
+  const scope = bookStateScope();
+  let changed = false;
+  for (const [id, change] of bookStateChanges) {
+    if (change.scope !== scope || (!change.writing && request >= change.checkFrom && !unsynced.has(id))) {
+      bookStateChanges.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    bookStateVersion++;
+    refreshBookState();
+  }
+}
 async function refreshAndroidStatus(checkNow = false) {
   if (!androidClient) return;
   const request = ++androidStatusRequest;
@@ -8490,6 +8597,7 @@ async function refreshAndroidStatus(checkNow = false) {
   } else if (previous.online !== next.online) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
+  settleAndroidBookStates(next, request);
   if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded) {
     selectFacetScope();
     clearFailedImages();

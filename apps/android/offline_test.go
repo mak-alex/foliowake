@@ -102,6 +102,7 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	var lock sync.Mutex
 	reachable := true
 	var remote book.Position
+	remoteStatus := "reading"
 	var writes int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
@@ -110,10 +111,10 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		record := map[string]any{"id": id, "format": "fb2", "metadata": map[string]any{"title": "Offline book"}, "availability": "present", "state": map[string]any{"status": "reading", "position": remote}}
+		record := map[string]any{"id": id, "format": "fb2", "metadata": map[string]any{"title": "Offline book"}, "availability": "present", "state": map[string]any{"status": remoteStatus, "position": remote}}
 		switch r.URL.Path {
 		case "/api/v1/health":
-			json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true})
+			json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true})
 		case "/api/v1/reading/continue":
 			json.NewEncoder(w).Encode(map[string]any{"items": []any{record}})
 		case "/api/v1/books/" + id:
@@ -121,17 +122,19 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 		case "/api/v1/books/" + id + "/download":
 			io.WriteString(w, file)
 		case "/api/v1/books/" + id + "/state":
-			var patch struct {
-				Base book.Position `json:"position_base"`
-				Next book.Position `json:"position"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.Base != remote {
+			var patch localPatch
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.Base != nil && *patch.Base != remote {
 				w.WriteHeader(http.StatusConflict)
 				return
 			}
-			remote = patch.Next
+			if patch.Position != nil {
+				remote = *patch.Position
+			}
+			if patch.Status != nil {
+				remoteStatus = *patch.Status
+			}
 			writes++
-			record["state"] = map[string]any{"status": "reading", "position": remote}
+			record["state"] = map[string]any{"status": remoteStatus, "position": remote}
 			json.NewEncoder(w).Encode(record)
 		default:
 			http.NotFound(w, r)
@@ -241,9 +244,34 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	}
 	request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", `{"status":"unread","status_base":"finished"}`, http.StatusConflict)
 	removed := request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", `{"status":"unread","status_base":"reading"}`, http.StatusOK)
-	var cached localRecord
-	if err := json.Unmarshal(removed.Body.Bytes(), &cached); err != nil || cached.State.Status != "unread" || cached.State.Position != another {
+	var cached struct {
+		localRecord
+		Pending bool `json:"state_pending"`
+	}
+	if err := json.Unmarshal(removed.Body.Bytes(), &cached); err != nil || cached.State.Status != "unread" || cached.State.Position != another || !cached.Pending {
 		t.Fatalf("снятие статуса изменило сохранённую позицию: %+v (%v)", cached.State, err)
+	}
+	s.online.Store(false)
+	stats := request(s, http.MethodGet, "/api/v1/stats", "", http.StatusOK)
+	if !strings.Contains(stats.Body.String(), `"reading":0`) {
+		t.Fatalf("офлайн-счётчик сохранил прежний статус: %s", stats.Body)
+	}
+	status := request(s, http.MethodGet, "/android/status", "", http.StatusOK)
+	if !strings.Contains(status.Body.String(), `"pending_book_states":["`+id+`"]`) {
+		t.Fatalf("не отображена отложенная синхронизация статуса: %s", status.Body)
+	}
+	lock.Lock()
+	reachable = true
+	lock.Unlock()
+	s.syncOffline()
+	status = request(s, http.MethodGet, "/android/status", "", http.StatusOK)
+	if !strings.Contains(status.Body.String(), `"pending_book_states":[]`) {
+		t.Fatalf("синхронизация статуса осталась в очереди: %s", status.Body)
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	if remoteStatus != "unread" || remote != another {
+		t.Fatalf("сервер сохранил статус %q и позицию %+v", remoteStatus, remote)
 	}
 }
 

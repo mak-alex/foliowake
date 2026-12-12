@@ -31,16 +31,20 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var downloaded, pending, conflicts int
+	pendingBookStates := []string{}
 	var opdsAvailable bool
 	for _, catalog := range l.opds {
 		opdsAvailable = opdsAvailable || catalog.URL != ""
 	}
-	for _, b := range l.books {
+	for id, b := range l.books {
 		if l.localPath(b) != "" {
 			downloaded++
 		}
 		if b.Pending || b.ImportName != "" && b.RemoteID == "" {
 			pending++
+		}
+		if b.pendingBookState() {
+			pendingBookStates = append(pendingBookStates, id)
 		}
 		if b.Conflict {
 			conflicts++
@@ -73,7 +77,8 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "conflicts": conflicts, "opds_available": opdsAvailable})
+	slices.Sort(pendingBookStates)
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
