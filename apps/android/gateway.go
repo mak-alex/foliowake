@@ -96,6 +96,7 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
 	if err != nil {
+		authFailed = errors.Is(err, errLANReaderOnly)
 		return err
 	}
 	response, err := s.client.Do(req)
@@ -146,6 +147,13 @@ func (s *readerSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *readerSession) newRequest(ctx context.Context, method, requestPath, rawQuery string, body io.Reader) (*http.Request, error) {
 	if s.pair.origin == nil {
 		return nil, errors.New("сервер не подключён")
+	}
+	if err := s.checkLegacyHTTP(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.online.Store(false)
+			s.offlineAuthFailed.Store(errors.Is(err, errLANReaderOnly))
+		}
+		return nil, err
 	}
 	target := *s.pair.origin
 	target.Path, target.RawQuery = requestPath, rawQuery
@@ -199,6 +207,12 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, body)
 	if err != nil {
+		if isLegacyHTTPConnectionError(err) {
+			if s.local == nil || !s.serveOffline(w, r) {
+				offlineError(w, http.StatusServiceUnavailable, "server_unavailable", err.Error())
+			}
+			return
+		}
 		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
 		return
 	}
