@@ -63,7 +63,7 @@ func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := source.Entry{SourceID: "library", Key: "book", Format: "txt", Metadata: book.Metadata{Title: "Книга владельца"}}
+	entry := source.Entry{SourceID: "library", Key: "book", Format: "txt", Location: source.Locator{Path: filepath.Join(filepath.Dir(path), "book.txt")}, Metadata: book.Metadata{Title: "Книга владельца"}}
 	id := ID(entry.SourceID, entry.Key)
 	if err := store.UpsertBatch(ctx, []source.Entry{entry}, 0); err != nil {
 		t.Fatal(err)
@@ -87,6 +87,10 @@ func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 		DROP INDEX books_visible_count;
 		DROP INDEX books_facet_values;
 		DROP INDEX annotations_account;
+		DROP TRIGGER inpx_export_books_insert;
+		DROP TRIGGER inpx_export_books_update;
+		DROP TRIGGER inpx_export_books_delete;
+		DROP TABLE inpx_export_revisions;
 		ALTER TABLE books DROP COLUMN account_id;
 		ALTER TABLE annotations DROP COLUMN account_id;
 		ALTER TABLE collections DROP COLUMN account_id;
@@ -110,6 +114,7 @@ func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	checkINPXRevisions(t, ctx, store, entry.SourceID, INPXRevisions{})
 	owner, err := store.Get(ctx, id)
 	if err != nil || owner.State.Status != "reading" {
 		t.Fatalf("состояние существующей книги: %+v, %v", owner.State, err)

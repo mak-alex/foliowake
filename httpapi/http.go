@@ -128,6 +128,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	mux.HandleFunc("POST /api/v1/books/{id}/annotations", h.addAnnotation)
 	mux.HandleFunc("GET /api/v1/annotations", h.annotations)
 	mux.HandleFunc("GET /api/v1/annotations/export", h.exportAnnotations)
+	mux.HandleFunc("GET /api/v1/annotations/{id}", h.getAnnotation)
 	mux.HandleFunc("PATCH /api/v1/annotations/{id}", h.updateAnnotation)
 	mux.HandleFunc("PATCH /api/v1/annotations/{id}/position", h.setAnnotationPosition)
 	mux.HandleFunc("DELETE /api/v1/annotations/{id}", h.deleteAnnotation)
@@ -613,13 +614,16 @@ func (h *handler) searchBook(w http.ResponseWriter, r *http.Request) {
 	result(w, map[string]any{"items": items, "total": total}, err)
 }
 func (h *handler) annotations(w http.ResponseWriter, r *http.Request) {
+	items, err := h.annotationItems(r)
+	result(w, map[string]any{"items": items}, err)
+}
+func (h *handler) annotationItems(r *http.Request) ([]catalog.Annotation, error) {
+	query := r.URL.Query()
 	id := r.PathValue("id")
 	if id == "" {
-		id = r.URL.Query().Get("book_id")
+		id = query.Get("book_id")
 	}
-	query := r.URL.Query()
-	items, err := h.app.Catalog.AnnotationsWithTag(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"))
-	result(w, map[string]any{"items": items}, err)
+	return h.app.Catalog.AnnotationsWithTag(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"))
 }
 func (h *handler) addAnnotation(w http.ResponseWriter, r *http.Request) {
 	var value catalog.Annotation
@@ -647,6 +651,15 @@ func (h *handler) updateAnnotation(w http.ResponseWriter, r *http.Request) {
 	value, err = h.app.Catalog.UpdateAnnotationCompare(r.Context(), r.PathValue("id"), payload.Annotation, payload.Base)
 	result(w, value, err)
 }
+
+func (h *handler) getAnnotation(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	value, err := h.app.Catalog.GetAnnotation(r.Context(), r.PathValue("id"))
+	if err == nil {
+		_, err = h.app.Catalog.Get(r.Context(), value.BookID)
+	}
+	result(w, value, err)
+}
 func (h *handler) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
 	var base *int64
 	if raw := r.URL.Query().Get("updated_at_base"); raw != "" {
@@ -660,7 +673,7 @@ func (h *handler) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
 	result(w, map[string]bool{"ok": true}, h.app.Catalog.DeleteAnnotationCompare(r.Context(), r.PathValue("id"), base))
 }
 func (h *handler) exportAnnotations(w http.ResponseWriter, r *http.Request) {
-	items, err := h.app.Catalog.Annotations(r.Context(), r.URL.Query().Get("book_id"), "", "")
+	items, err := h.annotationItems(r)
 	if err != nil {
 		failure(w, err)
 		return

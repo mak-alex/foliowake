@@ -49,3 +49,52 @@ func TestAnnotationTagsAcrossRestartSearchAndExport(t *testing.T) {
 		t.Fatalf("тег не экспортирован: HTTP %d %s", response.Code, response.Body)
 	}
 }
+
+func TestAnnotationExportKeepsSearchKindAndTag(t *testing.T) {
+	app := newApp(t, t.TempDir())
+	books := []source.Entry{{SourceID: "study", Key: "book-1", Format: "txt"}, {SourceID: "course", Key: "book-2", Format: "txt"}}
+	if err := app.Catalog.UpsertBatch(t.Context(), books, 0); err != nil {
+		t.Fatal(err)
+	}
+	api := httpapi.New(app)
+	fixtures := []struct {
+		book            int
+		kind, tag, text string
+		included        bool
+	}{
+		{0, "note", "экспедиция", "Маяк на берегу", true},
+		{1, "note", "экспедиция", "Маяк на карте", true},
+		{0, "bookmark", "экспедиция", "Маяк в закладке", false},
+		{1, "note", "личное", "Маяк в личных записях", false},
+		{0, "note", "экспедиция", "Другой материал", false},
+	}
+	want := make(map[string]bool)
+	for _, fixture := range fixtures {
+		book := books[fixture.book]
+		path := "/api/v1/books/" + catalog.ID(book.SourceID, book.Key) + "/annotations"
+		var note catalog.Annotation
+		decodeResponse(t, apiRequest(t, api, http.MethodPost, path, catalog.Annotation{Kind: fixture.kind, Text: fixture.text, Tags: []string{fixture.tag}}), &note)
+		want[note.ID] = fixture.included
+	}
+	query := url.Values{"q": {"МАЯК"}, "kind": {"note"}, "tag": {"ЭКСПЕДИЦИЯ"}}
+	query.Set("format", "json")
+	var exported []catalog.Annotation
+	decodeResponse(t, apiRequest(t, api, http.MethodGet, "/api/v1/annotations/export?"+query.Encode(), nil), &exported)
+	if len(exported) != 2 || !want[exported[0].ID] || !want[exported[1].ID] {
+		t.Fatalf("в JSON попали записи вне фильтра: %+v", exported)
+	}
+	query.Set("format", "markdown")
+	markdown := apiRequest(t, api, http.MethodGet, "/api/v1/annotations/export?"+query.Encode(), nil)
+	if markdown.Code != http.StatusOK || markdown.Header().Get("Content-Type") != "text/markdown; charset=utf-8" {
+		t.Fatalf("ошибка экспорта Markdown: HTTP %d", markdown.Code)
+	}
+	for _, fixture := range fixtures {
+		if strings.Contains(markdown.Body.String(), fixture.text) != fixture.included {
+			t.Fatalf("Markdown применил фильтр неверно для записи %q", fixture.text)
+		}
+	}
+	decodeResponse(t, apiRequest(t, api, http.MethodGet, "/api/v1/annotations/export?format=json", nil), &exported)
+	if len(exported) != len(fixtures) {
+		t.Fatalf("экспорт без фильтров вернул %d заметок", len(exported))
+	}
+}

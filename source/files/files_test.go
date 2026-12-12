@@ -121,3 +121,46 @@ func TestSymbolicDirectoryIsNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScanComicFilenameAndNestedFolderMetadata(t *testing.T) {
+	dir := t.TempDir()
+	series := filepath.Join(dir, "(2024) Moon Keep")
+	if err := os.Mkdir(series, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Moon Keep 003A.CBR", "Moon Keep (2025 Annual).cbz", "Moon Keep 003.epub"} {
+		if err := os.WriteFile(filepath.Join(series, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeZIP(t, filepath.Join(dir, "collection.zip"), map[string]string{
+		"Moon Keep/Vol 2/Moon Keep #003.cbz":           "fixture",
+		"Moon Keep/Year Two/Moon Keep Year Two 03.cbr": "fixture",
+	})
+	entries := map[string]source.Entry{}
+	err := New().Scan(t.Context(), source.Definition{ID: "local", Path: dir, Recursive: true}, func(entry source.Entry) error {
+		entries[entry.Key] = entry
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 5 {
+		t.Fatalf("число записей: %d", len(entries))
+	}
+	for _, tc := range []struct {
+		key, format, series, volume, issue string
+	}{
+		{"file:(2024) Moon Keep/Moon Keep 003A.CBR", "cbr", "(2024) Moon Keep", "", "003A"},
+		{"file:(2024) Moon Keep/Moon Keep (2025 Annual).cbz", "cbz", "", "", ""},
+		{"file:(2024) Moon Keep/Moon Keep 003.epub", "epub", "", "", ""},
+		{"zip:collection.zip\x00Moon Keep/Vol 2/Moon Keep #003.cbz", "cbz", "Moon Keep", "2", "003"},
+		{"zip:collection.zip\x00Moon Keep/Year Two/Moon Keep Year Two 03.cbr", "cbr", "Moon Keep — Year Two", "", "03"},
+	} {
+		entry := entries[tc.key]
+		if entry.SourceID != "local" || entry.Format != tc.format || entry.Metadata.Series != tc.series ||
+			entry.Metadata.SeriesVolume != tc.volume || entry.Metadata.SeriesNumber != tc.issue {
+			t.Fatalf("метаданные %q: %+v", tc.key, entry)
+		}
+	}
+}

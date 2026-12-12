@@ -579,9 +579,8 @@ test("browser-discovery-opds Лента новых поступлений сле
 });
 
 async function readText(page) {
-  const text = page.frameLocator("#book-frame").locator("body");
+  const text = page.frameLocator("#book-frame").locator("body", { hasText: /\S/ });
   await text.waitFor({ state: "visible" });
-  assert.ok((await text.innerText()).trim(), "Ридер отрисовал текст книги");
   return text;
 }
 
@@ -1143,6 +1142,60 @@ test("browser-09 Резервная копия восстанавливает з
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
 });
 
+test("browser-annotation-links Ссылки на записи открывают главу EPUB и физическую страницу PDF", { timeout: 50000 }, async (t) => {
+  const { page } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const notes = page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true });
+  const headers = { "X-LibreShelf-Client": "web" };
+  async function makeNote(bookTitle, kind, title, position) {
+    const card = await findBook(page, bookTitle);
+    const bookID = await card.getAttribute("data-book");
+    const route = `${origin}/api/v1/books/${bookID}`;
+    const sessionResponse = await page.request.post(route + "/open", { headers, data: {} });
+    assert.ok(sessionResponse.ok(), await sessionResponse.text());
+    const session = await sessionResponse.json();
+    const saved = await page.request.post(route + "/annotations", {
+      headers, data: { title, kind, text: "Личный текст записи", position: { ...position, content_id: session.content_id } },
+    });
+    assert.ok(saved.ok(), await saved.text());
+    const { id } = await saved.json();
+    await page.request.delete(`${origin}/api/v1/reader/${session.id}`, { headers });
+    return id;
+  }
+  const ids = [
+    await makeNote(fixture, "note", "Запись EPUB", { chapter: 1, fraction: 0.5 }),
+    await makeNote("The Geometry of Quiet", "bookmark", "Закладка PDF", { chapter: 1, page: 2, fraction: 0.5 }),
+  ];
+  for (const [i, title] of ["Запись EPUB", "Закладка PDF"].entries()) {
+    await notes.click();
+    const card = page.locator(".annotation").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    await card.getByRole("button", { name: "Копировать ссылку на запись", exact: true }).click();
+    await page.getByText("Ссылка на запись скопирована", { exact: true }).last().waitFor();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(link, `${origin}/#annotation=${ids[i]}`);
+    await page.goto("about:blank");
+    await page.goto(link);
+    if (i === 0) {
+      await readText(page);
+      await page.getByText(/Глава 2 \/ \d+/).waitFor();
+    } else {
+      await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
+      assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+    }
+  }
+  await notes.click();
+  await page.getByRole("button", { name: "Открыть ссылку", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Ссылка", exact: true }).fill(`libreshelf://annotation/${ids[0]}`);
+  await dialog.getByRole("button", { name: "Открыть", exact: true }).click();
+  await readText(page);
+  await page.getByText(/Глава 2 \/ \d+/).waitFor();
+  await page.goto(`${origin}/#annotation=${"0".repeat(32)}`);
+  await page.getByText("Запись недоступна в этой библиотеке или профиле", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Личный текст записи", { exact: true }).count(), 0);
+});
+
 test("browser-11 PDF показывает настоящий разворот", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
@@ -1200,6 +1253,47 @@ test("browser-24 Поиск и выделение текста на PDF сохр
   const [rotatedSheet, rotatedWord] = await Promise.all([image.boundingBox(), highlight.boundingBox()]);
   assert.ok(rotatedWord.x >= rotatedSheet.x && rotatedWord.y >= rotatedSheet.y);
   assert.ok(rotatedWord.x + rotatedWord.width <= rotatedSheet.x + rotatedSheet.width);
+});
+
+test("browser-notes-filtered-export Экспорт сохраняет подборку заметок из нескольких книг", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  await page.locator(".book-card").first().waitFor();
+  const { items: books } = await (await page.request.get(`${origin}/api/v1/books?limit=2`)).json();
+  const wanted = ["Маяк на берегу", "Маяк на карте"];
+  for (const [book, kind, tag, body] of [
+    [books[0], "note", "Экспедиция", wanted[0]],
+    [books[1], "note", "Экспедиция", wanted[1]],
+    [books[0], "bookmark", "Экспедиция", "Маяк в закладке"],
+    [books[1], "note", "Личное", "Маяк в личных записях"],
+    [books[1], "note", "Экспедиция", "Другой материал"],
+  ]) {
+    const response = await page.request.post(`${origin}/api/v1/books/${book.id}/annotations`, {
+      headers: { "X-LibreShelf-Client": "test" },
+      data: { kind, text: body, tags: [tag] },
+    });
+    assert.ok(response.ok(), await response.text());
+  }
+  await page.goto(`${origin}/#notes`);
+  await page.getByText("Маяк в личных записях", { exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Поиск по заметкам" }).fill("МАЯК");
+  await page.getByRole("combobox", { name: "Тип заметки" }).selectOption("note");
+  await page.getByRole("textbox", { name: "Фильтр по тегу" }).fill("ЭКСПЕДИЦИЯ");
+  const visible = page.locator(".annotation p");
+  await page.waitForFunction(() => document.querySelectorAll(".annotation p").length === 2);
+  assert.deepEqual((await visible.allTextContents()).sort(), wanted);
+
+  const markdownDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Экспорт Markdown" }).click();
+  const markdown = await readFile(await (await markdownDownload).path(), "utf8");
+  for (const item of wanted) assert.ok(markdown.includes(item));
+  assert.doesNotMatch(markdown, /Маяк в закладке|Маяк в личных записях|Другой материал/);
+
+  const jsonDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "JSON", exact: true }).click();
+  const json = JSON.parse(await readFile(await (await jsonDownload).path(), "utf8"));
+  assert.deepEqual(json.map((entry) => entry.text).sort(), wanted);
 });
 
 test("browser-12 Полнотекстовый поиск показывает покрытие и открывает фрагмент", { timeout: 45000 }, async (t) => {
@@ -1322,6 +1416,13 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await writeFile(join(previous, `${title}.txt`), `${title}\n\nОригинал остаётся доступен по новому пути.`);
   await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  const inpx = dialog.getByRole("checkbox", { name: "Обновлять индексы INPX автоматически", exact: true });
+  await inpx.waitFor({ state: "hidden" });
+  await dialog.locator('[name="kind"]').selectOption("files");
+  await inpx.waitFor();
+  assert.equal(await inpx.isChecked(), false);
+  await dialog.locator('[name="kind"]').selectOption("auto");
+  await inpx.waitFor({ state: "hidden" });
   await dialog.locator('[name="name"]').fill("Мои книги");
   await dialog.locator('[name="path"]').fill(previous);
   await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
@@ -1341,10 +1442,22 @@ test("browser-15 Предпросмотр перепривязки сохран�
     .getByRole("button", { name: "Действия с источником", exact: true }).click();
   await page.getByRole("menuitem", { name: "Изменить источник" }).click();
   await dialog.locator('[name="path"]').fill(moved);
+  await inpx.check();
   await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
   await dialog.getByText(/Совпало 1 из 1/).waitFor();
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
-  await page.locator(".source-card").getByText(moved, { exact: true }).waitFor();
+  const movedCard = page.locator(".source-card").filter({ hasText: moved });
+  await movedCard.waitFor();
+  await movedCard.getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  assert.equal(await inpx.isChecked(), true);
+  await inpx.uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await movedCard.getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  assert.equal(await inpx.isChecked(), false);
+  await page.keyboard.press("Escape");
   await page.waitForFunction(async ({ id, moved }) => {
     const record = await (await fetch(`/api/v1/books/${id}`)).json();
     return record.id === id && record.location?.path.startsWith(moved);

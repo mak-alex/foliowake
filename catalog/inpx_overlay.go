@@ -14,6 +14,27 @@ import (
 // MetadataOriginINPX обозначает сведения, добавленные из отдельного каталога INPX.
 const MetadataOriginINPX = "inpx"
 
+// IndexedArchivePaths возвращает ограниченную выборку контейнеров уже известных книг.
+func (s *Store) IndexedArchivePaths(ctx context.Context, sourceID string) ([]string, error) {
+	// shortcut: первые 4096 известных архивов, остальные проверяются при обходе.
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT b.archive FROM books b
+		WHERE b.source_id=? AND b.archive>'' AND b.index_present=1 AND `+bookVisibility+`
+		ORDER BY b.archive LIMIT 4096`, sourceID, ProfileID(ctx))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
 // ApplyINPXBatch обновляет сведения только у уже проиндексированных записей.
 func (s *Store) ApplyINPXBatch(ctx context.Context, sourceID string, entries []source.Entry, dryRun bool, merge func(current book.Metadata, indexed source.Entry) book.Metadata) (matched, changed int, err error) {
 	if !dryRun {

@@ -10,16 +10,13 @@ import (
 // EnumerateINPX читает согласованную выборку физического каталога и сводит одну книгу по её местоположению.
 func (s *Store) EnumerateINPX(ctx context.Context, sourceID string, comics bool, yield func(source.Entry) error) error {
 	query := `SELECT b.id,b.library_id,b.metadata,b.location,b.format,b.size,b.added_at
-		FROM books b WHERE b.index_present=1 AND b.index_deleted=0 AND ` + bookVisibility + `
-		AND (b.archive<>'' OR json_extract(b.location,'$.path')<>'')
-		AND (b.format IN ('cbr','cbz'))=?`
+		FROM books b WHERE ` + inpxExportRow("b") + ` AND ` + bookVisibility + ` AND ` + inpxComicRow("b") + `=?`
 	args := []any{ProfileID(ctx), comics}
 	if sourceID != "" {
 		query += ` AND b.source_id=?`
 		args = append(args, sourceID)
 	}
-	query += ` ORDER BY b.archive,b.member,json_extract(b.location,'$.path'),
-		CASE WHEN b.metadata_state='manual' THEN 0 WHEN b.metadata_state='enriched' THEN 1 WHEN b.metadata_source='inpx' THEN 2 ELSE 3 END,b.id`
+	query += ` ORDER BY b.archive,b.member,json_extract(b.location,'$.path'),` + inpxMetadataOrder("b") + `,b.id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -36,7 +33,7 @@ func (s *Store) EnumerateINPX(ctx context.Context, sourceID string, comics bool,
 		if err := json.Unmarshal([]byte(location), &entry.Location); err != nil {
 			return err
 		}
-		if entry.Location.URL != "" || entry.Location == previous {
+		if entry.Location == previous {
 			continue
 		}
 		previous = entry.Location
@@ -52,4 +49,19 @@ func (s *Store) EnumerateINPX(ctx context.Context, sourceID string, comics bool,
 		}
 	}
 	return rows.Err()
+}
+
+func inpxExportRow(alias string) string {
+	return alias + `.index_present=1 AND ` + alias + `.index_deleted=0
+		AND (` + alias + `.archive<>'' OR json_extract(` + alias + `.location,'$.path')<>'')
+		AND COALESCE(json_extract(` + alias + `.location,'$.url'),'')=''`
+}
+
+func inpxComicRow(alias string) string {
+	return `(` + alias + `.format IN ('cbr','cbz'))`
+}
+
+func inpxMetadataOrder(alias string) string {
+	return `CASE WHEN ` + alias + `.metadata_state='manual' THEN 0 WHEN ` + alias + `.metadata_state='enriched' THEN 1
+		WHEN ` + alias + `.metadata_source='inpx' THEN 2 ELSE 3 END`
 }

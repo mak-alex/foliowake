@@ -68,6 +68,13 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>Foliowake</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>dev.libreshelf.desktop.annotation</string>
+      <key>CFBundleURLSchemes</key><array><string>libreshelf</string></array>
+    </dict>
+  </array>
   <key>CFBundleVersion</key><string>$build_version</string>
   <key>CFBundleShortVersionString</key><string>$build_version</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>

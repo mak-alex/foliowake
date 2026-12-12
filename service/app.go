@@ -172,8 +172,9 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 	app.Narration = narration.New(ctx, opts.DataDir)
 	app.Jobs = jobs.New(ctx, c.Indexing.Workers, 64)
-	app.wg.Add(1)
+	app.wg.Add(2)
 	go app.coverWorker()
+	go app.maintainINPX()
 	if c.Indexing.WatchIntervalSeconds > 0 {
 		app.wg.Add(1)
 		go app.watch(time.Duration(c.Indexing.WatchIntervalSeconds) * time.Second)
@@ -276,6 +277,11 @@ func (a *App) SaveSource(def source.Definition) (source.Definition, error) {
 	}
 	if _, err := a.Sources.Get(def.Kind); err != nil {
 		return def, err
+	}
+	if def.MaintainINPX && def.Kind == "files" {
+		if info, err := os.Stat(def.Path); err == nil && !info.IsDir() {
+			return def, errors.New("для обновляемого INPX нужна локальная папка")
+		}
 	}
 	err := a.Settings.Update(func(c *config.Config) error {
 		for i := range c.Sources {

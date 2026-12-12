@@ -3157,10 +3157,15 @@ function sourceForm(source = {}) {
     enabled: data.has("enabled"),
     recursive: data.has("recursive"),
     include_deleted: data.has("include_deleted"),
+    maintain_inpx: data.has("maintain_inpx"),
     extensions: String(data.get("extensions") || "").split(/[,\s]+/).filter(Boolean).map((extension) => extension.replace(/^\./, "")),
     max_pages: Math.max(1, Number(data.get("max_pages")) || 10),
   });
   const moved = (payload) => payload.path !== (source.path || "") || payload.archive_root !== (source.archive_root || "");
+  const maintainedIndexes = `<div class="full" data-source-files hidden>
+    <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
+    <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
+  </div>`;
   showModal(
     source.id
       ? tr("Изменить источник", "Edit source")
@@ -3169,7 +3174,7 @@ function sourceForm(source = {}) {
       "Файлы останутся на своих местах. Каталог станет доступен во время обработки.",
       "Your files stay where they are. The catalog becomes available during indexing.",
     ),
-    `<div class="form-grid">${field(tr("Название", "Name"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library")) + '"'))}${field(tr("Тип источника", "Source type"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders"))}</span></label><label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source"))}</button><div id="source-preview" role="status"></div></div>`,
+    `<div class="form-grid">${field(tr("Название", "Name"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library")) + '"'))}${field(tr("Тип источника", "Source type"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders"))}</span></label>${maintainedIndexes}<label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source"))}</button><div id="source-preview" role="status"></div></div>`,
     async (data) => {
       const payload = payloadFor(data);
       const needsReview = !source.id || moved(payload) || payload.url !== (source.url || "");
@@ -3177,13 +3182,16 @@ function sourceForm(source = {}) {
         throw new Error(tr("Сначала проверьте выбранный источник.", "Preview the selected source first."));
       const location = needsReview ? reviewed.summary.definition : payload;
       const definition = { ...payload, kind: location.kind, path: location.path, archive_root: location.archive_root, url: location.url };
+      if (definition.maintain_inpx && needsReview && reviewed.summary.type !== "directory")
+        throw new Error(tr("Для автоматического обновления INPX укажите папку.", "Choose a folder to keep INPX indexes up to date."));
       const path = source.id ? `/sources/${encodeURIComponent(source.id)}` : "/sources";
       let result;
       if (source.id && source.kind !== "opds" && moved(payload)) {
         result = await api(path + "/rebind", { method: "POST", body: { path: definition.path, archive_root: definition.archive_root } });
         if (result.scan_error) S.pendingScans.set(source.id, result.scan_error);
         const settings = ["name", "enabled", "recursive", "include_deleted", "extensions", "max_pages"];
-        if (settings.some((key) => JSON.stringify(definition[key] ?? null) !== JSON.stringify(result.source[key] ?? null)))
+        if (definition.maintain_inpx !== Boolean(result.source.maintain_inpx) ||
+          settings.some((key) => JSON.stringify(definition[key] ?? null) !== JSON.stringify(result.source[key] ?? null)))
           await api(path, { method: "PUT", body: { ...definition, path: result.source.path, archive_root: result.source.archive_root } });
         fire(loadJobs());
       } else {
@@ -3243,6 +3251,9 @@ function sourceForm(source = {}) {
 function updateSourceFields() {
   const type = document.getElementById("source-kind")?.value;
   if (!type) return;
+  const maintainedIndexes = layer.querySelector("[data-source-files]");
+  maintainedIndexes.hidden = type !== "files";
+  maintainedIndexes.querySelector("input").disabled = maintainedIndexes.hidden;
   layer
     .querySelectorAll("[data-source-local]")
     .forEach((el) => (el.hidden = type === "opds"));
@@ -3831,15 +3842,18 @@ async function addToCollection(ids) {
     tr("Добавить", "Add"),
   );
 }
+function annotationFilters() {
+  const query = new URLSearchParams();
+  if (S.notesQuery) query.set("q", S.notesQuery);
+  if (S.notesKind) query.set("kind", S.notesKind);
+  if (S.notesTag) query.set("tag", S.notesTag);
+  return query;
+}
 async function loadAnnotations() {
   S.notesLoading = true;
   if (S.view === "notes") render();
   try {
-    const q = new URLSearchParams();
-    if (S.notesQuery) q.set("q", S.notesQuery);
-    if (S.notesKind) q.set("kind", S.notesKind);
-    if (S.notesTag) q.set("tag", S.notesTag);
-    const result = await api("/annotations?" + q, {
+    const result = await api("/annotations?" + annotationFilters(), {
       signal: abort("annotations"),
     });
     S.annotations = result.items || [];
@@ -3850,11 +3864,80 @@ async function loadAnnotations() {
     if (e.name !== "AbortError") throw e;
   }
 }
+const annotationLinkPattern = /^[a-f0-9]{32}$/;
+function annotationLinkID(link) {
+  const native = "libreshelf://annotation/";
+  if (link.startsWith(native)) {
+    const id = link.slice(native.length);
+    return annotationLinkPattern.test(id) ? id : "";
+  }
+  let url;
+  try {
+    url = new URL(link, location.href);
+  } catch {
+    return "";
+  }
+  const id = url.hash.startsWith("#annotation=") ? url.hash.slice(12) : "";
+  return url.protocol === location.protocol && url.host === location.host && url.pathname === location.pathname &&
+    !url.search && !url.username && !url.password && annotationLinkPattern.test(id) ? id : "";
+}
+
+async function copyAnnotationLink(id) {
+  if (!annotationLinkPattern.test(id)) return;
+  const link = androidClient || window.mygo?.call ? `libreshelf://annotation/${id}`
+    : location.origin + location.pathname + "#annotation=" + id;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast(tr("Ссылка на запись скопирована", "Annotation link copied"));
+  } catch {
+    showModal(tr("Ссылка на запись", "Annotation link"), null,
+      field(tr("Скопируйте ссылку", "Copy this link"), input("annotation-link", link, "text", 'readonly id="annotation-link-copy"')),
+      null, undefined);
+    const input = document.getElementById("annotation-link-copy");
+    input?.focus();
+    input?.select();
+  }
+}
+
+function annotationLinkForm() {
+  showModal(tr("Открыть ссылку на запись", "Open an annotation link"), null,
+    field(tr("Ссылка", "Link"), input("annotation-link", "", "text", 'required maxlength="2048"')),
+    async (data) => {
+      const id = annotationLinkID(String(data.get("annotation-link") || "").trim());
+      if (!id) throw new Error(tr("Вставьте ссылку на запись из этой библиотеки", "Paste an annotation link from this library"));
+      await openAnnotationLink(id);
+    },
+    tr("Открыть", "Open"),
+  );
+}
+
+async function openAnnotationLink(id) {
+  const signal = abort("annotation-link"), profile = discoveryAccount(), view = S.view, reader = S.reader;
+  try {
+    const a = await api(`/annotations/${encodeURIComponent(id)}`, { signal, reauthenticate: false });
+    if (signal.aborted || profile !== discoveryAccount() || view !== S.view || reader !== S.reader) return;
+    if (a?.id !== id || !annotationLinkPattern.test(a.book_id)) throw new Error();
+    await openBook(a.book_id, a, true, 0, true);
+  } catch {
+    if (!signal.aborted && profile === discoveryAccount())
+      toast(tr("Запись недоступна в этой библиотеке или профиле", "This annotation is unavailable in this library or profile"), "error");
+  }
+}
+
+function takeAnnotationLink() {
+  if (!location.hash.startsWith("#annotation=")) return "";
+  const id = annotationLinkID(location.href);
+  history.replaceState(history.state, "", location.pathname + location.search + "#" + S.view);
+  lastLocation = location.hash;
+  if (!id) toast(tr("Некорректная ссылка на запись", "Invalid annotation link"), "error");
+  return id;
+}
+
 function annotationHTML(a, compact = false) {
-  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
+  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
 function notesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(S.annotations.length)}</span></div>${S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(S.annotations.length)}</span></div>${S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
 }
 function statsHTML() {
   const entries = [
@@ -4630,7 +4713,7 @@ function closeReaderSession(session) {
 }
 
 // Изолированный ридер не разрешает выполнение сценариев или сетевых ресурсов из книги.
-async function openBook(id, annotation, record = true, startPage = 0) {
+async function openBook(id, annotation, record = true, startPage = 0, linkedAnnotation = false) {
   rememberLibrary(id);
   S.inspector = false;
   if (S.view === "library" && S.selected?.id !== id && S.books.some((b) => b.id === id))
@@ -4724,7 +4807,7 @@ async function openBook(id, annotation, record = true, startPage = 0) {
       session,
       opening: false,
       position: pos,
-      annotationReview: review,
+      annotationReview: linkedAnnotation ? null : review,
       confirmedPosition,
       lastSaved,
       chapter: clamp(
@@ -4738,6 +4821,8 @@ async function openBook(id, annotation, record = true, startPage = 0) {
       pdfTarget: annotation && !review && pos.quote ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), scroll: true } : null,
     });
     attached = true;
+    if (linkedAnnotation && review)
+      toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
     fire(loadReaderAnnotations());
@@ -8264,6 +8349,10 @@ async function action(name, el, event) {
         },
         tr("Удалить", "Delete"),
       );
+    case "copy-annotation-link":
+      return copyAnnotationLink(id);
+    case "open-annotation-link":
+      return annotationLinkForm();
     case "goto-annotation": {
       const annotation =
         S.annotations.find((a) => a.id === id) ||
@@ -8310,9 +8399,12 @@ async function action(name, el, event) {
       );
     }
     case "export-notes-md":
-      return download("/annotations/export?format=markdown");
-    case "export-notes-json":
-      return download("/annotations/export?format=json");
+    case "export-notes-json": {
+      const query = annotationFilters();
+      query.set("format", name === "export-notes-md" ? "markdown" : "json");
+      if (androidClient) return api("/android/notes-export?" + query, { method: "POST" });
+      return download("/annotations/export?" + query);
+    }
     case "settings-group": {
       if (
         S.settingsGroup === "advanced" &&
@@ -9212,6 +9304,11 @@ const navigableViews = new Set([
   "home", "library", "reader", "notes", "text-search", "authors", "series", "series-order", "collections", "stats", "sources", "opds", "jobs", "settings", "health", "metadata",
 ]);
 function restoreView(state) {
+  if (location.hash.startsWith("#annotation=")) {
+    const id = takeAnnotationLink();
+    if (id) fire(started.then(() => openAnnotationLink(id)));
+    return;
+  }
   lastLocation = location.hash;
   const order = seriesOrderFromHash(location.hash);
   const view = order ? "series-order" : state?.view || location.hash.slice(1) || "library";
@@ -9409,6 +9506,7 @@ async function bootstrap() {
     Object.assign(S.filter, libraryPreferences(S.config.library));
     S.filter.limit = pageSize();
     S.loading = false;
+    const linkedAnnotation = takeAnnotationLink();
     const launchURL = new URL(location.href);
     const details = androidClient && launchURL.searchParams.get("details");
     const linkedBook = launchURL.searchParams.get("book");
@@ -9466,7 +9564,8 @@ async function bootstrap() {
       fire(refreshOverview());
     if (S.view !== "jobs") fire(loadJobs());
     void notifyAboutCrash();
-    await initial;
+    const annotation = linkedAnnotation ? openAnnotationLink(linkedAnnotation) : null;
+    await Promise.all([initial, annotation]);
     if (details && /^[a-f0-9]{32}$/i.test(details)) await selectBook(details.toLowerCase());
   } catch (e) {
     S.loading = false;

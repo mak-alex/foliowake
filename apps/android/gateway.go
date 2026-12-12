@@ -55,6 +55,7 @@ type readerSession struct {
 	serverFound        atomic.Bool
 	discoveredAPK      atomic.Pointer[url.URL]
 	apkProgress        atomic.Pointer[androidUpdateProgress]
+	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
 	offlineAuthFailed  atomic.Bool
 	syncReady          <-chan struct{}
@@ -79,6 +80,9 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 	}
 	s.mux.HandleFunc("GET /android/update-progress", s.updateProgressStatus)
 	s.mux.HandleFunc("GET /diagnostics/crashes", crashDiagnostics(platformandroid.ExitHistory))
+	s.mux.HandleFunc("POST /api/v1/android/notes-export", func(w http.ResponseWriter, r *http.Request) {
+		s.saveNotesExport(w, r, mygo.Dialog.SaveCopy)
+	})
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		offlineError(w, http.StatusNotFound, "route_unavailable", "Эта функция недоступна в Android-версии LibreShelf")
 	})
@@ -166,6 +170,10 @@ func (s *readerSession) newRequest(ctx context.Context, method, requestPath, raw
 }
 
 func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
+	_ = s.forwardResponse(w, r)
+}
+
+func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
@@ -174,11 +182,11 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 		case "GET /api/v1/narration/voices":
 			if !s.online.Load() {
 				offlineJSON(w, 200, map[string]any{"voices": []any{}})
-				return
+				return nil
 			}
 		case "POST /api/v1/reader/{session}/narration":
 			s.forwardNarration(w, r)
-			return
+			return nil
 		}
 	}
 	query := r.URL.RawQuery
@@ -186,18 +194,18 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	if serverSearch {
 		if !s.online.Load() {
 			offlineError(w, 503, "server_unavailable", "Сервер недоступен")
-			return
+			return nil
 		}
 		values := r.URL.Query()
 		values.Del("search_scope")
 		query = values.Encode()
 	}
 	if !serverSearch && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
-		return
+		return nil
 	}
 	if r.ContentLength > maxRequestBody {
 		http.Error(w, "Слишком большой запрос", http.StatusRequestEntityTooLarge)
-		return
+		return nil
 	}
 	var body io.Reader
 	if r.Body != nil && r.Body != http.NoBody {
@@ -222,10 +230,10 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 			if s.local == nil || !s.serveOffline(w, r) {
 				offlineError(w, http.StatusServiceUnavailable, "server_unavailable", err.Error())
 			}
-			return
+			return nil
 		}
 		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
-		return
+		return nil
 	}
 	req.ContentLength = r.ContentLength
 	for _, name := range []string{"Accept", "Content-Type", "Range", "If-Range", "X-LibreShelf-Activity"} {
@@ -243,35 +251,35 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 			} else {
 				offlineError(w, http.StatusGatewayTimeout, "server_timeout", "Сервер не успел обработать запрос. Попробуйте ещё раз")
 			}
-			return
+			return nil
 		}
 		if s.local != nil && ctx.Err() != context.Canceled {
 			s.online.Store(false)
 			if !serverSearch && s.serveOffline(w, r) {
-				return
+				return nil
 			}
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, `{"error":"Связь с сервером потеряна","code":"server_unavailable"}`)
-		return
+		return nil
 	}
 	defer response.Body.Close()
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
 		if !serverSearch && s.serveOffline(w, r) {
-			return
+			return nil
 		}
 	}
 	if response.StatusCode == http.StatusUnauthorized {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, `{"error":"Сеанс доступа истёк. Вернитесь к подключению и введите актуальный токен","code":"session_expired"}`)
-		return
+		return nil
 	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		http.Error(w, "Сервер вернул перенаправление", http.StatusBadGateway)
-		return
+		return nil
 	}
 	for _, name := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "X-LibreShelf-Access", "X-LibreShelf-Cover-State"} {
 		for _, value := range response.Header.Values(name) {
@@ -292,12 +300,13 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Del("Content-Length")
 			w.WriteHeader(response.StatusCode)
-			_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(data), response.Body))
-			return
+			_, err = io.Copy(w, io.MultiReader(bytes.NewReader(data), response.Body))
+			return err
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, response.Body)
+	_, err = io.Copy(w, response.Body)
+	return err
 }
 
 func (s *readerSession) appOrigin() string { return "mygo://" + s.host }
