@@ -16,6 +16,30 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func TestCrashIssueURLOnlyAllowsTheFoliowakeBugForm(t *testing.T) {
+	const base = "https://github.com/mak-alex/foliowake/issues/new"
+	const query = "?template=bug.yml&title=Crash&version=0.3.2&environment=Android&result=Crash&attachments=diagnostics"
+	for _, tc := range []struct {
+		address string
+		allow   bool
+	}{
+		{base + query, true},
+		{base, false},
+		{base + query + "&title=Duplicate", false},
+		{base + query + "&redirect=https://example.org", false},
+		{base + query + "#fragment", false},
+		{base + query + strings.Repeat("a", 2500), false},
+		{"https://github.com.example.org/mak-alex/foliowake/issues/new" + query, false},
+		{"https://github.com/another/project/issues/new" + query, false},
+		{"https://github.com:443/mak-alex/foliowake/issues/new" + query, false},
+	} {
+		u, err := url.Parse(tc.address)
+		if err != nil || crashIssueURL(u) != tc.allow {
+			t.Errorf("неожиданный результат проверки %q: %v", tc.address, err)
+		}
+	}
+}
+
 func TestGatewayKeepsSessionWhenLibraryScreenIsReplaced(t *testing.T) {
 	s := newReaderSession(t.Context(), pairing{}, nil)
 	defer s.close()

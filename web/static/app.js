@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
 import { mountRuleEditor } from "./advanced-filter.js";
 import { readingAnchor, readingAnchorAtPoint, scrollToReadingAnchor, screenPages, showNarrationHighlight, clearNarrationHighlight } from "./reading-layout.js";
@@ -103,6 +104,42 @@ const pageSize = () =>
   Math.round(clamp(S.config.library.page_size || 60, 12, 200));
 const tr = (ru, en) => (S.config.appearance.language === "en" ? en : ru);
 const androidClient = location.protocol === "mygo:" || location.hostname.endsWith(".mygo.localhost");
+function canReportCrash() {
+  return androidClient || (["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function");
+}
+
+async function localCrashReport() {
+  const platform = androidClient ? "android" : "desktop";
+  const history = await (androidClient
+    ? withRequestTimeout(2500, async (signal) => {
+        const response = await fetch("/diagnostics/crashes", { signal, cache: "no-store" });
+        return response.ok ? response.json() : null;
+      })
+    : window.mygo.call("DesktopCrash.History")).catch(() => null);
+  return crashReport({ ...history, platform });
+}
+
+async function notifyAboutCrash() {
+  if (!canReportCrash()) return;
+  const report = await localCrashReport();
+  if (report.recent) toast(tr("Foliowake сохранил сведения о недавнем сбое", "Foliowake saved diagnostics from a recent crash"),
+    "error", showCrashReport, tr("Посмотреть", "Review"));
+}
+
+async function showCrashReport() {
+  const report = await localCrashReport();
+  showModal(
+    tr("Сообщить о сбое", "Report a crash"),
+    tr("Откроется черновик публичного Issue. На GitHub можно проверить данные, дописать шаги и отправить сообщение.", "A public GitHub issue draft will open. Review the details and add steps before submitting."),
+    (report.hasEvent ? "" : `<p class="muted">${esc(tr("Сохранённой записи о сбое нет. Случившееся можно описать в черновике.", "No crash was recorded. You can describe what happened in the draft."))}</p>`) +
+    field(tr("Диагностические данные", "Crash diagnostics"),
+      `<textarea readonly rows="7" aria-label="${esc(tr("Диагностические данные", "Crash diagnostics"))}">${esc(report.preview)}</textarea>`),
+    null,
+    tr("Открыть черновик на GitHub", "Open GitHub draft"),
+    { confirmLink: report.issue, cancelText: tr("Закрыть", "Close") },
+  );
+}
+
 const touchLayout = () => !!window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches;
 const shortcutsEnabled = () => !touchLayout() && !(S.mobileAccess && innerWidth <= 600);
 const serverVisible = () => !androidClient || !!S.android?.online;
@@ -1192,7 +1229,7 @@ function sidebar() {
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -7000,6 +7037,8 @@ async function action(name, el, event) {
       return commandPalette();
     case "shortcuts":
       return shortcutModal();
+    case "report-crash":
+      return showCrashReport();
     case "toggle-sidebar":
       if (!S.sidebar) document.querySelector(".sidebar").outerHTML = sidebar();
       setSidebar(!S.sidebar);
@@ -8618,6 +8657,7 @@ async function bootstrap() {
     if (!["home", "sources", "collections", "stats", "health"].includes(S.view))
       fire(refreshOverview());
     if (S.view !== "jobs") fire(loadJobs());
+    void notifyAboutCrash();
     await initial;
     if (details && /^[a-f0-9]{32}$/i.test(details)) await selectBook(details.toLowerCase());
   } catch (e) {
