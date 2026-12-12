@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.value }}
+      synology_revision: ${{ steps.version.outputs.synology_revision }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,9 +38,12 @@ jobs:
             printf 'Для этой версии ожидается тег v%s.\n' "$version" >&2
             exit 1
           fi
-          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          revision="$(python3 -B scripts/synology_spk.py "$version")"
+          printf 'value=%s\nsynology_revision=%s\n' "$version" "$revision" >> "$GITHUB_OUTPUT"
       - name: Test release publishing
-        run: python3 -B scripts/test-publish-release.py
+        run: |
+          python3 -B scripts/test-publish-release.py
+          python3 -B scripts/test-synology-spk.py
 
   checks:
     uses: ./.github/workflows/release-check.yml
@@ -89,14 +93,20 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
+  synology:
+    needs: metadata
+    uses: ./.github/workflows/synology-package.yml
+
   release:
-    needs: [metadata, checks, desktop, android]
+    needs: [metadata, checks, desktop, android, synology]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+      DSM_REVISION: ${{ needs.metadata.outputs.synology_revision }}
+      DSM_SHA256: ${{ needs.synology.outputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -109,6 +119,10 @@ jobs:
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/android
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.synology.outputs.artifact_id }}
+          path: ${{ runner.temp }}/synology
       - name: Verify and assemble release assets
         shell: bash
         run: |
@@ -137,9 +151,14 @@ jobs:
               raise SystemExit('Метаданные обновления Android не соответствуют APK.')
           PY
           cp "$apk" "$apk.json" "$release/"
+
+          spk="$RUNNER_TEMP/synology/foliowake-$RELEASE_VERSION-$DSM_REVISION-dsm7-v1000.spk"
+          printf '%s  %s\n' "$DSM_SHA256" "$spk" | sha256sum --strict -c -
+          python3 -B scripts/synology_spk.py "$RELEASE_VERSION" "$spk"
+          cp "$spk" "$release/"
           (
             cd "$release"
-            sha256sum -- *.zip *.apk *.apk.json > SHA256SUMS
+            sha256sum -- *.zip *.apk *.apk.json *.spk > SHA256SUMS
             sha256sum --strict -c SHA256SUMS
           )
           awk -v version="$RELEASE_VERSION" '
