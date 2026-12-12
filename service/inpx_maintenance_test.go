@@ -17,7 +17,11 @@ import (
 func TestMaintainINPXRefreshesReadOnlyFolderThroughRestart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	dataDir, folder := t.TempDir(), t.TempDir()
+	dataDir, mount := t.TempDir(), filepath.Join(t.TempDir(), "mount")
+	folder := filepath.Join(mount, "books")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
 	writeBook := func(name string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(folder, name+".txt"), []byte("Тестовый текст"), 0600); err != nil {
@@ -91,8 +95,8 @@ func TestMaintainINPXRefreshesReadOnlyFolderThroughRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertINPXUnchanged(t, books, info)
-	offline := folder + "-offline"
-	if err := os.Rename(folder, offline); err != nil {
+	offline := mount + "-offline"
+	if err := os.Rename(mount, offline); err != nil {
 		t.Fatal(err)
 	}
 	def.MaintainINPX = true
@@ -105,7 +109,7 @@ func TestMaintainINPXRefreshesReadOnlyFolderThroughRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertINPXUnchanged(t, books, info)
-	if err := os.Rename(offline, folder); err != nil {
+	if err := os.Rename(offline, mount); err != nil {
 		t.Fatal(err)
 	}
 	waitMaintainedINPX(t, app, def, "books", 2)
