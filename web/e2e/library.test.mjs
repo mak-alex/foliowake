@@ -29,6 +29,52 @@ before(async () => {
   });
 });
 
+test("browser-release-check Владелец проверяет стабильный выпуск из настроек", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const releaseURL = "https://github.com/mak-alex/foliowake/releases/tag/v0.4.0";
+  const notes = "Плавная прокрутка.\n<em id='release-note-markup'>Новые форматы.</em>";
+  let checks = 0;
+  await page.route("**/api/v1/updates/check", async (route) => {
+    assert.equal(route.request().method(), "POST");
+    const current = (await page.request.get(origin + "/api/v1/health").then((response) => response.json())).version;
+    if (++checks === 1) return route.fulfill({ status: 502, json: { error: "GitHub недоступен" } });
+    return route.fulfill({ json: checks === 2 ? { current, latest: "0.4.0", release_url: releaseURL, notes, newer: true }
+      : { current, latest: current, release_url: "https://github.com/mak-alex/foliowake/releases/tag/v" + current, newer: false } });
+  });
+  await page.goto(origin + "/#settings");
+  await page.getByRole("button", { name: "Обновления", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Обновления Foliowake" });
+  await dialog.getByText("Текущая версия", { exact: false }).waitFor();
+  assert.equal(checks, 0, "Открытие настроек и диалога не запускает проверку");
+  const check = dialog.getByRole("button", { name: "Проверить обновления", exact: true });
+  await check.click();
+  await dialog.getByText("GitHub недоступен", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Выпуски на GitHub", exact: true }).getAttribute("href"), "https://github.com/mak-alex/foliowake/releases");
+  assert.equal(await check.isEnabled(), true);
+  await check.click();
+  await dialog.getByText("Доступно обновление", { exact: true }).waitFor();
+  await dialog.getByText("Последняя стабильная версия 0.4.0", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Открыть выпуск на GitHub" }).getAttribute("href"), releaseURL);
+  assert.ok((await dialog.textContent()).includes(notes));
+  assert.equal(await dialog.locator("#release-note-markup").count(), 0);
+  await check.click();
+  await dialog.getByText("Новых обновлений нет", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText("Что изменилось", { exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers(), "X-LibreShelf-Access": "reader" };
+    delete headers["x-libreshelf-release-check"];
+    await route.fulfill({ response, headers });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Обновления", exact: true }).count(), 0);
+  assert.equal(checks, 3);
+});
+
 test("browser-lan-reader Домашний каталог уточняет карточку и открывает читалку без входа", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const owner = new URL(page.url()).origin;
