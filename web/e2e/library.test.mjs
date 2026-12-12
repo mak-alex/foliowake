@@ -610,6 +610,48 @@ test("browser-drawer Главная, шторка и быстрая смена �
   assert.equal(await drawer.isVisible(), false);
 });
 
+test("browser-theme-paper Переключатель оболочки сохраняет выбранную страницу", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { colorScheme: "dark" });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.getByRole("button", { name: "Настройки чтения", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Удобное чтение" });
+  await settings.getByRole("combobox", { name: "Тема страницы", exact: true }).selectOption("paper");
+  await settings.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await settings.waitFor({ state: "hidden" });
+  await readText(page);
+  const appearance = () => page.locator("#book-frame").evaluate((frame) => {
+    const root = getComputedStyle(document.documentElement);
+    const paper = frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement);
+    return {
+      shell: root.getPropertyValue("--bg").trim(),
+      chrome: document.querySelector('meta[name="theme-color"]').content,
+      paper: paper.backgroundColor,
+      ink: paper.color,
+      scheme: paper.colorScheme,
+    };
+  });
+  const palette = { paper: "rgb(250, 250, 250)", ink: "rgb(39, 42, 46)", scheme: "light" };
+  const graphite = { shell: "#10151c", chrome: "#10151c", ...palette };
+  const sepia = { shell: "#eee5d6", chrome: "#eee5d6", ...palette };
+  assert.deepEqual(await appearance(), graphite);
+  await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
+  assert.deepEqual(await appearance(), sepia);
+  await page.locator(".reader-toolbar [data-action=reader-focus]").click();
+  await page.locator(".app-shell.reader-focus").waitFor();
+  await readText(page);
+  assert.deepEqual(await appearance(), sepia);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await readText(page);
+  assert.deepEqual(await appearance(), sepia);
+  await page.getByRole("button", { name: "Ночной режим · графит", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "graphite");
+  assert.deepEqual(await appearance(), graphite);
+});
+
 for (const mobile of [false, true]) {
   test("browser-header-geometry " + (mobile ? "Android 360 px" : "настольный браузер"), { timeout: 35000 }, async (t) => {
     const { page } = await openLibrary(t, mobile ? {
