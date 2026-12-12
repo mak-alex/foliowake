@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/format"
 	"libreshelf/jobs"
 	"libreshelf/reader"
 	"libreshelf/source"
@@ -80,7 +81,7 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 	if toc == nil {
 		toc = []book.TOCEntry{}
 	}
-	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: mergeMetadata(record.Metadata, doc.Metadata, a.preferFileMetadata(record)), Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages, Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding}, nil
+	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata), Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages, Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding}, nil
 }
 
 // EnrichBook извлекает сведения по явному действию, сохраняя ручные исправления.
@@ -258,15 +259,7 @@ func (a *App) enrichBookMetadata(ctx context.Context, id string, localArchives b
 }
 
 func (a *App) storeDocumentMetadata(ctx context.Context, r catalog.Record, doc *book.Document) error {
-	preferFile := a.preferFileMetadata(r)
-	base := r.Metadata
-	if r.MetadataSource == catalog.MetadataOriginINPX && doc.Metadata.Title != "" {
-		member := filepath.Base(r.Location.Member)
-		if base.Title == strings.TrimSuffix(member, filepath.Ext(member)) {
-			base.Title = ""
-		}
-	}
-	metadata := mergeMetadata(base, doc.Metadata, preferFile)
+	metadata := a.documentMetadata(r, doc.Metadata)
 	if metadata.Language == "" || metadata.Language == "und" {
 		metadata.Language = detectLanguage(doc)
 	}
@@ -293,6 +286,33 @@ func (a *App) storeDocumentMetadata(ctx context.Context, r catalog.Record, doc *
 		}
 	}
 	return nil
+}
+
+func (a *App) documentMetadata(r catalog.Record, found book.Metadata) book.Metadata {
+	base := r.Metadata
+	comic := format.IsComic(r.Format)
+	if comic && r.MetadataState == "manual" {
+		return base
+	}
+	if r.MetadataSource == catalog.MetadataOriginINPX && found.Title != "" {
+		member := filepath.Base(r.Location.Member)
+		if base.Title == strings.TrimSuffix(member, filepath.Ext(member)) {
+			base.Title = ""
+		}
+	}
+	metadata := mergeMetadata(base, found, a.preferFileMetadata(r))
+	if comic && r.Location.URL == "" && (r.MetadataSource == "" || r.MetadataSource == "catalog" || r.MetadataSource == "embedded") {
+		if found.Series != "" {
+			metadata.Series = found.Series
+		}
+		if found.SeriesVolume != "" {
+			metadata.SeriesVolume = found.SeriesVolume
+		}
+		if found.SeriesNumber != "" {
+			metadata.SeriesNumber, metadata.SeriesIndex = found.SeriesNumber, found.SeriesIndex
+		}
+	}
+	return metadata
 }
 
 func mergeMetadata(base, found book.Metadata, preferFound bool) book.Metadata {

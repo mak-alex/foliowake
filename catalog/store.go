@@ -310,22 +310,38 @@ const upsertRowValues = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 const useScannedMetadata = "books.metadata_state IN ('basic','failed') AND books.metadata_source<>'" + MetadataOriginINPX + "'"
 
+const comicHasIssue = `COALESCE(json_extract(books.metadata,'$.series_number'),'')<>'' OR COALESCE(json_extract(books.metadata,'$.series_index'),0)<>0`
+const backfillComicSeries = `books.metadata_state='enriched' AND books.metadata_source IN ('catalog','embedded')
+ AND books.format=excluded.format AND excluded.format IN ('cbr','cbz') AND excluded.series<>''
+ AND (excluded.source_key LIKE 'file:%' OR excluded.source_key LIKE 'zip:%')
+ AND (books.series='' OR (NOT (` + comicHasIssue + `) AND COALESCE(json_extract(excluded.metadata,'$.series_number'),'')<>'')
+   OR (COALESCE(json_extract(books.metadata,'$.series_volume'),'')='' AND json_extract(excluded.metadata,'$.series_volume') IS NOT NULL))`
+
+const comicSeries = `COALESCE(NULLIF(books.series,''),excluded.series)`
+const withScannedComicSeries = `json_patch(books.metadata,json_object(
+ 'series',` + comicSeries + `,
+ 'series_volume',COALESCE(NULLIF(json_extract(books.metadata,'$.series_volume'),''),json_extract(excluded.metadata,'$.series_volume')),
+ 'series_number',CASE WHEN ` + comicHasIssue + ` THEN json_extract(books.metadata,'$.series_number') ELSE json_extract(excluded.metadata,'$.series_number') END,
+ 'series_index',CASE WHEN ` + comicHasIssue + ` THEN json_extract(books.metadata,'$.series_index') ELSE json_extract(excluded.metadata,'$.series_index') END))`
+
 const upsertSQL = `INSERT INTO books(id,account_id,source_id,source_key,library_id,metadata,title,title_norm,author_text,author_norm,language,genres,series,description,format,size,location,archive,member,availability,index_deleted,source_sig,seen_generation,added_at,updated_at)
  VALUES` + upsertRowValues + `
  ON CONFLICT(id) DO UPDATE SET
- metadata_state=CASE WHEN books.metadata_state='failed' THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,metadata=CASE WHEN ` + useScannedMetadata + ` THEN excluded.metadata ELSE books.metadata END,
+ metadata_state=CASE WHEN books.metadata_state='failed' THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,
+ metadata=CASE WHEN ` + useScannedMetadata + ` THEN excluded.metadata WHEN ` + backfillComicSeries + ` THEN ` + withScannedComicSeries + ` ELSE books.metadata END,
  title=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title ELSE books.title END,
  title_norm=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title_norm ELSE books.title_norm END,
  author_text=CASE WHEN ` + useScannedMetadata + ` THEN excluded.author_text ELSE books.author_text END,
  author_norm=CASE WHEN ` + useScannedMetadata + ` THEN excluded.author_norm ELSE books.author_norm END,
  language=CASE WHEN ` + useScannedMetadata + ` THEN excluded.language ELSE books.language END,
  genres=CASE WHEN ` + useScannedMetadata + ` THEN excluded.genres ELSE books.genres END,
- series=CASE WHEN ` + useScannedMetadata + ` THEN excluded.series ELSE books.series END,
+ series=CASE WHEN ` + useScannedMetadata + ` THEN excluded.series WHEN ` + backfillComicSeries + ` THEN ` + comicSeries + ` ELSE books.series END,
  description=CASE WHEN ` + useScannedMetadata + ` THEN excluded.description ELSE books.description END,
  format=excluded.format,size=excluded.size,location=excluded.location,archive=excluded.archive,member=excluded.member,
  availability=CASE WHEN excluded.availability='unknown' AND books.location=excluded.location THEN books.availability ELSE excluded.availability END,
  index_deleted=excluded.index_deleted,index_present=1,source_sig=excluded.source_sig,seen_generation=excluded.seen_generation,
- updated_at=CASE WHEN books.source_sig!=excluded.source_sig THEN excluded.updated_at ELSE books.updated_at END`
+ updated_at=CASE WHEN ` + backfillComicSeries + ` THEN MAX(books.updated_at+1,excluded.updated_at)
+   WHEN books.source_sig!=excluded.source_sig THEN excluded.updated_at ELSE books.updated_at END`
 
 // CompleteScan отмечает отсутствие в индексе только после успешного полного обхода.
 func (s *Store) CompleteScan(ctx context.Context, sourceID string, generation int64, complete bool) error {
