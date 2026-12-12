@@ -20,10 +20,17 @@ func TestRejectedImportsDoNotBlockQueueOrLoseOriginals(t *testing.T) {
 	const remoteID = "01020304050607080900112233445566"
 	const contents = "Книга остаётся на устройстве, даже если сервер не принимает оригинал."
 	var lock sync.Mutex
-	var acceptAll bool
+	var acceptAll, denyHealth bool
 	var uploaded, rejected int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
+			lock.Lock()
+			denied := denyHealth
+			lock.Unlock()
+			if denied {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true})
 			return
 		}
@@ -102,12 +109,23 @@ func TestRejectedImportsDoNotBlockQueueOrLoseOriginals(t *testing.T) {
 	s.localStatus(status, httptest.NewRequest("GET", "/android/status", nil))
 	var value struct{ Imports map[string]int }
 	if err := json.Unmarshal(status.Body.Bytes(), &value); err != nil || value.Imports["pending"] != 4 ||
-		value.Imports["rejected"] != 4 || strings.Contains(status.Body.String(), "служебным") {
+		value.Imports["rejected"] != 4 || value.Imports["sent"] != 1 || strings.Contains(status.Body.String(), "служебным") {
 		t.Fatalf("состояние импорта: %s; %v", status.Body, err)
 	}
 
 	lock.Lock()
-	acceptAll = true
+	denyHealth = true
+	lock.Unlock()
+	s.syncOffline()
+	status = httptest.NewRecorder()
+	s.localStatus(status, httptest.NewRequest("GET", "/android/status", nil))
+	value.Imports = nil
+	if err := json.Unmarshal(status.Body.Bytes(), &value); err != nil || value.Imports["auth"] != 1 ||
+		value.Imports["pending"] != 4 || s.online.Load() {
+		t.Fatalf("отказ при проверке входа: %s; %v", status.Body, err)
+	}
+	lock.Lock()
+	acceptAll, denyHealth = true, false
 	lock.Unlock()
 	for id, issue := range s.local.importFailed {
 		issue.retry = time.Time{}

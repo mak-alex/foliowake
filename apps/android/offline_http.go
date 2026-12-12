@@ -31,7 +31,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var downloaded, pending, conflicts int
-	imports := map[string]int{}
+	imports := map[string]int{"sent": l.importsSent}
 	pendingBookStates := []string{}
 	var opdsAvailable bool
 	for _, catalog := range l.opds {
@@ -76,6 +76,9 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mode := ""
+	if imports["pending"] > 0 && s.offlineAuthFailed.Load() {
+		imports["auth"] = 1
+	}
 	if s.pair.origin != nil {
 		mode = "token"
 		if s.pair.accountID != "" {

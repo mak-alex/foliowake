@@ -665,7 +665,8 @@ function updateConnection() {
     const imports = status?.imports;
     const label = status?.conflicts
       ? tr("Есть различия между устройствами", "Changes differ across devices")
-      : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
+      : imports?.auth ? tr("Проверьте вход на сервер", "Check your server sign-in")
+        : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
         : imports?.active ? tr("Отправляем книги", "Uploading books") + ` · ${n(imports.pending)}`
           : imports?.pending && (imports.rejected || imports.access || imports.file || status.offline_writes === false)
             ? tr("Есть неотправленные книги", "Some books were not uploaded")
@@ -2296,7 +2297,8 @@ function mobileServerHTML() {
     const importStatus = imports?.pending ? [
       tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
       !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
-      status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
+      imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.")
+        : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
       status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
       imports.active ? tr("Отправляем книгу…", "Uploading a book…") : "",
       imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
@@ -8673,7 +8675,11 @@ async function refreshAndroidStatus(checkNow = false) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
   settleAndroidBookStates(next, request);
-  const uploadedBook = next.online && (previous.imports?.pending || 0) > (next.imports?.pending || 0);
+  const uploadedBook = next.online && (previous.imports?.sent || 0) < (next.imports?.sent || 0);
+  if (uploadedBook) {
+    controllers.get("overview-facets")?.abort();
+    facetRequest = null;
+  }
   if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded || uploadedBook) {
     selectFacetScope();
     clearFailedImages();

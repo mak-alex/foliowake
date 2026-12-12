@@ -142,6 +142,7 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 	if l.setLocked(id, current) != nil {
 		return "retry"
 	}
+	l.importsSent++
 	return ""
 }
 

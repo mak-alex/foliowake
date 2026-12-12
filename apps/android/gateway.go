@@ -56,6 +56,7 @@ type readerSession struct {
 	discoveredAPK      atomic.Pointer[url.URL]
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	offlineWrites      atomic.Bool
+	offlineAuthFailed  atomic.Bool
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
 	playback           *nativePlayback
@@ -85,7 +86,11 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 }
 
 func (s *readerSession) probe(ctx context.Context) (err error) {
-	defer func() { s.online.Store(err == nil) }()
+	authFailed := false
+	defer func() {
+		s.offlineAuthFailed.Store(authFailed)
+		s.online.Store(err == nil)
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
@@ -99,8 +104,10 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusUnauthorized:
+		authFailed = true
 		return errors.New("Сеанс доступа недействителен. Войдите снова в настройках сервера")
 	case http.StatusForbidden:
+		authFailed = true
 		return errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
 	case http.StatusOK:
 		var health struct {
