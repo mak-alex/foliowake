@@ -11,6 +11,7 @@ import (
 	"libreshelf/config"
 	"libreshelf/httpapi"
 	"libreshelf/jobs"
+	"libreshelf/mobilehost"
 	"libreshelf/service"
 	"libreshelf/source"
 	"libreshelf/tui"
@@ -53,6 +54,14 @@ func run() error {
 	address := flags.String("addr", "", "адрес HTTP-сервера")
 	openBrowser := flags.Bool("open-browser", false, "открыть локальный каталог в браузере после запуска сервера")
 	apk := flags.String("apk", "", "путь к готовому APK для загрузки с телефона")
+	var webHost, webCert, webKey string
+	var lanWeb bool
+	if command == "serve-mobile" {
+		flags.BoolVar(&lanWeb, "lan-web", false, "открыть чтение по HTTP в подключённой домашней сети")
+		flags.StringVar(&webHost, "web-host", "", "DNS-имя браузерного HTTPS")
+		flags.StringVar(&webCert, "web-cert", "", "файл сертификата и цепочки браузерного HTTPS")
+		flags.StringVar(&webKey, "web-key", "", "файл закрытого ключа браузерного HTTPS")
+	}
 	kind := flags.String("kind", "", "files, inpx или opds")
 	path := flags.String("path", "", "путь к файлу или папке")
 	archiveRoot := flags.String("archive-root", "", "каталог ZIP для INPX")
@@ -69,6 +78,13 @@ func run() error {
 	preview := flags.Bool("preview", false, "проверить копию и показать её состав")
 	restoreMode := flags.String("mode", "new", "режим восстановления: new, merge или replace")
 	maxPages := flags.Int("max-pages", 1, "число последовательных страниц OPDS при сканировании")
+	var registerOnly, scanAtStart bool
+	if command == "import" {
+		flags.BoolVar(&registerOnly, "register-only", false, "сохранить источник без индексирования и копирования книг")
+	}
+	if command == "serve" || command == "serve-mobile" {
+		flags.BoolVar(&scanAtStart, "scan-sources", false, "проверить включённые локальные источники в фоне")
+	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -121,9 +137,24 @@ func run() error {
 		return err
 	}
 	defer app.Close()
+	if scanAtStart {
+		for _, def := range app.Config().Sources {
+			if def.Enabled && def.Kind != "opds" {
+				if _, err := app.ScanSource(def.ID); err != nil {
+					fmt.Fprintln(os.Stderr, "Не удалось запустить проверку источника:", err)
+				}
+			}
+		}
+	}
 	switch command {
 	case "tui":
 		return tui.Run(ctx, app)
+	case "serve-mobile":
+		certificate, err := mobilehost.LoadBrowserCertificate(webHost, webCert, webKey)
+		if err != nil {
+			return err
+		}
+		return serveMobile(ctx, app, *address, *apk, certificate, lanWeb)
 	case "serve":
 		c := app.Config()
 		if *apk == "" {
@@ -194,7 +225,7 @@ func run() error {
 				return err
 			}
 		}
-		if *kind == "files" && *id == "" {
+		if *kind == "files" && *id == "" && !registerOnly {
 			imported, recognized, err := app.ImportBookPath(ctx, *path)
 			if recognized {
 				if err != nil {
@@ -211,9 +242,19 @@ func run() error {
 				return writeJSON(imported, *output)
 			}
 		}
+		if registerOnly && *id == "" {
+			for _, def := range app.Config().Sources {
+				if def.Kind == *kind && def.Path == *path && def.ArchiveRoot == *archiveRoot && def.URL == *remoteURL {
+					return writeJSON(def, *output)
+				}
+			}
+		}
 		def, err := app.SaveSource(source.Definition{ID: *id, Kind: *kind, Name: *name, Path: *path, ArchiveRoot: *archiveRoot, URL: *remoteURL, Enabled: true, Recursive: true, IncludeDeleted: *deleted, MaxPages: *maxPages})
 		if err != nil {
 			return err
+		}
+		if registerOnly {
+			return writeJSON(def, *output)
 		}
 		job, err := app.ScanSource(def.ID)
 		if err != nil {
@@ -377,9 +418,11 @@ func usage() {
 
   libreshelf tui   --data DIR
   libreshelf serve --data DIR [--addr 127.0.0.1:7410] [--open-browser]
+  libreshelf serve-mobile --data DIR [--addr 0.0.0.0:7410] [--lan-web] [--apk FILE]
+                        [--web-host NAME --web-cert CERT.pem --web-key KEY.pem]
   libreshelf demo  --data DIR
   libreshelf import --data DIR --path COLLECTION.inpx --archive-root BOOKS_DIR
-  libreshelf import --data DIR --path BOOK_OR_DIRECTORY
+  libreshelf import --data DIR --path BOOK_OR_DIRECTORY [--register-only]
   libreshelf import --data DIR --kind opds --url https://example.org/opds
   libreshelf scan --data DIR [--id SOURCE_ID]
   libreshelf list --data DIR --q QUERY [--language ru] [--format epub]
@@ -394,6 +437,7 @@ func usage() {
   libreshelf restore --from backup.json --preview --data CLOSED_PROFILE
   libreshelf restore --from backup.json --mode merge|replace --data CLOSED_PROFILE
 
+Флаг --scan-sources запускает фоновое индексирование источников сервера.
 GUI MyGo собирается из apps/desktop. Все параметры сохраняются в settings.json.
 Флаг --data выбирает общий каталог GUI, TUI и сервера.`)
 }

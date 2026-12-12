@@ -112,8 +112,8 @@ func (s *readerSession) updateInfo(ctx context.Context, installedVersion func(co
 
 func updateManifest(ctx context.Context, client *http.Client, address string) (web.AndroidPackage, error) {
 	var build web.AndroidPackage
-	found, err := updateJSON(ctx, client, address, &build, 4096)
-	if err != nil || !found {
+	status, err := updateJSON(ctx, client, address, &build, 4096)
+	if err != nil || status != http.StatusOK {
 		return web.AndroidPackage{}, err
 	}
 	if !build.Valid() {
@@ -122,28 +122,28 @@ func updateManifest(ctx context.Context, client *http.Client, address string) (w
 	return build, nil
 }
 
-func updateJSON(ctx context.Context, client *http.Client, address string, target any, limit int64) (bool, error) {
+func updateJSON(ctx context.Context, client *http.Client, address string, target any, limit int64) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return false, errors.New("Не удалось подготовить проверку обновления")
+		return 0, errors.New("Не удалось подготовить проверку обновления")
 	}
 	req.Header.Set("Accept", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
-		return false, errors.New("Сервер обновлений недоступен. Повторите проверку позже")
+		return 0, errors.New("Сервер обновлений недоступен. Повторите проверку позже")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusNoContent {
-		return false, nil
+		return response.StatusCode, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return false, errors.New("Сервер не смог проверить обновление. Повторите проверку позже")
+		return response.StatusCode, errors.New("Сервер не смог проверить обновление. Повторите проверку позже")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || int64(len(data)) > limit || json.Unmarshal(data, target) != nil {
-		return false, errors.New("Сервер вернул некорректное описание обновления")
+		return response.StatusCode, errors.New("Сервер вернул некорректное описание обновления")
 	}
-	return true, nil
+	return response.StatusCode, nil
 }
 
 func (s *readerSession) updateStatus(w http.ResponseWriter, r *http.Request) {

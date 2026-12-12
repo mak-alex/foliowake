@@ -90,7 +90,7 @@ func TestOwnerHTTPSUpgradeReopensPreviousOfflineLibrary(t *testing.T) {
 	}
 	before.close()
 
-	newPair.keepOwnerCache(old)
+	newPair.keepConnectionCache(old)
 	if err := files.save(newPair); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestOwnerHTTPSUpgradeReopensPreviousOfflineLibrary(t *testing.T) {
 		t.Fatalf("Смена подключения потеряла скачанную книгу: %v", err)
 	}
 	newPair.ownerHTTPCache = false
-	newPair.keepOwnerCache(restoredPair)
+	newPair.keepConnectionCache(restoredPair)
 	if !newPair.ownerHTTPCache {
 		t.Fatal("Повторное подключение по тому же защищённому адресу потеряло кэш")
 	}
@@ -126,7 +126,7 @@ func TestOwnerHTTPSUpgradeReopensPreviousOfflineLibrary(t *testing.T) {
 		{origin: newPair.origin, pin: pin, token: ownerToken, accountID: "family", device: true},
 		{origin: newPair.origin, pin: pin, token: ownerToken, accountID: "family"},
 	} {
-		other.keepOwnerCache(old)
+		other.keepConnectionCache(old)
 		if other.ownerHTTPCache {
 			t.Fatalf("Постороннее подключение получило кэш владельца: %s", other.origin)
 		}

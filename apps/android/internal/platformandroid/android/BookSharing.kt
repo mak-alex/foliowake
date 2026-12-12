@@ -20,6 +20,7 @@ internal object BookSharing {
     private val tokenPattern = Regex("[0-9a-f-]{36}")
     private val profilePattern = Regex("local|[0-9a-f]{64}")
     private val originalPattern = Regex("[0-9a-f]{32}\\.(fb2|epub|mobi|azw|prc|azw3|kf8|txt|pdf|cbr|cbz)")
+    private val archivePattern = Regex("book-[0-9]+\\.zip")
     private fun grants(context: Context) = File(context.cacheDir, "book-shares")
     private fun authority(context: Context) = context.packageName + ".book-share"
 
@@ -52,8 +53,10 @@ internal object BookSharing {
     }
 
     private fun original(context: Context, path: String): File {
-        val root = File(context.filesDir, "LibreShelf/offline").canonicalFile
         val file = File(path).canonicalFile
+        val archives = File(context.cacheDir, "libreshelf-book-share-zip").canonicalFile
+        if (file.parentFile == archives && archivePattern.matches(file.name) && file.isFile) return file
+        val root = File(context.filesDir, "LibreShelf/offline").canonicalFile
         val profile = file.parentFile
         require(profile != null && profile.parentFile == root && profilePattern.matches(profile.name) &&
             originalPattern.matches(file.name) && file.isFile)
@@ -89,6 +92,7 @@ internal object BookSharing {
     fun mime(file: File, name: String): String = when (file.extension) {
         "cbr" -> "application/vnd.comicbook-rar"
         "cbz" -> "application/vnd.comicbook+zip"
+        "zip" -> "application/zip"
         "epub" -> "application/epub+zip"
         "fb2" -> if (name.endsWith(".zip", ignoreCase = true)) "application/zip" else "application/x-fictionbook+xml"
         "pdf" -> "application/pdf"

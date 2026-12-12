@@ -77,4 +77,5 @@ func (a *mobileApp) reopenLibrary(previous *mygo.Window) {
 		log.Printf("Не удалось восстановить экран библиотеки: %v", err)
 	}
 	previous.Destroy()
+	a.drainReceivedBooks()
 }

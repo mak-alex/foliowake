@@ -122,6 +122,13 @@ func TestGatewayKeepsTokenUpstreamAndPreservesReaderRequests(t *testing.T) {
 	const token = "123456789abcdefghijklmnopqrstuvwx"
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/settings" {
+			if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+				t.Error("при проверке сервера переданы данные входа")
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		calls.Add(1)
 		if r.Host != "192.168.1.12:19560" || r.Header.Get("Authorization") != "Bearer "+token ||
 			r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Cookie") != "" {
