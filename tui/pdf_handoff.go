@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-func (m *model) showPDFHandoff() {
-	if m.document == nil || m.document.Format != "pdf" || m.document.Capabilities.Text {
+func (m *model) showPageHandoff() {
+	if m.document == nil || !m.document.Capabilities.FixedLayout || m.document.Capabilities.Text {
 		return
 	}
 	if !m.document.Capabilities.PageRendering {
@@ -34,7 +34,7 @@ func (m *model) showPDFHandoff() {
 	if runtime.GOOS == "darwin" {
 		desktop = "open -n -a Foliowake --args"
 	}
-	m.dialog = &dialog{kind: "help", title: "Графический просмотр PDF · страница " + physical, help: strings.Join([]string{
+	m.dialog = &dialog{kind: "help", title: "Графический просмотр " + strings.ToUpper(m.document.Format) + " · страница " + physical, help: strings.Join([]string{
 		"Завершите TUI (Ctrl+Q), чтобы освободить каталог данных.",
 		"",
 		"Для установленного Foliowake в macOS/Linux:",

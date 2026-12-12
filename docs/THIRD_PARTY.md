@@ -30,6 +30,7 @@ GigaEdge использует отдельно устанавливаемый [S
 | `github.com/mattn/go-isatty` | `v0.0.24` | [LICENSE](third_party/github.com_mattn_go-isatty@v0.0.24/LICENSE) |
 | `github.com/mattn/go-runewidth` | `v0.0.16` | [LICENSE](third_party/github.com_mattn_go-runewidth@v0.0.16/LICENSE) |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | [LICENSE](third_party/github.com_ncruces_go-strftime@v1.1.0/LICENSE) |
+| `github.com/nwaples/rardecode/v2` | `v2.4.6` | [LICENSE](third_party/github.com_nwaples_rardecode_v2@v2.4.6/LICENSE) |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | [LICENSE](third_party/github.com_remyoudompheng_bigfft@v0.0.0-20230129092748-24d4a6f8daec/LICENSE) |
 | `github.com/pion/opus` | `v0.1.0` (Android) | [LICENSE](third_party/github.com_pion_opus@v0.1.0/LICENSE), [MIT](third_party/github.com_pion_opus@v0.1.0/MIT.txt) |
 | `github.com/rivo/uniseg` | `v0.4.3` | [LICENSE.txt](third_party/github.com_rivo_uniseg@v0.4.3/LICENSE.txt) |
@@ -46,7 +47,7 @@ GigaEdge использует отдельно устанавливаемый [S
 | `golang.org/x/telemetry` | `v0.0.0-20240228155512-f48c80bd79b2` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
 | `golang.org/x/term` | `v0.38.0` | [LICENSE](third_party/golang.org_x_term@v0.38.0/LICENSE) |
 | `golang.org/x/term` | `v0.46.0` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
-| `golang.org/x/text` | `v0.32.0` | [LICENSE](third_party/golang.org_x_text@v0.32.0/LICENSE) |
+| `golang.org/x/text` | `v0.42.0` | [LICENSE](third_party/golang.org_x_text@v0.42.0/LICENSE) |
 | `golang.org/x/text` | `v0.43.0` | [LICENSE](third_party/golang.org_x_text@v0.43.0/LICENSE) |
 | `golang.org/x/tools` | `v0.52.0` | [LICENSE](third_party/golang.org_x_tools@v0.52.0/LICENSE) |
 | `golang.org/x/xerrors` | `v0.0.0-20190717185122-a985d3407aa7` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |

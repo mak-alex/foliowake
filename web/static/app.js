@@ -4665,7 +4665,7 @@ function pdfHTML() {
   const pages = spread
     ? `<div class="pdf-page-pair" style="width:${r.zoom}%">${first}${pdfSheetHTML(r, r.page + 1, "pdf-facing-page-image")}</div>`
     : first;
-  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
+  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(r.book.format === "cbr" ? tr("Не удалось открыть изображение комикса.", "Could not open this comic page.") : tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
 }
 
 function rememberPDFScroll(r) {
@@ -6710,7 +6710,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.cbr,.txt,.text,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
