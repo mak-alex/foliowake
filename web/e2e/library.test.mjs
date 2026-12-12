@@ -1160,14 +1160,100 @@ test("browser-20 Сложный фильтр показывает предвар
   assert.ok(formats.every((format) => ["FB2", "TXT"].includes(format)), JSON.stringify(formats));
   await page.getByRole("button", { name: "Сохранить условие как полку", exact: true }).click();
   await dialog.locator('[name="name"]').fill("Только FB2 и TXT");
-  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  const collectionsURL = new URL("/api/v1/collections", page.url()).href;
+  const collectionRead = Promise.withResolvers(), deferredRead = Promise.withResolvers();
+  await page.route(collectionsURL, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    collectionRead.resolve();
+    await deferredRead.promise;
+    return route.fulfill({ status: 504, json: { error: "Сервер не успел загрузить список коллекций" } });
+  });
+  try {
+    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await collectionRead.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    const receipt = page.getByRole("status").filter({ hasText: "Коллекция сохранена" });
+    await receipt.waitFor();
+    const timeout = page.waitForResponse((response) => response.url() === collectionsURL && response.status() === 504);
+    deferredRead.resolve();
+    await timeout;
+    await receipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).click();
+    await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+  } finally {
+    deferredRead.resolve();
+  }
   await page.getByRole("button", { name: "Сбросить", exact: true }).click();
   await page.locator(".book-card .pill").getByText("EPUB", { exact: true }).first().waitFor();
   await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).click();
   await page.getByRole("button", { name: "Только FB2 и TXT", exact: true }).click();
   await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
   assert.deepEqual((await page.locator(".book-card .pill").allTextContents()).sort(), formats.sort());
+});
+
+test("browser-android-smart-shelf Предпросмотр и сохранённая полка доступны на устройстве", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const id = "1".repeat(32);
+  const book = { id: "2".repeat(32), format: "epub", metadata: { title: "Локальная книга для умной полки" }, downloaded: true, availability: "present" };
+  let saved;
+  const remoteRules = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1, pending: Number(!!saved?.sync_pending) } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections" && route.request().method() === "POST") {
+      saved = { ...route.request().postDataJSON(), id, sync_pending: true };
+      return route.fulfill({ json: saved });
+    }
+    if (pathname === `/api/v1/collections/${id}` && route.request().method() === "PATCH") {
+      saved = { ...route.request().postDataJSON(), id };
+      return route.fulfill({ json: saved });
+    }
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: saved ? [saved] : [] } });
+    if (pathname === "/api/v1/books") {
+      const rules = searchParams.get("rules");
+      if (rules && searchParams.get("device") !== "true") remoteRules.push(rules);
+      const items = rules && !rules.includes('"value":"epub"') ? [] : [book];
+      return route.fulfill({ json: { items, total: items.length } });
+    }
+    if (pathname === "/api/v1/facets") return route.fulfill({ json: { total: 1, genres: [], languages: [], formats: [] } });
+    if (pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#collections`);
+  await page.getByRole("button", { name: "Создать коллекцию", exact: true }).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Форматы на устройстве");
+  await dialog.getByRole("radio", { name: "Умная коллекция", exact: true }).check();
+  await dialog.getByText(/Например, условие «Формат равен EPUB»/).waitFor();
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).selectOption("format");
+  const value = dialog.getByRole("combobox", { name: "Значение", exact: true });
+  const preview = dialog.getByRole("button", { name: "Предпросмотр на устройстве", exact: true });
+  await value.selectOption("mobi");
+  await preview.tap();
+  await dialog.getByText("На устройстве нет подходящих книг", { exact: true }).waitFor();
+  await value.selectOption("epub");
+  await preview.tap();
+  await dialog.getByRole("status").getByText(/Локальная книга для умной полки/).waitFor();
+  assert.deepEqual(remoteRules, []);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
+  const localReceipt = page.getByRole("status").filter({ hasText: "Сохранено на устройстве" });
+  await localReceipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).tap();
+  await page.locator(".catalog-main").getByText(book.metadata.title, { exact: true }).waitFor();
+  assert.deepEqual(remoteRules, []);
+
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).tap();
+  const collection = page.locator(".collection-card").filter({ hasText: "Форматы на устройстве" });
+  await collection.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Изменить коллекцию", exact: true }).tap();
+  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Сохранённые форматы");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
+  const receipt = page.getByRole("status").filter({ hasText: "Коллекция сохранена" });
+  await receipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).tap();
+  await page.locator(".catalog-main").getByText(book.metadata.title, { exact: true }).waitFor();
+  assert.equal(saved.name, "Сохранённые форматы");
+  assert.ok(remoteRules.length > 0);
+  assert.equal(await localReceipt.count(), 0);
 });
 
 test("browser-21 Очередь метаданных показывает пропуски за пределами первой страницы", { timeout: 45000 }, async (t) => {
