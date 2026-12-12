@@ -307,8 +307,11 @@ func mergeMetadata(base, found book.Metadata, preferFound bool) book.Metadata {
 	}
 	if base.Series == "" {
 		base.Series = found.Series
+		base.SeriesVolume = found.SeriesVolume
 		base.SeriesIndex = found.SeriesIndex
 		base.SeriesNumber = found.SeriesNumber
+	} else if strings.EqualFold(base.Series, found.Series) && base.SeriesVolume == "" {
+		base.SeriesVolume = found.SeriesVolume
 	}
 	if base.Publisher == "" {
 		base.Publisher = found.Publisher
