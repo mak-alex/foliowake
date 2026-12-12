@@ -19,8 +19,25 @@ var indexText = strings.NewReplacer("\x00", " ", "\x04", " ", "\r\n", " ", "\r",
 // GeneratedComment отличает управляемый индекс от стороннего файла.
 const GeneratedComment = "foliowake-managed-inpx-v1"
 
+// PublicationEntry хранит служебную отметку отдельно от записей .inp.
+const PublicationEntry = "foliowake-publication.info"
+
+const MaxPublicationBytes = 64
+
 // Write сохраняет поток записей в INPX. Публикация готового файла выполняется вызывающей стороной.
 func Write(ctx context.Context, out io.Writer, archiveRoot, name string, enumerate func(func(source.Entry) error) error) error {
+	return write(ctx, out, archiveRoot, name, "", enumerate)
+}
+
+// WriteManaged сохраняет данные и признак версии публикации в одном архиве.
+func WriteManaged(ctx context.Context, out io.Writer, archiveRoot, name, stamp string, enumerate func(func(source.Entry) error) error) error {
+	if len(stamp) == 0 || len(stamp) > MaxPublicationBytes {
+		return fmt.Errorf("некорректная длина отметки публикации INPX")
+	}
+	return write(ctx, out, archiveRoot, name, stamp, enumerate)
+}
+
+func write(ctx context.Context, out io.Writer, archiveRoot, name, stamp string, enumerate func(func(source.Entry) error) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -83,6 +100,15 @@ func Write(ctx context.Context, out io.Writer, archiveRoot, name string, enumera
 			return err
 		}
 		if _, err := io.WriteString(part, file.text); err != nil {
+			return err
+		}
+	}
+	if stamp != "" {
+		entry, err := archive.Create(PublicationEntry)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(entry, stamp); err != nil {
 			return err
 		}
 	}

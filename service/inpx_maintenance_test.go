@@ -172,7 +172,7 @@ func waitMaintainedINPX(t *testing.T, app *App, def source.Definition, kind stri
 		if kind == "comics" {
 			revision = revisions.Comics
 		}
-		if inpxPublishedCurrent(path, path+".json", def.Path, revision) {
+		if inpxPublishedCurrent(path, source.StableKey(def.Path), revision) {
 			read := 0
 			if err := inpx.New().Scan(ctx, source.Definition{Path: path, ArchiveRoot: def.Path}, func(source.Entry) error {
 				read++

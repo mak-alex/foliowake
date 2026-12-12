@@ -1514,6 +1514,93 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
+test("browser-inpx-owner Владелец включает INPX и скачивает его при отключённой папке", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const folder = join(temp, "Папка INPX");
+  await mkdir(folder);
+  await writeFile(join(folder, "Книга.txt"), "Текст книги для индекса.");
+  const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { id: "folder-inpx", kind: "files", name: "INPX источник", path: folder, enabled: true },
+  });
+  assert.ok(response.ok());
+  const scan = await page.request.post(new URL("/api/v1/sources/folder-inpx/scan", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: {},
+  });
+  assert.ok(scan.ok());
+  const statusURL = new URL("/api/v1/sources/folder-inpx/inpx", page.url()).href;
+  async function waitForIndexes(state) {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const response = await page.request.get(statusURL);
+      assert.ok(response.ok());
+      const { items } = await response.json();
+      if (items.length === 2 && items.every((index) => index.state === state)) return;
+      await delay(100);
+    }
+    assert.fail(`Индексы не перешли в состояние ${state}`);
+  }
+  await waitForIndexes("disabled");
+  await drawerToggle(page).click();
+  await page.getByRole("button", { name: "Управление источниками", exact: true }).click();
+  await page.locator(".source-card").filter({ hasText: "INPX источник" })
+    .getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Индексы INPX", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Индексы INPX", exact: true });
+  const enable = dialog.getByRole("button", { name: "Включить автообновление", exact: true });
+  const disable = dialog.getByRole("button", { name: "Выключить автообновление", exact: true });
+  await enable.waitFor();
+
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "reader" } });
+  });
+  await page.reload();
+  const card = page.locator(".source-card").filter({ hasText: "INPX источник" });
+  const protectedINPX = card.getByRole("button", { name: "Индексы INPX", exact: true });
+  await protectedINPX.waitFor();
+  assert.equal(await card.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Обновить", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Добавить источник", exact: true }).count(), 0);
+  await protectedINPX.click();
+  await enable.click();
+  await disable.waitFor();
+  await waitForIndexes("ready");
+  await dialog.getByRole("button", { name: "Обновить статус", exact: true }).click();
+  const books = dialog.getByRole("button", { name: "Скачать индекс книг", exact: true });
+  const comics = dialog.getByRole("button", { name: "Скачать индекс комиксов", exact: true });
+  await books.waitFor();
+  await comics.waitFor();
+  assert.equal(await dialog.getByText(/Последняя публикация/).count(), 2);
+  await rename(folder, folder + "-offline");
+  await waitForIndexes("offline");
+  await dialog.getByRole("button", { name: "Обновить статус", exact: true }).click();
+  await dialog.getByText("Папка недоступна", { exact: true }).first().waitFor();
+  const downloading = page.waitForEvent("download");
+  await books.click();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), "books.inpx");
+  assert.equal((await readFile(await download.path())).subarray(0, 2).toString(), "PK");
+
+  await disable.click();
+  await enable.waitFor();
+  await waitForIndexes("disabled");
+  const protectedDownload = page.waitForEvent("download");
+  await comics.click();
+  assert.equal((await protectedDownload).suggestedFilename(), "comics.inpx");
+
+  await page.route("**/api/v1/sources", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const source of body.items) delete source.inpx_access;
+    return route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await card.getByRole("heading", { name: "INPX источник", exact: true }).waitFor();
+  assert.equal(await protectedINPX.count(), 0);
+});
+
 test("browser-16 Стартовый экран и скрытие статистики переживают перезапуск", { timeout: 45000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
@@ -4874,19 +4961,33 @@ test("browser-android-import-bell Колокольчик показывает о
   releaseJobs.resolve();
 });
 
-test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {
+test("browser-mobile-account Вход в семейный профиль и скачивание личного индекса", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
-  await page.route(`${android}/**`, async (route) => {
+  const accountWeb = "https://reader.example.test";
+  let personal = false;
+  const accountRoute = async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/android/status")
-      return route.fulfill({ json: { online: true, connected: true, auth_mode: "token" } });
+      return route.fulfill({ json: { online: true, connected: true, auth_mode: personal ? "profile" : "token" } });
     if (url.pathname === "/android/update") return route.fulfill({ status: 204 });
-    if (url.pathname === "/api/v1/auth/profile") return route.fulfill({ status: 403 });
+    if (url.pathname === "/api/v1/auth/profile") return personal
+      ? route.fulfill({ json: { id: "ab".repeat(16), nickname: "Читатель", device: true } })
+      : route.fulfill({ status: 403 });
+    if (url.pathname === "/api/v1/profile/inpx/books") {
+      assert.equal(personal, true);
+      assert.equal(url.origin, accountWeb);
+      return route.fulfill({ body: "Личный индекс", headers: {
+        "Content-Disposition": 'attachment; filename="books.inpx"',
+        "Content-Type": "application/octet-stream",
+      } });
+    }
     const headers = route.request().headers();
     delete headers.origin;
     return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search, headers }) });
-  });
+  };
+  await page.route(`${android}/**`, accountRoute);
+  await page.route(`${accountWeb}/**`, accountRoute);
   await page.goto(android);
   await openSettings(page);
   await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("account");
@@ -4894,6 +4995,24 @@ test("browser-mobile-account Владелец с токеном может от�
   const signIn = page.getByRole("link", { name: "Войти или создать учётную запись", exact: true });
   assert.equal(await signIn.getAttribute("href"), "/android/account");
   assert.equal(await page.getByRole("button", { name: "Сохранить настройки", exact: true }).count(), 0);
+  const personalBooks = page.getByRole("button", { name: "Скачать личный индекс книг", exact: true });
+  assert.equal(await personalBooks.count(), 0);
+  personal = true;
+  await page.goto(android);
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("account");
+  await page.getByText("Читатель", { exact: true }).waitFor();
+  assert.equal(await personalBooks.count(), 0);
+  await page.goto(accountWeb);
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("account");
+  await page.getByText("Читатель", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Скачать личный индекс комиксов", exact: true }).waitFor();
+  const downloading = page.waitForEvent("download");
+  await personalBooks.tap();
+  const file = await downloading;
+  assert.equal(file.suggestedFilename(), "books.inpx");
+  assert.equal(await readFile(await file.path(), "utf8"), "Личный индекс");
 });
 
 test("browser-android-update Android показывает список изменений и передаёт установку системе", { timeout: 30000 }, async (t) => {

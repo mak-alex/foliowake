@@ -68,6 +68,7 @@ type App struct {
 	archiveForeground atomic.Pointer[time.Time]
 	healthMu          sync.RWMutex
 	sourceHealth      map[string]string
+	inpxChecks        map[string]inpxCheck
 	facetMu           sync.Mutex
 	facetProfile      string
 	facetValue        catalog.Facets
@@ -141,7 +142,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("восстановление личного импорта: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	app := &App{Catalog: db, Settings: settings, DataDir: opts.DataDir, ctx: ctx, cancel: cancel, owner: owner, activeScans: map[string]string{}, sourceHealth: map[string]string{}, managedImport: make(chan struct{}, 1)}
+	app := &App{Catalog: db, Settings: settings, DataDir: opts.DataDir, ctx: ctx, cancel: cancel, owner: owner, activeScans: map[string]string{}, sourceHealth: map[string]string{}, inpxChecks: map[string]inpxCheck{}, managedImport: make(chan struct{}, 1)}
 	app.Metadata = registry.New[metadata.Provider]()
 	metadataClient := &http.Client{Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second}
 	metadataInterval := time.Duration(c.Network.MetadataIntervalMS) * time.Millisecond
@@ -279,8 +280,8 @@ func (a *App) SaveSource(def source.Definition) (source.Definition, error) {
 		return def, err
 	}
 	if def.MaintainINPX && def.Kind == "files" {
-		if info, err := os.Stat(def.Path); err == nil && !info.IsDir() {
-			return def, errors.New("для обновляемого INPX нужна локальная папка")
+		if err := validateINPXSourceFolder(def.Path); err != nil {
+			return def, err
 		}
 	}
 	err := a.Settings.Update(func(c *config.Config) error {

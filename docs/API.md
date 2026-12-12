@@ -85,7 +85,10 @@ Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_
 - `POST /imports`: multipart `files`; до 200 файлов, до `storage.max_book_mb` на файл, до 1 ГиБ на запрос. Файлы копируются в каталог приложения. Один INPX с ZIP создаёт INPX-источник; отдельные книги из той же загрузки — дополнительный файловый источник. Ответ `{source,job,sources:[],jobs:[]}`. Несколько INPX загружаются отдельно. Для большой исходной коллекции используйте подключение по пути: копирование через HTTP не требуется.
 - При частичной постановке в очередь `POST /imports` возвращает HTTP 202 и `pending_scans:[{source_id,error,retry_url}]`. Источники из ответа уже сохранены. Каждый незапущенный обход можно повторить по его `retry_url`.
 
-- `GET /sources`: `{items:Source[]}`.
+- `GET /sources`: `{items:Source[]}`. Поле `inpx_access: true` отмечает возможность просматривать и скачивать индексы файлового источника в сеансе владельца на локальном компьютере или по HTTPS.
+- `GET /sources/{id}/inpx`: состояние индексов файлового источника, `{maintain_inpx,items:[{kind,state,published_at}]}`. Состояния `pending`, `ready`, `offline`, `disabled`, `error`. `published_at` содержит время последней успешной публикации в секундах Unix. Доступно владельцу.
+- `PUT /sources/{id}/inpx`: `{maintain_inpx: true|false}` → сохранённая настройка. Владелец может менять только автообновление INPX существующей папки.
+- `GET /sources/{id}/inpx/{kind}`: скачать последний опубликованный индекс, `kind=books|comics`. Доступно владельцу, в том числе когда обновление приостановлено.
 - `GET /profile/inpx/{kind}`: скачать последний индекс собственных загрузок. `kind` принимает `books` или `comics`. Пока начальная сборка ещё не завершена, ответ HTTP 404. Доступен только активному личному профилю.
 - `POST /sources`: Source → Source. ID назначается сервером, если отсутствует.
 - `POST /sources/preview`: Source → ограниченная выборка с `definition`, `inpx_candidates`, `sampled`, `limited`, `archives_present`, `archives_missing`, `checked`, `matched`, `conflicts`, `can_save`, `warnings`. При указанном `id` проверяется перепривязка существующего локального источника.

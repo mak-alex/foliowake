@@ -2,4 +2,11 @@ package httpapi
 
 import "libreshelf/web"
 
-func mobileRoute(pattern string) bool { return web.AllowsMobileAPI(pattern) }
+func mobileRoute(pattern string) bool {
+	switch pattern {
+	case sourceINPXRoute, sourceINPXSettingRoute, sourceINPXDownloadRoute:
+		return true
+	default:
+		return web.AllowsMobileAPI(pattern)
+	}
+}
