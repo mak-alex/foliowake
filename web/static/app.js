@@ -2199,14 +2199,24 @@ function updateOverviewView() {
 }
 
 let collectionsVersion = 0;
+let displayedShelfRevision = 0;
 const deletingCollections = new Set();
-const collectionDeleteKey = (id) => JSON.stringify([discoveryAccount(), id]);
+const collectionsAccount = () => androidClient ? androidSearchAccount() : discoveryAccount();
+const collectionDeleteKey = (id) => JSON.stringify([collectionsAccount(), id]);
+function acceptCollectionRevision(result) {
+  const revision = result?.shelf_revision;
+  if (!androidClient || !Number.isInteger(revision)) return true;
+  if (revision < Math.max(displayedShelfRevision, S.android?.shelf_revision ?? 0)) return false;
+  displayedShelfRevision = revision;
+  return true;
+}
 
 async function refreshCollections() {
-  const online = S.android?.online, auth = discoveryAccount(), version = collectionsVersion;
+  const online = S.android?.online, auth = collectionsAccount(), version = collectionsVersion;
   const signal = abort("overview-collections");
   const result = await api("/collections", { signal }).catch(() => null);
-  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount() || version !== collectionsVersion) return;
+  if (!result || signal.aborted || online !== S.android?.online || auth !== collectionsAccount() ||
+      version !== collectionsVersion || !acceptCollectionRevision(result)) return;
   const items = result.items || [];
   if (JSON.stringify(items) === JSON.stringify(S.collections)) return;
   S.collections = items;
@@ -2650,13 +2660,17 @@ async function loadHome() {
   const filters = queryString({ ...libraryPreferences(S.config.library), limit: 6 });
   const pins = S.config.library.pinned_shelves || [];
   const sections = S.config.library.home_sections || [];
-  const version = collectionsVersion;
+  const version = collectionsVersion, auth = collectionsAccount();
   await Promise.all(sections.map(async (key) => {
-    const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion);
+    const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion && auth === collectionsAccount());
     try {
       let items = [];
       if (key === "collections") {
-        if (pins.length) items = (await api("/collections", { signal })).items.filter((collection) => pins.includes(collection.id));
+        if (pins.length) {
+          const result = await api("/collections", { signal });
+          if (!current() || !acceptCollectionRevision(result)) return;
+          items = result.items.filter((collection) => pins.includes(collection.id));
+        }
       } else {
         const path = key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
         items = (await api(path, { signal })).items || [];
@@ -4018,12 +4032,13 @@ async function collectionForm(c = {}) {
         <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(androidClient ? tr("Предпросмотр на устройстве", "Preview on device") : tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
       </section>
     </div>`, async (data) => {
-      const auth = discoveryAccount();
+      const auth = collectionsAccount();
       const saved = await api(c.id ? `/collections/${encodeURIComponent(c.id)}` : "/collections", {
         method: c.id ? "PATCH" : "POST",
         body: { name: String(data.get("name")).trim(), description: String(data.get("description") || ""), query: data.get("type") === "smart" ? buildQuery(data) : "" },
       });
-      if (auth !== discoveryAccount()) return;
+      if (auth !== collectionsAccount()) return;
+      collectionsVersion++;
       controllers.get("collection-preview")?.abort();
       S.collections = [...S.collections.filter((collection) => collection.id !== saved.id), saved]
         .sort((first, second) => first.name.localeCompare(second.name));
@@ -4109,7 +4124,7 @@ function updateCollectionsView(animate = false) {
 }
 
 async function removeCollection(id) {
-  const auth = discoveryAccount(), key = collectionDeleteKey(id);
+  const auth = collectionsAccount(), key = collectionDeleteKey(id);
   if (deletingCollections.has(key)) return;
   deletingCollections.add(key);
   updateCollectionsView();
@@ -4117,12 +4132,12 @@ async function removeCollection(id) {
     await api("/collections/" + encodeURIComponent(id), { method: "DELETE" });
   } catch (error) {
     deletingCollections.delete(key);
-    if (auth !== discoveryAccount()) return;
+    if (auth !== collectionsAccount()) return;
     updateCollectionsView();
     throw error;
   }
   deletingCollections.delete(key);
-  if (auth !== discoveryAccount()) return;
+  if (auth !== collectionsAccount()) return;
   collectionsVersion++;
   S.collections = S.collections.filter((collection) => collection.id !== id);
   const pinned = S.config.library.pinned_shelves || [];
@@ -4160,11 +4175,14 @@ async function addToCollection(ids) {
       `<select name="collection_id">${shelves.map((c) => option(c.id, c.name, shelves[0].id)).join("")}</select>`,
     ),
     async (data) => {
+      const auth = collectionsAccount();
       const id = String(data.get("collection_id"));
       await api(`/collections/${encodeURIComponent(id)}/books`, {
         method: "POST",
         body: { book_ids: ids },
       });
+      if (auth !== collectionsAccount()) return;
+      collectionsVersion++;
       toast(tr("Книги добавлены на полку", "Books added to your shelf"));
       await refreshOverview();
     },
@@ -9877,11 +9895,19 @@ async function refreshAndroidStatus(checkNow = false) {
   openNearbyBook();
   showAndroidUpdate(true);
   if (!previous) return;
-  if (S.view === "collections" && previous.online === next.online &&
+  const shelfChanged = previous.shelf_revision !== next.shelf_revision;
+  if (S.view === "collections" && previous.online === next.online && !shelfChanged &&
     (previous.pending !== next.pending || previous.conflicts !== next.conflicts)) void refreshCollections();
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
   if (pairingChanged) {
     S.profile = null;
+    collectionsVersion++;
+    displayedShelfRevision = 0;
+    controllers.get("overview-collections")?.abort();
+    S.collections = [];
+    S.home.collections = [];
+    delete S.filter.collection_id;
+    stopAndroidSearch();
     S.sources = [];
     S.sourcesReady = false;
     clearLibraryDiscovery();
@@ -9934,8 +9960,11 @@ async function refreshAndroidStatus(checkNow = false) {
     if (S.view === "home") fire(loadHome());
     if (S.view !== "reader" && (S.view !== "home" || S.sidebar)) fire(refreshOverview());
   }
-  if (S.view === "library" && S.filter.collection_id && previous.shelf_revision !== next.shelf_revision)
-    fire(loadBooks({ background: true }));
+  if (!pairingChanged && previous.online === next.online && shelfChanged) {
+    if (S.view === "home") fire(loadHome());
+    else if (S.view !== "reader") void refreshCollections();
+    if (S.view === "library" && S.filter.collection_id) fire(loadBooks({ background: true }));
+  }
   const settings = document.getElementById("android-server-settings");
   if (settings && JSON.stringify(previous) !== JSON.stringify(next)) {
     const active = document.activeElement?.getAttribute("href");

@@ -3850,6 +3850,84 @@ test("browser-android-manual-shelf Ручная полка показывает 
   }
 });
 
+test("browser-android-shelf-cache Список полок обновляется по ревизии профиля", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = (id, name) => ({ id: id.repeat(32), name });
+  const cached = shelf("a", "Сохранённая полка");
+  const stale = shelf("b", "Устаревшая полка");
+  const current = shelf("c", "Обновлённая полка");
+  let status = { online: true, connected: true, auth_mode: "account", shelf_revision: 1 };
+  let list = { items: [cached], shelf_revision: 1 };
+  const delayed = Promise.withResolvers(), requested = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let block = false;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") {
+      const snapshot = list;
+      if (block) {
+        block = false;
+        requested.resolve();
+        await delayed.promise;
+        await route.fulfill({ json: snapshot }).catch(() => {});
+        delivered.resolve();
+        return;
+      }
+      return route.fulfill({ json: snapshot }).catch(() => {});
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const shelfButton = (item) => page.getByRole("button", { name: item.name, exact: true });
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const waitForList = () => page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/collections");
+  try {
+    await page.goto(android + "/#collections");
+    await shelfButton(cached).waitFor();
+
+    status = { ...status, shelf_revision: 2 };
+    list = { items: [stale], shelf_revision: 1 };
+    const outdated = waitForList();
+    await refresh();
+    await outdated;
+    await shelfButton(cached).waitFor();
+    assert.equal(await shelfButton(stale).count(), 0);
+
+    status = { ...status, shelf_revision: 3 };
+    list = { items: [current], shelf_revision: 3 };
+    await refresh();
+    await shelfButton(current).waitFor();
+    const offline = waitForList();
+    status = { ...status, online: false };
+    await refresh();
+    await offline;
+    await shelfButton(current).waitFor();
+
+    status = { ...status, online: true, shelf_revision: 4 };
+    list = { items: [cached, current], shelf_revision: 4 };
+    await refresh();
+    await shelfButton(cached).waitFor();
+
+    status = { ...status, shelf_revision: 5 };
+    list = { items: [stale], shelf_revision: 5 };
+    block = true;
+    await refresh();
+    await requested.promise;
+    status = { online: false, connected: false, auth_mode: "", shelf_revision: 0 };
+    list = { items: [], shelf_revision: 0 };
+    await refresh();
+    await shelfButton(current).waitFor({ state: "hidden" });
+    delayed.resolve();
+    await delivered.promise;
+    assert.equal(await shelfButton(stale).count(), 0);
+    assert.equal(await shelfButton(cached).count(), 0);
+  } finally {
+    delayed.resolve();
+  }
+});
+
 test("browser-mobile-apk-opds OPDS остаётся доступен без домашнего сервера и показывает сохранённую книгу", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin;
