@@ -53,6 +53,7 @@
 | **Browse online catalogs** | Browse, search, and import books through OPDS 1.2. Search can also check connected OPDS catalogs when the library has no match. |
 | **Read and listen** | Open FB2, EPUB, MOBI, DRM-free AZW3/KF8 (0.3.3+), TXT, PDF, CBR, and CBZ in the built-in reader. Adjust text size and spacing, enable book-only mode or an E-Ink theme, and add bookmarks and notes. Comics support either reading direction and continuous scrolling. In supported text formats, text-to-speech highlights the passage and saves your place. |
 | **Take books with you** | Save books to Android and import supported files and ZIP archives from Downloads or internal storage. The app skips identical files. A connection to your home server syncs reading positions, notes, collections, and new books. |
+| **Share a book file** | On Android 0.3.4 and later, open the menu on a saved book and choose **Share book**. Android offers installed sharing apps. Choose **Share as ZIP** if Bluetooth needs a compatible format. The recipient can open the file in Foliowake without a home server. |
 | **Share a home library** | Connect Android on the local network using the server address or a QR code. Reader profiles keep their own progress, notes, and collections. Accounts support two-factor authentication. |
 
 You can change the voice and playback speed. On Android ARM64 builds with Phonon, download a Shtorm Slow Q8 or Fast Q8 voice once to listen to saved books offline. [Reading and listening guide](https://github.com/mak-alex/foliowake/wiki/EN-Home)
