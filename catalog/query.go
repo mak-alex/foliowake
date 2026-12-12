@@ -348,6 +348,10 @@ func buildWhere(q Query) (string, []any, error) {
 	if !q.IncludeDeleted {
 		parts = append(parts, `b.index_deleted=0`)
 	}
+	if q.LocalOriginals {
+		// Для отдельных файлов INPX наличие проверяется при выдаче каталога.
+		parts = append(parts, `b.index_present=1 AND (b.availability='present' OR (b.availability='unknown' AND b.archive=''))`)
+	}
 	if q.Availability != "" {
 		parts = append(parts, `b.availability=?`)
 		args = append(args, q.Availability)

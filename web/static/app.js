@@ -63,6 +63,7 @@ const S = {
   lanReader: false,
   releaseVersion: "",
   automaticReleaseCheck: false,
+  opdsPublication: false,
   lanReaderPolicy: false,
   profile: null,
   sidebar: false,
@@ -710,6 +711,7 @@ async function api(path, options = {}) {
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
     scheduleDesktopReleaseCheck();
     S.lanReaderPolicy = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-LAN-Reader-Policy") === "1";
+    S.opdsPublication = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-OPDS-Publication") === "1";
   }
   return value;
 }
@@ -894,6 +896,39 @@ async function showLANReaderPolicy() {
       await api("/lan-reader/sources", { method: "PUT", body: { selected: form.getAll("source") }, reauthenticate: false });
       toast(tr("Доступ к источникам обновлён", "Source access updated"));
     });
+}
+
+async function showOPDSPublication(publication) {
+  if (!S.opdsPublication) return;
+  const state = publication || await api("/opds-publication", { reauthenticate: false });
+  const server = mobileServerState.current;
+  const loopback = /^(?:localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+  const base = [server?.browser_url, server?.secure_url, location.origin].find((value, index) =>
+    value?.startsWith("https://") || index === 2 && loopback);
+  const address = base ? new URL(state.path, base).href : "";
+  const choices = state.sources.map((source) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}" ${state.selected.includes(source.id) ? "checked" : ""}><span>${esc(source.name)}</span></label>`).join("");
+  const copy = (id, label) => btn("mobile-server-copy", label, "copy", "outline", `data-target="${id}"`);
+  const details = state.enabled ? `<div class="stack">
+    ${address
+      ? field(tr("Адрес каталога", "Catalogue address"), input("opds-address", address, "text", 'id="opds-publication-address" readonly'))
+      : `<p>${esc(tr("Откройте HTTPS-адрес сервера, чтобы скопировать адрес каталога.", "Open the server over HTTPS to copy the catalogue address."))}</p>`}
+    ${field(tr("Имя пользователя", "Username"), input("opds-username", state.username, "text", "readonly"))}
+    ${address ? copy("opds-publication-address", tr("Копировать адрес", "Copy address")) : ""}
+    ${state.password ? `<p>${esc(tr("Сохраните пароль. Он показывается один раз.", "Save this password. It is shown once."))}</p>
+      ${field(tr("Пароль OPDS", "OPDS password"), input("opds-password", state.password, "text", 'id="opds-publication-password" readonly autocomplete="off" spellcheck="false"'))}
+      ${copy("opds-publication-password", tr("Копировать пароль", "Copy password"))}` : ""}
+    ${btn("opds-publication-revoke", tr("Отозвать доступ", "Revoke access"), "stop", "outline")}</div>` : "";
+  showModal(tr("Каталог OPDS", "OPDS catalogue"),
+    state.enabled ? tr("Каталог включён", "Catalogue enabled") : tr("Каталог выключен", "Catalogue disabled"),
+    `<div class="stack">${details}<p>${esc(tr("Выберите источники для чтения во внешних читалках.", "Choose the sources that external readers may access."))}</p>
+      ${choices || `<p>${esc(tr("Нет доступных файловых источников.", "No local file sources are available."))}</p>`}
+      ${state.enabled && choices ? `<p class="muted">${esc(tr("Новый пароль отзовёт прежний доступ.", "A new password revokes the existing access."))}</p>` : ""}</div>`,
+    choices ? async (form) => {
+      const saved = await api("/opds-publication", { method: "PUT", body: { selected: form.getAll("source") }, reauthenticate: false });
+      await showOPDSPublication(saved);
+    } : null,
+    state.enabled ? tr("Выдать новый пароль", "Issue a new password") : tr("Включить и выдать пароль", "Enable and issue a password"),
+    { cancelText: tr("Закрыть", "Close") });
 }
 
 let releaseCheckTimer, desktopRelease;
@@ -3166,6 +3201,7 @@ function settingsHTML() {
     <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts"), "key", "small ghost wide") : ""}</div>
     ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates"), "refresh", "small ghost wide") : ""}
     ${S.lanReaderPolicy ? btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP"), "folder", "small ghost wide") : ""}
+    ${S.opdsPublication && S.mobileAccess ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue"), "book", "small ghost wide") : ""}
   </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes") : tr("Изменения применяются после сохранения", "Changes take effect when saved"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings"), "check", "primary")}</footer>` : ""}</div></section>`;
 }
 function settingsContent(draft) {
@@ -3199,6 +3235,10 @@ function settingsContent(draft) {
   if (id === "sources")
     return `<div class="info-box">${icon("folder")}<span>${esc(tr("Добавление, пути и обновление источников доступны в отдельном рабочем разделе. Полная конфигурация также доступна в редакторе JSON.", "Manage source paths and scanning in the dedicated workspace. The full configuration is also available in the JSON editor."))}</span></div>${btn("navigate", tr("Открыть источники", "Open sources"), "folder", "primary", 'data-view="sources"')}`;
   let html = id === "server" ? mobileServerHTML() : "";
+  if (id === "server" && S.opdsPublication) {
+    html += `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers"))}</h3>
+      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue"), "book", "outline")}</section>`;
+  }
   if (id === "storage") {
     html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile"), "undo", "outline")}</div></div>`;
   }
@@ -9053,6 +9093,10 @@ async function action(name, el, event) {
       return showReleaseCheck();
     case "lan-reader-policy":
       return showLANReaderPolicy();
+    case "opds-publication":
+      return showOPDSPublication();
+    case "opds-publication-revoke":
+      return showOPDSPublication(await api("/opds-publication", { method: "DELETE", reauthenticate: false }));
     case "android-check-update": {
       const result = await checkAndroidUpdate(true);
       if (result?.build) return showAndroidUpdate();
