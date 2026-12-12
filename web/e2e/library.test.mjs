@@ -3417,10 +3417,16 @@ test("browser-37 Мобильные инструменты каталога за
   await dialog.getByRole("status").filter({ hasText: /Книг в выдаче: [1-9]/ }).waitFor();
   await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  const chips = page.locator(".filterbar");
-  await chips.getByRole("button", { name: "Сложное условие", exact: true }).waitFor();
-  assert.ok((await chips.boundingBox()).height <= 54);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const geometry = await page.waitForFunction(() => {
+    const chips = document.querySelector(".filterbar");
+    const rule = [...(chips?.querySelectorAll("button") || [])].find((button) => button.textContent.trim() === "Сложное условие");
+    return rule?.getClientRects().length && {
+      height: chips.getBoundingClientRect().height, width: document.documentElement.scrollWidth,
+    };
+  });
+  const { height, width } = await geometry.jsonValue();
+  assert.ok(height <= 54);
+  assert.equal(width, 320);
 });
 
 test("browser-mobile-drawer Касание вне панели фильтров закрывает её без открытия книги", { timeout: 30000 }, async (t) => {
