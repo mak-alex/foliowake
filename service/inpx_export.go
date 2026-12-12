@@ -23,6 +23,10 @@ type INPXExportResult struct {
 
 // ExportINPX публикует обновляемый индекс обычных книг или комиксов из видимых профилю записей.
 func ExportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, output, sourceID string) (INPXExportResult, error) {
+	return exportINPX(ctx, library, archiveRoot, kind, output, sourceID, nil)
+}
+
+func exportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, output, sourceID string, checkpoint func() error) (INPXExportResult, error) {
 	var result INPXExportResult
 	name := "Foliowake Books"
 	switch kind {
@@ -81,6 +85,11 @@ func ExportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, 
 	count := 0
 	err = inpx.Write(ctx, file, root, name, func(yield func(source.Entry) error) error {
 		return library.EnumerateINPX(ctx, sourceID, kind == "comics", func(entry source.Entry) error {
+			if checkpoint != nil && count%128 == 0 {
+				if err := checkpoint(); err != nil {
+					return err
+				}
+			}
 			filename := entry.Location.Archive
 			if filename == "" {
 				filename = entry.Location.Path
@@ -107,6 +116,18 @@ func ExportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, 
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
+	}
+	if checkpoint != nil {
+		if err := checkpoint(); err != nil {
+			return result, err
+		}
+		after, err := os.Stat(root)
+		if err != nil {
+			return result, err
+		}
+		if !os.SameFile(info, after) {
+			return result, errors.New("папка книг стала недоступна во время экспорта INPX")
+		}
 	}
 	if previous == nil {
 		err = os.Link(file.Name(), output)

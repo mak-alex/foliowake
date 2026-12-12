@@ -231,6 +231,7 @@ func (c Config) Validate() error {
 		check(!ids[s.ID], "идентификаторы источников должны различаться")
 		ids[s.ID] = true
 		check(s.Kind != "", "источник должен иметь тип")
+		check(!s.MaintainINPX || s.Kind == "files" && strings.TrimSpace(s.Path) != "", "для обновляемого INPX нужна локальная папка")
 		check(s.MaxPages >= 0 && s.MaxPages <= 1000, "число страниц OPDS: 0–1000")
 	}
 	if len(errs) > 0 {
