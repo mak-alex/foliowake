@@ -29,6 +29,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == desktopCrashMonitorArg {
+		if err := captureDesktopCrash(os.Stdin, os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	dataDir := flag.String("data-dir", "", "Каталог пользовательских данных")
 	configPath := flag.String("config", "", "Путь к файлу настроек")
 	bookID := flag.String("book-id", "", "Идентификатор книги для открытия")
@@ -76,6 +82,12 @@ func readerLaunchQuery(bookID string, page int) (url.Values, error) {
 func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if dataDir == "" {
+		dataDir = service.DefaultDataDir()
+	}
+	if err := startDesktopCrashMonitor(dataDir); err != nil {
+		log.Print("Диагностика аварийного завершения недоступна.")
+	}
 	app, err := service.New(ctx, service.Options{DataDir: dataDir, ConfigPath: configPath})
 	if err != nil {
 		return fmt.Errorf("открытие библиотеки: %w", err)
@@ -94,6 +106,7 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 		}
 	}
 	mygo.BindAs("MobileServer", mobile)
+	mygo.BindAs("DesktopCrash", &desktopCrash{dataDir: app.DataDir})
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("локальный транспорт: %w", err)
