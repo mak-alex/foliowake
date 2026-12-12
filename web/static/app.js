@@ -6240,7 +6240,12 @@ function typographyForm() {
   preview();
 }
 
-function filterForm() {
+async function filterForm() {
+  if (androidClient && S.filter.device) {
+    const view = S.view;
+    await refreshFacets();
+    if (S.view !== view || !S.filter.device) return;
+  }
   const group = (key, title, items) =>
     `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
   showModal(
@@ -6257,7 +6262,7 @@ function filterForm() {
         S.filter[k] = String(data.get(k) || "");
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
-      S.librarySection = "all";
+      S.librarySection = S.filter.device ? "device" : "all";
       await applyCatalogFilter();
     },
     tr("Применить фильтры", "Apply filters"),
