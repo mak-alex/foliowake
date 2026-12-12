@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -52,14 +53,14 @@ type localCollectionView struct {
 const offlineShelvesFile = "collections.json"
 
 func readShelves(dir string) (map[string]shelfSnapshot, error) {
-	items := map[string]shelfSnapshot{}
 	data, err := os.ReadFile(filepath.Join(dir, offlineShelvesFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return items, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	var items map[string]shelfSnapshot
 	if err := json.Unmarshal(data, &items); err != nil || items == nil {
 		return nil, errors.New("не удалось прочитать локальные полки")
 	}
@@ -86,6 +87,8 @@ func (l *localLibrary) putShelfLocked(id string, item *shelfSnapshot) error {
 		return err
 	}
 	l.shelves = items
+	l.shelvesReady = true
+	l.shelfVersion++
 	return nil
 }
 
@@ -144,13 +147,15 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 			}
 			items = append(items, view)
 		}
-		if s.online.Load() && !pending {
+		if s.online.Load() && !pending && (!l.shelvesReady || !s.offlineWrites.Load()) {
 			return false
 		}
 		slices.SortFunc(items, func(a, b localCollectionView) int { return strings.Compare(a.Name, b.Name) })
+		w.Header().Set("Cache-Control", "no-store")
 		offlineJSON(w, 200, struct {
-			Items []localCollectionView `json:"items"`
-		}{items})
+			Items    []localCollectionView `json:"items"`
+			Revision uint64                `json:"shelf_revision"`
+		}{items, l.shelfVersion})
 		return true
 	}
 	item, exists := l.shelf(id)
@@ -265,18 +270,24 @@ func (s *readerSession) adoptShelves() {
 	}
 }
 
-func (s *readerSession) refreshShelves() {
+func (s *readerSession) refreshShelves() bool {
+	l := s.local
+	l.mu.Lock()
+	revision := l.shelfVersion
+	l.mu.Unlock()
 	var remote shelfPage
 	if s.fetchJSON(s.ctx, "/api/v1/collections", "", &remote) != nil {
-		return
+		return false
 	}
 	var members map[string][]string
 	if s.fetchJSON(s.ctx, "/api/v1/collections/members", "", &members) != nil {
-		return
+		return false
 	}
-	l := s.local
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if s.ctx.Err() != nil || revision != l.shelfVersion {
+		return false
+	}
 	items := maps.Clone(l.shelves)
 	for id, item := range items {
 		if !item.pending() {
@@ -294,9 +305,15 @@ func (s *readerSession) refreshShelves() {
 		}
 		items[view.ID] = item
 	}
-	if writeShelves(l.dir, items) == nil {
+	if !l.shelvesReady || !reflect.DeepEqual(items, l.shelves) {
+		if writeShelves(l.dir, items) != nil {
+			return false
+		}
 		l.shelves = items
+		l.shelvesReady = true
+		l.shelfVersion++
 	}
+	return true
 }
 
 func (s *readerSession) syncLocalShelves() {

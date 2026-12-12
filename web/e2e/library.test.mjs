@@ -3752,6 +3752,182 @@ test("browser-android-grouped-search Поиск отделяет устройс�
   assert.deepEqual(calls, { device: 2, server: 3, opds: 1 });
 });
 
+test("browser-android-manual-shelf Ручная полка показывает сохранённые книги до ответа сервера", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "a".repeat(32), name: "Первая полка", sync_pending: true };
+  const second = { id: "b".repeat(32), name: "Вторая полка" };
+  const book = (id, title) => ({
+    id: id.repeat(32), format: "epub", availability: "present", metadata: { title, language: "ru", isbn: "9780306406157" },
+  });
+  const deviceBook = { ...book("c", "Том на устройстве"), device_book: true, downloaded: true, search_remote_id: "d".repeat(32) };
+  const alias = book("d", "Серверная копия тома");
+  const remote = book("e", "Отдельный том с тем же ISBN");
+  const removed = book("f", "Удалённый том");
+  const alreadySaved = book("4", "Сохранённый том за пределами первой страницы");
+  const secondDevice = { ...book("1", "Второй локальный том"), device_book: true, downloaded: true };
+  const secondRemote = book("2", "Второй серверный том");
+  const timeoutResponse = Promise.withResolvers(), confirmed = Promise.withResolvers(), delayedPage = Promise.withResolvers();
+  const pageRequested = Promise.withResolvers(), secondLocal = Promise.withResolvers(), secondServer = Promise.withResolvers();
+  let online = true, revision = 0, serverCalls = 0;
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  const nav = page.getByRole("navigation", { name: "Основные разделы" });
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 2, shelf_revision: revision } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: [shelf, second] } });
+    if (pathname === "/api/v1/books" && searchParams.has("collection_id")) {
+      const local = searchParams.get("search_scope") === "device";
+      assert.equal(searchParams.has("device"), local);
+      if (searchParams.get("collection_id") === second.id) {
+        if (local) await secondLocal.promise;
+        await route.fulfill({ json: { items: [local ? secondDevice : secondRemote], total: 1 } });
+        if (!local) secondServer.resolve();
+        return;
+      }
+      if (local) return route.fulfill({ json: { items: [deviceBook], total: 2, limit: 1,
+        removed_members: revision ? [] : [removed.id], on_device_ids: [alias.id, alreadySaved.id] } });
+      assert.equal(searchParams.get("search_scope"), "server");
+      serverCalls++;
+      const offset = Number(searchParams.get("offset"));
+      if (offset > 0) {
+        pageRequested.resolve();
+        await delayedPage.promise;
+        return route.fulfill({ json: { items: [book("3", "Запоздавшая страница первой полки")], total: 5, limit: 4, offset } }).catch(() => {});
+      }
+      if (serverCalls === 1) {
+        await timeoutResponse.promise;
+        return route.fulfill({ status: 504, json: { error: "Сервер не успел ответить" } });
+      }
+      if (revision) await confirmed.promise;
+      return route.fulfill({ json: { items: revision ? [alias, remote, alreadySaved] : [alias, remote, removed, alreadySaved], total: 5, limit: 4, offset } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  try {
+    await page.goto(android + "/#collections");
+    await page.getByRole("button", { name: shelf.name, exact: true }).tap();
+    await device.getByRole("row", { name: deviceBook.metadata.title, exact: true }).waitFor();
+    await server.getByText("Загружаем книги…", { exact: true }).waitFor();
+    assert.equal(await server.locator("[data-book]").count(), 0);
+    timeoutResponse.resolve();
+    await server.getByText("Сервер не успел ответить", { exact: true }).waitFor();
+    await device.getByRole("row", { name: deviceBook.metadata.title, exact: true }).waitFor();
+    await server.getByRole("button", { name: "Повторить", exact: true }).tap();
+    await server.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+    assert.equal(await server.locator("[data-book]").count(), 1);
+    assert.equal(await page.locator('[data-search-group="opds"]').count(), 0);
+
+    revision++;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await server.getByText("Загружаем книги…", { exact: true }).waitFor();
+    assert.equal(await server.getByRole("row", { name: removed.metadata.title, exact: true }).count(), 0);
+    confirmed.resolve();
+    await server.getByRole("button", { name: "Далее", exact: true }).tap();
+    await pageRequested.promise;
+    await nav.getByRole("button", { name: "Коллекции", exact: true }).tap();
+    await page.getByRole("button", { name: second.name, exact: true }).tap();
+    await secondServer.promise;
+    assert.equal(await server.locator("[data-book]").count(), 0);
+    secondLocal.resolve();
+    delayedPage.resolve();
+    await device.getByRole("row", { name: secondDevice.metadata.title, exact: true }).waitFor();
+    await server.getByRole("row", { name: secondRemote.metadata.title, exact: true }).waitFor();
+    assert.equal(await page.getByRole("row", { name: "Запоздавшая страница первой полки", exact: true }).count(), 0);
+
+    online = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await server.getByText("Сервер недоступен", { exact: true }).waitFor();
+    await device.getByRole("row", { name: secondDevice.metadata.title, exact: true }).waitFor();
+  } finally {
+    timeoutResponse.resolve();
+    confirmed.resolve();
+    delayedPage.resolve();
+    secondLocal.resolve();
+  }
+});
+
+test("browser-android-shelf-cache Список полок обновляется по ревизии профиля", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = (id, name) => ({ id: id.repeat(32), name });
+  const cached = shelf("a", "Сохранённая полка");
+  const stale = shelf("b", "Устаревшая полка");
+  const current = shelf("c", "Обновлённая полка");
+  let status = { online: true, connected: true, auth_mode: "account", shelf_revision: 1 };
+  let list = { items: [cached], shelf_revision: 1 };
+  const delayed = Promise.withResolvers(), requested = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let block = false;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") {
+      const snapshot = list;
+      if (block) {
+        block = false;
+        requested.resolve();
+        await delayed.promise;
+        await route.fulfill({ json: snapshot }).catch(() => {});
+        delivered.resolve();
+        return;
+      }
+      return route.fulfill({ json: snapshot }).catch(() => {});
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const shelfButton = (item) => page.getByRole("button", { name: item.name, exact: true });
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const waitForList = () => page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/collections");
+  try {
+    await page.goto(android + "/#collections");
+    await shelfButton(cached).waitFor();
+
+    status = { ...status, shelf_revision: 2 };
+    list = { items: [stale], shelf_revision: 1 };
+    const outdated = waitForList();
+    await refresh();
+    await outdated;
+    await shelfButton(cached).waitFor();
+    assert.equal(await shelfButton(stale).count(), 0);
+
+    status = { ...status, shelf_revision: 3 };
+    list = { items: [current], shelf_revision: 3 };
+    await refresh();
+    await shelfButton(current).waitFor();
+    const offline = waitForList();
+    status = { ...status, online: false };
+    await refresh();
+    await offline;
+    await shelfButton(current).waitFor();
+
+    status = { ...status, online: true, shelf_revision: 4 };
+    list = { items: [cached, current], shelf_revision: 4 };
+    await refresh();
+    await shelfButton(cached).waitFor();
+
+    status = { ...status, shelf_revision: 5 };
+    list = { items: [stale], shelf_revision: 5 };
+    block = true;
+    await refresh();
+    await requested.promise;
+    status = { online: false, connected: false, auth_mode: "", shelf_revision: 0 };
+    list = { items: [], shelf_revision: 0 };
+    await refresh();
+    await shelfButton(current).waitFor({ state: "hidden" });
+    delayed.resolve();
+    await delivered.promise;
+    assert.equal(await shelfButton(stale).count(), 0);
+    assert.equal(await shelfButton(cached).count(), 0);
+  } finally {
+    delayed.resolve();
+  }
+});
+
 test("browser-mobile-apk-opds OPDS остаётся доступен без домашнего сервера и показывает сохранённую книгу", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin;

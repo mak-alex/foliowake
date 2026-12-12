@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,6 +117,210 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 	if got := request("", http.StatusOK); len(got) != 1 || got[0].ID != local.Record.ID || got[0].SearchRemoteID != "" {
 		t.Fatalf("обычная библиотека потеряла офлайн-подстановку: %+v", got)
 	}
+}
+
+func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
+	shelfID, remoteID, removedRemoteID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	const token = "123456789abcdefghijklmnopqrstuvwx"
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.URL.Path != "/api/v1/books" || r.URL.Query().Get("collection_id") != shelfID ||
+			r.URL.Query().Has("search_scope") || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Errorf("некорректный запрос коллекции: %s", r.URL)
+		}
+		offlineJSON(w, http.StatusOK, map[string]any{"items": []localRecord{{ID: remoteID}, {ID: removedRemoteID}}})
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(profile string) *readerSession {
+		t.Helper()
+		s := newReaderSession(t.Context(), pairing{origin: origin, token: token, accountID: profile}, server.Client())
+		s.local, err = openLocalLibrary(data, profile, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		t.Cleanup(s.local.reader.Close)
+		return s
+	}
+	s := open("first")
+	local := discoveryFixture("d", "Сохранённая книга", "ru", "", "", 0)
+	local.Record.DeviceBook, local.ImportTarget, local.RemoteID = true, s.local.profileKey, remoteID
+	storeDiscoveryFixture(t, s.local, local, true)
+	removed := discoveryFixture("e", "Удалённая с полки книга", "ru", "", "", 0)
+	removed.Record.DeviceBook, removed.ImportTarget, removed.RemoteID = true, s.local.profileKey, removedRemoteID
+	storeDiscoveryFixture(t, s.local, removed, true)
+	other := discoveryFixture("f", "Книга вне полки", "ru", "", "", 0)
+	storeDiscoveryFixture(t, s.local, other, true)
+	nextPage := discoveryFixture("9", "Ящики с книгами", "ru", "", "", 0)
+	storeDiscoveryFixture(t, s.local, nextPage, true)
+	shelf := shelfSnapshot{Collection: localCollection{ID: shelfID, Name: "Ручная полка"},
+		Members: map[string]bool{remoteID: true, removedRemoteID: true, nextPage.Record.ID: true}, Changes: map[string]bool{removed.Record.ID: false}}
+	if err := s.local.putShelfLocked(shelfID, &shelf); err != nil {
+		t.Fatal(err)
+	}
+	s = open("first")
+	s.online.Store(true)
+	type shelfResult struct {
+		Items       []localRecord
+		Removed     []string `json:"removed_members"`
+		OnDeviceIDs []string `json:"on_device_ids"`
+	}
+	list := func(s *readerSession, params string) shelfResult {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?collection_id="+shelfID+"&"+params, nil))
+		var page shelfResult
+		if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("не удалось открыть полку: %d %s", w.Code, w.Body.String())
+		}
+		return page
+	}
+	localPage := list(s, "device=true&search_scope=device&limit=1&sort=title")
+	if len(localPage.Items) != 1 || localPage.Items[0].ID != local.Record.ID ||
+		localPage.Items[0].SearchRemoteID != remoteID || !slices.Contains(localPage.Removed, removedRemoteID) ||
+		!slices.Contains(localPage.OnDeviceIDs, nextPage.Record.ID) || reads.Load() != 0 {
+		t.Fatalf("устройство не вернуло локальное членство после запуска: %+v", localPage)
+	}
+	remotePage := list(s, "search_scope=server")
+	if len(remotePage.Items) != 2 || remotePage.Items[0].ID != remoteID || reads.Load() != 1 {
+		t.Fatalf("серверная выдача была заменена локальной: %+v", remotePage)
+	}
+	foreign := list(open("second"), "device=true&search_scope=device")
+	if len(foreign.Items) != 0 || len(foreign.Removed) != 0 || len(foreign.OnDeviceIDs) != 0 || reads.Load() != 1 {
+		t.Fatalf("членство внутренней полки видно в другом профиле: %+v", foreign)
+	}
+}
+
+func TestAndroidCachedShelvesSurviveSlowRefreshEditAndLogout(t *testing.T) {
+	id, newID := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	type round struct {
+		started, release chan struct{}
+		items            []localCollection
+	}
+	plans := make(chan round, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/collections":
+			select {
+			case next := <-plans:
+				close(next.started)
+				select {
+				case <-next.release:
+					offlineJSON(w, http.StatusOK, shelfPage{Items: next.items})
+				case <-r.Context().Done():
+				}
+			default:
+				t.Errorf("список полок обошёл локальный кэш")
+				w.WriteHeader(http.StatusBadGateway)
+			}
+		case "/api/v1/collections/members":
+			offlineJSON(w, http.StatusOK, map[string][]string{})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(profile string) *readerSession {
+		t.Helper()
+		s := newReaderSession(t.Context(), pairing{origin: origin, accountID: profile}, server.Client())
+		s.local, err = openLocalLibrary(data, profile, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		t.Cleanup(s.local.reader.Close)
+		return s
+	}
+	previous := open("first")
+	cached := localCollection{ID: id, Name: "Сохранённая полка"}
+	if err := previous.local.putShelfLocked(id, &shelfSnapshot{Collection: cached, Base: &cached}); err != nil {
+		t.Fatal(err)
+	}
+	s := open("first")
+	s.online.Store(true)
+	s.offlineWrites.Store(true)
+	request := func(session *readerSession, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		session.ServeHTTP(w, httptest.NewRequest(method, session.androidOrigin()+path, strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: HTTP %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	assertList := func(session *readerSession, revision uint64, names ...string) {
+		t.Helper()
+		var page struct {
+			Items    []localCollectionView `json:"items"`
+			Revision uint64                `json:"shelf_revision"`
+		}
+		w := request(session, http.MethodGet, "/api/v1/collections", "")
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Revision != revision || len(page.Items) != len(names) {
+			t.Fatalf("неверная ревизия списка полок: %+v (%v)", page, err)
+		}
+		for i, name := range names {
+			if page.Items[i].Name != name {
+				t.Fatalf("чужой или устаревший список полок: %+v", page)
+			}
+		}
+	}
+	startRefresh := func(items ...localCollection) (chan struct{}, chan bool) {
+		t.Helper()
+		next := round{started: make(chan struct{}), release: make(chan struct{}), items: items}
+		plans <- next
+		done := make(chan bool, 1)
+		go func() { done <- s.refreshShelves() }()
+		select {
+		case <-next.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("сервер не получил запрос фонового обновления")
+		}
+		return next.release, done
+	}
+	finish := func(release chan struct{}, done chan bool, want bool) {
+		t.Helper()
+		close(release)
+		select {
+		case changed := <-done:
+			if changed != want {
+				t.Fatalf("фоновое обновление подтвердилось: %t (ожидалось %t)", changed, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("обновление полок не завершилось")
+		}
+	}
+	stale := localCollection{ID: id, Name: "Устаревшая полка"}
+	release, done := startRefresh(stale)
+	assertList(s, 0, cached.Name)
+	s.online.Store(false)
+	assertList(s, 0, cached.Name)
+	request(s, http.MethodPatch, "/api/v1/collections/"+id, `{"name":"Моя правка"}`)
+	finish(release, done, false)
+	assertList(s, 1, "Моя правка")
+
+	s.online.Store(true)
+	fresh := localCollection{ID: newID, Name: "Новая полка"}
+	release, done = startRefresh(stale, fresh)
+	finish(release, done, true)
+	assertList(s, 2, "Моя правка", fresh.Name)
+	assertList(open("first"), 0, "Моя правка", fresh.Name)
+
+	release, done = startRefresh(stale)
+	s.close()
+	finish(release, done, false)
+	assertList(open("second"), 0)
+	assertList(open("first"), 0, "Моя правка", fresh.Name)
 }
 
 func TestGatewayKeepsTokenUpstreamAndPreservesReaderRequests(t *testing.T) {

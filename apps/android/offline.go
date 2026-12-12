@@ -44,6 +44,8 @@ type localLibrary struct {
 	books        map[string]localBook
 	deviceBooks  map[string]localBook
 	shelves      map[string]shelfSnapshot
+	shelvesReady bool
+	shelfVersion uint64
 	opds         []source.Definition
 	preferences  *config.Store
 	reader       *reader.Manager
@@ -176,12 +178,18 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 		defer timer.Stop()
 		nextShelf := time.Time{}
 		nextCollections := time.Time{}
+		wasOnline := false
 		for {
 			s.syncOffline()
-			if s.online.Load() && s.offlineWrites.Load() && time.Now().After(nextCollections) {
-				s.refreshShelves()
-				nextCollections = time.Now().Add(time.Minute)
+			online := s.online.Load()
+			if online && s.offlineWrites.Load() && (!wasOnline || time.Now().After(nextCollections)) {
+				if s.refreshShelves() {
+					nextCollections = time.Now().Add(time.Minute)
+				} else {
+					nextCollections = time.Now().Add(8 * time.Second)
+				}
 			}
+			wasOnline = online
 			if s.online.Load() && time.Now().After(nextShelf) {
 				if s.prefetchReading() {
 					nextShelf = time.Now().Add(time.Minute)
@@ -213,6 +221,10 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 		return nil, err
 	}
 	l := &localLibrary{dir: dir, deviceDir: deviceDir, profileKey: key, preferences: prefs, books: map[string]localBook{}, deviceBooks: map[string]localBook{}, downloadSlot: make(chan struct{}, 1), wake: make(chan struct{}, 1), readers: map[string]onlineReader{}}
+	l.shelvesReady = shelves != nil
+	if shelves == nil {
+		shelves = map[string]shelfSnapshot{}
+	}
 	l.shelves = shelves
 	l.opds = readOPDSCatalogs(dir)
 	directories := []string{deviceDir}

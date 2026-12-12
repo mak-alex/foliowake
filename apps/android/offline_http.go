@@ -95,7 +95,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -306,10 +306,42 @@ func emptyOfflinePage() map[string]any {
 
 func (s *readerSession) listLocal(w http.ResponseWriter, r *http.Request, continued bool) {
 	query := r.URL.Query()
-	items := s.local.localBooks(query, continued)
+	l := s.local
+	l.mu.Lock()
+	items := l.localBooksLocked(query, continued)
+	var removed []string
+	shelfBooks := query.Get("collection_id") != "" && query.Get("search_scope") == "device"
+	if id := query.Get("collection_id"); shelfBooks {
+		if shelf, ok := l.shelf(id); ok && !shelf.Deleted && shelf.Collection.Query == "" {
+			for id, added := range shelf.Changes {
+				if !added {
+					removed = append(removed, id)
+					if remote := l.books[id].RemoteID; remote != "" {
+						removed = append(removed, remote)
+					}
+				}
+			}
+		}
+	}
+	l.mu.Unlock()
 	limit, offset := boundedInt(query.Get("limit"), 60, 1, 200), boundedInt(query.Get("offset"), 0, 0, 1_000_000)
 	start, end := min(offset, len(items)), min(offset+limit, len(items))
-	offlineJSON(w, 200, map[string]any{"items": items[start:end], "total": len(items), "limit": limit, "offset": offset})
+	page := map[string]any{"items": items[start:end], "total": len(items), "limit": limit, "offset": offset}
+	if len(removed) != 0 {
+		page["removed_members"] = removed
+	}
+	if shelfBooks {
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			id := item.SearchRemoteID
+			if id == "" {
+				id = item.ID
+			}
+			ids = append(ids, id)
+		}
+		page["on_device_ids"] = ids
+	}
+	offlineJSON(w, 200, page)
 }
 
 func boundedInt(value string, fallback, low, high int) int {
@@ -323,6 +355,10 @@ func boundedInt(value string, fallback, low, high int) int {
 func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecord {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.localBooksLocked(query, continued)
+}
+
+func (l *localLibrary) localBooksLocked(query url.Values, continued bool) []localRecord {
 	items := []localRecord{}
 	var shelf shelfSnapshot
 	var rule *localRule
