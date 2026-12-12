@@ -36,6 +36,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             apps/desktop/go.sum
+            apps/android/go.sum
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26.14.0'
@@ -52,6 +53,8 @@ jobs:
       - name: Install macOS PDF backend
         if: runner.os == 'macOS'
         run: brew install poppler
+      - name: Test Android Go module
+        run: go -C apps/android test -race -buildvcs=false -count=1 ./...
       - name: Run the release gate
         run: make release-check REPORTS="$RUNNER_TEMP/libreshelf-coverage"
       - name: Summarize coverage
