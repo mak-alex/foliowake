@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -118,15 +119,13 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 	guest := "lan-reader-" + rand.Text()
 	origin := "http://" + address.String()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || r.TLS != nil || !address.Addr().Is4() || !address.Addr().IsPrivate() || !subnet.Contains(address.Addr()) ||
 			!peer.Addr().IsPrivate() || !subnet.Contains(peer.Addr()) || r.Host != address.String() || r.URL.IsAbs() || !lanReaderHeaders(r, origin) {
 			http.Error(w, "Доступ разрешён только из выбранной домашней сети", http.StatusForbidden)
 			return
 		}
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-LibreShelf-Client") != "web" {
@@ -178,7 +177,11 @@ func publishedLANScope(app *service.App) lanScope {
 	for _, def := range app.SourceDefinitions() {
 		if def.Enabled && def.Path != "" && (def.Kind == "files" || def.Kind == "inpx") &&
 			def.ID != "managed-books" && !strings.HasPrefix(def.ID, "managed-books-") {
-			scope.sources = append(scope.sources, source.Definition{ID: def.ID, Name: def.Name, Kind: def.Kind, Enabled: true})
+			name := strings.TrimSpace(def.Name)
+			if name == "" || name == def.Path || name == def.ArchiveRoot {
+				name = filepath.Base(def.Path)
+			}
+			scope.sources = append(scope.sources, source.Definition{ID: def.ID, Name: name, Kind: def.Kind, Enabled: true})
 			scope.ids = append(scope.ids, def.ID)
 			locations = append(locations, struct{ ID, Path, ArchiveRoot string }{def.ID, def.Path, def.ArchiveRoot})
 		}

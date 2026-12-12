@@ -74,8 +74,15 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 	}
 	call(request("GET", "/"), 200)
 	settings := call(request("GET", "/api/v1/settings"), 200)
-	if settings.Header().Get("X-LibreShelf-Access") != "lan-reader" || strings.Contains(settings.Body.String(), directory) {
+	if settings.Header().Get("X-LibreShelf-Access") != "lan-reader" || settings.Header().Get("Content-Security-Policy") == "" ||
+		strings.Contains(settings.Body.String(), directory) {
 		t.Fatal("режим чтения не определился без учётной записи или выдал путь источника")
+	}
+	sources := call(request("GET", "/api/v1/sources"), 200)
+	var published struct{ Items []source.Definition }
+	if err = json.Unmarshal(sources.Body.Bytes(), &published); err != nil || len(published.Items) != 1 ||
+		published.Items[0].Name != filepath.Base(directory) || strings.Contains(sources.Body.String(), directory) {
+		t.Fatal("опубликован непроверенный источник или физический путь к нему", err)
 	}
 	books := call(request("GET", "/api/v1/books"), 200)
 	var page catalog.Page[catalog.Record]
