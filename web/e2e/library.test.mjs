@@ -1190,6 +1190,168 @@ test("browser-20 Сложный фильтр показывает предвар
   assert.deepEqual((await page.locator(".book-card .pill").allTextContents()).sort(), formats.sort());
 });
 
+test("browser-shelf-removal Подтверждение, отказ и удаление полки не сбрасывают экран и книгу", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 580, height: 720 } });
+  const request = (path) => new URL("/api/v1" + path, page.url()).href;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const response = await page.request.post(request("/imports/books"), { headers, multipart: {
+    files: { name: "last-book.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book("Книга с полки", [["Текст книги должен сохраниться."]])) },
+  } });
+  assert.ok(response.ok(), await response.text());
+  const { items: [book] } = await (await page.request.get(request("/books"))).json();
+  const shelves = [];
+  for (const name of ["Альбомы", "Важная полка", "Документы", "История"]) {
+    const result = await page.request.post(request("/collections"), { headers, data: { name } });
+    assert.ok(result.ok(), await result.text());
+    shelves.push(await result.json());
+  }
+  const shelf = shelves[1];
+  const link = await page.request.post(request(`/collections/${shelf.id}/books`), { headers, data: { book_ids: [book.id] } });
+  assert.ok(link.ok(), await link.text());
+  const annotations = request(`/books/${book.id}/annotations`);
+  const note = await page.request.post(annotations, { headers, data: {
+    title: "Заметка к книге", kind: "bookmark", position: { content_id: "shelf-delete", chapter: 0, block: 0, offset: 3 },
+  } });
+  assert.ok(note.ok(), await note.text());
+  await page.goto(new URL("/#collections", page.url()).href);
+  const card = page.locator(".collection-card").filter({ has: page.getByRole("button", { name: shelf.name, exact: true }) });
+  const section = page.locator(".page");
+  await card.getByText("1 книг", { exact: true }).waitFor();
+  await section.evaluate((el) => { el.dataset.scrollMarker = "same"; el.scrollTop = 110; });
+  const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
+  const confirm = dialog.getByRole("button", { name: "Удалить полку", exact: true });
+  const open = async () => {
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Удалить полку", exact: true }).click();
+    await dialog.waitFor();
+  };
+  const refused = Promise.withResolvers(), permitRefusal = Promise.withResolvers();
+  const succeeded = Promise.withResolvers(), permitSuccess = Promise.withResolvers();
+  const refresh = Promise.withResolvers(), completeRefresh = Promise.withResolvers();
+  let calls = 0;
+  await page.route(request(`/collections/${shelf.id}`), async (route) => {
+    assert.equal(route.request().method(), "DELETE");
+    if (++calls === 1) {
+      refused.resolve();
+      await permitRefusal.promise;
+      return route.fulfill({ status: 409, json: { error: "Полку временно нельзя удалить" } });
+    }
+    succeeded.resolve();
+    await permitSuccess.promise;
+    return route.continue();
+  });
+  try {
+    await open();
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    assert.equal(calls, 0);
+    await card.getByText("1 книг", { exact: true }).waitFor();
+
+    await open();
+    await confirm.click();
+    await refused.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await card.getByRole("status").getByText("Удаляем…", { exact: true }).waitFor();
+    assert.equal(await card.getByText("1 книг", { exact: true }).count(), 1);
+    permitRefusal.resolve();
+    await page.getByRole("alert").getByText("Полку временно нельзя удалить", { exact: true }).waitFor();
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).waitFor();
+    assert.equal(await card.getByRole("status").count(), 0);
+
+    await page.route(request("/collections"), async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      refresh.resolve();
+      await completeRefresh.promise;
+      return route.fulfill({ status: 504, json: { error: "Полки временно недоступны" } }).catch(() => {});
+    });
+    await open();
+    const scroll = await section.evaluate((el) => el.scrollTop);
+    await confirm.click();
+    await succeeded.promise;
+    await card.getByText("Удаляем…", { exact: true }).waitFor();
+    permitSuccess.resolve();
+    await refresh.promise;
+    await card.waitFor({ state: "detached", timeout: 2000 });
+    assert.equal(await section.getAttribute("data-scroll-marker"), "same");
+    assert.equal(await section.evaluate((el) => el.scrollTop), scroll);
+    assert.equal(await page.locator(".collection-card").count(), 3);
+    const { items } = await (await page.request.get(request("/collections"))).json();
+    assert.ok(!items.some(({ id }) => id === shelf.id));
+    const bookResponse = await page.request.get(request(`/books/${book.id}/download`));
+    assert.ok(bookResponse.ok(), await bookResponse.text());
+    assert.match(await bookResponse.text(), /Текст книги должен сохраниться/u);
+    assert.deepEqual((await (await page.request.get(annotations)).json()).items.map(({ title }) => title), ["Заметка к книге"]);
+  } finally {
+    permitRefusal.resolve();
+    permitSuccess.resolve();
+    completeRefresh.resolve();
+  }
+});
+
+test("browser-android-shelf-removal Офлайн-удаление последней полки переживает переход на главную", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "1".repeat(32), name: "Последняя закреплённая полка", count: 1 };
+  const deleteStarted = Promise.withResolvers(), allowDelete = Promise.withResolvers();
+  const oldList = Promise.withResolvers(), allowOldList = Promise.withResolvers();
+  const staleDelivered = Promise.withResolvers();
+  let deleting = false, deleted = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected: true, downloaded: 1, pending: Number(deleted) } });
+    if (pathname === "/api/v1/settings") {
+      const settings = await (await route.fetch({ url: backend + pathname })).json();
+      settings.library.pinned_shelves = [shelf.id];
+      return route.fulfill({ json: settings });
+    }
+    if (pathname === `/api/v1/collections/${shelf.id}` && route.request().method() === "DELETE") {
+      deleting = true;
+      deleteStarted.resolve();
+      await allowDelete.promise;
+      deleted = true;
+      return route.fulfill({ json: { ...shelf, sync_pending: true } });
+    }
+    if (pathname === "/api/v1/collections") {
+      const items = deleted ? [] : [shelf];
+      if (deleting && !deleted) {
+        oldList.resolve();
+        await allowOldList.promise;
+        await route.fulfill({ json: { items } }).catch(() => {});
+        staleDelivered.resolve();
+        return;
+      }
+      return route.fulfill({ json: { items } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  try {
+    await page.goto(`${android}/#collections`);
+    const card = page.locator(".collection-card");
+    await card.getByText("1 книг", { exact: true }).waitFor();
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Удалить полку", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
+    await dialog.getByRole("button", { name: "Удалить полку", exact: true }).tap();
+    await deleteStarted.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await card.getByText("Удаляем…", { exact: true }).waitFor();
+    const header = page.getByRole("navigation", { name: "Основные разделы" });
+    await header.getByRole("button", { name: "Главная", exact: true }).tap();
+    await oldList.promise;
+    allowDelete.resolve();
+    await page.locator("#home-collections").getByText("Закрепите полку в разделе коллекций.", { exact: true }).waitFor();
+    allowOldList.resolve();
+    await staleDelivered.promise;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await page.getByRole("button", { name: shelf.name, exact: true }).count(), 0);
+    await header.getByRole("button", { name: "Коллекции", exact: true }).tap();
+    await page.getByRole("button", { name: "Создать первую полку", exact: true }).waitFor();
+    assert.equal(await card.count(), 0);
+  } finally {
+    allowDelete.resolve();
+    allowOldList.resolve();
+  }
+});
+
 test("browser-android-smart-shelf Предпросмотр и сохранённая полка доступны на устройстве", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";

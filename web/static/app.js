@@ -1767,17 +1767,23 @@ function updateOverviewView() {
       target?.focus({ preventScroll: true });
     }
   }
-  if (!S.sidebar && ["sources", "stats", "health", "collections"].includes(S.view))
+  if (!S.sidebar && ["sources", "stats", "health"].includes(S.view))
     render();
 }
 
+let collectionsVersion = 0;
+const deletingCollections = new Set();
+const collectionDeleteKey = (id) => JSON.stringify([discoveryAccount(), id]);
+
 async function refreshCollections() {
-  const online = S.android?.online, auth = discoveryAccount();
+  const online = S.android?.online, auth = discoveryAccount(), version = collectionsVersion;
   const signal = abort("overview-collections");
   const result = await api("/collections", { signal }).catch(() => null);
-  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
-  S.collections = result.items || [];
-  updateOverviewView();
+  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount() || version !== collectionsVersion) return;
+  const items = result.items || [];
+  if (JSON.stringify(items) === JSON.stringify(S.collections)) return;
+  S.collections = items;
+  updateCollectionsView();
 }
 
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
@@ -2210,7 +2216,9 @@ async function loadHome() {
   const filters = queryString({ ...libraryPreferences(S.config.library), limit: 6 });
   const pins = S.config.library.pinned_shelves || [];
   const sections = S.config.library.home_sections || [];
+  const version = collectionsVersion;
   await Promise.all(sections.map(async (key) => {
+    const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion);
     try {
       let items = [];
       if (key === "collections") {
@@ -2219,11 +2227,11 @@ async function loadHome() {
         const path = key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
         items = (await api(path, { signal })).items || [];
       }
-      if (!signal.aborted) home[key] = items;
+      if (current()) home[key] = items;
     } catch (error) {
-      if (!signal.aborted) home.errors[key] = error.message;
+      if (current()) home.errors[key] = error.message;
     }
-    const panel = !signal.aborted && S.view === "home" && document.getElementById(`home-${key}`);
+    const panel = current() && S.view === "home" && document.getElementById(`home-${key}`);
     if (panel) panel.outerHTML = homeSectionHTML(key);
   }));
 }
@@ -3288,7 +3296,7 @@ async function collectionForm(c = {}) {
       controllers.get("collection-preview")?.abort();
       S.collections = [...S.collections.filter((collection) => collection.id !== saved.id), saved]
         .sort((first, second) => first.name.localeCompare(second.name));
-      updateOverviewView();
+      updateCollectionsView();
       void refreshCollections();
       const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device") : tr("Коллекция сохранена", "Collection saved");
       toast(message, "success", () => openSavedCollection(S.collections.find((collection) => collection.id === saved.id) || saved),
@@ -3331,9 +3339,75 @@ function collectionSyncStatus(collection) {
   if (collection.sync_pending && S.android?.connected) return `<small class="muted">${esc(tr("Ожидает синхронизации", "Waiting to sync"))}</small>`;
   return "";
 }
-function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
+function collectionsListHTML() {
+  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"));
+  return `<div class="cards">${S.collections.map((c) => {
+    const deleting = deletingCollections.has(collectionDeleteKey(c.id));
+    const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
+    const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf");
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+  }).join("")}</div>`;
 }
+
+function collectionsHTML() {
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
+}
+
+function updateCollectionsView(animate = false) {
+  const list = document.getElementById("collections-list");
+  if (!list) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const appearance = S.config.appearance;
+  const motion = animate && appearance.theme !== "eink" && !appearance.reduce_motion && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const positions = motion ? new Map([...list.querySelectorAll(".collection-card")].map((card) =>
+    [card.dataset.collectionId, card.getBoundingClientRect()])) : null;
+  list.innerHTML = collectionsListHTML();
+  if (focused) {
+    focusRestore({ element: focused, id: focused.id });
+    if (document.activeElement === document.body) list.querySelector(".collection-open, [data-action='new-collection']")?.focus({ preventScroll: true });
+  }
+  if (!positions) return;
+  list.querySelector(".empty-state")?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+  for (const card of list.querySelectorAll(".collection-card")) {
+    const previous = positions.get(card.dataset.collectionId);
+    if (!previous) continue;
+    const current = card.getBoundingClientRect();
+    const x = previous.x - current.x, y = previous.y - current.y;
+    if (x || y) card.animate?.([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+  }
+}
+
+async function removeCollection(id) {
+  const auth = discoveryAccount(), key = collectionDeleteKey(id);
+  if (deletingCollections.has(key)) return;
+  deletingCollections.add(key);
+  updateCollectionsView();
+  try {
+    await api("/collections/" + encodeURIComponent(id), { method: "DELETE" });
+  } catch (error) {
+    deletingCollections.delete(key);
+    if (auth !== discoveryAccount()) return;
+    updateCollectionsView();
+    throw error;
+  }
+  deletingCollections.delete(key);
+  if (auth !== discoveryAccount()) return;
+  collectionsVersion++;
+  S.collections = S.collections.filter((collection) => collection.id !== id);
+  const pinned = S.config.library.pinned_shelves || [];
+  S.home.collections = S.collections.filter((collection) => pinned.includes(collection.id));
+  if (S.home.errors) delete S.home.errors.collections;
+  const home = document.getElementById("home-collections");
+  if (home) home.outerHTML = homeSectionHTML("collections");
+  if (S.filter.collection_id === id) {
+    delete S.filter.collection_id;
+    catalogDirty = true;
+    if (S.view === "library") fire(loadBooks({ reset: true }));
+  }
+  updateCollectionsView(true);
+  void refreshCollections();
+}
+
 async function addToCollection(ids) {
   if (!S.collections.length) await refreshOverview();
   const shelves = S.collections.filter((c) => !c.query);
@@ -7168,7 +7242,7 @@ function applyCatalogFilter() {
 // Команды интерфейса маршрутизируются централизованно и используют тот же HTTP-контракт.
 async function action(name, el, event) {
   const id = el?.dataset?.id;
-  if (el?.getAttribute("aria-disabled") === "true" && el.closest("[data-discovery-lane]")) return;
+  if (el?.getAttribute("aria-disabled") === "true" && el.closest("[data-discovery-lane], .collection-card")) return;
   switch (name) {
     case "navigate":
       if (mobileNavigation() && el.dataset.view === "library" && S.view === "library" && S.inspector)
@@ -7573,11 +7647,9 @@ async function action(name, el, event) {
           "Книги останутся в библиотеке. Будет удалена только подборка.",
           "Your books stay in the library. Only the collection is removed.",
         ),
-        async () => {
-          await api("/collections/" + encodeURIComponent(id), {
-            method: "DELETE",
-          });
-          await refreshOverview();
+        () => {
+          closeModal(false);
+          fire(removeCollection(id));
         },
         tr("Удалить полку", "Delete shelf"),
       );
