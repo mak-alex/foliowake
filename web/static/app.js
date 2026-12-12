@@ -477,12 +477,13 @@ function scheduleImageObservation() {
     }
   });
 }
+function tracksCover(book) {
+  return S.config.indexing?.extract_visible_covers &&
+    (book?.cover_source === "embedded" && book.metadata_state !== "failed" ||
+      S.lanReader && book?.format !== "txt" && needsCoverRefresh(book));
+}
 function protectedImage(path, book = null) {
-  const tracked = !!(
-    S.config.indexing?.extract_visible_covers &&
-    book?.cover_source === "embedded" &&
-    book.metadata_state !== "failed"
-  );
+  const tracked = tracksCover(book);
   if (!authToken && !tracked) return path;
   const existing = imageCache.get(path);
   if (existing) {
@@ -539,10 +540,11 @@ function fetchImageRecord(record) {
     return {
       blob: await response.blob(),
       state: response.headers.get("X-LibreShelf-Cover-State") || "",
+      metadataState: response.headers.get("X-LibreShelf-Metadata-State") || "",
     };
   };
   return (record.book ? withRequestTimeout(10000, read) : read())
-    .then(async ({ blob, state }) => {
+    .then(async ({ blob, state, metadataState }) => {
       if (imageCache.get(record.path) !== record) return;
       const url = URL.createObjectURL(blob);
       // Декодирование до замены сохраняет прежнюю обложку при медленном или повреждённом ответе.
@@ -565,8 +567,9 @@ function fetchImageRecord(record) {
       record.url = url;
       imageSources.set(record.url, record);
       record.state = state;
+      record.metadataState = metadataState;
       record.error = "";
-      if (state === "fallback" && record.tracked) {
+      if ((state === "fallback" || metadataState === "basic") && record.tracked) {
         record.deadline ||= Date.now() + 30000;
         record.nextRetry =
           Date.now() +
@@ -608,7 +611,7 @@ function refreshEvictedCovers() {
     const record = imageRecord(image);
     if (
       !record?.tracked ||
-      record.state !== "fallback" ||
+      (record.state !== "fallback" && record.metadataState !== "basic") ||
       record.pending ||
       record.attempts >= 6 ||
       now > record.deadline ||
@@ -616,11 +619,7 @@ function refreshEvictedCovers() {
       !visibleElement(image, image.closest(".catalog-scroll,.inspector,.page,.modal-body"))
     )
       continue;
-    if (
-      record.book?.cover_source !== "embedded" ||
-      record.book?.metadata_state === "failed"
-    )
-      continue;
+    if (!tracksCover(record.book)) continue;
     requests.add(record);
   }
   for (const record of requests) loadImageRecord(record);
@@ -742,17 +741,20 @@ function updateConnection() {
 let androidEInkAppearance = false;
 function applyAppearance(config = S.config) {
   const a = config.appearance || {};
-  const eink = a.theme === "eink";
+  const theme = a.theme || "graphite";
+  const eink = theme === "eink";
   if (androidClient && androidEInkAppearance !== eink) {
     androidEInkAppearance = eink;
     androidImmersiveRequest = androidImmersiveRequest.then(() => fetch("/android/appearance", {
       method: "POST", headers: { "X-LibreShelf-Client": "android" }, body: String(eink),
     })).catch(() => {});
   }
-  const chromeTheme = document.querySelector('meta[name="theme-color"]');
-  const chromeColor = eink ? "#ffffff" : "#10151c";
-  if (chromeTheme && chromeTheme.content !== chromeColor) chromeTheme.content = chromeColor;
-  document.documentElement.dataset.theme = a.theme || "graphite";
+  const root = document.documentElement;
+  if (root.dataset.theme !== theme) {
+    root.dataset.theme = theme;
+    const chromeTheme = document.querySelector('meta[name="theme-color"]');
+    if (chromeTheme) chromeTheme.content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  }
   document.documentElement.dataset.density = a.density || "comfortable";
   document.documentElement.dataset.reduceMotion = String(!!a.reduce_motion);
   document.documentElement.style.setProperty(
@@ -1076,6 +1078,11 @@ function focusRestore(before) {
   }
 }
 function render({ keepCatalog = false, animateCatalog = false, keepScroll = false } = {}) {
+  if (S.view !== "library" && androidLibrarySearch) {
+    stopAndroidSearch();
+    stopLibraryOPDS();
+    catalogDirty = true;
+  }
   if (S.view !== "library" && libraryOPDS?.loading) stopLibraryOPDS();
   for (const receipt of document.querySelectorAll(".toast[data-import-view]"))
     if (receipt.dataset.importView !== S.view) receipt.remove();
@@ -1188,14 +1195,9 @@ async function toggleQuickTheme() {
   try {
     const saved = await updateReadingPreferences((settings) => {
       settings.appearance.theme = theme;
-      settings.reader.theme = "system";
     });
     S.config.appearance.theme = saved.appearance.theme;
-    S.config.reader.theme = saved.reader.theme;
-    if (S.settingsDraft) {
-      S.settingsDraft.appearance.theme = saved.appearance.theme;
-      S.settingsDraft.reader.theme = saved.reader.theme;
-    }
+    if (S.settingsDraft) S.settingsDraft.appearance.theme = saved.appearance.theme;
   } finally {
     quickThemePending = false;
     const current = document.getElementById("quick-theme");
@@ -1414,9 +1416,10 @@ function libraryHTML(keepCatalog = false) {
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
       <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
     ${androidClient ? '<div id="connection-state"></div>' : ""}
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidClient && androidSearchQuery() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
+  if (androidClient && androidSearchQuery()) return androidSearchHTML();
   const grid = S.config.library.view !== "list";
   if (S.loading && !books.length)
     return grid ? `<div class="book-grid catalog-placeholder" aria-hidden="true" style="--cover-width:${catalogCoverSize()}px">${`
@@ -1783,7 +1786,7 @@ function allBooksCount() {
 
 async function refreshAllBooksCount() {
   const query = overallCatalogQuery();
-  if (query === catalogCountQuery(S.filter)) {
+  if (query === catalogCountQuery(S.filter) && !(androidClient && androidSearchQuery())) {
     // Общий каталог уже запрашивает итог по этим условиям вместе со страницей.
     controllers.get("all-books-count")?.abort();
     overallCountRequest = undefined;
@@ -1808,8 +1811,147 @@ async function refreshAllBooksCount() {
   }
 }
 
+let androidLibrarySearch;
+const androidSearchAccount = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
+const androidSearchQuery = () => S.view === "library" && !S.filter.device && !S.filter.collection_id ? S.filter.q?.trim() || "" : "";
+function androidSearchKey() {
+  const q = androidSearchQuery();
+  return q ? JSON.stringify([androidSearchAccount(), queryString({ ...S.filter, q }, false)]) : "";
+}
+function stopAndroidSearch() {
+  if (!androidLibrarySearch) return;
+  for (const group of androidLibrarySearch.groups) group.controller?.abort();
+  androidLibrarySearch = null;
+  S.loading = false;
+}
+function isbnSearchKey(metadata) {
+  let isbn = String(metadata?.isbn || "").toUpperCase().replace(/[\s-]/g, "");
+  if (/^\d{9}[\dX]$/.test(isbn) && [...isbn].reduce((sum, digit, i) =>
+    sum + (digit === "X" ? 10 : Number(digit)) * (10 - i), 0) % 11 === 0) {
+    isbn = "978" + isbn.slice(0, 9);
+    isbn += (10 - [...isbn].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10) % 10;
+  }
+  return /^97[89]\d{10}$/.test(isbn) &&
+    [...isbn].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 === 0 ? isbn : "";
+}
+function androidSearchBooks(search) {
+  const [device, server] = search.groups;
+  const localIDs = new Set(device.items.flatMap(({ id, search_remote_id }) => search_remote_id ? [id, search_remote_id] : [id]));
+  const localISBN = new Set(device.items.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
+  return [device.items, serverVisible()
+    ? server.items.filter((book) => !localIDs.has(book.id) && !localISBN.has(isbnSearchKey(book.metadata))) : []];
+}
+function androidSearchHTML() {
+  const search = androidLibrarySearch;
+  if (!search || search.key !== androidSearchKey()) return "";
+  const rows = androidSearchBooks(search);
+  const groupHTML = search.groups.map((group, index) => {
+    const books = rows[index].map(visibleBookState).filter((book) => stateMatchesCatalog(book.state));
+    const available = group.id === "device" || serverVisible();
+    const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
+    const attrs = `data-search-target="${group.id}"`;
+    const status = !available ? tr("Сервер недоступен", "Server unavailable") : group.pending ? tr("Ищем…", "Searching…")
+      : group.error ? group.error : books.length ? "" : tr("Совпадений нет", "No matches");
+    const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
+      : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`);
+    const pager = available && (group.offset > 0 || group.offset + group.limit < group.total)
+      ? `<div class="pagination">
+        ${btn("search-group-page", tr("Назад", "Previous"), "left", "small", `${attrs} data-delta="-1" ${!group.offset || group.pending ? "disabled" : ""}`)}
+        <span>${n(Math.floor(group.offset / group.limit) + 1)} / ${n(Math.max(1, Math.ceil(group.total / group.limit)))}</span>
+        ${btn("search-group-page", tr("Далее", "Next"), "right", "small", `${attrs} data-delta="1" ${group.offset + group.limit >= group.total || group.pending ? "disabled" : ""}`)}
+      </div>` : "";
+    return `<section class="stack" data-search-group="${group.id}" aria-busy="${group.pending}">
+      <h2>${esc(title)}</h2>
+      ${status ? `<p class="muted" role="status">${esc(status)}</p>` : ""}
+      ${available && group.error ? btn("search-group-page", tr("Повторить", "Retry"), "refresh", "small outline", `${attrs} data-delta="0"`) : ""}
+      ${cards || ""}${pager}
+    </section>`;
+  });
+  const opds = librarySearchQuery() ? `<div id="catalog-opds" data-search-group="opds">${androidOPDSSearchHTML()}</div>` : "";
+  return `<div class="stack">${groupHTML.join("")}${opds}</div>`;
+}
+function androidOPDSSearchHTML() {
+  const status = opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…")
+    : tr("Нет доступных каталогов", "No catalogs available");
+  return libraryOPDSHTML() || `<section class="stack"><h2>OPDS</h2><p class="muted">${esc(status)}</p></section>`;
+}
+async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
+  if (group.pending || search.key !== androidSearchKey()) return;
+  const controller = group.controller = new AbortController();
+  group.pending = true;
+  group.error = "";
+  const params = new URLSearchParams(queryString({ ...S.filter, q: androidSearchQuery(), limit: pageSize(), offset }));
+  params.set("search_scope", group.id);
+  if (group.id === "device") params.set("device", "true");
+  const active = () => androidLibrarySearch === search && search.key === androidSearchKey() && !controller.signal.aborted;
+  const stateVersion = bookStateVersion;
+  try {
+    const result = await api("/books?" + params, { signal: controller.signal, activity: "catalog" });
+    if (!active() || stateVersion !== bookStateVersion) return;
+    group.items = result.items || [];
+    group.total = result.total || 0;
+    group.limit = result.limit || pageSize();
+    group.offset = result.offset ?? offset;
+  } catch (error) {
+    if (active()) group.error = error.message;
+  } finally {
+    if (active()) {
+      group.pending = false;
+      S.books = androidSearchBooks(search).flat();
+      S.loading = search.groups.some((part) => part.pending);
+      const selected = S.books.find((book) => book.id === S.selected?.id);
+      if (selected) S.selected = selected;
+      render({ keepScroll: true });
+    }
+  }
+}
+function loadAndroidSearch(reset) {
+  const key = androidSearchKey(), online = serverVisible(), uploads = S.android?.imports?.sent || 0;
+  let search = androidLibrarySearch;
+  const fresh = !search || search.key !== key;
+  if (fresh) {
+    stopAndroidSearch();
+    controllers.get("books")?.abort();
+    const groups = ["device", "server"].map((id) => ({ id, items: [], limit: pageSize(), offset: 0, total: 0, pending: false }));
+    search = androidLibrarySearch = { key, groups, online, downloaded: S.android?.downloaded, stateVersion: bookStateVersion, uploads };
+    S.books = [];
+    S.total = 0;
+    S.error = "";
+    catalogPageKey = "";
+    S.selectedIDs.clear();
+    if (reset) libraryScroll = 0;
+  }
+  const [device, server] = search.groups;
+  const resultsChanged = search.stateVersion !== bookStateVersion || search.uploads !== uploads;
+  if (resultsChanged) {
+    search.stateVersion = bookStateVersion;
+    search.uploads = uploads;
+    for (const group of search.groups) {
+      group.controller?.abort();
+      group.pending = false;
+    }
+  }
+  if (fresh || resultsChanged || search.downloaded !== S.android?.downloaded) {
+    search.downloaded = S.android?.downloaded;
+    fire(fetchAndroidSearchGroup(search, device));
+  }
+  if (!online && search.online) {
+    server.controller?.abort();
+    server.pending = false;
+    S.books = device.items;
+  }
+  if (online && (fresh || resultsChanged || !search.online)) fire(fetchAndroidSearchGroup(search, server));
+  search.online = online;
+  S.loading = search.groups.some((group) => group.pending);
+  catalogDirty = false;
+  render({ keepScroll: !fresh });
+  if (S.sidebar) fire(refreshAllBooksCount());
+  searchLibraryOPDS();
+}
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
   if (androidClient && selectFacetScope()) fire(refreshFacets());
+  if (androidClient && androidSearchQuery()) return loadAndroidSearch(reset);
+  stopAndroidSearch();
   if (background && catalogRequests) {
     catalogRefreshQueued = true;
     return;
@@ -2076,6 +2218,8 @@ function replaceBook(b) {
   if (before && (before.state?.status !== b.state?.status || before.state?.position?.content_id !== b.state?.position?.content_id))
     discoveryRevision++;
   S.books = S.books.map((x) => (x.id === b.id ? b : x));
+  for (const group of androidLibrarySearch?.groups || [])
+    group.items = group.items.map((item) => item.id === b.id ? { ...b, search_remote_id: item.search_remote_id } : item);
   if (S.selected?.id === b.id) S.selected = b;
   if (S.reader?.book.id === b.id) S.reader.book = b;
 }
@@ -3169,15 +3313,19 @@ async function refreshVisibleCovers() {
     Date.now() - lastCoverRefresh < 2000
   )
     return;
+  const ready = S.lanReader ? new Set([...imageCache.values()]
+    .filter((cover) => cover.book && cover.metadataState && cover.metadataState !== "basic")
+    .map((cover) => cover.book.id)) : null;
+  const needsRefresh = (book) => needsCoverRefresh(book) && (!ready || ready.has(book.id));
   const books = new Map(S.books.map((book) => [book.id, book]));
   const viewport = document.getElementById("catalog-scroll");
   const visible = [...document.querySelectorAll("[data-book]")].some(
     (element) =>
-      needsCoverRefresh(books.get(element.dataset.book)) &&
+      needsRefresh(books.get(element.dataset.book)) &&
       visibleElement(element, viewport),
   );
   const inspectorID =
-    needsCoverRefresh(S.selected) &&
+    needsRefresh(S.selected) &&
     visibleElement(document.querySelector(".inspect-cover"))
       ? S.selected.id
       : "";
@@ -3807,7 +3955,7 @@ function metadataHTML() {
         : noData("check", tr("Пропусков нет", "No missing metadata"), tr("У всех книг в каталоге есть обложка и описание.", "All catalog books have a cover and description."));
   return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("metadata"), tr("Книги без обложки или описания. Извлечение работает с исходными файлами.", "Books without a cover or description. Extraction uses the source files."), btn("enrich-all", tr("Обработать до 100 книг", "Process up to 100 books"), "refresh", "primary"))}${pagination}${content}</div></section>`;
 }
-async function browseOPDS(id, request = {}, history = []) {
+async function browseOPDS(id, request = {}, history = [], firstPage) {
   if (!opdsAvailable()) return;
   const source = S.sources.find((s) => s.id === id) || (S.opds?.source.id === id ? S.opds.source : null);
   if (source?.kind !== "opds" || !source.enabled) return;
@@ -3824,7 +3972,8 @@ async function browseOPDS(id, request = {}, history = []) {
   recordView("opds");
   render();
   try {
-    const feed = await fetchOPDS(id, request, abort("opds"));
+    const signal = abort("opds");
+    const feed = firstPage || await fetchOPDS(id, request, signal);
     if (S.opds !== catalog) return;
     catalog.feed = feed;
     const count = opdsSections(feed).length + (feed.entries?.length || 0);
@@ -4289,22 +4438,30 @@ function mountLibraryDiscovery() {
 }
 
 let libraryOPDS;
-function libraryOPDSQuery() {
+function librarySearchQuery() {
   const { q, device, status, favorite, source_id, collection_id, author, series, rules, availability, index_deleted } = S.filter;
-  return S.view === "library" && S.librarySection === "all" && opdsAvailable() &&
+  return S.view === "library" && S.librarySection === "all" &&
     !device && !status && !favorite && !source_id && !collection_id && !author && !series && !rules && !availability && !index_deleted ? q?.trim() || "" : "";
 }
+const libraryOPDSQuery = () => opdsAvailable() ? librarySearchQuery() : "";
+const groupedOPDS = () => !!androidLibrarySearch && androidLibrarySearch.key === androidSearchKey();
 function stopLibraryOPDS() {
   libraryOPDS?.controller.abort();
   libraryOPDS = null;
 }
 function updateLibraryOPDSContent() {
+  const grouped = document.getElementById("catalog-opds");
+  if (grouped && groupedOPDS()) {
+    grouped.innerHTML = androidOPDSSearchHTML();
+    return;
+  }
   const panel = document.getElementById("catalog-empty");
   if (panel) panel.innerHTML = libraryOPDSHTML() || catalogEmptyHTML();
 }
-function searchLibraryOPDS() {
+function searchLibraryOPDS(retry = false) {
   const query = libraryOPDSQuery();
-  const confirmed = emptyCatalogFilter === queryString(S.filter);
+  const grouped = groupedOPDS();
+  const confirmed = grouped || emptyCatalogFilter === queryString(S.filter);
   const sources = query && runeLength(query) <= 256 && confirmed
     ? S.sources.filter(source => source.kind === "opds" && source.enabled) : [];
   if (!sources.length) {
@@ -4314,18 +4471,28 @@ function searchLibraryOPDS() {
     }
     return;
   }
-  const key = JSON.stringify([query, serverVisible(), sources.map(source => [source.id, source.name, source.url])]);
-  if (libraryOPDS?.key === key) return;
-  stopLibraryOPDS();
-  const controller = new AbortController();
-  const results = sources.map(source => ({ source, mode: "books", feed: null, failed: false }));
-  const search = libraryOPDS = { query, key, controller, results, loading: true };
+  const account = grouped ? androidSearchAccount() : null;
+  const key = JSON.stringify([query, grouped ? account : serverVisible(), sources.map(source => [source.id, source.name, source.url])]);
+  let search = libraryOPDS;
+  const same = search?.key === key;
+  if (same) {
+    if (!retry || search.loading) return;
+  } else {
+    stopLibraryOPDS();
+    const results = sources.map(source => ({ source, mode: "books", feed: null, failed: false }));
+    search = libraryOPDS = { query, key, account, controller: new AbortController(), results };
+  }
+  const { controller, results } = search;
+  const queue = retry && same ? results.filter((result) => result.failed) : [...results];
+  if (!queue.length) return;
+  search.loading = true;
   updateLibraryOPDSContent();
-  const queue = [...results];
-  const active = () => libraryOPDS === search && query === libraryOPDSQuery() && !controller.signal.aborted;
+  const active = () => libraryOPDS === search && query === libraryOPDSQuery() &&
+    (!grouped || account === androidSearchAccount()) && !controller.signal.aborted;
   async function searchSources() {
     while (queue.length && active()) {
       const result = queue.shift();
+      result.failed = false;
       try {
         const find = () => fetchOPDS(result.source.id, { query, mode: result.mode }, controller.signal);
         let feed = await find();
@@ -4335,6 +4502,13 @@ function searchLibraryOPDS() {
         }
         const entries = feed.entries || [];
         const links = opdsSections(feed);
+        if (grouped && entries.length + links.length <= opdsPageSize) {
+          const size = new TextEncoder().encode(JSON.stringify(feed)).byteLength;
+          if (size + (search.firstPageSize || 0) <= 512 * 1024) {
+            result.firstPage = feed;
+            search.firstPageSize = size + (search.firstPageSize || 0);
+          }
+        }
         result.feed = { entries: entries.slice(0, opdsSearchPreviewSize), links: links.slice(0, opdsSearchPreviewSize),
           more: !!feed.next || entries.length > opdsSearchPreviewSize || links.length > opdsSearchPreviewSize };
       } catch {
@@ -4343,7 +4517,7 @@ function searchLibraryOPDS() {
       if (active()) updateLibraryOPDSContent();
     }
   }
-  void Promise.all(results.slice(0, 3).map(searchSources)).then(() => {
+  void Promise.all(queue.slice(0, 3).map(searchSources)).then(() => {
     if (!active()) return;
     search.loading = false;
     updateLibraryOPDSContent();
@@ -4351,11 +4525,29 @@ function searchLibraryOPDS() {
 }
 function libraryOPDSHTML() {
   const search = libraryOPDS;
-  if (!search || search.query !== libraryOPDSQuery() || emptyCatalogFilter !== queryString(S.filter)) return "";
+  const grouped = groupedOPDS();
+  if (!search || search.query !== libraryOPDSQuery() ||
+    (grouped ? search.account !== androidSearchAccount() : emptyCatalogFilter !== queryString(S.filter))) return "";
+  const localISBN = new Set(grouped ? androidSearchBooks(androidLibrarySearch).flat().map((book) => isbnSearchKey(book.metadata)).filter(Boolean) : []);
+  const seenEntries = new Set();
+  const seenURLs = new Set();
   const found = search.results.flatMap(({ source, feed, mode }) => {
     if (!feed) return [];
     const origin = `data-opds-source="${esc(source.id)}" data-mode="${mode}"`;
-    const books = opdsBooksHTML(source.id, feed, origin);
+    const books = opdsBooksHTML(source.id, feed, origin, 0, grouped ? (entry) => {
+      const { language, genres } = entry.metadata || {};
+      if (S.filter.language?.length && language && !S.filter.language.includes(language) ||
+        S.filter.genre?.length && genres?.length && !genres.some((genre) => S.filter.genre.includes(genre)) ||
+        S.filter.format?.length && !entry.links?.some((link) => S.filter.format.includes(link.format))) return false;
+      const key = entry.key ? JSON.stringify([source.id, entry.key]) : "";
+      const url = entry.location?.url || entry.links?.find((link) => link.format)?.url;
+      const isbn = isbnSearchKey(entry.metadata);
+      if (seenEntries.has(key) || seenURLs.has(url) || localISBN.has(isbn)) return false;
+      if (key) seenEntries.add(key);
+      if (url) seenURLs.add(url);
+      if (isbn) localISBN.add(isbn);
+      return true;
+    } : undefined);
     const sections = feed.links.map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section"), "folder", "small outline", origin));
     if (!books && !sections.length) return [];
     const more = feed.more ? btn("opds-show-search", tr("Все результаты каталога", "All catalog results"), "right", "small ghost", origin) : "";
@@ -4368,9 +4560,10 @@ function libraryOPDSHTML() {
   return `<section class="library-opds stack"><h2>${esc(found.length ? tr("Найдено в OPDS", "Found in OPDS") : tr("Поиск в OPDS", "OPDS search"))}</h2>${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${found.join("")}${warning}</section>`;
 }
 
-function opdsBooksHTML(sourceID, feed, origin = "", offset = 0) {
+function opdsBooksHTML(sourceID, feed, origin = "", offset = 0, visible) {
   const inDiscovery = origin.includes("data-opds-discovery");
   return (feed?.entries || []).map((entry, i) => {
+    if (visible && !visible(entry)) return "";
     const index = i + offset;
     const { title, description, authors } = entry.metadata || {};
     const formats = [];
@@ -6733,6 +6926,7 @@ async function textEncodingForm(id) {
 function metadataOrigin(book) {
   const labels = {
     catalog: tr("Из каталога", "From catalog"),
+    inpx: tr("Из индекса INPX", "From the INPX index"),
     embedded: tr("Из файла книги", "From book file"),
     manual: tr("Ваши исправления", "Your corrections"),
     template: tr("Обложка по шаблону", "Template cover"),
@@ -7728,6 +7922,15 @@ async function action(name, el, event) {
         return loadBooks({ interactive: true });
       }
       return;
+    case "search-group-page": {
+      const search = androidLibrarySearch;
+      const group = search?.groups.find(({ id }) => id === el.dataset.searchTarget);
+      if (group && (group.id === "device" || serverVisible())) {
+        fire(fetchAndroidSearchGroup(search, group, Math.max(0, group.offset + Number(el.dataset.delta) * group.limit)));
+        render({ keepScroll: true });
+      }
+      return;
+    }
     case "library-section":
       S.librarySection = el.dataset.section;
       delete S.filter.device;
@@ -8281,10 +8484,14 @@ async function action(name, el, event) {
     case "opds-retry":
       return browseOPDS(S.opds.source.id, S.opds.request, S.opds.history);
     case "opds-search-retry":
+      if (groupedOPDS()) return searchLibraryOPDS(true);
       stopLibraryOPDS();
       return searchLibraryOPDS();
-    case "opds-show-search":
-      return browseOPDS(el.dataset.opdsSource, { query: libraryOPDSQuery(), mode: el.dataset.mode });
+    case "opds-show-search": {
+      const id = el.dataset.opdsSource;
+      const firstPage = groupedOPDS() ? libraryOPDS?.results.find((result) => result.source.id === id)?.firstPage : undefined;
+      return browseOPDS(id, { query: libraryOPDSQuery(), mode: el.dataset.mode }, [], firstPage);
+    }
     case "opds-link": {
       if (el.dataset.opdsSource) {
         const query = libraryOPDSQuery();
@@ -8620,6 +8827,7 @@ document.addEventListener("input", (e) => {
   if (e.isComposing) return;
   if (t.id === "catalog-search") {
     S.filter.q = t.value;
+    if (androidLibrarySearch && androidLibrarySearch.key !== androidSearchKey()) stopAndroidSearch();
     if (libraryOPDS && libraryOPDS.query !== libraryOPDSQuery()) {
       stopLibraryOPDS();
       updateLibraryOPDSContent();
@@ -9252,7 +9460,7 @@ async function bootstrap() {
     S.error = e.message;
     app.innerHTML = `<main class="boot">${noData("warning", tr("Не удалось подключиться к Foliowake", "Could not connect to Foliowake"), e.message, btn("retry", tr("Повторить", "Retry"), "refresh", "primary"))}</main>`;
   } finally {
-    if (!S.lanReader) pollTimer = setTimeout(pollJobs, 2000);
+    pollTimer = setTimeout(pollJobs, 2000);
   }
 }
 async function pollAndroidStatus() {

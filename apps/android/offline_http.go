@@ -374,6 +374,9 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
 			continue
 		}
+		if query.Get("search_scope") == "device" {
+			r.SearchRemoteID = b.RemoteID
+		}
 		items = append(items, r)
 	}
 	sortOrder := query.Get("sort")

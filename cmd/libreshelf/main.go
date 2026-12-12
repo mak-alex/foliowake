@@ -64,18 +64,18 @@ func run() error {
 	}
 	kind := flags.String("kind", "", "files, inpx или opds")
 	path := flags.String("path", "", "путь к файлу или папке")
-	archiveRoot := flags.String("archive-root", "", "каталог ZIP для INPX")
+	archiveRoot := flags.String("archive-root", "", "каталог файлов книг и ZIP для INPX")
 	remoteURL := flags.String("url", "", "адрес OPDS")
 	name := flags.String("name", "", "название источника")
 	id := flags.String("id", "", "идентификатор книги или источника")
 	query := flags.String("q", "", "поисковый запрос")
 	limit := flags.Int("limit", 30, "число результатов")
 	lang := flags.String("language", "", "фильтр языка")
-	formatID := flags.String("format", "", "фильтр формата")
+	formatID := flags.String("format", "", "фильтр формата или books/comics для export-inpx")
 	deleted := flags.Bool("include-deleted", false, "показывать помеченные удалёнными")
 	output := flags.String("output", "", "файл результата")
 	settingsFile := flags.String("from", "", "файл настроек или резервной копии")
-	preview := flags.Bool("preview", false, "проверить копию и показать её состав")
+	preview := flags.Bool("preview", false, "показать результат без применения изменений")
 	restoreMode := flags.String("mode", "new", "режим восстановления: new, merge или replace")
 	maxPages := flags.Int("max-pages", 1, "число последовательных страниц OPDS при сканировании")
 	var registerOnly, scanAtStart bool
@@ -119,6 +119,26 @@ func run() error {
 		default:
 			result, err = service.RestoreBackupToProfile(ctx, backup, *dataDir, service.RestoreMode(*restoreMode))
 		}
+		if err != nil {
+			return err
+		}
+		return writeJSON(result, "")
+	}
+	if command == "export-inpx" {
+		database, err := filepath.Abs(filepath.Join(*dataDir, "catalog.sqlite"))
+		if err != nil {
+			return err
+		}
+		database = filepath.ToSlash(database)
+		if !strings.HasPrefix(database, "/") {
+			database = "/" + database
+		}
+		library, err := catalog.OpenSnapshotSource(ctx, database)
+		if err != nil {
+			return err
+		}
+		defer library.Close()
+		result, err := service.ExportINPX(ctx, library, *archiveRoot, *formatID, *output, *id)
 		if err != nil {
 			return err
 		}
@@ -281,6 +301,15 @@ func run() error {
 			return err
 		}
 		return waitJob(ctx, app, job, *output)
+	case "apply-inpx":
+		if *id == "" || *path == "" {
+			return errors.New("укажите --id существующего источника и --path к INPX")
+		}
+		result, err := app.OverlayINPX(ctx, *id, *path, *archiveRoot, *preview)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result, *output)
 	case "demo":
 		job, err := app.CreateDemo()
 		if err != nil {
@@ -425,12 +454,14 @@ func usage() {
   libreshelf import --data DIR --path BOOK_OR_DIRECTORY [--register-only]
   libreshelf import --data DIR --kind opds --url https://example.org/opds
   libreshelf scan --data DIR [--id SOURCE_ID]
+  libreshelf apply-inpx --data DIR --id SOURCE_ID --path COLLECTION.inpx [--archive-root DIR] [--preview]
   libreshelf list --data DIR --q QUERY [--language ru] [--format epub]
   libreshelf info --data DIR --id BOOK_ID
   libreshelf inspect --path BOOK
   libreshelf sources|stats|doctor|verify --data DIR
   libreshelf settings --data DIR [--from settings.json] [--output file.json]
   libreshelf export-notes --data DIR [--id BOOK_ID] [--output notes.json]
+  libreshelf export-inpx --data DIR --archive-root BOOKS_DIR --format books|comics --output FILE.inpx [--id SOURCE_ID]
   libreshelf backup --data DIR --output backup.json
   libreshelf restore --from backup.json --preview
   libreshelf restore --from backup.json --data NEW_DIR

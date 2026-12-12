@@ -59,6 +59,65 @@ func TestGatewayKeepsSessionWhenLibraryScreenIsReplaced(t *testing.T) {
 	}
 }
 
+func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
+	var expired atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/books" || r.URL.Query().Get("q") != "Comet" || r.URL.Query().Has("search_scope") {
+			t.Errorf("сервер получил неожиданный запрос: %s", r.URL)
+		}
+		if expired.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		offlineJSON(w, http.StatusOK, map[string]any{"items": []localRecord{{ID: strings.Repeat("b", 32)}}})
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin, accountID: "test-profile"}, server.Client())
+	t.Cleanup(s.close)
+	s.local, err = openLocalLibrary(t.TempDir(), "test-profile", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.local.reader.Close)
+	local := discoveryFixture("a", "Local Comet", "en", "", "", 0)
+	local.Record.DeviceBook, local.ImportTarget, local.RemoteID = true, s.local.profileKey, strings.Repeat("b", 32)
+	storeDiscoveryFixture(t, s.local, local, true)
+	s.online.Store(true)
+
+	request := func(parameters string, status int) []localRecord {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?q=Comet&"+parameters, nil)
+		s.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("ожидался HTTP %d, получен %d: %s", status, w.Code, w.Body.String())
+		}
+		var page struct{ Items []localRecord }
+		if status == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &page) != nil {
+			t.Fatalf("ожидалась страница книг: %s", w.Body.String())
+		}
+		return page.Items
+	}
+
+	if got := request("device=true&search_scope=device", http.StatusOK); len(got) != 1 ||
+		got[0].ID != local.Record.ID || got[0].SearchRemoteID != local.RemoteID {
+		t.Fatalf("устройство не вернуло файл и привязку: %+v", got)
+	}
+	if got := request("search_scope=server", http.StatusOK); len(got) != 1 || got[0].ID != local.RemoteID {
+		t.Fatalf("серверная страница не отделена от устройства: %+v", got)
+	}
+	expired.Store(true)
+	request("search_scope=server", http.StatusForbidden)
+	request("search_scope=server", http.StatusServiceUnavailable)
+	if got := request("", http.StatusOK); len(got) != 1 || got[0].ID != local.Record.ID || got[0].SearchRemoteID != "" {
+		t.Fatalf("обычная библиотека потеряла офлайн-подстановку: %+v", got)
+	}
+}
+
 func TestGatewayKeepsTokenUpstreamAndPreservesReaderRequests(t *testing.T) {
 	const token = "123456789abcdefghijklmnopqrstuvwx"
 	var calls atomic.Int32

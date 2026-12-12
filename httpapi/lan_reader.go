@@ -33,6 +33,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 		w.Header().Set("X-LibreShelf-Access", "lan-reader")
 		value := config.Default()
 		value.Sources = []source.Definition{}
+		value.Indexing.ExtractVisibleCovers = app.Config().Indexing.ExtractVisibleCovers
 		respond(w, value)
 	})
 	mux.HandleFunc("GET /api/v1/settings/schema", h.settingsSchema)
@@ -86,7 +87,15 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 			http.NotFound(w, r)
 			return
 		}
-		writeCover(w, data, mime)
+		if book.MetadataState == "basic" || mime == "image/svg+xml" {
+			revision := lanReaderScope(r).revision
+			location, sourceID := book.Location, book.SourceID
+			app.QueueSharedBookDetails(book, func(current catalog.Record) bool {
+				return current.Location == location && current.SourceID == sourceID && publishedLANScope(app).revision == revision
+			})
+		}
+		w.Header().Set("X-LibreShelf-Metadata-State", book.MetadataState)
+		writeCover(w, data, mime, book.MetadataState == "basic")
 	})
 	bookRoute("GET /api/v1/books/{id}/excerpt", func(w http.ResponseWriter, r *http.Request, book catalog.Record) {
 		excerpt, err := app.BookExcerpt(r.Context(), book.ID)
@@ -97,6 +106,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 		respond(w, map[string]string{"text": excerpt})
 	})
 	bookRoute("POST /api/v1/books/{id}/open", func(w http.ResponseWriter, r *http.Request, book catalog.Record) {
+		app.MarkArchiveActivity()
 		entry, err := app.OpenLocalBookReadOnly(r.Context(), book.ID)
 		if err != nil {
 			http.Error(w, "Не удалось открыть локальный файл книги", http.StatusUnprocessableEntity)

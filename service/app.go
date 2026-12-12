@@ -46,7 +46,7 @@ type App struct {
 	Covers            *cache.Disk
 	coverMu           sync.Mutex
 	coverPending      map[string]bool
-	coverQueue        chan string
+	coverQueue        chan coverRequest
 	Settings          *config.Store
 	Jobs              *jobs.Scheduler
 	Reader            *reader.Manager
@@ -158,7 +158,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, err
 	}
 	app.coverPending = map[string]bool{}
-	app.coverQueue = make(chan string, 64)
+	app.coverQueue = make(chan coverRequest, 64)
 	app.Formats = formats.New(format.Options{MaxFileBytes: int64(c.Storage.MaxBookMB) << 20, MaxResourceBytes: int64(c.Storage.MaxResourceMB) << 20, MaxTotalResourceBytes: int64(c.Storage.MaxTotalResourceMB) << 20, MaxArchiveEntries: c.Storage.MaxArchiveEntries, MaxChapters: c.Storage.MaxChapters, MaxPages: c.Storage.MaxPDFPages, TextEncoding: c.Reader.TextEncoding, PDFTextCommand: c.PDF.TextCommand, PDFInfoCommand: c.PDF.InfoCommand, PDFRenderCommand: c.PDF.RenderCommand, PDFTimeout: time.Duration(c.PDF.TimeoutSeconds) * time.Second})
 	app.Sources = sources.NewRegistry(sources.Options{Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second, MaxOPDSPages: 1000, MaxArchiveEntries: c.Storage.MaxArchiveEntries, MaxFeedBytes: int64(c.Storage.MaxResourceMB) << 20})
 	app.Resolver = source.NewResolver(source.ResolveOptions{MaxBytes: int64(c.Storage.MaxBookMB) << 20, MaxDownloadBytes: int64(c.Network.MaxDownloadMB) << 20, MaxArchiveEntries: c.Storage.MaxArchiveEntries, MaxOpenArchives: c.Storage.MaxOpenArchives, Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second, HTTPClient: &http.Client{Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second}})
