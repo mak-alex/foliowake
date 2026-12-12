@@ -941,6 +941,12 @@ test("browser-shelf-search Поиск по полке находит текст 
   await titleButton(publications[0].title).click();
   await page.frameLocator("#book-frame").getByText(publications[0].passage, { exact: true }).waitFor();
   await page.goBack();
+  // После смены редакции сохранённое совпадение может больше не иметь точной позиции.
+  await page.route("**/api/v1/reader/*/locate", (route) => route.fulfill({ json: { status: "unresolved" } }), { times: 1 });
+  await titleButton(publications[0].title).click();
+  await page.getByText("Результат поиска устарел. Повторите поиск.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Привязать к текущему месту", exact: true }).count(), 0);
+  await page.goBack();
   await scope.selectOption(south.id);
   await titleButton(publications[1].note).waitFor();
   assert.equal(await titleButton(publications[0].note).count(), 0);

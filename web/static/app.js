@@ -5018,8 +5018,8 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
         (session.content_id || session.position?.content_id)
     )
       pending = null;
-    const review = location?.status === "unresolved" ? annotation : null;
-    const pos = annotationPosition((!review && location?.position) || pending || session.position || {});
+    const unresolved = location?.status === "unresolved";
+    const pos = annotationPosition((!unresolved && location?.position) || pending || session.position || {});
     pos.content_id = session.content_id || session.position?.content_id || "";
     const fixed =
       hasCapability(session, "fixed_layout") || book.format === "pdf";
@@ -5035,7 +5035,7 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
       session,
       opening: false,
       position: pos,
-      annotationReview: linkedAnnotation ? null : review,
+      annotationReview: unresolved && annotation?.id && !linkedAnnotation ? annotation : null,
       confirmedPosition,
       lastSaved,
       chapter: clamp(
@@ -5046,10 +5046,12 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
       page: clamp(pos.page || 1, 1, Math.max(1, session.pages || 1)),
       mode: fixed && hasCapability(session, "page_rendering") ? "pdf" : "text",
       comicMode: isComicFormat(book.format) ? S.config.reader.comic_mode || (book.format === "cbr" && mobileReader() ? "webtoon" : "ltr") : "",
-      pdfTarget: annotation && !review && pos.quote ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), scroll: true } : null,
+      pdfTarget: annotation && !unresolved && pos.quote ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), scroll: true } : null,
     });
     attached = true;
-    if (linkedAnnotation && review)
+    if (unresolved && !annotation?.id)
+      toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again."), "error");
+    else if (unresolved && linkedAnnotation)
       toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
@@ -8686,7 +8688,7 @@ async function action(name, el, event) {
     case "reattach-annotation": {
       const r = S.reader;
       const annotation = r?.annotationReview;
-      if (!annotation) return;
+      if (!annotation?.id) return;
       readCurrentPosition();
       const position = annotationPosition(selectedPassage()?.position || r.position);
       return confirmAction(
