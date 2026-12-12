@@ -66,7 +66,11 @@ export function profilePanel(tr, profile, android, control) {
       ${profile?.id === "owner" ? `<p class="muted">${esc(tr("Сейчас открыт профиль владельца по токену.", "The owner profile is currently connected with a token."))}</p>` : ""}
       ${android ? `<a class="btn primary" href="/android/account">${esc(tr("Войти или создать учётную запись", "Sign in or create an account"))}</a>`
         : control("profile-sign-in", tr("Войти или создать учётную запись", "Sign in or create an account"), "key", "primary")}`;
-  return `<section class="panel settings-section stack"><h3>${esc(tr("Учётная запись", "Account"))}</h3>${content}</section>`;
+  const indexes = !android && profile?.id && profile.id !== "owner" ? `<div class="row wrap">
+    ${control("download-inpx", tr("Скачать личный индекс книг", "Download personal book index"), "download", "outline", 'data-kind="books"')}
+    ${control("download-inpx", tr("Скачать личный индекс комиксов", "Download personal comics index"), "download", "outline", 'data-kind="comics"')}
+    </div>` : "";
+  return `<section class="panel settings-section stack"><h3>${esc(tr("Учётная запись", "Account"))}</h3>${content}${indexes}</section>`;
 }
 
 export function configureProfileTOTP(tr, profile, show, reload) {

@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"libreshelf/catalog"
@@ -16,13 +16,14 @@ import (
 
 const inpxCheckInterval = 3 * time.Second
 
-var errINPXForeground = errors.New("чтение в приоритете")
+var (
+	errINPXForeground    = errors.New("чтение в приоритете")
+	errINPXSourceChanged = errors.New("настройки источника изменились во время обновления INPX")
+)
 
-type inpxPublished struct {
-	Root     string `json:"root"`
-	Revision int64  `json:"revision"`
-	Size     int64  `json:"size"`
-	Modified int64  `json:"modified"`
+type inpxCheck struct {
+	path   string
+	result string
 }
 
 func (a *App) maintainINPX() {
@@ -54,7 +55,7 @@ func (a *App) refreshINPX(ctx context.Context) error {
 		if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
 			break
 		}
-		if !def.Enabled || !def.MaintainINPX || def.Kind != "files" || a.SourceHealth(def.ID) == "offline" {
+		if !def.Enabled || !def.MaintainINPX || def.Kind != "files" {
 			continue
 		}
 		a.scanMu.Lock()
@@ -63,9 +64,16 @@ func (a *App) refreshINPX(ctx context.Context) error {
 		if scanning {
 			continue
 		}
-		if err := a.refreshSourceINPX(ctx, def); err != nil && !errors.Is(err, errINPXForeground) {
+		check := inpxCheck{path: def.Path}
+		if info, err := os.Stat(def.Path); a.SourceHealth(def.ID) == "offline" || err != nil || !info.IsDir() {
+			check.result = "offline"
+		} else if err := a.refreshSourceINPX(ctx, def); err != nil && !errors.Is(err, errINPXForeground) {
+			check.result = "error"
 			failures = errors.Join(failures, fmt.Errorf("обновление INPX источника %s: %w", def.ID, err))
 		}
+		a.healthMu.Lock()
+		a.inpxChecks[def.ID] = check
+		a.healthMu.Unlock()
 	}
 	return failures
 }
@@ -112,6 +120,10 @@ func (a *App) OpenProfileINPX(ctx context.Context, kind string) (*os.File, error
 	if !catalog.ValidProfileID(catalog.ProfileID(ctx)) {
 		return nil, os.ErrPermission
 	}
+	return a.openMaintainedINPX(ctx, managedSource(ctx), kind)
+}
+
+func (a *App) openMaintainedINPX(ctx context.Context, id, kind string) (*os.File, error) {
 	if kind != "books" && kind != "comics" {
 		return nil, os.ErrNotExist
 	}
@@ -120,7 +132,7 @@ func (a *App) OpenProfileINPX(ctx context.Context, kind string) (*os.File, error
 		return nil, err
 	}
 	defer root.Close()
-	dir := filepath.Join("indices", inpxIndexKey(ctx, managedSource(ctx)))
+	dir := filepath.Join("indices", inpxIndexKey(ctx, id))
 	for _, name := range []string{"indices", dir} {
 		info, err := root.Lstat(name)
 		if err != nil || !info.IsDir() {
@@ -133,6 +145,18 @@ func (a *App) OpenProfileINPX(ctx context.Context, kind string) (*os.File, error
 		return nil, os.ErrNotExist
 	}
 	return root.Open(name)
+}
+
+func (a *App) publishSourceINPX(ctx context.Context, def source.Definition, commit func() error) error {
+	if catalog.ProfileID(ctx) != "" {
+		return commit()
+	}
+	return a.Settings.WithSource(def.ID, func(current source.Definition) error {
+		if current.Kind != "files" || current.Path != def.Path || !current.Enabled || !current.MaintainINPX {
+			return errINPXSourceChanged
+		}
+		return commit()
+	})
 }
 
 func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) error {
@@ -168,51 +192,30 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 	if catalog.ProfileID(ctx) != "" {
 		enumerate = a.Catalog.EnumeratePrivateINPX
 	}
+	rootKey := source.StableKey(root)
 	var failures error
 	for _, item := range []struct {
 		kind     string
 		revision int64
 	}{{"books", revisions.Books}, {"comics", revisions.Comics}} {
 		output := filepath.Join(dir, item.kind+".inpx")
-		statePath := output + ".json"
-		if inpxPublishedCurrent(output, statePath, root, item.revision) {
+		if inpxPublishedCurrent(output, rootKey, item.revision) {
 			continue
 		}
 		if err := checkpoint(); err != nil {
 			return err
 		}
-		if _, err := exportINPX(ctx, enumerate, root, item.kind, output, def.ID, checkpoint); err != nil {
-			if _, statErr := os.Stat(root); statErr != nil || errors.Is(err, errINPXForeground) {
+		control := inpxExportControl{
+			stamp:      rootKey + ":" + strconv.FormatInt(item.revision, 10),
+			checkpoint: checkpoint,
+			publish:    func(commit func() error) error { return a.publishSourceINPX(ctx, def, commit) },
+		}
+		if _, err := exportINPX(ctx, enumerate, root, item.kind, output, def.ID, &control); err != nil {
+			if _, statErr := os.Stat(root); statErr != nil || errors.Is(err, errINPXForeground) || errors.Is(err, errINPXSourceChanged) {
 				return failures
 			}
 			failures = errors.Join(failures, err)
-			continue
 		}
-		info, err := os.Lstat(output)
-		if err != nil {
-			return errors.Join(failures, err)
-		}
-		published := inpxPublished{root, item.revision, info.Size(), info.ModTime().UnixNano()}
-		data, err := json.Marshal(published)
-		if err != nil {
-			return errors.Join(failures, err)
-		}
-		failures = errors.Join(failures, atomicWrite(statePath, data))
 	}
 	return failures
-}
-
-func inpxPublishedCurrent(output, statePath, root string, revision int64) bool {
-	info, err := os.Lstat(output)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	state, err := os.Lstat(statePath)
-	if err != nil || !state.Mode().IsRegular() || state.Size() > 16384 {
-		return false
-	}
-	last, err := os.ReadFile(statePath)
-	var published inpxPublished
-	return err == nil && json.Unmarshal(last, &published) == nil &&
-		published == (inpxPublished{root, revision, info.Size(), info.ModTime().UnixNano()})
 }

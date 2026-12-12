@@ -148,6 +148,9 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool, checkR
 		result(w, map[string]bool{"ok": true}, app.Catalog.RemoveFromCollection(r.Context(), r.PathValue("id"), r.PathValue("book_id")))
 	})
 	mux.HandleFunc("GET /api/v1/sources", h.sources)
+	mux.HandleFunc(sourceINPXRoute, h.sourceINPX)
+	mux.HandleFunc(sourceINPXSettingRoute, h.setSourceINPX)
+	mux.HandleFunc(sourceINPXDownloadRoute, h.downloadSourceINPX)
 	mux.HandleFunc("POST /api/v1/sources", h.saveSource)
 	mux.HandleFunc("POST /api/v1/sources/preview", h.previewSource)
 	mux.HandleFunc("POST /api/v1/sources/{id}/rebind", h.rebindSource)
@@ -763,10 +766,12 @@ func (h *handler) addCollectionBooks(w http.ResponseWriter, r *http.Request) {
 func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		source.Definition
-		Health string `json:"health"`
+		Health     string `json:"health"`
+		INPXAccess bool   `json:"inpx_access,omitempty"`
 	}
 	items := []view{}
 	profile := catalog.ProfileID(r.Context())
+	inpxAccess := h.canManageSourceINPX(r)
 	for _, def := range h.app.SourceDefinitions() {
 		if profile != "" {
 			def.Path, def.ArchiveRoot = "", ""
@@ -774,10 +779,10 @@ func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 				def.URL = ""
 			}
 		}
-		items = append(items, view{def, h.app.SourceHealth(def.ID)})
+		items = append(items, view{Definition: def, Health: h.app.SourceHealth(def.ID), INPXAccess: inpxAccess && def.Kind == "files"})
 	}
 	if profile != "" {
-		items = append(items, view{source.Definition{ID: "managed-books-" + profile, Kind: "files", Name: "Личные книги", Enabled: true}, "online"})
+		items = append(items, view{Definition: source.Definition{ID: "managed-books-" + profile, Kind: "files", Name: "Личные книги", Enabled: true}, Health: "online"})
 	}
 	respond(w, map[string]any{"items": items})
 }

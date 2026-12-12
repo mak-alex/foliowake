@@ -26,7 +26,13 @@ func ExportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, 
 	return exportINPX(ctx, library.EnumerateINPX, archiveRoot, kind, output, sourceID, nil)
 }
 
-func exportINPX(ctx context.Context, enumerate func(context.Context, string, bool, func(source.Entry) error) error, archiveRoot, kind, output, sourceID string, checkpoint func() error) (INPXExportResult, error) {
+type inpxExportControl struct {
+	stamp      string
+	checkpoint func() error
+	publish    func(func() error) error
+}
+
+func exportINPX(ctx context.Context, enumerate func(context.Context, string, bool, func(source.Entry) error) error, archiveRoot, kind, output, sourceID string, control *inpxExportControl) (INPXExportResult, error) {
 	var result INPXExportResult
 	name := "Foliowake Books"
 	switch kind {
@@ -83,10 +89,10 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 	}
 	defer os.Remove(file.Name())
 	count := 0
-	err = inpx.Write(ctx, file, root, name, func(yield func(source.Entry) error) error {
+	entries := func(yield func(source.Entry) error) error {
 		return enumerate(ctx, sourceID, kind == "comics", func(entry source.Entry) error {
-			if checkpoint != nil && count%128 == 0 {
-				if err := checkpoint(); err != nil {
+			if control != nil && count%128 == 0 {
+				if err := control.checkpoint(); err != nil {
 					return err
 				}
 			}
@@ -107,7 +113,12 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 			count++
 			return nil
 		})
-	})
+	}
+	if control == nil {
+		err = inpx.Write(ctx, file, root, name, entries)
+	} else {
+		err = inpx.WriteManaged(ctx, file, root, name, control.stamp, entries)
+	}
 	if err == nil {
 		err = file.Sync()
 	}
@@ -117,8 +128,8 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if checkpoint != nil {
-		if err := checkpoint(); err != nil {
+	if control != nil {
+		if err := control.checkpoint(); err != nil {
 			return result, err
 		}
 		after, err := os.Stat(root)
@@ -129,19 +140,26 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 			return result, errors.New("папка книг стала недоступна во время экспорта INPX")
 		}
 	}
-	if previous == nil {
-		err = os.Link(file.Name(), output)
-	} else {
+	commit := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if previous == nil {
+			return os.Link(file.Name(), output)
+		}
 		current, err := os.Lstat(output)
 		if err != nil {
-			return result, err
+			return err
 		}
 		if !os.SameFile(previous, current) || previous.Size() != current.Size() || previous.ModTime() != current.ModTime() {
-			return result, errors.New("выходной INPX изменился во время экспорта")
+			return errors.New("выходной INPX изменился во время экспорта")
 		}
-		if err := os.Rename(file.Name(), output); err != nil {
-			return result, err
-		}
+		return os.Rename(file.Name(), output)
+	}
+	if control != nil {
+		err = control.publish(commit)
+	} else {
+		err = commit()
 	}
 	if err != nil {
 		return result, err

@@ -151,7 +151,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
   : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
-  "clear-reading-list", "command", "demo", "download-book", "edit-book-metadata", "enrich-book",
+  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting",
   "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
@@ -3305,8 +3305,13 @@ function updateSourceFields() {
     .querySelectorAll("[data-source-opds]")
     .forEach((el) => (el.hidden = type !== "opds"));
 }
+function sourceCardActions(source) {
+  const id = `data-id="${esc(source.id)}"`;
+  if (!S.mobileAccess) return ib("source-menu", tr("Действия с источником", "Source actions"), "more", "", id);
+  return !androidClient && source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes"), "download", "", id) : "";
+}
 function sourcesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div>${S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${S.mobileAccess ? "" : ib("source-menu", tr("Действия с источником", "Source actions"), "more", "", `data-id="${esc(s.id)}"`)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div>${S.jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div>${S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div>${S.jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`}</div></section>`;
 }
 function jobHTML(j) {
   const labels = {
@@ -7549,6 +7554,27 @@ function bookMenu(id, anchor) {
     anchor,
   );
 }
+async function showSourceINPX(id) {
+  const source = S.sources.find((source) => source.id === id);
+  if (!source?.inpx_access) return;
+  const { items, maintain_inpx } = await api(`/sources/${encodeURIComponent(id)}/inpx`);
+  const autoUpdate = maintain_inpx ? tr("Выключить автообновление", "Turn off automatic updates") : tr("Включить автообновление", "Turn on automatic updates");
+  const labels = {
+    pending: tr("Ожидает обновления", "Waiting for an update"),
+    ready: tr("Готов", "Ready"),
+    offline: tr("Папка недоступна", "Folder unavailable"),
+    disabled: tr("Автообновление выключено", "Automatic updates off"),
+    error: tr("Ошибка обновления. Проверьте журнал сервера.", "Update failed. Check the server log."),
+  };
+  showModal(tr("Индексы INPX", "INPX indexes"), source.name,
+    `<div class="stack">${items.map((item) => `<div class="row between wrap"><div>
+      <strong>${esc(item.kind)}.inpx</strong><p>${esc(labels[item.state] || labels.pending)}</p>
+      ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(S.config.appearance.language))}</small>` : ""}</div>
+      ${item.published_at ? btn("download-inpx", item.kind === "books" ? tr("Скачать индекс книг", "Download book index") : tr("Скачать индекс комиксов", "Download comics index"), "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"`) : ""}</div>`).join("")}
+      <div class="row wrap">${btn("source-inpx", tr("Обновить статус", "Refresh status"), "refresh", "outline", `data-id="${esc(id)}"`)}
+      ${btn("source-inpx-setting", autoUpdate, "", "outline", `data-id="${esc(id)}" data-maintain="${!maintain_inpx}"`)}</div></div>`,
+    null, undefined, { cancelText: tr("Закрыть", "Close") });
+}
 function sourceMenu(id, anchor) {
   const s = S.sources.find((x) => x.id === id);
   if (!s) return;
@@ -7560,6 +7586,7 @@ function sourceMenu(id, anchor) {
         icon: "edit",
         attrs: `data-id="${esc(id)}"`,
       },
+      ...(s.inpx_access ? [{ action: "source-inpx", label: tr("Индексы INPX", "INPX indexes"), icon: "download", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "toggle-source",
         label: s.enabled
@@ -7614,10 +7641,10 @@ function confirmAction(
     label,
   );
 }
-async function download(path) {
+async function download(path, fetchFirst = false) {
   const a = document.createElement("a");
   let objectURL;
-  if (authToken) {
+  if (authToken || fetchFirst) {
     const response = await rawAPI("/api/v1" + path);
     objectURL = URL.createObjectURL(await response.blob());
     a.href = objectURL;
@@ -8263,6 +8290,28 @@ async function action(name, el, event) {
       return restoreBackupForm();
     case "edit-source":
       return sourceForm(S.sources.find((s) => s.id === id));
+    case "source-inpx":
+      return showSourceINPX(id);
+    case "source-inpx-setting": {
+      const source = S.sources.find((source) => source.id === id);
+      if (!source?.inpx_access) return;
+      el.disabled = true;
+      try {
+        const saved = await api(`/sources/${encodeURIComponent(id)}/inpx`, {
+          method: "PUT", body: { maintain_inpx: el.dataset.maintain === "true" },
+        });
+        source.maintain_inpx = saved.maintain_inpx;
+        return await showSourceINPX(id);
+      } finally {
+        el.disabled = false;
+      }
+    }
+    case "download-inpx": {
+      const kind = el.dataset.kind;
+      if (kind !== "books" && kind !== "comics") return;
+      const path = id ? `/sources/${encodeURIComponent(id)}/inpx` : "/profile/inpx";
+      return download(`${path}/${kind}`, !id);
+    }
     case "scan-source":
       return startScan(id);
     case "scan-all":

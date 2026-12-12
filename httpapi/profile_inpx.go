@@ -14,13 +14,17 @@ func (h *handler) downloadProfileINPX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "Личный индекс пока недоступен", http.StatusNotFound)
+		authError(w, http.StatusNotFound, "inpx_unavailable", errors.New("Личный индекс пока недоступен"))
 		return
 	}
+	serveINPX(w, r, kind, index)
+}
+
+func serveINPX(w http.ResponseWriter, r *http.Request, kind string, index *os.File) {
 	defer index.Close()
 	info, err := index.Stat()
 	if err != nil {
-		http.Error(w, "Личный индекс пока недоступен", http.StatusNotFound)
+		http.Error(w, "Индекс пока недоступен", http.StatusNotFound)
 		return
 	}
 	name := kind + ".inpx"

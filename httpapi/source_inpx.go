@@ -1,0 +1,86 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"os"
+
+	"libreshelf/service"
+)
+
+const (
+	sourceINPXRoute         = "GET /api/v1/sources/{id}/inpx"
+	sourceINPXSettingRoute  = "PUT /api/v1/sources/{id}/inpx"
+	sourceINPXDownloadRoute = "GET /api/v1/sources/{id}/inpx/{kind}"
+)
+
+func (h *handler) canManageSourceINPX(r *http.Request) bool {
+	identity := requestCredentials(r)
+	return identity.owner && (r.TLS != nil || !h.mobile && identity.secure)
+}
+
+func (h *handler) requireSourceINPX(w http.ResponseWriter, r *http.Request) bool {
+	if h.canManageSourceINPX(r) {
+		return true
+	}
+	http.Error(w, "Индексы источника доступны владельцу в защищённом подключении", http.StatusForbidden)
+	return false
+}
+
+func (h *handler) sourceINPX(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSourceINPX(w, r) {
+		return
+	}
+	view, err := h.app.SourceINPXStatus(r.Context(), r.PathValue("id"))
+	if errors.Is(err, os.ErrNotExist) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Не удалось проверить состояние индекса", http.StatusServiceUnavailable)
+		return
+	}
+	respond(w, view)
+}
+
+func (h *handler) setSourceINPX(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSourceINPX(w, r) {
+		return
+	}
+	var setting struct {
+		MaintainINPX *bool `json:"maintain_inpx"`
+	}
+	if err := decode(w, r, &setting); err != nil {
+		failure(w, err)
+		return
+	}
+	if setting.MaintainINPX == nil {
+		failure(w, errors.New("укажите настройку maintain_inpx"))
+		return
+	}
+	if err := h.app.SetSourceINPX(r.Context(), r.PathValue("id"), *setting.MaintainINPX); err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			http.NotFound(w, r)
+		case errors.Is(err, service.ErrINPXSourceFolder):
+			failure(w, err)
+		default:
+			http.Error(w, "Не удалось сохранить настройку индекса", http.StatusServiceUnavailable)
+		}
+		return
+	}
+	respond(w, setting)
+}
+
+func (h *handler) downloadSourceINPX(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSourceINPX(w, r) {
+		return
+	}
+	kind := r.PathValue("kind")
+	index, err := h.app.OpenSourceINPX(r.Context(), r.PathValue("id"), kind)
+	if err != nil {
+		authError(w, http.StatusNotFound, "inpx_unavailable", errors.New("Индекс пока недоступен"))
+		return
+	}
+	serveINPX(w, r, kind, index)
+}

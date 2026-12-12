@@ -302,6 +302,19 @@ func (s *Store) Snapshot() Config {
 	return c
 }
 
+// WithSource удерживает настройки до конца короткой операции с текущим источником.
+func (s *Store) WithSource(id string, fn func(source.Definition) error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, def := range s.value.Sources {
+		if def.ID == id {
+			def.Extensions = slices.Clone(def.Extensions)
+			return fn(def)
+		}
+	}
+	return fn(source.Definition{})
+}
+
 // Replace атомарно сохраняет проверенную конфигурацию и только затем публикует её.
 func (s *Store) Replace(c Config) error {
 	if err := c.Validate(); err != nil {
