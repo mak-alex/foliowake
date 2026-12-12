@@ -51,9 +51,14 @@ fi
     mkdir -p "$storage"
     pending=$(mktemp "$storage/.upgrade-$old-$new.XXXXXX")
     trap 'rm -f "$pending"' EXIT
+    archive="$storage/${pending##*/.}.tar"
     # DSM уже остановила старый процесс. SQLite восстановит WAL рядом с исходной базой.
     if ! tar -cf "$pending" -C "$state" "$@" || ! sync "$pending" ||
-       ! ln "$pending" "$storage/${pending##*/.}.tar" || ! sync "$storage"; then
+       ! ln "$pending" "$archive"; then
         fail 'Не удалось сохранить копию профиля Foliowake перед обновлением.'
+    fi
+    if ! sync "$storage"; then
+        rm -f "$archive" || fail 'Не удалось убрать неподтверждённую копию профиля Foliowake.'
+        fail 'Не удалось сохранить каталог копий профиля Foliowake перед обновлением.'
     fi
 ) 9< "$lock"

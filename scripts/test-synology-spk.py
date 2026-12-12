@@ -143,6 +143,13 @@ class SynologyPackageTest(unittest.TestCase):
                 env["PATH"] = str(broken_tools) + ":" + environ["PATH"]
                 self.assertNotEqual(run(), 0)
                 self.assertEqual(list(backups.iterdir()), [saved])
+                broken_tar.unlink()
+
+                broken_sync = broken_tools / "sync"
+                broken_sync.write_text('#!/bin/sh\n[ ! -d "$1" ]\n')
+                broken_sync.chmod(0o700)
+                self.assertNotEqual(run(), 0)
+                self.assertEqual(list(backups.iterdir()), [saved])
                 env["PATH"] = environ["PATH"]
 
                 (state / "tls").symlink_to(Path(temporary), target_is_directory=True)
