@@ -89,7 +89,7 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 	if id == "" {
 		id = query.Get("book_id")
 	}
-	kind, term, tag := query.Get("kind"), strings.ToLower(query.Get("q")), query.Get("tag")
+	kind, term, tag := query.Get("kind"), strings.ToLower(query.Get("q")), strings.TrimSpace(query.Get("tag"))
 	items := []localAnnotation{}
 	for key, b := range l.books {
 		if id != "" && id != key {
