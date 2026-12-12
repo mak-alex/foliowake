@@ -44,7 +44,7 @@ func TestScannedPDFHandoffKeepsPhysicalPage(t *testing.T) {
 		t.Fatalf("PDF отсутствует в каталоге: %+v, %v", page, err)
 	}
 	s, done, _ := runObserved(t, app, 150, 38)
-	waitFrame(t, s, "scanned-two-pages")
+	waitFrame(t, s, page.Items[0].Metadata.Title)
 	s.key(tcell.KeyEnter)
 	waitFrame(t, s, "PDF без доступного текстового слоя")
 	s.typeText(".")
