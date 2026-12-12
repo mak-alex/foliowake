@@ -10,12 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/httpapi"
+	"libreshelf/jobs"
 	"libreshelf/source"
 )
 
@@ -161,5 +163,74 @@ func TestHTTPBookCopiesUsesExactLocalFileBytes(t *testing.T) {
 	}
 	if state, err := app.Catalog.Get(ctx, catalog.ID(sourceID, "original")); err != nil || state.State.Status != "unread" {
 		t.Fatalf("проверка копий повлияла на чтение: %+v, %v", state.State, err)
+	}
+}
+
+func TestHiddenCopyIsOmittedFromTextAndNextVolumeButRemainsOnShelf(t *testing.T) {
+	ctx := t.Context()
+	app := newApp(t, t.TempDir())
+	const phrase = "moonstone"
+	var ids []string
+	for i, name := range []string{"first", "hidden", "third"} {
+		record, err := app.ImportBook(ctx, name+".txt", strings.NewReader(name+" "+phrase))
+		if err != nil {
+			t.Fatal(err)
+		}
+		metadata := book.Metadata{Title: name, Authors: []string{"Анна Петрова"}, Language: "ru", Series: "Лунная серия", SeriesIndex: float64(i + 1)}
+		if err := app.Catalog.SetMetadata(ctx, record.ID, metadata, true); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, record.ID)
+	}
+	hidden := ids[1]
+	shelf, err := app.Catalog.SaveCollection(ctx, catalog.Collection{Name: "Моя полка"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Catalog.AddToCollection(ctx, shelf.ID, []string{hidden}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Catalog.AddAnnotation(ctx, hidden, catalog.Annotation{Kind: "note", Text: "Заметка скрытой книги"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Catalog.SetCopyHidden(ctx, hidden, true); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := app.Catalog.TextTargets(ctx, catalog.TextScope{}, nil, []string{"txt"}, 10)
+	if err != nil || len(targets) != 2 || slices.ContainsFunc(targets, func(target catalog.TextTarget) bool { return target.ID == hidden }) {
+		t.Fatalf("скрытая запись попала в общий обход: %+v, %v", targets, err)
+	}
+	var task jobs.Snapshot
+	decodeResponse(t, apiRequest(t, httpapi.New(app), http.MethodPost, "/api/v1/text-index", map[string]any{"book_ids": ids}), &task)
+	if done := awaitJob(t, app, task); done.State != "completed" {
+		t.Fatal(done)
+	}
+	for _, probe := range []struct {
+		ctx  context.Context
+		want int
+	}{{ctx, 2}, {catalog.WithProfile(ctx, catalog.NewID()), 3}} {
+		coverage, err := app.TextCoverage(probe.ctx, catalog.TextScope{})
+		if err != nil || coverage.Eligible != probe.want || coverage.Indexed != probe.want {
+			t.Fatalf("покрытие индекса профиля: %+v, %v", coverage, err)
+		}
+		page, err := app.SearchText(probe.ctx, phrase, catalog.TextScope{}, 60, 0)
+		if err != nil || page.Total != int64(probe.want) || slices.ContainsFunc(page.Items, func(hit catalog.TextHit) bool { return hit.BookID == hidden }) != (probe.want == 3) {
+			t.Fatalf("полнотекстовый поиск профиля: %+v, %v", page, err)
+		}
+	}
+	if next, err := app.Catalog.NextInSeries(ctx, ids[0]); err != nil || next == nil || next.ID != ids[2] {
+		t.Fatalf("следующий том: %+v, %v", next, err)
+	}
+	if page, err := app.Catalog.Search(ctx, catalog.Query{CollectionID: shelf.ID}); err != nil || len(page.Items) != 1 || page.Items[0].ID != hidden {
+		t.Fatalf("книга недоступна с полки: %+v, %v", page, err)
+	}
+	if page, err := app.SearchText(ctx, phrase, catalog.TextScope{CollectionID: shelf.ID}, 60, 0); err != nil || len(page.Items) != 1 || page.Items[0].BookID != hidden {
+		t.Fatalf("скрытая книга недоступна при поиске по выбранной полке: %+v, %v", page, err)
+	}
+	if record, err := app.Catalog.Get(ctx, hidden); err != nil || record.ID != hidden {
+		t.Fatalf("книга недоступна напрямую: %+v, %v", record, err)
+	}
+	if notes, err := app.Catalog.Annotations(ctx, hidden, "note", ""); err != nil || len(notes) != 1 || notes[0].Text != "Заметка скрытой книги" {
+		t.Fatalf("заметка скрытой книги недоступна: %+v, %v", notes, err)
 	}
 }

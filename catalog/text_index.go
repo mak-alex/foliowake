@@ -74,16 +74,21 @@ const currentTextDocuments = ` FROM books b LEFT JOIN text_archive_versions av O
 const textEligible = ` b.index_present=1 AND b.index_deleted=0 AND b.availability='present'
  AND ` + bookVisibility + ` AND b.format IN (SELECT value FROM json_each(?)) AND (?='' OR b.source_id=?) `
 
-func (s *Store) textScope(ctx context.Context, scope TextScope, formats []string) (string, []any, error) {
+func (s *Store) textScope(ctx context.Context, scope TextScope, formats []string, includeHidden bool) (string, []any, error) {
 	encoded, _ := json.Marshal(formats)
 	where, args, err := s.collectionBookFilter(ctx, scope.CollectionID)
-	return textEligible + where, append([]any{ProfileID(ctx), string(encoded), scope.SourceID, scope.SourceID}, args...), err
+	where = textEligible + where
+	args = append([]any{ProfileID(ctx), string(encoded), scope.SourceID, scope.SourceID}, args...)
+	if scope.CollectionID == "" && !includeHidden {
+		where, args = restrictHiddenCopies(ctx, where, args, false)
+	}
+	return where, args, err
 }
 
 // TextCoverage сверяет готовые записи с действующими версиями источников.
 func (s *Store) TextCoverage(ctx context.Context, scope TextScope, formats []string) (TextCoverage, error) {
 	var out TextCoverage
-	where, args, err := s.textScope(ctx, scope, formats)
+	where, args, err := s.textScope(ctx, scope, formats, false)
 	if err != nil {
 		return out, err
 	}
@@ -95,7 +100,7 @@ func (s *Store) TextCoverage(ctx context.Context, scope TextScope, formats []str
 
 // TextTargets отбирает ограниченную порцию публикаций без готового индекса текущей версии.
 func (s *Store) TextTargets(ctx context.Context, scope TextScope, ids, formats []string, limit int) ([]TextTarget, error) {
-	where, args, err := s.textScope(ctx, scope, formats)
+	where, args, err := s.textScope(ctx, scope, formats, len(ids) != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +186,7 @@ func (s *Store) SearchText(ctx context.Context, q string, scope TextScope, forma
 	limit = max(1, min(200, limit))
 	offset = max(0, offset)
 	out := Page[TextHit]{Items: []TextHit{}, Limit: limit, Offset: offset}
-	where, args, err := s.textScope(ctx, scope, formats)
+	where, args, err := s.textScope(ctx, scope, formats, false)
 	if err != nil {
 		return out, err
 	}

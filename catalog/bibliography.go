@@ -209,9 +209,9 @@ func (s *Store) NextInSeries(ctx context.Context, id string) (*Record, error) {
 	query := `SELECT ` + recordColumns + recordFrom + `JOIN books origin ON origin.id=?
 		WHERE b.series<>'' AND b.series=origin.series AND ` + scope + `
 		AND ` + bookVisibility + ` AND b.index_deleted=0 AND b.index_present=1 AND b.availability IN ('present','unknown')
-		AND ` + number + `>?
-		ORDER BY ` + order + ` LIMIT 1`
-	value, err := scanRecord(s.db.QueryRowContext(ctx, query, append(args, ProfileID(ctx), after)...))
+		AND ` + number + `>?`
+	query, args = restrictHiddenCopies(ctx, query, append(args, ProfileID(ctx), after), false)
+	value, err := scanRecord(s.db.QueryRowContext(ctx, query+` ORDER BY `+order+` LIMIT 1`, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

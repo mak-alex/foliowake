@@ -196,7 +196,9 @@ func scopedWhere(ctx context.Context, q Query) (string, []any, error) {
 	where += ` AND ` + bookVisibility
 	args = append(args, profile)
 	where, args = restrictLocalBooks(ctx, where, args)
-	where, args = restrictHiddenCopies(ctx, where, args, q.HiddenCopies)
+	if q.CollectionID == "" || q.HiddenCopies {
+		where, args = restrictHiddenCopies(ctx, where, args, q.HiddenCopies)
+	}
 	if q.CollectionID != "" {
 		where += ` AND EXISTS(SELECT 1 FROM collections WHERE id=? AND account_id=?)`
 		args = append(args, q.CollectionID, profile)
