@@ -19,9 +19,26 @@ var errDownloadRedirect = errors.New("GitHub перенаправил загру
 
 // Download сохраняет проверенный архив в новом каталоге внутри directory.
 func Download(ctx context.Context, release Result, directory string) (string, error) {
+	return downloadPortable(ctx, release, directory, false)
+}
+
+// DownloadVerified дополнительно проверяет происхождение файла до публикации.
+func DownloadVerified(ctx context.Context, release Result, directory string) (string, error) {
+	return downloadPortable(ctx, release, directory, true)
+}
+
+func downloadPortable(ctx context.Context, release Result, directory string, verifyProvenance bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	return download(ctx, &http.Client{CheckRedirect: checkDownloadRedirect}, release, currentPackageTarget(), directory)
+	var verify func(context.Context, string) error
+	if verifyProvenance {
+		var err error
+		verify, err = provenanceVerifier(ctx, release.Version)
+		if err != nil {
+			return "", err
+		}
+	}
+	return download(ctx, &http.Client{CheckRedirect: checkDownloadRedirect}, release, currentPackageTarget(), directory, verify)
 }
 
 func checkDownloadRedirect(request *http.Request, previous []*http.Request) error {
@@ -34,7 +51,7 @@ func checkDownloadRedirect(request *http.Request, previous []*http.Request) erro
 	return errDownloadRedirect
 }
 
-func download(ctx context.Context, client *http.Client, release Result, target, directory string) (string, error) {
+func download(ctx context.Context, client *http.Client, release Result, target, directory string, verify func(context.Context, string) error) (string, error) {
 	archive := release.Package
 	if !release.Newer || archive == nil || target == "" {
 		return "", errors.New("нет нового совместимого переносимого архива")
@@ -117,6 +134,14 @@ func download(ctx context.Context, client *http.Client, release Result, target, 
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if verify != nil {
+		if err := verify(ctx, file.Name()); err != nil {
+			return "", err
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 	}
 	path := filepath.Join(dir, name)
 	if err := os.Rename(file.Name(), path); err != nil {
