@@ -2667,7 +2667,7 @@ test("browser-android-facets Фильтры переживают тайм-аут
     if (pathname === "/api/v1/stats") return route.fulfill({ json: { books: online ? 431583 : 1 } });
     if (pathname === "/api/v1/books") {
       const items = [online ? serverBook : localBook];
-      return route.fulfill({ json: { items, total: items.length } });
+      return route.fulfill({ json: { items, total: online ? 431583 : 1 } });
     }
     if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [{ id: "home", name: "Домашний каталог", kind: "files", enabled: true }] : [], offline: !online } });
     if (pathname === "/api/v1/facets") {
