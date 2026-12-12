@@ -8,11 +8,94 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/source"
 )
+
+func TestScanAppliesINPXBeforeOpeningExistingArchives(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	root := t.TempDir()
+	collection := filepath.Join(root, "collection")
+	zipPath := filepath.Join(collection, "volume.zip")
+	writeOverlayZIP(t, zipPath, map[string]string{"1.fb2": "Первый файл"})
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func(id string) {
+		t.Helper()
+		done, err := app.Jobs.Wait(ctx, id)
+		if err != nil || done.State != "completed" {
+			t.Fatalf("scan: %+v %v", done, err)
+		}
+	}
+	initial, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(initial.ID)
+	newTitle := "Название новой книги"
+	knownTitle := "Название известной книги"
+	writeOverlayZIP(t, zipPath, map[string]string{"1.fb2": "Первый файл", "2.fb2": "Второй файл"})
+	writeOverlayZIP(t, filepath.Join(collection, "books.inpx"), map[string]string{
+		"structure.info": "TITLE;FILE;EXT;LANG",
+		"volume.inp":     knownTitle + "\x041\x04fb2\x04ru\x04\n" + newTitle + "\x042\x04fb2\x04ru\x04\n",
+	})
+	provider, err := app.Sources.Get("files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	app.Sources = source.NewRegistry(&inpxSweepGate{Provider: provider, started: started, resume: resume})
+	second, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	assertIndexed := func(member, title string) {
+		t.Helper()
+		id := catalog.ID(def.ID, "zip:collection/volume.zip\x00"+member)
+		record, err := app.Catalog.Get(ctx, id)
+		if err != nil || record.Metadata.Title != title || record.MetadataSource != catalog.MetadataOriginINPX || record.Metadata.Language != "ru" {
+			t.Fatalf("metadata for %s: %+v %v", member, record, err)
+		}
+	}
+	assertIndexed("1.fb2", knownTitle)
+	close(resume)
+	wait(second.ID)
+	assertIndexed("1.fb2", knownTitle)
+	assertIndexed("2.fb2", newTitle)
+}
+
+type inpxSweepGate struct {
+	source.Provider
+	started chan<- struct{}
+	resume  <-chan struct{}
+}
+
+func (p *inpxSweepGate) Scan(ctx context.Context, def source.Definition, yield func(source.Entry) error) error {
+	close(p.started)
+	select {
+	case <-p.resume:
+		return p.Provider.Scan(ctx, def, yield)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	ctx := t.Context()

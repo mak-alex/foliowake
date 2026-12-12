@@ -20,6 +20,8 @@ import (
 	"time"
 )
 
+const maxAdjacentINPXFolders = 128
+
 // ScanSource ставит независимую задачу; повторный запрос возвращает уже выполняющийся скан.
 func (a *App) ScanSource(id string) (jobs.Snapshot, error) {
 	a.scanMu.Lock()
@@ -68,6 +70,20 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			a.setHealth(def.ID, previousHealth)
 		}
 	}()
+	var completeINPX map[string]string
+	if def.Kind == "files" && def.ID != managedSourceID {
+		folders, err := a.indexedINPXFolders(ctx, def)
+		if err == nil && len(folders) != 0 {
+			completeINPX = make(map[string]string)
+			err = a.applyAdjacentINPX(ctx, def, folders, completeINPX, p)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			p.Report("inpx", 0, 0, err.Error())
+		}
+	}
 	p.Report("catalog", 0, 0, "Чтение каталога")
 	fingerprint := sourceFingerprint(ctx, def)
 	previous, _ := a.loadFingerprint(def.ID)
@@ -128,7 +144,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 				return nil
 			}
 			// shortcut: автоматически проверяются до 128 папок с ZIP; для остальных доступен apply-inpx.
-			if def.Kind == "files" && def.ID != managedSourceID && e.Location.Archive != "" && len(inpxFolders) < 128 {
+			if def.Kind == "files" && def.ID != managedSourceID && e.Location.Archive != "" && len(inpxFolders) < maxAdjacentINPXFolders {
 				inpxFolders[filepath.Dir(e.Location.Archive)] = true
 			}
 			e.SourceID = def.ID
@@ -189,7 +205,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		}
 		if len(inpxFolders) > 0 {
 			a.setHealth(def.ID, "online")
-			if err := a.applyAdjacentINPX(ctx, def, inpxFolders, p); err != nil {
+			if err := a.applyAdjacentINPX(ctx, def, inpxFolders, completeINPX, p); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -216,7 +232,52 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 	return nil
 }
 
-func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, folders map[string]bool, p *jobs.Progress) error {
+func (a *App) indexedINPXFolders(ctx context.Context, def source.Definition) (map[string]bool, error) {
+	archives, err := a.Catalog.IndexedArchivePaths(ctx, def.ID)
+	if err != nil || len(archives) == 0 {
+		return nil, err
+	}
+	root, err := filepath.Abs(def.Path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	var singleArchive string
+	if !info.IsDir() {
+		singleArchive = root
+		root = filepath.Dir(root)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	folders := make(map[string]bool)
+	for _, archive := range archives {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if (singleArchive != "" && archive != singleArchive) || !strings.EqualFold(filepath.Ext(archive), ".zip") {
+			continue
+		}
+		folder := filepath.Dir(archive)
+		rel, err := filepath.Rel(root, folder)
+		if err != nil || !filepath.IsLocal(rel) || (!def.Recursive && rel != ".") || folders[folder] {
+			continue
+		}
+		if realFolder, err := filepath.EvalSymlinks(folder); err == nil && realFolder == filepath.Join(realRoot, rel) {
+			folders[folder] = true
+			if len(folders) == maxAdjacentINPXFolders {
+				break
+			}
+		}
+	}
+	return folders, nil
+}
+
+func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, folders map[string]bool, complete map[string]string, p *jobs.Progress) error {
 	list := make([]string, 0, len(folders))
 	for folder := range folders {
 		list = append(list, folder)
@@ -235,16 +296,31 @@ func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, fold
 		if limited || len(indices) != 1 {
 			continue
 		}
-		p.Report("inpx", 0, 0, "Сопоставление названий, авторов и жанров с архивами")
-		result, err := a.overlayINPX(ctx, def.ID, indices[0], folder, false, p.Checkpoint)
+		index := source.Definition{Kind: "inpx", Path: indices[0]}
+		var fingerprint string
+		if complete != nil {
+			fingerprint = sourceFingerprint(ctx, index)
+			if fingerprint != "" && complete[index.Path] == fingerprint {
+				continue
+			}
+		}
+		const status = "Сопоставление названий, авторов и жанров с архивами"
+		p.Report("inpx", 0, 0, status)
+		result, err := a.overlayINPX(ctx, def.ID, index.Path, folder, false, func(scanned int) error {
+			p.Report("inpx", int64(scanned), 0, status)
+			return p.Checkpoint()
+		})
 		if err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
+		if fingerprint != "" && result.Matched == result.Scanned && sourceFingerprint(ctx, index) == fingerprint {
+			complete[index.Path] = fingerprint
+		}
 		p.Report("inpx", int64(result.Scanned), int64(result.Scanned), fmt.Sprintf("Сопоставлено книг: %d", result.Matched))
 	}
 	if failures != nil {
-		return fmt.Errorf("файлы проиндексированы, но не удалось применить INPX: %w", failures)
+		return fmt.Errorf("не удалось применить INPX: %w", failures)
 	}
 	return ctx.Err()
 }
