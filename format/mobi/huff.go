@@ -24,8 +24,12 @@ type phrase struct {
 }
 
 func (p *publication) dictionary(ctx context.Context) (*dictionary, error) {
-	first, count := int(p.huffStart), int(p.huffCount)
-	if first <= p.recordCount || count < 2 || first+count >= len(p.offsets) || count > 1024 {
+	count := int(p.huffCount)
+	if p.huffStart <= uint32(p.recordCount) || p.huffStart >= uint32(len(p.offsets)-p.start) || count < 2 || count > 1024 {
+		return nil, invalid
+	}
+	first := p.start + int(p.huffStart)
+	if first+count >= len(p.offsets) {
 		return nil, invalid
 	}
 	head, err := p.record(ctx, first, 1<<20)

@@ -102,7 +102,7 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 			case errors.Is(result.err, context.Canceled):
 				message = "Импорт остановлен.\n\n" + result.counts()
 			case result.added+result.duplicates+result.skipped == 0 && !result.limited && result.err == nil:
-				message = "В выбранном месте нет книг FB2, EPUB, MOBI, комиксов CBR и CBZ или архивов ZIP."
+				message = "В выбранном месте нет книг FB2, EPUB, MOBI, AZW3, KF8, комиксов CBR и CBZ или архивов ZIP."
 			case mode == importFiles && result.added == 1 && result.duplicates == 0 && result.skipped == 0 && !result.limited:
 				_ = a.library.Page().LoadURL(session.appOrigin() + "/?details=" + url.QueryEscape(result.lastID))
 				return

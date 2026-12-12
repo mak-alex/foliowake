@@ -1790,12 +1790,21 @@ function updateOverviewView() {
     render();
 }
 
+async function refreshCollections() {
+  const online = S.android?.online, auth = discoveryAccount();
+  const signal = abort("overview-collections");
+  const result = await api("/collections", { signal }).catch(() => null);
+  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
+  S.collections = result.items || [];
+  updateOverviewView();
+}
+
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
 async function refreshOverview() {
   const online = S.android?.online, auth = discoveryAccount();
   const stateVersion = bookStateVersion;
-  await Promise.allSettled([refreshFacets(),
-    ...["stats", "collections", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
+  await Promise.allSettled([refreshFacets(), refreshCollections(),
+    ...["stats", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
       const signal = abort("overview-" + key);
       let result;
       try {
@@ -1829,7 +1838,7 @@ async function refreshOverview() {
         S.sourcesReady = true;
         searchLibraryOPDS();
         mountLibraryDiscovery();
-      } else S[key] = key === "collections" ? result.items || [] : result;
+      } else S[key] = result;
       updateOverviewView();
     }),
   ]);
@@ -3189,6 +3198,8 @@ function openCatalogScope(scope) {
   };
   S.librarySection = "all";
   if (S.view !== "library") {
+    controllers.get("books")?.abort();
+    S.loading = false;
     S.books = [];
     S.total = 0;
     catalogPageKey = "";
@@ -3239,7 +3250,7 @@ async function loadTextSearch({ background = false } = {}) {
   }
 }
 async function collectionForm(c = {}) {
-  if (S.facets.total == null) {
+  if (!androidClient && S.facets.total == null) {
     const view = S.view;
     await refreshFacets();
     if (S.view !== view) return;
@@ -3279,19 +3290,28 @@ async function collectionForm(c = {}) {
         <label class="check"><input type="radio" name="type" value="smart" ${c.query ? "checked" : ""}><span>${esc(tr("Умная коллекция", "Smart collection"))}</span></label>
       </fieldset>
       <section id="collection-conditions" class="stack" ${c.query ? "" : "hidden"}>
+        <p class="muted">${esc(tr("Например, условие «Формат равен EPUB» автоматически добавляет книги этого формата.", "For example, the rule ‘Format equals EPUB’ automatically includes books in that format."))}</p>
         <div class="row wrap" id="collection-retained"></div>
         <label class="check"><input type="checkbox" name="use-rules" id="collection-use-rules" ${rules || !c.query ? "checked" : ""}><span>${esc(tr("Подбирать по условиям", "Match by rules"))}</span></label>
         <div id="collection-rules"></div>
         ${field(tr("Сортировка", "Sort"), `<select name="sort">${sorts.map(([id, label]) => option(id, label, sort || "added")).join("")}</select>`)}
-        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
+        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(androidClient ? tr("Предпросмотр на устройстве", "Preview on device") : tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
       </section>
     </div>`, async (data) => {
-      await api(c.id ? `/collections/${encodeURIComponent(c.id)}` : "/collections", {
+      const auth = discoveryAccount();
+      const saved = await api(c.id ? `/collections/${encodeURIComponent(c.id)}` : "/collections", {
         method: c.id ? "PATCH" : "POST",
         body: { name: String(data.get("name")).trim(), description: String(data.get("description") || ""), query: data.get("type") === "smart" ? buildQuery(data) : "" },
       });
-      await refreshOverview();
-      toast(tr("Коллекция сохранена", "Collection saved"));
+      if (auth !== discoveryAccount()) return;
+      controllers.get("collection-preview")?.abort();
+      S.collections = [...S.collections.filter((collection) => collection.id !== saved.id), saved]
+        .sort((first, second) => first.name.localeCompare(second.name));
+      updateOverviewView();
+      void refreshCollections();
+      const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device") : tr("Коллекция сохранена", "Collection saved");
+      toast(message, "success", () => openSavedCollection(S.collections.find((collection) => collection.id === saved.id) || saved),
+        tr("Открыть коллекцию", "Open collection"));
     }, undefined, { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("collection-preview")?.abort() });
   const form = document.getElementById("modal-form");
   const editor = document.getElementById("collection-rules");
@@ -3314,10 +3334,24 @@ async function collectionForm(c = {}) {
     if (["type", "use-rules"].includes(event.target.name)) draw();
   });
   draw();
-  bindRulePreview("collection-preview", "collection-result", form, () => buildQuery(new FormData(form)));
+  bindRulePreview("collection-preview", "collection-result", form, () => buildQuery(new FormData(form)), androidClient);
+}
+
+function openSavedCollection(collection) {
+  if (!collection) return;
+  const filters = collection.query ? parseQuery(collection.query) : { collection_id: collection.id };
+  delete filters.limit;
+  delete filters.offset;
+  if (androidClient && collection.sync_pending) filters.device = true;
+  return openCatalogScope({ language: [], include_deleted: false, availability: "", ...filters });
+}
+function collectionSyncStatus(collection) {
+  if (collection.sync_conflict) return `<small class="muted">${esc(tr("Не удалось синхронизировать коллекцию", "Could not sync the collection"))}</small>`;
+  if (collection.sync_pending && S.android?.connected) return `<small class="muted">${esc(tr("Ожидает синхронизации", "Waiting to sync"))}</small>`;
+  return "";
 }
 function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p><div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
 }
 async function addToCollection(ids) {
   if (!S.collections.length) await refreshOverview();
@@ -6279,7 +6313,7 @@ async function applyAdvancedCatalogFilter(rules) {
   return applyCatalogFilter();
 }
 
-function bindRulePreview(buttonID, resultID, editor, readQuery) {
+function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
   const button = document.getElementById(buttonID);
   const result = document.getElementById(resultID);
   const requestKey = buttonID === "preview-rules" ? "rules-preview" : buttonID;
@@ -6295,8 +6329,14 @@ function bindRulePreview(buttonID, resultID, editor, readQuery) {
       const query = new URLSearchParams(readQuery());
       query.set("limit", "1");
       query.set("offset", "0");
+      if (local) query.set("device", "true");
       const page = await api("/books?" + query, { signal, activity: "catalog" });
-      result.textContent = `${tr("Книг в выдаче", "Matching books")}: ${n(page.total)}`;
+      if (signal.aborted) return;
+      if (local) {
+        result.textContent = page.total ? `${tr("Совпадений на устройстве", "Matches on device")} · ${n(page.total)}`
+          : tr("На устройстве нет подходящих книг", "No matching books on this device");
+        if (page.items?.length) result.textContent += ` · ${bookTitle(page.items[0])}`;
+      } else result.textContent = `${tr("Книг в выдаче", "Matching books")}: ${n(page.total)}`;
     } catch (error) {
       if (!signal.aborted) result.textContent = error.message;
     }
@@ -7021,7 +7061,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -7039,7 +7079,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|cbr|cbz|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -7573,35 +7613,8 @@ async function action(name, el, event) {
       return collectionForm(S.collections.find((c) => c.id === id));
     case "save-search":
       return collectionForm({ query: queryString(S.filter, false) });
-    case "open-collection": {
-      const c = S.collections.find((c) => c.id === id);
-      if (c?.query) {
-        S.filter = {
-          q: "",
-          language: [],
-          genre: [],
-          format: [],
-          sort: "added",
-          ...parseQuery(c.query),
-          limit: pageSize(),
-          offset: 0,
-        };
-      } else {
-        S.filter = {
-          q: "",
-          language: [],
-          genre: [],
-          format: [],
-          sort: "added",
-          collection_id: id,
-          limit: pageSize(),
-          offset: 0,
-        };
-      }
-      S.librarySection = "all";
-      await navigate("library");
-      return loadBooks({ reset: true });
-    }
+    case "open-collection":
+      return openSavedCollection(S.collections.find((c) => c.id === id));
     case "delete-collection":
       return confirmAction(
         tr("Удалить полку?", "Delete this shelf?"),
@@ -8559,7 +8572,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });
@@ -8676,6 +8689,8 @@ async function refreshAndroidStatus(checkNow = false) {
   updateConnection();
   showAndroidUpdate(true);
   if (!previous) return;
+  if (S.view === "collections" && previous.online === next.online &&
+    (previous.pending !== next.pending || previous.conflicts !== next.conflicts)) void refreshCollections();
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
   if (pairingChanged) {
     S.profile = null;

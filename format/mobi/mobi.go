@@ -18,11 +18,28 @@ import (
 	"libreshelf/format/internal/content"
 )
 
-type Handler struct{ options format.Options }
+type Handler struct {
+	options format.Options
+	kf8Only bool
+}
 
-func New(options format.Options) *Handler { return &Handler{options.WithDefaults()} }
-func (*Handler) ID() string               { return "mobi" }
-func (*Handler) Extensions() []string     { return []string{".mobi", ".azw", ".prc"} }
+func New(options format.Options) *Handler { return &Handler{options: options.WithDefaults()} }
+func NewAZW3(options format.Options) *Handler {
+	return &Handler{options: options.WithDefaults(), kf8Only: true}
+}
+func (h *Handler) ID() string {
+	if h.kf8Only {
+		return "azw3"
+	}
+	return "mobi"
+}
+func (h *Handler) Extensions() []string {
+	if h.kf8Only {
+		return []string{".azw3", ".kf8"}
+	}
+	return []string{".mobi", ".azw", ".prc"}
+}
+
 func (*Handler) Capabilities() book.Capabilities {
 	return book.Capabilities{Metadata: true, Text: true, TOC: true, Images: true}
 }
@@ -30,16 +47,20 @@ func (*Handler) Capabilities() book.Capabilities {
 type publication struct {
 	input                   io.ReaderAt
 	offsets                 []int64
+	start, imageTextEnd     int
 	recordCount, textLength int
 	compression, encoding   uint32
 	trailing                uint16
 	firstImage, huffStart   uint32
 	huffCount               uint32
 	cover                   int64
+	boundary                uint32
+	kf8                     *kf8Header
 	metadata                book.Metadata
 }
 
-var invalid = fmt.Errorf("%w: структура MOBI", format.ErrMalformed)
+var invalid = fmt.Errorf("%w: структура MOBI/KF8", format.ErrMalformed)
+var drm = fmt.Errorf("%w: книга Kindle защищена DRM", format.ErrUnsupported)
 
 func load(ctx context.Context, input io.ReaderAt, size int64, options format.Options, title string) (*publication, error) {
 	if err := ctx.Err(); err != nil {
@@ -60,7 +81,7 @@ func load(ctx context.Context, input io.ReaderAt, size int64, options format.Opt
 	if _, err := input.ReadAt(entries, 78); err != nil {
 		return nil, err
 	}
-	p := &publication{input: input, offsets: make([]int64, count+1), cover: -1, firstImage: ^uint32(0), metadata: book.Metadata{Title: title}}
+	p := &publication{input: input, offsets: make([]int64, count+1)}
 	previous := int64(78 + count*8 - 1)
 	for i := range count {
 		offset := int64(binary.BigEndian.Uint32(entries[i*8:]))
@@ -70,39 +91,85 @@ func load(ctx context.Context, input io.ReaderAt, size int64, options format.Opt
 		p.offsets[i], previous = offset, offset
 	}
 	p.offsets[count] = size
-	main, err := p.record(ctx, 0, 1<<20)
-	if err != nil {
+	if err := p.readHeader(ctx, 0, options, title); err != nil {
 		return nil, err
 	}
+	if p.kf8 == nil && p.boundary != ^uint32(0) {
+		if p.boundary <= uint32(p.recordCount+1) || p.boundary >= uint32(count) {
+			return nil, invalid
+		}
+		marker, err := p.record(ctx, int(p.boundary)-1, 64)
+		if err != nil || !bytes.Equal(bytes.TrimRight(marker, "\x00"), []byte("BOUNDARY")) {
+			return nil, errors.Join(invalid, err)
+		}
+		old := *p
+		if err := p.readHeader(ctx, int(old.boundary), options, old.metadata.Title); err != nil {
+			return nil, err
+		}
+		if p.kf8 == nil {
+			return nil, invalid
+		}
+		if old.firstImage < old.boundary-1 {
+			p.firstImage, p.imageTextEnd = old.firstImage, old.imageTextEnd
+			if p.cover < 0 {
+				p.cover = old.cover
+			}
+		}
+		if len(p.metadata.Authors) == 0 {
+			p.metadata.Authors = old.metadata.Authors
+		}
+	}
+	return p, ctx.Err()
+}
+
+func (p *publication) readHeader(ctx context.Context, index int, options format.Options, title string) error {
+	p.start, p.cover, p.firstImage, p.boundary = index, -1, ^uint32(0), ^uint32(0)
+	p.metadata = book.Metadata{Title: title}
+	main, err := p.record(ctx, index, 1<<20)
+	if err != nil {
+		return err
+	}
 	if len(main) < 40 || string(main[16:20]) != "MOBI" {
-		return nil, invalid
+		return invalid
 	}
-	end := 16 + int(binary.BigEndian.Uint32(main[20:]))
-	if end < 40 || end > len(main) {
-		return nil, invalid
+	headerLength := binary.BigEndian.Uint32(main[20:])
+	if headerLength < 24 || uint64(headerLength) > uint64(len(main)-16) {
+		return invalid
 	}
+	end := 16 + int(headerLength)
 	if binary.BigEndian.Uint16(main[12:]) != 0 {
-		return nil, fmt.Errorf("%w: MOBI с DRM", format.ErrUnsupported)
+		return drm
 	}
 	version := binary.BigEndian.Uint32(main[36:])
-	if version >= 8 {
-		return nil, fmt.Errorf("%w: Kindle KF8", format.ErrUnsupported)
+	if version > 8 {
+		return fmt.Errorf("%w: версия Kindle %d", format.ErrUnsupported, version)
+	}
+	if version == 8 {
+		if end < 256 {
+			return invalid
+		}
+		p.kf8 = &kf8Header{
+			flow: binary.BigEndian.Uint32(main[192:]), toc: binary.BigEndian.Uint32(main[244:]),
+			fragment: binary.BigEndian.Uint32(main[248:]), skeleton: binary.BigEndian.Uint32(main[252:]),
+		}
 	}
 	p.recordCount = int(binary.BigEndian.Uint16(main[8:]))
-	p.textLength = int(binary.BigEndian.Uint32(main[4:]))
-	if p.recordCount < 1 || p.recordCount >= count || p.textLength == 0 {
-		return nil, invalid
+	textLength := binary.BigEndian.Uint32(main[4:])
+	p.imageTextEnd = index + p.recordCount
+	if p.recordCount < 1 || p.imageTextEnd >= len(p.offsets)-1 || textLength == 0 {
+		return invalid
 	}
-	if int64(p.textLength) > options.MaxFileBytes {
-		return nil, fmt.Errorf("%w: распакованный текст MOBI", format.ErrLimit)
+	if int64(textLength) > options.MaxFileBytes || uint64(textLength) > uint64(^uint(0)>>1) {
+		return fmt.Errorf("%w: распакованный текст MOBI", format.ErrLimit)
 	}
+	p.textLength = int(textLength)
 	p.compression = uint32(binary.BigEndian.Uint16(main[0:]))
 	if p.compression != 1 && p.compression != 2 && p.compression != huffCompression {
-		return nil, fmt.Errorf("%w: сжатие MOBI %d", format.ErrUnsupported, p.compression)
+		return fmt.Errorf("%w: сжатие MOBI %d", format.ErrUnsupported, p.compression)
 	}
 	p.encoding = binary.BigEndian.Uint32(main[28:])
 	if p.encoding != 65001 && p.encoding != 1252 && p.encoding != 1251 {
-		return nil, fmt.Errorf("%w: кодировка MOBI %d", format.ErrUnsupported, p.encoding)
+		return fmt.Errorf("%w: кодировка MOBI %d", format.ErrUnsupported, p.encoding)
 	}
 	if end >= 92 {
 		offset, length := int64(binary.BigEndian.Uint32(main[84:])), int64(binary.BigEndian.Uint32(main[88:]))
@@ -114,23 +181,26 @@ func load(ctx context.Context, input io.ReaderAt, size int64, options format.Opt
 		p.metadata.Language = map[uint32]string{4: "zh", 7: "de", 9: "en", 10: "es", 12: "fr", 16: "it", 17: "ja", 19: "nl", 21: "pl", 22: "pt", 25: "ru", 34: "uk"}[binary.BigEndian.Uint32(main[92:])&0x3ff]
 	}
 	if end >= 112 {
-		p.firstImage = binary.BigEndian.Uint32(main[108:])
+		if relative := binary.BigEndian.Uint32(main[108:]); relative < uint32(len(p.offsets)-1-index) {
+			p.firstImage = uint32(index) + relative
+		}
 	}
 	if end >= 120 {
 		p.huffStart, p.huffCount = binary.BigEndian.Uint32(main[112:]), binary.BigEndian.Uint32(main[116:])
 	}
+	p.trailing = 0
 	if end >= 244 && version >= 5 {
 		p.trailing = binary.BigEndian.Uint16(main[242:])
 	}
 	if end >= 132 && binary.BigEndian.Uint32(main[128:])&0x40 != 0 {
 		if err := p.readEXTH(ctx, main[end:]); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if p.metadata.Title == "" {
 		p.metadata.Title = title
 	}
-	return p, ctx.Err()
+	return ctx.Err()
 }
 
 func (p *publication) record(ctx context.Context, index int, limit int64) ([]byte, error) {
@@ -209,6 +279,10 @@ func (p *publication) readEXTH(ctx context.Context, data []byte) error {
 					p.metadata.Year = date[:4]
 				}
 			}
+		case 121:
+			if len(value) == 4 {
+				p.boundary = binary.BigEndian.Uint32(value)
+			}
 		case 201:
 			if len(value) == 4 {
 				p.cover = int64(binary.BigEndian.Uint32(value))
@@ -246,6 +320,9 @@ func (h *Handler) InspectWithCover(ctx context.Context, name string, maxCoverByt
 	if err != nil {
 		return book.Metadata{}, book.Resource{}, err
 	}
+	if h.kf8Only && p.kf8 == nil {
+		return book.Metadata{}, book.Resource{}, invalid
+	}
 	var cover book.Resource
 	if maxCoverBytes > 0 {
 		if data, err := p.image(ctx, p.cover, min(h.options.MaxResourceBytes, maxCoverBytes)); err == nil {
@@ -261,7 +338,7 @@ func (h *Handler) InspectWithCover(ctx context.Context, name string, maxCoverByt
 
 func (p *publication) image(ctx context.Context, relative, maxBytes int64) ([]byte, error) {
 	index := int64(p.firstImage) + relative
-	if relative < 0 || index <= int64(p.recordCount) || index >= int64(len(p.offsets)-1) {
+	if relative < 0 || index <= int64(p.imageTextEnd) || index >= int64(len(p.offsets)-1) {
 		return nil, invalid
 	}
 	return p.record(ctx, int(index), maxBytes)
@@ -276,7 +353,10 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if err != nil {
 		return nil, err
 	}
-	body, err := p.text(ctx, h.options.MaxFileBytes)
+	if h.kf8Only && p.kf8 == nil {
+		return nil, invalid
+	}
+	body, err := p.textBytes(ctx, h.options.MaxFileBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -297,8 +377,22 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 		return id
 	}
 	p.metadata.CoverID = imageAt(p.cover)
-	doc := &book.Document{Metadata: p.metadata, ContentID: content.ContentID(raw), Format: h.ID(), Capabilities: h.Capabilities(), Resources: resources.Values}
-	if err := chapters(ctx, doc, body, h.options.MaxChapters, imageAt); err != nil {
+	identity := raw
+	if p.start > 0 {
+		// Позиции из старого блока MOBI должны пройти привязку к главам KF8.
+		identity = raw[p.offsets[p.start]:]
+	}
+	doc := &book.Document{Metadata: p.metadata, ContentID: content.ContentID(identity), Format: h.ID(), Capabilities: h.Capabilities(), Resources: resources.Values}
+	if p.kf8 != nil {
+		err = p.kf8Chapters(ctx, doc, body, h.options, imageAt)
+	} else {
+		decoded := p.decoded(body)
+		if int64(len(decoded)) > h.options.MaxFileBytes {
+			return nil, fmt.Errorf("%w: декодированный текст MOBI", format.ErrLimit)
+		}
+		err = chapters(ctx, doc, decoded, h.options.MaxChapters, imageAt)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return doc, ctx.Err()
