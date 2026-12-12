@@ -57,6 +57,7 @@ type readerSession struct {
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	offlineWrites      atomic.Bool
 	offlineAuthFailed  atomic.Bool
+	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
 	playback           *nativePlayback

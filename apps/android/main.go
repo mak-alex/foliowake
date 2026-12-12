@@ -140,6 +140,8 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 		switch u.Path {
 		case "/android/connect":
 			a.showConnection(false)
+		case "/android/migrate-server":
+			a.showServerMigration()
 		case "/android/account":
 			a.showConnection(true)
 		case "/android/import":
@@ -532,7 +534,7 @@ func (a *mobileApp) connect() {
 				}
 				return
 			}
-			pair.keepOwnerCache(a.last)
+			pair.keepConnectionCache(a.last)
 			next.pair = pair
 			a.message = "Открываем библиотеку…"
 			a.switching = true
@@ -567,18 +569,12 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 	// Чтение на устройстве и синхронизация используют одни файлы состояния.
 	previous.close()
 	pair := next.pair
-	session, err := openOfflineSession(next, a.dataDir)
+	session, err := a.files.commitSession(next)
 	if err == nil {
-		err = a.files.save(pair)
-		if err == nil {
-			a.files.clearPendingDevice()
-		}
+		a.files.clearPendingDevice()
 	}
 	var recoverErr error
 	if err != nil {
-		if session != nil {
-			session.close()
-		}
 		pair = previous.pair
 		session, recoverErr = newOfflineSession(a.ctx, pair, a.client, a.dataDir)
 	}
