@@ -2544,6 +2544,7 @@ test("browser-android-device-facets Импортированный CBR дост�
     availability: "present", metadata_state: "enriched", state: { status: "unread" } };
   const comic = { ...serverBook, id: "1234567890abcdef1234567890abcdef", format: "cbr",
     metadata: { title: "Комикс в очереди импорта" }, device_book: true, pending: true };
+  const zippedComic = { ...comic, id: "2234567890abcdef1234567890abcdef", format: "cbz", metadata: { title: "Комикс в ZIP" } };
   let imported = false, holdServer = false;
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
   t.after(() => finish.resolve());
@@ -2551,13 +2552,14 @@ test("browser-android-device-facets Импортированный CBR дост�
     const { pathname, searchParams, search } = new URL(route.request().url());
     const device = searchParams.get("device") === "true";
     if (pathname === "/android/status")
-      return route.fulfill({ json: { online: true, connected: true, auth_mode: "token", downloaded: Number(imported) } });
+      return route.fulfill({ json: { online: true, connected: true, auth_mode: "token", downloaded: imported ? 2 : 0 } });
     if (pathname === "/android/import") {
       imported = true;
       return route.fulfill({ status: 204 });
     }
     if (pathname === "/api/v1/books") {
-      const items = device ? (imported ? [comic] : []) : [serverBook];
+      const items = (device ? (imported ? [comic, zippedComic] : []) : [serverBook])
+        .filter((book) => !searchParams.has("format") || searchParams.getAll("format").includes(book.format));
       return route.fulfill({ json: { items, total: items.length } });
     }
     if (pathname === "/api/v1/facets") {
@@ -2565,8 +2567,8 @@ test("browser-android-device-facets Импортированный CBR дост�
         started.resolve();
         await finish.promise;
       }
-      const format = device ? "cbr" : "epub";
-      const formats = (!device || imported) ? [{ value: format, label: format, count: 1 }] : [];
+      const formats = (device ? (imported ? ["cbr", "cbz"] : []) : ["epub"])
+        .map((format) => ({ value: format, label: format, count: 1 }));
       return route.fulfill({ json: { total: formats.length, genres: [], languages: [], formats, offline: device } });
     }
     return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
@@ -2600,12 +2602,24 @@ test("browser-android-device-facets Импортированный CBR дост�
   await sidebar.getByText("Фильтры по книгам на устройстве", { exact: true }).waitFor();
   assert.equal(await localFormat.locator("..").locator("small").innerText(), "1");
   assert.equal(await serverFormat.count(), 0);
-  const filteredDevice = page.waitForRequest((request) => {
-    const url = new URL(request.url());
+  await sidebar.getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await page.getByRole("button", { name: "Все фильтры", exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "Найдите именно свою книгу", exact: true });
+  const modalFormat = (value) => dialog.locator(`input[name="format"][value="${value}"]`);
+  await modalFormat("cbz").waitFor();
+  assert.equal(await modalFormat("epub").count(), 0);
+  await modalFormat("cbr").check();
+  const filteredDevice = page.waitForResponse((response) => {
+    const url = new URL(response.url());
     return url.pathname === "/api/v1/books" && url.searchParams.get("device") === "true" && url.searchParams.get("format") === "cbr";
   });
-  await localFormat.check();
-  await filteredDevice;
+  await dialog.getByRole("button", { name: "Применить фильтры", exact: true }).tap();
+  assert.ok((await filteredDevice).ok());
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("row", { name: comic.metadata.title, exact: true }).waitFor();
+  await page.getByRole("row", { name: zippedComic.metadata.title, exact: true }).waitFor({ state: "detached" });
+  await drawerToggle(page).tap();
+  assert.match(await sidebar.locator('[data-section="device"]').getAttribute("class"), /\bactive\b/u);
   await sidebar.locator('[data-section="all"]').tap();
   await drawerToggle(page).tap();
   await serverFormat.waitFor();
