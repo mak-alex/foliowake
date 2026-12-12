@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +28,12 @@ class PublishReleaseTest(unittest.TestCase):
         self.release = None
         self.writes = []
         self.corrupt_digest = False
+        self.hidden_reads_after_create = 0
+        self.hidden_release_reads = 0
+        self.lose_create_reply = False
+        self.created_tag = "v1.2.3"
+        self.remote_ref = "refs/tags/v1.2.3"
+        self.next_asset_id = 201
         self.release_id = "repos/test-own/foliowake/releases/123"
         gh = patch.object(publisher, "github", self.github)
         gh.start()
@@ -34,25 +41,45 @@ class PublishReleaseTest(unittest.TestCase):
 
     def github(self, *args):
         if args[:3] == ("api", "--paginate", "--slurp"):
+            if self.hidden_release_reads:
+                self.hidden_release_reads -= 1
+                return "[[]]"
             return json.dumps([[self.release]] if self.release else [[]])
-        if args[:2] == ("release", "create"):
+        if args == ("api", "repos/test-own/foliowake/git/ref/tags/v1.2.3"):
+            return json.dumps({"ref": self.remote_ref})
+        if args[:4] == ("api", "--method", "POST", "repos/test-own/foliowake/releases"):
             self.writes.append("create")
             self.assertIsNone(self.release)
-            self.assertIn("--verify-tag", args)
-            self.assertIn("--draft", args)
-            self.release = {"tag_name": "v1.2.3", "id": 123, "draft": True, "prerelease": False, "assets": []}
-            return ""
-        if args[:2] == ("release", "upload"):
+            self.assertIn("draft=true", args)
+            self.assertIn("tag_name=v1.2.3", args)
+            self.release = {"tag_name": self.created_tag, "id": 123, "draft": True, "prerelease": False, "assets": []}
+            self.hidden_release_reads = self.hidden_reads_after_create
+            if self.lose_create_reply:
+                raise subprocess.CalledProcessError(1, args)
+            return json.dumps(self.release)
+        if args[:3] == ("api", "--method", "POST"):
             self.writes.append("upload")
             self.assertTrue(self.release["draft"])
-            for filename in args[3:args.index("--repo")]:
-                file = Path(filename)
-                digest = hashlib.sha256(file.read_bytes()).hexdigest()
-                asset = {"name": file.name, "size": file.stat().st_size, "digest": "sha256:" + digest, "state": "uploaded"}
-                self.release["assets"] = [item for item in self.release["assets"] if item["name"] != file.name]
-                self.release["assets"].append(asset)
-            if self.corrupt_digest:
-                self.release["assets"][0]["digest"] = None
+            file = Path(args[args.index("--input") + 1])
+            self.assertEqual(args[3], "https://uploads.github.com/" + self.release_id + "/assets?name=" + file.name)
+            self.assertIn("Content-Type: application/octet-stream", args)
+            self.assertNotIn(file.name, {asset["name"] for asset in self.release["assets"]})
+            digest = hashlib.sha256(file.read_bytes()).hexdigest()
+            asset = {
+                "name": file.name, "id": self.next_asset_id, "size": file.stat().st_size,
+                "digest": None if self.corrupt_digest and file.name.endswith(".apk") else "sha256:" + digest,
+                "state": "uploaded",
+            }
+            self.next_asset_id += 1
+            self.release["assets"].append(asset)
+            return json.dumps(asset)
+        if args[:3] == ("api", "--method", "DELETE"):
+            self.writes.append("replace")
+            self.assertTrue(self.release["draft"])
+            identifier = int(args[3].removeprefix("repos/test-own/foliowake/releases/assets/"))
+            assets = self.release["assets"]
+            self.release["assets"] = [asset for asset in assets if asset["id"] != identifier]
+            self.assertEqual(len(self.release["assets"]), len(assets) - 1)
             return ""
         if args == ("api", self.release_id):
             return json.dumps(self.release)
@@ -73,23 +100,52 @@ class PublishReleaseTest(unittest.TestCase):
 
     def test_publish_once_and_never_modify_a_published_release(self):
         self.publish()
-        self.assertEqual(self.writes, ["create", "upload", "publish"])
+        writes = ["create"] + ["upload"] * 11 + ["publish"]
+        self.assertEqual(self.writes, writes)
         self.publish()
         (self.directory / "foliowake-1.2.3-android.apk").write_bytes(b"mismatch")
         with self.assertRaisesRegex(SystemExit, "Опубликованный v1.2.3 отличается"):
             self.publish()
-        self.assertEqual(self.writes, ["create", "upload", "publish"])
+        self.assertEqual(self.writes, writes)
+
+    def test_upload_uses_created_id_when_listing_is_stale(self):
+        self.hidden_reads_after_create = 4
+        self.publish()
+        self.assertEqual(self.hidden_release_reads, 4)
+        self.assertFalse(self.release["draft"])
+
+    def test_recovers_draft_after_lost_create_response(self):
+        self.hidden_reads_after_create = 2
+        self.lose_create_reply = True
+        with patch.object(publisher.time, "sleep") as sleep:
+            self.publish()
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(self.writes.count("create"), 1)
+        self.assertFalse(self.release["draft"])
+
+    def test_wrong_tag_in_create_response_does_not_upload(self):
+        self.created_tag = "v1.2.4"
+        with self.assertRaisesRegex(SystemExit, "Стабильный черновик"):
+            self.publish()
+        self.assertEqual(self.writes, ["create"])
+
+    def test_missing_remote_ref_does_not_create(self):
+        self.remote_ref = None
+        with self.assertRaisesRegex(SystemExit, "Удалённый тег"):
+            self.publish()
+        self.assertEqual(self.writes, [])
 
     def test_corrupt_remote_asset_keeps_the_draft_and_allows_repair(self):
         self.corrupt_digest = True
         with self.assertRaisesRegex(SystemExit, "не совпали"):
             self.publish()
         self.assertTrue(self.release["draft"])
-        self.assertEqual(self.writes, ["create", "upload"])
+        writes = ["create"] + ["upload"] * 11
+        self.assertEqual(self.writes, writes)
         self.corrupt_digest = False
         self.publish()
         self.assertFalse(self.release["draft"])
-        self.assertEqual(self.writes, ["create", "upload", "upload", "publish"])
+        self.assertEqual(self.writes, writes + ["replace", "upload", "publish"])
 
     def test_incomplete_local_release_never_calls_github(self):
         (self.directory / "SHA256SUMS").unlink()
