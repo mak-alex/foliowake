@@ -1,8 +1,10 @@
 package releaseupdate
 
 import (
+	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -74,9 +76,32 @@ exit "$TEST_GH_STATUS"
 	}
 }
 
-func TestProvenanceRequiresGitHubCLI(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	if _, err := provenanceVerifier(t.Context(), "0.4.0"); err == nil || !strings.Contains(err.Error(), "2.102.0") {
-		t.Fatalf("проверка без GitHub CLI: %v", err)
+func TestGitHubCLIFallbackPreservesPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("проверяется исполняемый файл Unix")
+	}
+	shell := t.TempDir()
+	homebrew := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(homebrew, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shell)
+	if _, err := findGitHubCLI(); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("GitHub CLI найден вне PATH без разрешённого каталога: %v", err)
+	}
+	if got, err := findGitHubCLI(filepath.Join(shell, "missing"), homebrew); err != nil || got != homebrew || os.Getenv("PATH") != shell {
+		t.Fatalf("поиск в фиксированном каталоге: %s, %v", got, err)
+	}
+	preferred := filepath.Join(shell, "gh")
+	if err := os.WriteFile(preferred, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findGitHubCLI(homebrew); err != nil || got != preferred {
+		t.Fatalf("переопределён явный PATH: %s, %v", got, err)
+	}
+	t.Chdir(shell)
+	t.Setenv("PATH", ".")
+	if _, err := findGitHubCLI(homebrew); !errors.Is(err, exec.ErrDot) {
+		t.Fatalf("поиск не сохранил отказ для текущей папки: %v", err)
 	}
 }
