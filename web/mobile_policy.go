@@ -15,6 +15,7 @@ var mobilePatterns = [...]string{
 	"GET /api/v1/text-index", "GET /api/v1/text-search",
 	"GET /api/v1/settings", "GET /api/v1/settings/schema", "PUT /api/v1/settings",
 	"GET /api/v1/books/{id}", "GET /api/v1/books/{id}/copies", "GET /api/v1/books/{id}/series/next",
+	"PUT /api/v1/books/{id}/copies/visibility",
 	"GET /api/v1/books/{id}/cover", "GET /api/v1/books/{id}/excerpt", "GET /api/v1/books/{id}/download",
 	"PATCH /api/v1/books/{id}/state", "POST /api/v1/books/{id}/open", "PUT /api/v1/books/{id}/text-encoding",
 	"GET /api/v1/reader/{session}/chapters/{index}", "GET /api/v1/reader/{session}/resources/{resource}",

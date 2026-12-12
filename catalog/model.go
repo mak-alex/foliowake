@@ -67,6 +67,7 @@ type Query struct {
 	SourceID       string
 	CollectionID   string
 	IncludeDeleted bool
+	HiddenCopies   bool
 	IndexDeleted   *bool
 	Availability   string
 	Sort           string

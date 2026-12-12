@@ -3,17 +3,20 @@ package integration
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/httpapi"
 	"libreshelf/source"
-	"net/http"
-	"os"
-	"path/filepath"
-	"sync/atomic"
-	"testing"
 )
 
 type copiesTransport struct{ called atomic.Bool }
@@ -38,7 +41,7 @@ func TestHTTPBookCopiesUsesExactLocalFileBytes(t *testing.T) {
 	const other = `<FictionBook><body><section><p>Первый текст B.</p></section></body></FictionBook>`
 	const sourceID = "copy-source"
 	archivePath := filepath.Join(root, "copies.zip")
-	common := book.Metadata{Title: "Общее название", Authors: []string{"Иван Иванов"}, Language: "ru"}
+	common := book.Metadata{Title: "Общее название", Authors: []string{"Иван Иванов", "Анна Петрова"}, Language: "ru"}
 	var entries []source.Entry
 	for _, file := range []struct{ key, raw string }{{"original", same}, {"identical", same}, {"different", other}, {"deleted", same}, {"unindexed", same}} {
 		member := file.key + ".fb2"
@@ -49,8 +52,12 @@ func TestHTTPBookCopiesUsesExactLocalFileBytes(t *testing.T) {
 		if _, err = io.WriteString(writer, file.raw); err != nil {
 			t.Fatal(err)
 		}
+		metadata := common
+		if file.key == "different" {
+			metadata.Authors = []string{"Анна Петрова", "Иван Иванов"}
+		}
 		entries = append(entries, source.Entry{
-			SourceID: sourceID, Key: file.key, Format: "fb2", Size: int64(len(same)), Availability: "present", Metadata: common,
+			SourceID: sourceID, Key: file.key, Format: "fb2", Size: int64(len(same)), Availability: "present", Metadata: metadata,
 			Location: source.Locator{Archive: archivePath, Member: member}, IndexDeleted: file.key == "deleted",
 		})
 	}
@@ -86,11 +93,65 @@ func TestHTTPBookCopiesUsesExactLocalFileBytes(t *testing.T) {
 	path := func(key string) string { return "/api/v1/books/" + catalog.ID(sourceID, key) + "/copies" }
 	var result struct {
 		Items      []catalog.Record `json:"items"`
+		Possible   []catalog.Record `json:"possible"`
 		Incomplete bool             `json:"incomplete"`
 	}
 	decodeResponse(t, apiRequest(t, api, http.MethodGet, path("original"), nil), &result)
 	if len(result.Items) != 1 || result.Items[0].ID != catalog.ID(sourceID, "identical") || !result.Incomplete {
 		t.Fatalf("результат проверки байтовых копий: %+v", result)
+	}
+	foundReordered := false
+	for _, record := range result.Possible {
+		switch record.ID {
+		case catalog.ID(sourceID, "different"):
+			foundReordered = true
+		case catalog.ID(sourceID, "read-error"):
+		default:
+			t.Fatalf("неподходящий результат сверки метаданных: %+v", record)
+		}
+	}
+	if !foundReordered {
+		t.Fatal("совпадение после перестановки авторов не найдено")
+	}
+	possibleID := catalog.ID(sourceID, "different")
+	status := "reading"
+	position := book.Position{Fraction: 0.4}
+	if _, err := app.Catalog.PatchState(ctx, possibleID, catalog.StatePatch{Status: &status, Position: &position}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := app.Catalog.Facets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := apiRequest(t, api, http.MethodPut, path("different")+"/visibility", map[string]bool{"hidden": true}); response.Code != http.StatusNoContent {
+		t.Fatalf("скрытие возможной копии: HTTP %d, %s", response.Code, response.Body.String())
+	}
+	during, err := app.Catalog.Facets(ctx)
+	if err != nil || during.Total != before.Total-1 || slices.ContainsFunc(during.Statuses, func(f catalog.Facet) bool { return f.Value == status }) {
+		t.Fatalf("скрытая копия влияет на фильтры: %+v, %v", during, err)
+	}
+	stored, err := app.Catalog.Get(ctx, possibleID)
+	if err != nil || stored.State.Position.Fraction != position.Fraction || stored.State.Status != status {
+		t.Fatalf("скрытие изменило прогресс: %+v, %v", stored.State, err)
+	}
+	for _, probe := range []struct {
+		ctx    context.Context
+		hidden bool
+		found  bool
+	}{
+		{ctx, false, false}, {ctx, true, true}, {catalog.WithProfile(ctx, catalog.NewID()), false, true},
+	} {
+		page, err := app.Catalog.Search(probe.ctx, catalog.Query{HiddenCopies: probe.hidden})
+		if found := slices.ContainsFunc(page.Items, func(record catalog.Record) bool { return record.ID == possibleID }); found != probe.found || err != nil {
+			t.Fatalf("видимость возможной копии: скрытые=%t, найден=%t, ошибка=%v", probe.hidden, found, err)
+		}
+	}
+	if response := apiRequest(t, api, http.MethodPut, path("different")+"/visibility", map[string]bool{"hidden": false}); response.Code != http.StatusNoContent {
+		t.Fatalf("возврат возможной копии: HTTP %d, %s", response.Code, response.Body.String())
+	}
+	page, err := app.Catalog.Search(ctx, catalog.Query{})
+	if err != nil || !slices.ContainsFunc(page.Items, func(record catalog.Record) bool { return record.ID == possibleID }) {
+		t.Fatalf("восстановленная копия отсутствует: %+v, %v", page, err)
 	}
 	if response := apiRequest(t, api, http.MethodGet, path("remote"), nil); response.Code != http.StatusBadRequest {
 		t.Fatalf("проверка удалённого оригинала: HTTP %d", response.Code)

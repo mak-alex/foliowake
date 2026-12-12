@@ -196,6 +196,7 @@ func scopedWhere(ctx context.Context, q Query) (string, []any, error) {
 	where += ` AND ` + bookVisibility
 	args = append(args, profile)
 	where, args = restrictLocalBooks(ctx, where, args)
+	where, args = restrictHiddenCopies(ctx, where, args, q.HiddenCopies)
 	if q.CollectionID != "" {
 		where += ` AND EXISTS(SELECT 1 FROM collections WHERE id=? AND account_id=?)`
 		args = append(args, q.CollectionID, profile)
@@ -404,10 +405,18 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 		genreWhere = indexLocalBookScope(ctx, `SELECT genre,count(*) FROM book_genres WHERE book_id IN (SELECT b.id FROM books b WHERE `+where+`)`)
 		args = scopedArgs
 	}
+	statusWhere := `SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread'`
+	statusArgs := []any{profile}
+	if ctx.Value(localSourceScopeKey{}) == nil {
+		genreWhere += ` AND book_id NOT IN (` + hiddenCopyIDs + `)`
+		args = append(args, profile)
+		statusWhere += ` AND book_id NOT IN (` + hiddenCopyIDs + `)`
+		statusArgs = append(statusArgs, profile)
+	}
 	if err := read(genreWhere+` GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, args, &out.Genres); err != nil {
 		return out, err
 	}
-	if err := read(`SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread' GROUP BY status`, []any{profile}, &out.Statuses); err != nil {
+	if err := read(statusWhere+` GROUP BY status`, statusArgs, &out.Statuses); err != nil {
 		return out, err
 	}
 	unread := out.Total
@@ -425,6 +434,7 @@ func (s *Store) bookFacets(ctx context.Context, profile string, out *Facets) err
 	// Порядок группировки соответствует покрывающему индексу, чтобы SQLite не сортировала строки всей коллекции.
 	query := indexLocalBookScope(ctx, strings.TrimSuffix(bookFacetCountsSQL, bookFacetCountsGroup))
 	query, args := restrictLocalBooks(ctx, query, []any{profile})
+	query, args = restrictHiddenCopies(ctx, query, args, false)
 	rows, err := s.db.QueryContext(ctx, query+bookFacetCountsGroup, args...)
 	if err != nil {
 		return err

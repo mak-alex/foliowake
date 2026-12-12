@@ -12,6 +12,7 @@ func QueryFromValues(values url.Values) (Query, error) {
 	q := Query{Q: values.Get("q"), Languages: values["language"], Formats: values["format"], Genres: values["genre"], Status: values.Get("status"), SourceID: values.Get("source_id"), CollectionID: values.Get("collection_id"), IncludeDeleted: values.Get("include_deleted") == "true", Availability: values.Get("availability"), Sort: values.Get("sort"), Limit: 60}
 	q.Author = values.Get("author")
 	q.Series = values.Get("series")
+	q.HiddenCopies = values.Get("hidden_copies") == "true"
 	q.SeriesGroup = values.Get("series_group")
 	if q.SeriesGroup != "" && (q.Series == "" || len(q.SeriesGroup) > 32) {
 		return q, errors.New("некорректная группа серии")
@@ -98,6 +99,9 @@ func (q Query) Values() url.Values {
 	}
 	if q.IncludeDeleted {
 		values.Set("include_deleted", "true")
+	}
+	if q.HiddenCopies {
+		values.Set("hidden_copies", "true")
 	}
 	if q.Favorite != nil {
 		values.Set("favorite", strconv.FormatBool(*q.Favorite))
