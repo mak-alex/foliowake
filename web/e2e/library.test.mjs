@@ -2686,6 +2686,7 @@ test("browser-mobile-apk Офлайн-старт и импорт ведут к �
   await openSettings(page);
   await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
   assert.equal(await page.getByRole("link", { name: "Подключить сервер", exact: true }).getAttribute("href"), "/android/connect");
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).count(), 0);
 
   await page.goto(backend);
   assert.equal(await page.locator('a[href="/android/import-downloads"], a[href="/android/import-storage"]').count(), 0);
@@ -3542,6 +3543,7 @@ test("browser-android-share Локальная книга и публичный 
   online = false;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.getByText("Офлайн · сервер недоступен", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).getAttribute("href"), "/android/migrate-server");
   assert.equal(await page.getByRole("button", { name: "Пригласить устройство", exact: true }).count(), 0);
   await shareButton.tap();
   assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);

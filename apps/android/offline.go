@@ -113,12 +113,7 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 	pair := s.pair
 	originKey := "local"
 	if pair.origin != nil {
-		profile := pair.origin.String()
-		if pair.ownerHTTPCache {
-			if previous := pair.ownerHTTPOrigin(); previous != "" {
-				profile = previous
-			}
-		}
+		profile := pair.storageOrigin()
 		if pair.accountID != "" {
 			profile += "\x00" + pair.accountID
 		}
@@ -159,6 +154,13 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 		defer close(done)
 		if pair.origin == nil {
 			return
+		}
+		if s.syncReady != nil {
+			select {
+			case <-s.syncReady:
+			case <-s.ctx.Done():
+				return
+			}
 		}
 		timer := time.NewTicker(8 * time.Second)
 		defer timer.Stop()
