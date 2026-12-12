@@ -56,6 +56,8 @@ type readerSession struct {
 	discoveredAPK      atomic.Pointer[url.URL]
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	offlineWrites      atomic.Bool
+	offlineAuthFailed  atomic.Bool
+	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
 	playback           *nativePlayback
@@ -85,11 +87,16 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 }
 
 func (s *readerSession) probe(ctx context.Context) (err error) {
-	defer func() { s.online.Store(err == nil) }()
+	authFailed := false
+	defer func() {
+		s.offlineAuthFailed.Store(authFailed)
+		s.online.Store(err == nil)
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
 	if err != nil {
+		authFailed = errors.Is(err, errLANReaderOnly)
 		return err
 	}
 	response, err := s.client.Do(req)
@@ -99,8 +106,10 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusUnauthorized:
+		authFailed = true
 		return errors.New("Сеанс доступа недействителен. Войдите снова в настройках сервера")
 	case http.StatusForbidden:
+		authFailed = true
 		return errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
 	case http.StatusOK:
 		var health struct {
@@ -139,6 +148,13 @@ func (s *readerSession) newRequest(ctx context.Context, method, requestPath, raw
 	if s.pair.origin == nil {
 		return nil, errors.New("сервер не подключён")
 	}
+	if err := s.checkLegacyHTTP(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.online.Store(false)
+			s.offlineAuthFailed.Store(errors.Is(err, errLANReaderOnly))
+		}
+		return nil, err
+	}
 	target := *s.pair.origin
 	target.Path, target.RawQuery = requestPath, rawQuery
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
@@ -165,7 +181,18 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+	query := r.URL.RawQuery
+	serverSearch := r.Pattern == "GET /api/v1/books" && r.URL.Query().Get("search_scope") == "server"
+	if serverSearch {
+		if !s.online.Load() {
+			offlineError(w, 503, "server_unavailable", "Сервер недоступен")
+			return
+		}
+		values := r.URL.Query()
+		values.Del("search_scope")
+		query = values.Encode()
+	}
+	if !serverSearch && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
 		return
 	}
 	if r.ContentLength > maxRequestBody {
@@ -181,12 +208,22 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
 	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") {
-		bounded, finish := context.WithTimeout(ctx, 5*time.Second)
+		timeout := 5 * time.Second
+		if r.Pattern == "GET /api/v1/facets" {
+			timeout = 15 * time.Second
+		}
+		bounded, finish := context.WithTimeout(ctx, timeout)
 		defer finish()
 		ctx = bounded
 	}
-	req, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, body)
+	req, err := s.newRequest(ctx, r.Method, r.URL.Path, query, body)
 	if err != nil {
+		if isLegacyHTTPConnectionError(err) {
+			if s.local == nil || !s.serveOffline(w, r) {
+				offlineError(w, http.StatusServiceUnavailable, "server_unavailable", err.Error())
+			}
+			return
+		}
 		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
 		return
 	}
@@ -210,7 +247,7 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.local != nil && ctx.Err() != context.Canceled {
 			s.online.Store(false)
-			if s.serveOffline(w, r) {
+			if !serverSearch && s.serveOffline(w, r) {
 				return
 			}
 		}
@@ -222,7 +259,7 @@ func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	defer response.Body.Close()
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
-		if s.serveOffline(w, r) {
+		if !serverSearch && s.serveOffline(w, r) {
 			return
 		}
 	}

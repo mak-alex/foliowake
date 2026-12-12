@@ -1,6 +1,12 @@
 // Package book задаёт независимую модель электронной публикации и положения чтения.
 package book
 
+import (
+	"math"
+	"strconv"
+	"strings"
+)
+
 // Metadata содержит библиографические сведения, полученные из публикации или каталога.
 type Metadata struct {
 	Title        string   `json:"title"`
@@ -8,6 +14,7 @@ type Metadata struct {
 	Language     string   `json:"language"`
 	Genres       []string `json:"genres"`
 	Series       string   `json:"series,omitempty"`
+	SeriesVolume string   `json:"series_volume,omitempty"`
 	SeriesIndex  float64  `json:"series_index,omitempty"`
 	SeriesNumber string   `json:"series_number,omitempty"`
 	Description  string   `json:"description,omitempty"`
@@ -15,6 +22,27 @@ type Metadata struct {
 	Year         string   `json:"year,omitempty"`
 	ISBN         string   `json:"isbn,omitempty"`
 	CoverID      string   `json:"cover_id,omitempty"`
+}
+
+// NormalizeSeriesVolume различает неизвестный том и допустимый том 0.
+func NormalizeSeriesVolume(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", true
+	}
+	number, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || number < 0 {
+		return "", false
+	}
+	return strconv.FormatInt(number, 10), true
+}
+
+// ComicIssueIndex возвращает числовой номер для прежних порядков чтения.
+func ComicIssueIndex(number string) float64 {
+	if index, err := strconv.ParseFloat(strings.TrimSpace(number), 64); err == nil && index > 0 && !math.IsInf(index, 0) {
+		return index
+	}
+	return 0
 }
 
 // Capabilities описывает возможности конкретного обработчика без привязки к интерфейсу.

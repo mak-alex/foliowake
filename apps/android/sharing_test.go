@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -145,6 +148,79 @@ func TestAndroidShareRejectsOfflineAndUntrustedRequests(t *testing.T) {
 		session.ServeHTTP(rec, request)
 		if rec.Code != test.status {
 			t.Errorf("%s %s: %d %s", test.method, test.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestAndroidShareLocalBookFileWithoutServer(t *testing.T) {
+	const localID = "0123456789abcdef0123456789abcdef"
+	const remoteID = "abcdef0123456789abcdef0123456789"
+	const absentID = "44444444444444444444444444444444"
+	const contents = "Сохранённые байты исходного файла"
+	session := sharingSession(t, pairing{}, func(*http.Request) (*http.Response, error) {
+		t.Error("Отправка локальной книги не должна обращаться к серверу")
+		return shareResponse(http.StatusServiceUnavailable, ""), nil
+	})
+	filename := filepath.Join(session.local.deviceDir, localID+".cbr")
+	if err := os.WriteFile(filename, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	item := localBook{
+		Bytes: int64(len(contents)), ImportName: "Тестовый комикс.CBR",
+		Record: localRecord{ID: localID, Format: "cbr", DeviceBook: true},
+	}
+	session.local.books[localID] = item
+	handedOff := 0
+	shareFile := func(_ context.Context, path, name string) error {
+		handedOff++
+		data, err := os.ReadFile(path)
+		if err != nil || path != filename || string(data) != contents || name != "Тестовый комикс.CBR" {
+			t.Fatalf("В Android передан неверный оригинал: %q, %q, %v", path, name, err)
+		}
+		return nil
+	}
+	rec := httptest.NewRecorder()
+	session.shareBookFile(t.Context(), rec, localID, false, shareFile)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("Локальная книга до синхронизации: %d, %s", rec.Code, rec.Body)
+	}
+	item.RemoteID = remoteID
+	session.local.books[localID] = item
+	rec = httptest.NewRecorder()
+	session.shareBookFile(t.Context(), rec, remoteID, false, shareFile)
+	if rec.Code != http.StatusNoContent || handedOff != 2 {
+		t.Fatalf("Сохранённый оригинал по серверному идентификатору: %d (%d вызовов)", rec.Code, handedOff)
+	}
+	rec = httptest.NewRecorder()
+	session.shareBookFile(t.Context(), rec, absentID, false, shareFile)
+	if rec.Code != http.StatusNotFound || handedOff != 2 {
+		t.Fatalf("Несохранённая книга не должна открывать меню: %d (%d вызовов)", rec.Code, handedOff)
+	}
+
+	for _, test := range []struct {
+		method, query, client, body, origin string
+		status                              int
+	}{
+		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + absentID + "\"}", "", http.StatusNotFound},
+		{http.MethodGet, "?kind=book-file&id=" + localID, "", "", "", http.StatusBadRequest},
+		{http.MethodPost, "", "android", "{\"kind\":\"book-zip\",\"id\":\"" + absentID + "\"}", "", http.StatusNotFound},
+		{http.MethodGet, "?kind=book-zip&id=" + localID, "", "", "", http.StatusBadRequest},
+		{http.MethodPost, "", "web", "{\"kind\":\"book-zip\",\"id\":\"" + localID + "\"}", "", http.StatusBadRequest},
+		{http.MethodPost, "", "web", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\"}", "", http.StatusBadRequest},
+		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\",\"path\":\"/private\"}", "", http.StatusBadRequest},
+		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\"}", "https://outside.invalid", http.StatusForbidden},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(test.method, session.androidOrigin()+"/android/share"+test.query, strings.NewReader(test.body))
+		if test.client != "" {
+			req.Header.Set("X-LibreShelf-Client", test.client)
+		}
+		if test.origin != "" {
+			req.Header.Set("Origin", test.origin)
+		}
+		session.ServeHTTP(rec, req)
+		if rec.Code != test.status || strings.Contains(rec.Body.String(), filename) {
+			t.Errorf("Доступ к оригиналу: %s %s %d, %s", test.method, test.query, rec.Code, rec.Body)
 		}
 	}
 }

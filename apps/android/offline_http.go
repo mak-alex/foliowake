@@ -31,6 +31,8 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var downloaded, pending, conflicts int
+	imports := map[string]int{"sent": l.importsSent}
+	var importProgress *deviceImportProgress
 	pendingBookStates := []string{}
 	var opdsAvailable bool
 	for _, catalog := range l.opds {
@@ -40,8 +42,18 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 		if l.localPath(b) != "" {
 			downloaded++
 		}
-		if b.Pending || b.ImportName != "" && b.RemoteID == "" {
+		queuedImport := b.ImportName != "" && b.RemoteID == "" && (b.ImportTarget == "" || b.ImportTarget == l.profileKey)
+		if b.Pending || queuedImport {
 			pending++
+		}
+		if queuedImport {
+			imports["pending"]++
+			if l.importActive != nil && id == l.importActive.BookID {
+				imports["active"]++
+				importProgress = l.importActive
+			} else if issue := l.importFailed[id].reason; issue != "" {
+				imports[issue]++
+			}
 		}
 		if b.pendingBookState() {
 			pendingBookStates = append(pendingBookStates, id)
@@ -67,6 +79,9 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mode := ""
+	if imports["pending"] > 0 && s.offlineAuthFailed.Load() {
+		imports["auth"] = 1
+	}
 	if s.pair.origin != nil {
 		mode = "token"
 		if s.pair.accountID != "" {
@@ -78,7 +93,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load()})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -99,7 +114,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 	}
 	switch path {
 	case "/api/v1/settings/schema":
-		offlineJSON(w, 200, map[string]any{"groups": config.Schema()})
+		offlineJSON(w, 200, map[string]any{"groups": config.Schema(), "genre_labels": config.GenreLabels()})
 		return true
 	case "/api/v1/settings":
 		w.Header().Set("X-LibreShelf-Access", "reader")
@@ -126,6 +141,11 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 		l.mu.Unlock()
 		if r.URL.Query().Get("device") == "true" || cached && shelf.pending() {
 			s.listLocal(w, r, false)
+			return true
+		}
+	case "/api/v1/facets":
+		if r.URL.Query().Get("device") == "true" {
+			s.localFacets(w)
 			return true
 		}
 	}
@@ -354,6 +374,9 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
 			continue
 		}
+		if query.Get("search_scope") == "device" {
+			r.SearchRemoteID = b.RemoteID
+		}
 		items = append(items, r)
 	}
 	sortOrder := query.Get("sort")
@@ -405,11 +428,16 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 		}
 	}
 	out := map[string]any{"total": len(items), "offline": true}
+	library := s.local.preferences.Snapshot().Library
 	for name, values := range counts {
 		facets := []facet{}
 		for value, count := range values {
 			if value != "" {
-				facets = append(facets, facet{value, value, count})
+				label := value
+				if name == "genres" {
+					label = library.GenreLabel(value)
+				}
+				facets = append(facets, facet{value, label, count})
 			}
 		}
 		out[name] = facets

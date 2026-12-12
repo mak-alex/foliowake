@@ -9,9 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/skip2/go-qrcode"
 	"libreshelf-android/internal/platformandroid"
@@ -38,6 +42,7 @@ type shareLink struct {
 func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var input shareRequest
+	var clientName string
 	valid := false
 	if r.Method == http.MethodPost {
 		client := r.Header.Values("X-LibreShelf-Client")
@@ -45,6 +50,7 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 			offlineError(w, http.StatusForbidden, "invalid_client", "Действие доступно только в LibreShelf")
 			return
 		}
+		clientName = client[0]
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 		decoder.DisallowUnknownFields()
 		valid = r.URL.RawQuery == "" && decoder.Decode(&input) == nil && decoder.Decode(new(any)) == io.EOF
@@ -54,19 +60,29 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 		valid = err == nil && len(query["kind"]) == 1 && len(query["id"]) <= 1 && len(query) <= 1+len(query["id"])
 	}
 	device := r.Method == http.MethodPost && input.Kind == "device" && input.ID == ""
+	bookZIP := input.Kind == "book-zip"
+	bookFile := clientName == "android" && (input.Kind == "book-file" || bookZIP) && input.Invitation == "" && validBookID(input.ID)
 	ordinary := input.Invitation == "" && ((input.Kind == "app" || input.Kind == "apk") && input.ID == "" || input.Kind == "book" && validBookID(input.ID))
-	if !valid || !device && !ordinary {
+	if !valid || !device && !ordinary && !bookFile {
 		offlineError(w, http.StatusBadRequest, "invalid_request", "Не удалось определить, чем поделиться")
 		return
 	}
-	if input.Kind != "app" && (s.pair.origin == nil || !s.online.Load()) {
+	if input.Kind != "app" && !bookFile && (s.pair.origin == nil || !s.online.Load()) {
 		offlineError(w, http.StatusServiceUnavailable, "offline", "Подключитесь к домашнему серверу LibreShelf, чтобы поделиться ссылкой")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	timeout := 6 * time.Second
+	if bookZIP {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
+	if bookFile {
+		s.shareBookFile(ctx, w, input.ID, bookZIP, platformandroid.ShareBookFile)
+		return
+	}
 	if device {
 		s.shareDeviceInvitation(ctx, w, input.Invitation)
 		return
@@ -85,6 +101,74 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeShareQR(w, target)
+}
+
+func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter, id string, archive bool, shareFile func(context.Context, string, string) error) {
+	l := s.local
+	l.mu.Lock()
+	item := l.books[id]
+	filename := l.localPath(item)
+	if filename == "" {
+		for _, saved := range l.books {
+			if saved.RemoteID != id {
+				continue
+			}
+			if path := l.localPath(saved); path != "" {
+				item, filename = saved, path
+				break
+			}
+		}
+	}
+	l.mu.Unlock()
+	if filename == "" {
+		offlineError(w, http.StatusNotFound, "book_not_local", "Файл книги ещё не сохранён на устройстве")
+		return
+	}
+	if archive && !zipShareFormat(item.Record.Format) {
+		offlineError(w, http.StatusBadRequest, "invalid_request", "Для этой книги доступна обычная отправка файла")
+		return
+	}
+	name := filepath.Base(strings.ReplaceAll(item.ImportName, "\\", "/"))
+	extension := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, extension)
+	if handler, err := l.formats.ForPath(name); err != nil || handler.ID() != item.Record.Format {
+		stem, extension = item.Record.Metadata.Title, "."+item.Record.Format
+	}
+	stem = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("/\\:*?\"<>|", r) {
+			return '_'
+		}
+		return r
+	}, stem)
+	runes := []rune(stem)
+	stem = strings.Trim(string(runes[:min(100, len(runes))]), ". ")
+	if stem == "" {
+		stem = "Книга"
+	}
+	var temporary string
+	if archive && !strings.EqualFold(extension, ".zip") {
+		for len(stem)+len(extension) > 240 {
+			_, size := utf8.DecodeLastRuneInString(stem)
+			stem = stem[:len(stem)-size]
+		}
+		cache, err := os.UserCacheDir()
+		if err == nil {
+			temporary, err = packageShareZIP(ctx, cache, filename, stem+extension)
+		}
+		if err != nil {
+			offlineError(w, http.StatusServiceUnavailable, "share_unavailable", "Не удалось подготовить ZIP. Проверьте свободное место на устройстве")
+			return
+		}
+		filename, extension = temporary, extension+".zip"
+	}
+	if err := shareFile(ctx, filename, stem+extension); err != nil {
+		if temporary != "" {
+			_ = os.Remove(temporary)
+		}
+		offlineError(w, http.StatusServiceUnavailable, "share_unavailable", "Не удалось открыть меню отправки книги на Android")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeShareQR(w http.ResponseWriter, target shareLink) {

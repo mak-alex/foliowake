@@ -18,6 +18,10 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 // makePDF создаёт настоящий PDF с таблицей xref, текстом либо растровой страницей.
@@ -240,6 +244,33 @@ func TestRealPDFPagesTextMetadataAndRendering(t *testing.T) {
 		if _, _, e = h.RenderPage(context.Background(), name, page, 72); e == nil {
 			t.Fatalf("invalid page %d accepted", page)
 		}
+	}
+}
+
+func TestLargeOutlineKeepsPDFReadable(t *testing.T) {
+	needPoppler(t)
+	bookmarks := make([]pdfcpu.Bookmark, 513)
+	for i := range bookmarks {
+		bookmarks[i] = pdfcpu.Bookmark{Title: fmt.Sprintf("Section %d", i+1), PageFrom: 2}
+	}
+	var output bytes.Buffer
+	config := model.NewStatelessConfiguration()
+	config.Offline = true
+	if err := api.AddBookmarks(t.Context(), bytes.NewReader(makePDF(false)), &output, bookmarks, false, config); err != nil {
+		t.Fatal(err)
+	}
+
+	h := pdf.New(format.Options{})
+	doc, err := h.Open(t.Context(), write(t, "large-outline.pdf", output.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Pages != 2 || len(doc.Chapters) != 2 || len(doc.Chapters[1].Blocks) == 0 ||
+		!strings.Contains(doc.Chapters[1].Blocks[0].Text, "Second physical page") {
+		t.Fatalf("оглавление изменило физические страницы: %+v", doc.Chapters)
+	}
+	if len(doc.TOC) != 512 || doc.TOC[511].Title != "Section 512" || doc.TOC[511].Chapter != 1 {
+		t.Fatalf("ожидались первые 512 пунктов оглавления, получено %d", len(doc.TOC))
 	}
 }
 

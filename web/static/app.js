@@ -60,6 +60,7 @@ const S = {
   offline: false,
   android: null,
   mobileAccess: false,
+  lanReader: false,
   profile: null,
   sidebar: false,
   inspector: false,
@@ -143,9 +144,22 @@ async function showCrashReport() {
 const touchLayout = () => !!window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches;
 const shortcutsEnabled = () => !touchLayout() && !(S.mobileAccess && innerWidth <= 600);
 const serverVisible = () => !androidClient || !!S.android?.online;
-const opdsAvailable = () => serverVisible() || !!S.android?.opds_available;
+const opdsAvailable = () => !S.lanReader && (serverVisible() || !!S.android?.opds_available);
 const remoteViews = new Set(["text-search", "sources", "jobs", "health", "metadata"]);
-const viewAvailable = (view) => view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
+const viewAvailable = (view) => S.lanReader ? view === "library" || view === "reader"
+  : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
+const lanUnavailableActions = new Set([
+  "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
+  "clear-reading-list", "command", "demo", "download-book", "edit-book-metadata", "enrich-book",
+  "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
+  "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
+]);
+const actionAvailable = (name) => !S.lanReader || !lanUnavailableActions.has(name);
+const lanPositionKey = (id) => "libreshelf.lanPosition." + id;
+const lanPreferencesKey = "libreshelf.lanPreferences";
+function readLocalJSON(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
 const n = (value) =>
   new Intl.NumberFormat(
     S.config.appearance.language === "en" ? "en" : "ru",
@@ -165,9 +179,9 @@ const cover = (book) =>
     `/api/v1/books/${encodeURIComponent(book.id)}/cover${book.updated_at ? "?v=" + encodeURIComponent(book.updated_at) : ""}`,
     book,
   );
-const btn = (action, label, ic = "", cls = "", attrs = "") =>
+const btn = (action, label, ic = "", cls = "", attrs = "") => !actionAvailable(action) ? "" :
   `<button type="button" class="btn ${cls}" data-action="${action}" ${attrs}>${ic ? icon(ic) : ""}<span>${esc(label)}</span></button>`;
-const ib = (action, label, ic, cls = "", attrs = "") =>
+const ib = (action, label, ic, cls = "", attrs = "") => !actionAvailable(action) ? "" :
   `<button type="button" class="icon-btn ${cls}" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(ic)}</button>`;
 const field = (label, control, hint = "") =>
   `<label class="field"><span>${esc(label)}</span>${control}${hint ? `<small>${esc(hint)}</small>` : ""}</label>`;
@@ -348,9 +362,9 @@ function requireLegacyToken() {
 }
 async function rawAPI(path, signal) {
   const headers = {};
-  if (authToken) headers.Authorization = "Bearer " + authToken;
+  if (authToken && !S.lanReader) headers.Authorization = "Bearer " + authToken;
   const response = await fetch(path, { headers, credentials: "same-origin", signal });
-  if (response.status === 401) {
+  if (response.status === 401 && !S.lanReader) {
     await requireToken();
     return rawAPI(path, signal);
   }
@@ -399,10 +413,26 @@ function forgetImage(record) {
 const missingCoverImage = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450"><rect width="300" height="450" rx="12" fill="#171e28"/><rect x="16" y="16" width="268" height="418" rx="7" fill="none" stroke="#667788"/><path d="M150 193c-21-14-45-13-63-4v69c18-9 42-10 63 4 21-14 45-13 63-4v-69c-18-9-42-10-63 4zm0 0v69" fill="none" stroke="#a6b3c5" stroke-width="5" stroke-linejoin="round"/></svg>',
 );
+const coverPath = /^\/api\/v1\/books\/[^/]+\/cover(?:\?|$)/;
+const waitingCoverImages = new WeakMap();
+document.addEventListener("load", async ({ target }) => {
+  if (!(target instanceof HTMLImageElement)) return;
+  const source = target.getAttribute("src");
+  if (waitingCoverImages.get(target) !== source || !target.naturalWidth) return;
+  waitingCoverImages.delete(target);
+  const ready = !!imageRecord(target) || typeof target.decode !== "function" ||
+    await target.decode().then(() => true, () => false);
+  if (!target.isConnected || target.getAttribute("src") !== source) return;
+  target.classList.remove("cover-loading");
+  if (ready) target.classList.add("cover-arrived");
+}, true);
 document.addEventListener("error", ({ target }) => {
   if (!(target instanceof HTMLImageElement)) return;
   const path = imageRecord(target)?.path || target.getAttribute("src") || "";
-  if (/^\/api\/v1\/books\/[^/]+\/cover(?:\?|$)/.test(path)) target.src = missingCoverImage;
+  if (!coverPath.test(path)) return;
+  waitingCoverImages.delete(target);
+  target.classList.remove("cover-loading");
+  target.src = missingCoverImage;
 }, true);
 function scheduleImageObservation() {
   if (imageObservationQueued) return;
@@ -418,6 +448,10 @@ function scheduleImageObservation() {
     for (const image of document.querySelectorAll("img")) {
       const record = imageRecord(image);
       if (record) mounted.add(record);
+      else if (!image.complete && coverPath.test(image.getAttribute("src") || "")) {
+        waitingCoverImages.set(image, image.getAttribute("src"));
+        image.classList.add("cover-loading");
+      }
       if (!record?.tracked || record.url || record.pending || record.error)
         continue;
       if (coverImageObserver) {
@@ -443,12 +477,13 @@ function scheduleImageObservation() {
     }
   });
 }
+function tracksCover(book) {
+  return S.config.indexing?.extract_visible_covers &&
+    (book?.cover_source === "embedded" && book.metadata_state !== "failed" ||
+      S.lanReader && book?.format !== "txt" && needsCoverRefresh(book));
+}
 function protectedImage(path, book = null) {
-  const tracked = !!(
-    S.config.indexing?.extract_visible_covers &&
-    book?.cover_source === "embedded" &&
-    book.metadata_state !== "failed"
-  );
+  const tracked = tracksCover(book);
   if (!authToken && !tracked) return path;
   const existing = imageCache.get(path);
   if (existing) {
@@ -505,17 +540,36 @@ function fetchImageRecord(record) {
     return {
       blob: await response.blob(),
       state: response.headers.get("X-LibreShelf-Cover-State") || "",
+      metadataState: response.headers.get("X-LibreShelf-Metadata-State") || "",
     };
   };
   return (record.book ? withRequestTimeout(10000, read) : read())
-    .then(({ blob, state }) => {
+    .then(async ({ blob, state, metadataState }) => {
       if (imageCache.get(record.path) !== record) return;
+      const url = URL.createObjectURL(blob);
+      // Декодирование до замены сохраняет прежнюю обложку при медленном или повреждённом ответе.
+      if (record.book && typeof Image.prototype.decode === "function") {
+        const image = new Image();
+        image.src = url;
+        try {
+          await image.decode();
+        } catch (error) {
+          URL.revokeObjectURL(url);
+          throw error;
+        }
+      }
+      if (imageCache.get(record.path) !== record) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       const previous = record.url;
-      record.url = URL.createObjectURL(blob);
+      const reveal = record.book && state !== "fallback" && (!previous || record.state === "fallback");
+      record.url = url;
       imageSources.set(record.url, record);
       record.state = state;
+      record.metadataState = metadataState;
       record.error = "";
-      if (state === "fallback" && record.tracked) {
+      if ((state === "fallback" || metadataState === "basic") && record.tracked) {
         record.deadline ||= Date.now() + 30000;
         record.nextRetry =
           Date.now() +
@@ -528,8 +582,9 @@ function fetchImageRecord(record) {
       for (const doc of docs)
         doc.querySelectorAll("img").forEach((image) => {
           const src = image.getAttribute("src");
-          if (src === record.placeholder || (previous && src === previous))
-            image.src = record.url;
+          if (src !== record.placeholder && (!previous || src !== previous)) return;
+          if (reveal) waitingCoverImages.set(image, url);
+          image.src = url;
         });
       if (previous) {
         imageSources.delete(previous);
@@ -556,7 +611,7 @@ function refreshEvictedCovers() {
     const record = imageRecord(image);
     if (
       !record?.tracked ||
-      record.state !== "fallback" ||
+      (record.state !== "fallback" && record.metadataState !== "basic") ||
       record.pending ||
       record.attempts >= 6 ||
       now > record.deadline ||
@@ -564,11 +619,7 @@ function refreshEvictedCovers() {
       !visibleElement(image, image.closest(".catalog-scroll,.inspector,.page,.modal-body"))
     )
       continue;
-    if (
-      record.book?.cover_source !== "embedded" ||
-      record.book?.metadata_state === "failed"
-    )
-      continue;
+    if (!tracksCover(record.book)) continue;
     requests.add(record);
   }
   for (const record of requests) loadImageRecord(record);
@@ -593,11 +644,11 @@ function abort(key) {
   return c.signal;
 }
 async function api(path, options = {}) {
-  const { method = "GET", body, signal, keepalive = false, activity, audio = false } = options;
+  const { method = "GET", body, signal, keepalive = false, activity, audio = false, anonymous = false } = options;
   const rawBody = body instanceof FormData || body instanceof Blob;
   const headers = { Accept: audio ? `${document.createElement("audio").canPlayType('audio/ogg; codecs="opus"') ? "audio/ogg, " : ""}audio/wav, application/json` : "application/json" };
   if (activity) headers["X-LibreShelf-Activity"] = activity;
-  if (authToken) headers.Authorization = "Bearer " + authToken;
+  if (authToken && !anonymous && !S.lanReader) headers.Authorization = "Bearer " + authToken;
   if (method !== "GET") {
     headers["X-LibreShelf-Client"] = "web";
     if (!rawBody) headers["Content-Type"] = "application/json";
@@ -615,7 +666,7 @@ async function api(path, options = {}) {
             : JSON.stringify(body),
       signal,
       keepalive,
-      credentials: "same-origin",
+      credentials: anonymous ? "omit" : "same-origin",
     });
   } catch (e) {
     if (e.name !== "AbortError" && e.name !== "TimeoutError") {
@@ -628,7 +679,7 @@ async function api(path, options = {}) {
     S.offline = false;
     updateConnection();
   }
-  if (response.status === 401 && options.reauthenticate !== false) {
+  if (response.status === 401 && !anonymous && !S.lanReader && options.reauthenticate !== false) {
     await requireToken();
     return api(path, options);
   }
@@ -648,8 +699,11 @@ async function api(path, options = {}) {
     throw e;
   }
   if (audio) throw new Error(tr("Сервер не вернул аудио", "The server did not return audio"));
-  if (method === "GET" && path === "/settings")
-    S.mobileAccess = androidClient || response.headers.get("X-LibreShelf-Access") === "reader";
+  if (method === "GET" && path === "/settings") {
+    const access = response.headers.get("X-LibreShelf-Access");
+    S.lanReader = !androidClient && access === "lan-reader";
+    S.mobileAccess = androidClient || S.lanReader || access === "reader";
+  }
   return value;
 }
 function fire(promise) {
@@ -662,14 +716,20 @@ function updateConnection() {
   if (!el) return;
   if (androidClient) {
     const status = S.android;
+    const imports = status?.imports;
     const label = status?.conflicts
       ? tr("Есть различия между устройствами", "Changes differ across devices")
-      : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
-        : status.pending ? tr("Синхронизация изменений", "Syncing changes") : "";
+      : imports?.auth ? tr("Проверьте вход на сервер", "Check your server sign-in")
+        : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
+        : imports?.active ? tr("Отправляем книги", "Uploading books") + ` · ${n(imports.pending)}`
+          : imports?.pending && (imports.rejected || imports.access || imports.file || status.offline_writes === false)
+            ? tr("Есть неотправленные книги", "Some books were not uploaded")
+            : status.pending ? tr("Синхронизация изменений", "Syncing changes") : "";
     const found = status?.server_found && !status.connected && !status.online;
     const brief = S.view !== "library" ? "" : status?.conflicts ? btn("android-conflicts", label, "refresh", "small outline")
       : found ? `<span>${esc(tr("Foliowake найден в локальной сети", "Foliowake found on this network"))}</span><a class="btn small outline" href="/android/connect">${esc(tr("Подключить", "Connect"))}</a>`
-        : status?.pending ? esc(label) : "";
+        : status?.connected && imports?.pending ? btn("android-import-status", label, "refresh", "small ghost")
+          : status?.pending ? esc(label) : "";
     const markup = brief ? `<div class="android-connection row wrap" role="status">${brief}</div>` : "";
     if (el.innerHTML !== markup) el.innerHTML = markup;
     return;
@@ -681,17 +741,20 @@ function updateConnection() {
 let androidEInkAppearance = false;
 function applyAppearance(config = S.config) {
   const a = config.appearance || {};
-  const eink = a.theme === "eink";
+  const theme = a.theme || "graphite";
+  const eink = theme === "eink";
   if (androidClient && androidEInkAppearance !== eink) {
     androidEInkAppearance = eink;
     androidImmersiveRequest = androidImmersiveRequest.then(() => fetch("/android/appearance", {
       method: "POST", headers: { "X-LibreShelf-Client": "android" }, body: String(eink),
     })).catch(() => {});
   }
-  const chromeTheme = document.querySelector('meta[name="theme-color"]');
-  const chromeColor = eink ? "#ffffff" : "#10151c";
-  if (chromeTheme && chromeTheme.content !== chromeColor) chromeTheme.content = chromeColor;
-  document.documentElement.dataset.theme = a.theme || "graphite";
+  const root = document.documentElement;
+  if (root.dataset.theme !== theme) {
+    root.dataset.theme = theme;
+    const chromeTheme = document.querySelector('meta[name="theme-color"]');
+    if (chromeTheme) chromeTheme.content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  }
   document.documentElement.dataset.density = a.density || "comfortable";
   document.documentElement.dataset.reduceMotion = String(!!a.reduce_motion);
   document.documentElement.style.setProperty(
@@ -770,7 +833,7 @@ function showModal(
 ) {
   closeMenu();
   if (layer.firstChild) closeModal(true);
-  modalFocus = document.activeElement;
+  modalFocus = options.returnFocus || document.activeElement;
   modalSubmit = submit;
   modalCancel = options.onCancel || null;
   const confirm = options.confirmLink
@@ -1015,6 +1078,11 @@ function focusRestore(before) {
   }
 }
 function render({ keepCatalog = false, animateCatalog = false, keepScroll = false } = {}) {
+  if (S.view !== "library" && androidLibrarySearch) {
+    stopAndroidSearch();
+    stopLibraryOPDS();
+    catalogDirty = true;
+  }
   if (S.view !== "library" && libraryOPDS?.loading) stopLibraryOPDS();
   for (const receipt of document.querySelectorAll(".toast[data-import-view]"))
     if (receipt.dataset.importView !== S.view) receipt.remove();
@@ -1048,7 +1116,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   previousDiscovery?.remove();
   previousCatalog?.remove();
   const sidebarScroll = document.querySelector(".sidebar-scroll")?.scrollTop ?? 0;
-  app.innerHTML = `<div class="app-shell ${androidClient ? "android-app" : ""} ${reading ? "reading-view" : ""} ${reading && S.reader.focus ? "reader-focus" : ""} ${shortcutsEnabled() ? "" : "touch-shortcuts-off"}">${topbar()}<div id="connection-state"></div><main id="workspace" class="workspace ${S.view === "settings" ? "settings-workspace" : ""}" tabindex="-1">${viewHTML(!!previousCatalog)}${drawerHTML()}</main></div>`;
+  app.innerHTML = `<div class="app-shell ${androidClient ? "android-app" : ""} ${reading && S.reader.focus ? "reader-focus" : ""} ${shortcutsEnabled() ? "" : "touch-shortcuts-off"}">${topbar()}${androidClient ? "" : '<div id="connection-state"></div>'}<main id="workspace" class="workspace ${S.view === "settings" ? "settings-workspace" : ""}" tabindex="-1">${viewHTML(!!previousCatalog)}${drawerHTML()}</main></div>`;
   const catalog = document.getElementById("catalog-scroll");
   if (previousCatalog) {
     catalog.replaceWith(previousCatalog);
@@ -1080,7 +1148,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
     for (const [track, left] of discoveryScroll) track.scrollLeft = left;
     mountLibraryDiscovery();
   }
-  if (imageCache.size) scheduleImageObservation();
+  if (imageCache.size || S.view === "library") scheduleImageObservation();
 }
 function topbar() {
   const drawerLabel = esc(`Foliowake · ${tr("Фильтры и навигация", "Filters and navigation")}`);
@@ -1092,7 +1160,7 @@ function topbar() {
     ["collections", "collections"],
     ["stats", "stats"],
   ]
-    .filter(([view]) => view !== "stats" || !S.config.library.hide_stats)
+    .filter(([view]) => (!S.lanReader || viewAvailable(view)) && (view !== "stats" || !S.config.library.hide_stats))
     .map(
       ([v, ic]) =>
         `<button class="navtab ${S.view === v ? "active" : ""} ${v === "stats" ? "stats-nav" : ""}" data-action="navigate" data-view="${v}" aria-label="${esc(viewLabel(v))}" ${S.view === v ? 'aria-current="page"' : ""}>${icon(ic)}<span>${esc(viewLabel(v))}</span></button>`,
@@ -1100,6 +1168,13 @@ function topbar() {
     .join(
       "",
     )}</nav><div class="top-actions">${ib("command", shortcutsEnabled() ? tr("Командная палитра · Ctrl+K", "Command palette · Ctrl+K") : tr("Командная палитра", "Command palette"), "search", "full-action")}${activityBell()}${quickThemeButton()}${ib("fullscreen", tr("Полный экран", "Full screen"), "fullscreen", "full-action")}</div></header>`;
+}
+async function updateReadingPreferences(update) {
+  const settings = S.lanReader ? structuredClone(S.config) : await api("/settings");
+  update(settings);
+  if (!S.lanReader) return api("/settings", { method: "PUT", body: settings });
+  localStorage.setItem(lanPreferencesKey, JSON.stringify({ theme: settings.appearance.theme, reader: settings.reader }));
+  return settings;
 }
 let quickThemePending = false;
 function isDayTheme() {
@@ -1118,16 +1193,11 @@ async function toggleQuickTheme() {
   const focused = document.activeElement === button;
   if (button) button.disabled = true;
   try {
-    const settings = await api("/settings");
-    settings.appearance.theme = theme;
-    settings.reader.theme = "system";
-    const saved = await api("/settings", { method: "PUT", body: settings });
+    const saved = await updateReadingPreferences((settings) => {
+      settings.appearance.theme = theme;
+    });
     S.config.appearance.theme = saved.appearance.theme;
-    S.config.reader.theme = saved.reader.theme;
-    if (S.settingsDraft) {
-      S.settingsDraft.appearance.theme = saved.appearance.theme;
-      S.settingsDraft.reader.theme = saved.reader.theme;
-    }
+    if (S.settingsDraft) S.settingsDraft.appearance.theme = saved.appearance.theme;
   } finally {
     quickThemePending = false;
     const current = document.getElementById("quick-theme");
@@ -1201,6 +1271,24 @@ function setSidebar(open, focus = true) {
   if (focus)
     (open ? document.getElementById("catalog-sidebar-close") : toggle)?.focus({ preventScroll: true });
 }
+function genreLabel(value, supplied) {
+  const custom = S.config.library.genre_mapping || {};
+  if (Object.prototype.hasOwnProperty.call(custom, value) && custom[value]?.trim())
+    return custom[value].trim();
+  if (supplied && supplied !== value) return supplied;
+  const key = String(value ?? "").trim();
+  const lookup = key.toLowerCase();
+  const known = S.schema.genre_labels || {};
+  if (Object.prototype.hasOwnProperty.call(known, lookup)) return known[lookup];
+  return key.replace(/^[a-z0-9]+(?:_[a-z0-9]+)+$/i, (code) => code[0].toUpperCase() + code.slice(1).replaceAll("_", " "));
+}
+function facetLabel(kind, facet) {
+  return (kind === "genre" ? genreLabel(facet.value, facet.label) : facet.label || facet.value) ||
+    tr("Не определён", "Unknown");
+}
+function genreChoices() {
+  return S.facets.genres.filter(({ value }) => value).map(({ value, label }) => [value, genreLabel(value, label)]);
+}
 function facetHTML(kind, title, ic, items, limit = 9) {
   return `<details class="sidebar-group" open><summary>${icon(ic)}${esc(title)}${icon("chevron", "chevron")}</summary>${(
     items || []
@@ -1208,28 +1296,41 @@ function facetHTML(kind, title, ic, items, limit = 9) {
     .slice(0, limit)
     .map(
       (f) =>
-        `<label class="check"><input type="checkbox" data-filter="${kind}" value="${esc(f.value)}" ${(S.filter[kind] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`,
+        `<label class="check"><input type="checkbox" data-filter="${kind}" value="${esc(f.value)}" ${(S.filter[kind] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(kind, f))}</span><small>${n(f.count)}</small></label>`,
     )
     .join(
       "",
     )}${(items || []).length > limit ? `<button class="btn small ghost wide" data-action="filters">${esc(tr("Все значения…", "All values…"))}</button>` : ""}</details>`;
 }
 function sidebarFacetStatus() {
-  if (facetFailed) return `<p class="muted" role="status">${esc(tr("Не удалось загрузить фильтры", "Could not load filters"))}</p>${btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"')}`;
+  const fromDevice = androidClient && facetOnline && S.facets.offline === true;
+  const status = (message) => `<p class="muted" role="status">${esc(message)}</p>`;
+  const device = fromDevice ? status(tr("Показаны значения с устройства", "Showing values from this device")) : "";
+  if (facetFailed) return device + status(fromDevice
+    ? tr("Фильтры сервера временно недоступны", "Server filters are temporarily unavailable")
+    : tr("Не удалось загрузить фильтры", "Could not load filters")) +
+    btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"');
+  if (fromDevice) return device + status(tr("Загружаем фильтры сервера…", "Loading server filters…"));
   if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…"))}</p>`;
   if (![S.facets.genres, S.facets.languages, S.facets.formats].some((items) => items.length))
     return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet"))}</p>`;
+  if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device"));
   return "";
 }
 function sidebar() {
   const online = serverVisible();
+  const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
+  const personalSections = S.lanReader ? "" : navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading) +
+    (androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", deviceTotal) : "") +
+    navItem("planned", tr("Планирую", "To read"), "calendar") + navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished) +
+    navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites);
   const disconnected = androidClient && S.android?.connected && !online;
   const localSources = online || !opdsAvailable() ? [] : (offlineDiscoverySources || (onlineDiscoverySources ? [] : S.sources))
     .filter((source) => source.kind === "opds" && source.enabled);
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1237,7 +1338,7 @@ function sidebar() {
     )
     .join(
       "",
-    )}${online ? btn("navigate", tr("Управление источниками", "Manage sources"), "plus", "small ghost wide", 'data-view="sources"') : ""}</details>` : ""}</div><div class="sidebar-foot"><span class="dot ${S.offline || disconnected ? "error" : S.jobs.some((j) => j.state === "running") ? "busy" : ""}"></span><span>${esc(disconnected ? tr("Сервер недоступен", "Server unavailable") : S.offline ? tr("Нет связи", "Disconnected") : S.jobs.some((j) => j.state === "running") ? tr("Обработка в фоне", "Working in background") : tr("Всё под рукой", "Your library, at hand"))}</span>${online ? ib("navigate", tr("Состояние коллекции", "Collection health"), "info", "", 'data-view="health"') : ""}</div></aside>`;
+    )}${online && viewAvailable("sources") ? btn("navigate", tr("Управление источниками", "Manage sources"), "plus", "small ghost wide", 'data-view="sources"') : ""}</details>` : ""}</div><div class="sidebar-foot"><span class="dot ${S.offline || disconnected ? "error" : S.jobs.some((j) => j.state === "running") ? "busy" : ""}"></span><span>${esc(disconnected ? tr("Сервер недоступен", "Server unavailable") : S.offline ? tr("Нет связи", "Disconnected") : S.jobs.some((j) => j.state === "running") ? tr("Обработка в фоне", "Working in background") : S.lanReader ? tr("Локальный доступ · чтение", "Local access · reading") : tr("Всё под рукой", "Your library, at hand"))}</span>${online && viewAvailable("health") ? ib("navigate", tr("Состояние коллекции", "Collection health"), "info", "", 'data-view="health"') : ""}</div></aside>`;
 }
 function activeChips() {
   const chips = [];
@@ -1251,7 +1352,7 @@ function activeChips() {
             : S.facets.formats;
       const f = fs?.find((x) => x.value === v);
       chips.push(
-        `<button class="chip" data-action="remove-filter" data-key="${k}" data-value="${esc(v)}"><span>${esc(f?.label || v)}</span>${icon("close")}</button>`,
+        `<button class="chip" data-action="remove-filter" data-key="${k}" data-value="${esc(v)}"><span>${esc(facetLabel(k, f || { value: v }))}</span>${icon("close")}</button>`,
       );
     }
   for (const k of ["source_id", "collection_id", "availability", "author", "series"])
@@ -1299,14 +1400,14 @@ function libraryHTML(keepCatalog = false) {
   return `<section class="catalog-main" aria-label="${esc(tr("Каталог книг", "Book catalog"))}">
     <div class="catalog-toolbar">
       <div class="segmented catalog-wide-action" aria-label="${esc(tr("Вид каталога", "Catalog view"))}">${["grid", "list"].map((v) => `<button data-action="catalog-view" data-view="${v}" class="${S.config.library.view === v ? "active" : ""}" aria-label="${esc(v === "grid" ? tr("Обложки", "Covers") : tr("Список", "List"))}">${icon(v)}</button>`).join("")}</div>
-      <label class="sr-only hidden" for="catalog-sort">${esc(tr("Сортировка", "Sort"))}</label><select class="toolbar-select" id="catalog-sort" aria-label="${esc(tr("Сортировка", "Sort"))}">${option("added", tr("Недавно добавленные", "Recently added"), S.filter.sort)}${option("title", tr("По названию", "Title"), S.filter.sort)}${option("author", tr("По автору", "Author"), S.filter.sort)}${option("progress", tr("По прогрессу", "Reading progress"), S.filter.sort)}${S.filter.series ? option("series", tr("Порядок серии", "Series order"), S.filter.sort) : ""}</select>
+      <label class="sr-only hidden" for="catalog-sort">${esc(tr("Сортировка", "Sort"))}</label><select class="toolbar-select" id="catalog-sort" aria-label="${esc(tr("Сортировка", "Sort"))}">${option("added", tr("Недавно добавленные", "Recently added"), S.filter.sort)}${option("title", tr("По названию", "Title"), S.filter.sort)}${option("author", tr("По автору", "Author"), S.filter.sort)}${S.lanReader ? "" : option("progress", tr("По прогрессу", "Reading progress"), S.filter.sort)}${S.filter.series ? option("series", tr("Порядок серии", "Series order"), S.filter.sort) : ""}</select>
       ${catalogScaleHTML()}
       <div class="searchbox">${icon("search")}<input id="catalog-search" type="search" placeholder="${esc(tr("Поиск по библиотеке", "Search your library"))}" aria-label="${esc(tr("Название, автор или серия", "Title, author or series"))}" value="${esc(S.filter.q)}"><kbd class="keyhint">⌘ F</kbd></div>
       ${ib("saved-views", tr("Представления", "Saved views"), "layers", "catalog-wide-action")}
       ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns"), "list", "catalog-wide-action") : ""}
-      ${serverVisible() ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
-      <button type="button" class="icon-btn catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
-      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action") : ""}
+      ${viewAvailable("text-search") ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
+      <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
+      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
@@ -1314,11 +1415,19 @@ function libraryHTML(keepCatalog = false) {
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
       <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
+    ${androidClient ? '<div id="connection-state"></div>' : ""}
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidClient && androidSearchQuery() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
+  if (androidClient && androidSearchQuery()) return androidSearchHTML();
+  const grid = S.config.library.view !== "list";
   if (S.loading && !books.length)
-    return `<div class="skeleton-grid" aria-label="${esc(tr("Загрузка каталога", "Loading catalog"))}">${Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("")}</div>`;
+    return grid ? `<div class="book-grid catalog-placeholder" aria-hidden="true" style="--cover-width:${catalogCoverSize()}px">${`
+      <article class="catalog-placeholder-card"><div class="cover-wrap skeleton"></div><div class="book-meta">
+        <div class="book-title"><span class="skeleton"></span></div><div class="book-author"><span class="skeleton"></span></div>
+        <div class="book-bottom"><span class="skeleton"></span><span class="book-card-actions"><span class="icon-btn"></span></span></div>
+      </div></article>`.repeat(12)}</div>`
+      : bookTable([], true);
   if (S.error)
     return noData(
       "warning",
@@ -1328,7 +1437,6 @@ function catalogContent(books, total) {
     );
   if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
-  const grid = S.config.library.view !== "list";
   return (
     (grid
       ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
@@ -1351,7 +1459,9 @@ function catalogEmptyHTML() {
     return noData("book", tr("На устройстве пока нет книг", "No books on this device yet"),
       tr("Добавьте файл. Книги из «Читаю» загружаются, когда домашний сервер доступен.", "Add a file. Books in Reading download when your home server is available."), androidImportHTML());
   if (!exists && S.mobileAccess)
-    return noData("book", tr("В библиотеке пока нет книг", "There are no books yet"), tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."));
+    return noData("book", tr("В библиотеке пока нет книг", "There are no books yet"), S.lanReader
+      ? tr("Здесь появятся книги из доступных источников домашней библиотеки.", "Books from shared home library sources will appear here.")
+      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."));
   return exists
     ? noData(
         "search",
@@ -1444,11 +1554,27 @@ async function loadRecommendations() {
     if (!signal.aborted && S.view === "library") recommendationBasis = "";
   }
 }
+function comicIssueNumber(metadata) {
+  return metadata.series_number || (metadata.series_index > 0 ? String(metadata.series_index) : "");
+}
+function comicSeriesParts(metadata) {
+  const issue = comicIssueNumber(metadata);
+  return [
+    metadata.series_volume ? `${tr("Том", "Volume")} ${metadata.series_volume}` : "",
+    issue ? `${tr("Выпуск", "Issue")} ${issue}` : "",
+  ].filter(Boolean);
+}
+function comicSeriesText(book) {
+  if (!isComicFormat(book.format)) return "";
+  const metadata = book.metadata || {};
+  return [metadata.series, ...comicSeriesParts(metadata)].filter(Boolean).join(" · ");
+}
 function bookCard(b) {
   const p = progress(b),
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
   const saving = !!bookStateChange(b.id)?.writing;
-  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  const comicSeries = comicSeriesText(b);
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${comicSeries ? `<div class="book-author" title="${esc(comicSeries)}">${esc(comicSeries)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
@@ -1460,14 +1586,19 @@ function tableColumns() {
   return S.config.library.table_columns?.length ? S.config.library.table_columns
     : ["title", "language", "format", "progress"].map((key) => ({ key, width: 0 }));
 }
-function bookTable(books) {
+function bookTable(books, loading = false) {
   const columns = tableColumns();
   const labels = columnLabels();
   const widths = columns.map(({ key, width }) => `<col class="list-col-${esc(key)}"${width > 0 ? ` style="width:${clamp(width, 52, 1200)}px"` : ""}>`).join("");
   const headings = columns.map(({ key }) => `<th scope="col" class="list-col-${esc(key)}">${esc(labels[key])}</th>`).join("");
-  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
+  const rows = loading ? `<tr>${columns.map(({ key }) => `<td class="list-col-${esc(key)}">${key === "title" ?
+      '<div class="row list-book"><span class="list-cover skeleton"></span><div class="list-book-copy"><div class="list-title"><span class="skeleton"></span></div><small class="list-author"><span class="skeleton"></span></small></div></div>' :
+      '<span class="skeleton"></span>'}</td>`).join("")}<td class="list-col-actions"></td></tr>`.repeat(8)
+    : books.map((book) => bookRow(book, columns)).join("");
+  return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function bookRow(b, columns) {
+  const comicSeries = comicSeriesText(b);
   const cells = {
     language: esc(b.metadata?.language || "—"),
     format: `<span class="pill">${esc((b.format || "").toUpperCase())}</span>`,
@@ -1476,7 +1607,7 @@ function bookRow(b, columns) {
     source: esc(S.sources.find((source) => source.id === b.source_id)?.name || b.source_id || "—"),
   };
   const details = columns.filter(({ key }) => key !== "title").map(({ key }) => `<span>${cells[key]}</span>`).join("");
-  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
+  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${comicSeries ? `<small class="list-author truncate" title="${esc(comicSeries)}">${esc(comicSeries)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
   return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
@@ -1579,6 +1710,8 @@ function inspectorHTML() {
     return `<aside class="inspector"><div class="empty-state" style="min-height:80%;padding:20px"><div class="empty-icon">${icon("book")}</div><h2 style="font-size:18px">${esc(tr("История за каждой обложкой", "A story behind every cover"))}</h2><p>${esc(tr("Выберите книгу, чтобы узнать больше и начать читать.", "Select a book to learn more and start reading."))}</p><small>${esc(tr("Двойной щелчок открывает ридер", "Double-click opens the reader"))}</small></div></aside>`;
   const m = b.metadata || {},
     p = progress(b);
+  const isComic = isComicFormat(b.format);
+  const seriesLabel = isComic ? comicSeriesParts(m).join(" · ") : m.series_index || m.series_number || "";
   const metadataActions = S.mobileAccess ? "" : `${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "small ghost", `data-id="${esc(b.id)}"`)}${btn("edit-metadata", tr("Изменить сведения", "Edit metadata"), "edit", "small ghost")}${btn("metadata-history", tr("История метаданных", "Metadata history"), "clock", "small ghost", `data-id="${esc(b.id)}"`)}`;
   return `<aside class="inspector ${S.inspector ? "drawer-open" : ""}" aria-label="${esc(tr("Сведения о книге", "Book information"))}"><div class="row between" style="margin-bottom:13px"><span class="caps">${esc(tr("В вашей библиотеке", "In your library"))}</span>${ib("close-inspector", tr("Закрыть сведения", "Close details"), "close", "drawer-close")}</div>${importPreview?.id === b.id ? `<section class="info-card" aria-label="${esc(tr("Предпросмотр импорта", "Import preview"))}">${importPreviewActions(b, importPreview)}</section>` : ""}<div class="inspect-hero"><img class="inspect-cover" src="${cover(b)}" alt="${esc(bookTitle(b))}"><div class="grow"><h2>${esc(bookTitle(b))}</h2><div class="inspect-author">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="inspect-formats">${(
     m.genres || []
@@ -1586,11 +1719,11 @@ function inspectorHTML() {
     .slice(0, 3)
     .map(
       (g) =>
-        `<span class="pill blue">${esc(S.config.library.genre_mapping?.[g] || g)}</span>`,
+        `<span class="pill blue">${esc(genreLabel(g, S.facets.genres.find(({ value }) => value === g)?.label))}</span>`,
     )
     .join(
       "",
-    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div><div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div></div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
+    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
       ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
@@ -1600,7 +1733,7 @@ function inspectorHTML() {
           )
           .join("")}</div>`
       : ""
-  }${m.series ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row between"><span>${esc(m.series)}</span><span class="pill">${esc(m.series_index || m.series_number || "")}</span></div>${btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(m))}${btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost")}${btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`)}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
+  }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(m)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
     ["Язык", "Language", m.language],
     ["Издательство", "Publisher", m.publisher],
     ["Год", "Year", m.year],
@@ -1626,12 +1759,204 @@ let emptyCatalogFilter = "";
 let catalogPageKey = "";
 const catalogConnection = () => JSON.stringify([S.android?.online, S.android?.connected, S.android?.auth_mode]);
 const catalogScope = (filter) => JSON.stringify([filter, catalogConnection(), authToken]);
+let overallCatalogCount, overallCountRequest;
+
+function catalogCountQuery(filters) {
+  const params = new URLSearchParams(queryString(filters, false));
+  params.sort();
+  return params.toString();
+}
+
+function overallCatalogQuery() {
+  const filters = { ...S.filter };
+  if (["reading", "planned", "finished"].includes(S.librarySection) && filters.status === S.librarySection) delete filters.status;
+  if (S.librarySection === "favorites") delete filters.favorite;
+  return catalogCountQuery(filters);
+}
+
+const overallCountScope = (query) => JSON.stringify([catalogScope(query), bookStateVersion]);
+
+function allBooksCount() {
+  const query = overallCatalogQuery();
+  if (query === catalogCountQuery(S.filter) && catalogPageKey === catalogScope(queryString(S.filter)))
+    return visibleCatalogPage().total;
+  const scope = overallCountScope(query);
+  return overallCatalogCount?.scope === scope ? overallCatalogCount.total : undefined;
+}
+
+async function refreshAllBooksCount() {
+  const query = overallCatalogQuery();
+  if (query === catalogCountQuery(S.filter) && !(androidClient && androidSearchQuery())) {
+    // Общий каталог уже запрашивает итог по этим условиям вместе со страницей.
+    controllers.get("all-books-count")?.abort();
+    overallCountRequest = undefined;
+    return;
+  }
+  const scope = overallCountScope(query);
+  if (overallCountRequest === scope) return;
+  overallCountRequest = scope;
+  const signal = abort("all-books-count");
+  const params = new URLSearchParams(query);
+  params.set("limit", "1");
+  try {
+    const result = await api("/books?" + params, { signal, activity: "background" });
+    if (!signal.aborted && scope === overallCountScope(overallCatalogQuery()) && Number.isInteger(result?.total)) {
+      overallCatalogCount = { scope, total: result.total };
+      updateOverviewView();
+    }
+  } catch {
+    // При сбое сохраняется последнее подтверждённое значение для тех же условий.
+  } finally {
+    if (!signal.aborted) overallCountRequest = undefined;
+  }
+}
+
+let androidLibrarySearch;
+const androidSearchAccount = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
+const androidSearchQuery = () => S.view === "library" && !S.filter.device && !S.filter.collection_id ? S.filter.q?.trim() || "" : "";
+function androidSearchKey() {
+  const q = androidSearchQuery();
+  return q ? JSON.stringify([androidSearchAccount(), queryString({ ...S.filter, q }, false)]) : "";
+}
+function stopAndroidSearch() {
+  if (!androidLibrarySearch) return;
+  for (const group of androidLibrarySearch.groups) group.controller?.abort();
+  androidLibrarySearch = null;
+  S.loading = false;
+}
+function isbnSearchKey(metadata) {
+  let isbn = String(metadata?.isbn || "").toUpperCase().replace(/[\s-]/g, "");
+  if (/^\d{9}[\dX]$/.test(isbn) && [...isbn].reduce((sum, digit, i) =>
+    sum + (digit === "X" ? 10 : Number(digit)) * (10 - i), 0) % 11 === 0) {
+    isbn = "978" + isbn.slice(0, 9);
+    isbn += (10 - [...isbn].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10) % 10;
+  }
+  return /^97[89]\d{10}$/.test(isbn) &&
+    [...isbn].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 ? 3 : 1), 0) % 10 === 0 ? isbn : "";
+}
+function androidSearchBooks(search) {
+  const [device, server] = search.groups;
+  const localIDs = new Set(device.items.flatMap(({ id, search_remote_id }) => search_remote_id ? [id, search_remote_id] : [id]));
+  const localISBN = new Set(device.items.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
+  return [device.items, serverVisible()
+    ? server.items.filter((book) => !localIDs.has(book.id) && !localISBN.has(isbnSearchKey(book.metadata))) : []];
+}
+function androidSearchHTML() {
+  const search = androidLibrarySearch;
+  if (!search || search.key !== androidSearchKey()) return "";
+  const rows = androidSearchBooks(search);
+  const groupHTML = search.groups.map((group, index) => {
+    const books = rows[index].map(visibleBookState).filter((book) => stateMatchesCatalog(book.state));
+    const available = group.id === "device" || serverVisible();
+    const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
+    const attrs = `data-search-target="${group.id}"`;
+    const status = !available ? tr("Сервер недоступен", "Server unavailable") : group.pending ? tr("Ищем…", "Searching…")
+      : group.error ? group.error : books.length ? "" : tr("Совпадений нет", "No matches");
+    const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
+      : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`);
+    const pager = available && (group.offset > 0 || group.offset + group.limit < group.total)
+      ? `<div class="pagination">
+        ${btn("search-group-page", tr("Назад", "Previous"), "left", "small", `${attrs} data-delta="-1" ${!group.offset || group.pending ? "disabled" : ""}`)}
+        <span>${n(Math.floor(group.offset / group.limit) + 1)} / ${n(Math.max(1, Math.ceil(group.total / group.limit)))}</span>
+        ${btn("search-group-page", tr("Далее", "Next"), "right", "small", `${attrs} data-delta="1" ${group.offset + group.limit >= group.total || group.pending ? "disabled" : ""}`)}
+      </div>` : "";
+    return `<section class="stack" data-search-group="${group.id}" aria-busy="${group.pending}">
+      <h2>${esc(title)}</h2>
+      ${status ? `<p class="muted" role="status">${esc(status)}</p>` : ""}
+      ${available && group.error ? btn("search-group-page", tr("Повторить", "Retry"), "refresh", "small outline", `${attrs} data-delta="0"`) : ""}
+      ${cards || ""}${pager}
+    </section>`;
+  });
+  const opds = librarySearchQuery() ? `<div id="catalog-opds" data-search-group="opds">${androidOPDSSearchHTML()}</div>` : "";
+  return `<div class="stack">${groupHTML.join("")}${opds}</div>`;
+}
+function androidOPDSSearchHTML() {
+  const status = opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…")
+    : tr("Нет доступных каталогов", "No catalogs available");
+  return libraryOPDSHTML() || `<section class="stack"><h2>OPDS</h2><p class="muted">${esc(status)}</p></section>`;
+}
+async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
+  if (group.pending || search.key !== androidSearchKey()) return;
+  const controller = group.controller = new AbortController();
+  group.pending = true;
+  group.error = "";
+  const params = new URLSearchParams(queryString({ ...S.filter, q: androidSearchQuery(), limit: pageSize(), offset }));
+  params.set("search_scope", group.id);
+  if (group.id === "device") params.set("device", "true");
+  const active = () => androidLibrarySearch === search && search.key === androidSearchKey() && !controller.signal.aborted;
+  const stateVersion = bookStateVersion;
+  try {
+    const result = await api("/books?" + params, { signal: controller.signal, activity: "catalog" });
+    if (!active() || stateVersion !== bookStateVersion) return;
+    group.items = result.items || [];
+    group.total = result.total || 0;
+    group.limit = result.limit || pageSize();
+    group.offset = result.offset ?? offset;
+  } catch (error) {
+    if (active()) group.error = error.message;
+  } finally {
+    if (active()) {
+      group.pending = false;
+      S.books = androidSearchBooks(search).flat();
+      S.loading = search.groups.some((part) => part.pending);
+      const selected = S.books.find((book) => book.id === S.selected?.id);
+      if (selected) S.selected = selected;
+      render({ keepScroll: true });
+    }
+  }
+}
+function loadAndroidSearch(reset) {
+  const key = androidSearchKey(), online = serverVisible(), uploads = S.android?.imports?.sent || 0;
+  let search = androidLibrarySearch;
+  const fresh = !search || search.key !== key;
+  if (fresh) {
+    stopAndroidSearch();
+    controllers.get("books")?.abort();
+    const groups = ["device", "server"].map((id) => ({ id, items: [], limit: pageSize(), offset: 0, total: 0, pending: false }));
+    search = androidLibrarySearch = { key, groups, online, downloaded: S.android?.downloaded, stateVersion: bookStateVersion, uploads };
+    S.books = [];
+    S.total = 0;
+    S.error = "";
+    catalogPageKey = "";
+    S.selectedIDs.clear();
+    if (reset) libraryScroll = 0;
+  }
+  const [device, server] = search.groups;
+  const resultsChanged = search.stateVersion !== bookStateVersion || search.uploads !== uploads;
+  if (resultsChanged) {
+    search.stateVersion = bookStateVersion;
+    search.uploads = uploads;
+    for (const group of search.groups) {
+      group.controller?.abort();
+      group.pending = false;
+    }
+  }
+  if (fresh || resultsChanged || search.downloaded !== S.android?.downloaded) {
+    search.downloaded = S.android?.downloaded;
+    fire(fetchAndroidSearchGroup(search, device));
+  }
+  if (!online && search.online) {
+    server.controller?.abort();
+    server.pending = false;
+    S.books = device.items;
+  }
+  if (online && (fresh || resultsChanged || !search.online)) fire(fetchAndroidSearchGroup(search, server));
+  search.online = online;
+  S.loading = search.groups.some((group) => group.pending);
+  catalogDirty = false;
+  render({ keepScroll: !fresh });
+  if (S.sidebar) fire(refreshAllBooksCount());
+  searchLibraryOPDS();
+}
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
+  if (androidClient && selectFacetScope()) fire(refreshFacets());
+  if (androidClient && androidSearchQuery()) return loadAndroidSearch(reset);
+  stopAndroidSearch();
   if (background && catalogRequests) {
     catalogRefreshQueued = true;
     return;
   }
-  const keepCatalog = !!document.getElementById("catalog-scroll") && (!S.loading || S.books.length > 0);
+  const keepCatalog = !!document.getElementById("catalog-scroll") && (catalogPageKey !== "" || S.books.length > 0);
   const previousBooks = S.books;
   S.filter.limit = pageSize();
   if (reset) {
@@ -1643,6 +1968,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   S.loading = !background || !S.books.length;
   S.error = "";
   if (S.view === "library" && !background) render({ keepCatalog });
+  if (S.sidebar) fire(refreshAllBooksCount());
   const filter = queryString(S.filter);
   const connection = catalogConnection();
   const stateVersion = bookStateVersion;
@@ -1660,6 +1986,8 @@ async function loadBooks({ reset = false, background = false, interactive = fals
     catalogPageKey = catalogScope(filter);
     S.books = result.items || [];
     S.total = result.total || 0;
+    const query = catalogCountQuery(S.filter);
+    if (query === overallCatalogQuery()) overallCatalogCount = { scope: overallCountScope(query), total: S.total };
     catalogDirty = false;
     S.loading = false;
     if (S.selected) {
@@ -1672,7 +2000,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
       emptyCatalogFilter = S.total === 0 ? filter : "";
       searchLibraryOPDS();
       const changed = previousBooks.length !== S.books.length || previousBooks.some((record, index) => record.id !== S.books[index]?.id);
-      render({ animateCatalog: !background && keepCatalog && changed, keepScroll: background });
+      render({ animateCatalog: !background && changed, keepScroll: background });
     }
     fire(loadRecommendations());
   } catch (e) {
@@ -1703,45 +2031,53 @@ let facetAccount, facetOnline, facetRequest, facetFailed = false;
 
 function selectFacetScope() {
   const account = JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
-  const online = serverVisible();
-  if (account === facetAccount && online === facetOnline) return;
+  const online = serverVisible() && !(androidClient && S.filter.device);
+  if (account === facetAccount && online === facetOnline) return false;
   controllers.get("overview-facets")?.abort();
   facetRequest = null;
   if (account !== facetAccount) facetCache.clear();
   facetAccount = account;
   facetOnline = online;
-  S.facets = facetCache.get(online) || emptyFacets();
+  S.facets = facetCache.get(online) || facetCache.get(false) || emptyFacets();
   facetFailed = false;
+  return true;
 }
 
 function refreshFacets() {
   selectFacetScope();
   if (facetRequest) return facetRequest;
+  const online = facetOnline;
   const signal = abort("overview-facets");
-  const fetchFacets = () => api("/facets", { signal });
+  const fetchFacets = (server) => api(server ? "/facets" : "/facets?device=true", { signal });
+  const accept = (result, server) => {
+    if (signal.aborted || !Number.isInteger(result?.total) ||
+      ![result.genres, result.languages, result.formats].every(Array.isArray)) return false;
+    if (androidClient && (result.offline === true) === server) {
+      if (server === online) fire(refreshAndroidStatus());
+      return false;
+    }
+    facetCache.set(server, result);
+    if (server === online || !facetCache.has(online)) S.facets = result;
+    return true;
+  };
   if (facetFailed) {
     facetFailed = false;
     updateOverviewView();
   }
-  facetRequest = fetchFacets().catch((error) => {
-    if (!signal.aborted && androidClient && [408, 504].includes(error.status)) return fetchFacets();
+  const local = androidClient && online && !facetCache.has(true)
+    ? fetchFacets(false).then((result) => {
+        if (accept(result, false) && S.facets === result) updateOverviewView();
+      }).catch(() => {})
+    : null;
+  const primary = fetchFacets(online).catch((error) => {
+    if (!signal.aborted && androidClient && online && [408, 504].includes(error.status)) return fetchFacets(online);
     throw error;
   }).then((result) => {
-    if (signal.aborted) return;
-    if (!Number.isInteger(result?.total) || ![result.genres, result.languages, result.formats].every(Array.isArray)) {
-      facetFailed = true;
-      return;
-    }
-    if (androidClient && (result.offline === true) === facetOnline) {
-      facetFailed = true;
-      fire(refreshAndroidStatus());
-      return;
-    }
-    facetCache.set(facetOnline, result);
-    S.facets = result;
+    if (!signal.aborted) facetFailed = !accept(result, online);
   }).catch(() => {
     if (!signal.aborted) facetFailed = true;
-  }).finally(() => {
+  });
+  facetRequest = Promise.allSettled([primary, local]).finally(() => {
     if (signal.aborted) return;
     facetRequest = null;
     updateOverviewView();
@@ -1767,25 +2103,31 @@ function updateOverviewView() {
       target?.focus({ preventScroll: true });
     }
   }
-  if (!S.sidebar && ["sources", "stats", "health", "collections"].includes(S.view))
+  if (!S.sidebar && ["sources", "stats", "health"].includes(S.view))
     render();
 }
 
+let collectionsVersion = 0;
+const deletingCollections = new Set();
+const collectionDeleteKey = (id) => JSON.stringify([discoveryAccount(), id]);
+
 async function refreshCollections() {
-  const online = S.android?.online, auth = discoveryAccount();
+  const online = S.android?.online, auth = discoveryAccount(), version = collectionsVersion;
   const signal = abort("overview-collections");
   const result = await api("/collections", { signal }).catch(() => null);
-  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
-  S.collections = result.items || [];
-  updateOverviewView();
+  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount() || version !== collectionsVersion) return;
+  const items = result.items || [];
+  if (JSON.stringify(items) === JSON.stringify(S.collections)) return;
+  S.collections = items;
+  updateCollectionsView();
 }
 
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
 async function refreshOverview() {
   const online = S.android?.online, auth = discoveryAccount();
   const stateVersion = bookStateVersion;
-  await Promise.allSettled([refreshFacets(), refreshCollections(),
-    ...["stats", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
+  await Promise.allSettled([refreshFacets(), ...(S.lanReader ? [] : [refreshCollections()]),
+    ...(S.lanReader ? ["sources"] : ["stats", ...(opdsAvailable() ? ["sources"] : [])]).map(async (key) => {
       const signal = abort("overview-" + key);
       let result;
       try {
@@ -1856,6 +2198,7 @@ async function selectBook(id, drawer = true, deviceBook = null) {
     }
     updateInspector();
   }
+  if (S.lanReader) return;
   try {
     const notes = await api(`/books/${encodeURIComponent(id)}/annotations`, {
       signal: abort("inspect-notes"),
@@ -1875,6 +2218,8 @@ function replaceBook(b) {
   if (before && (before.state?.status !== b.state?.status || before.state?.position?.content_id !== b.state?.position?.content_id))
     discoveryRevision++;
   S.books = S.books.map((x) => (x.id === b.id ? b : x));
+  for (const group of androidLibrarySearch?.groups || [])
+    group.items = group.items.map((item) => item.id === b.id ? { ...b, search_remote_id: item.search_remote_id } : item);
   if (S.selected?.id === b.id) S.selected = b;
   if (S.reader?.book.id === b.id) S.reader.book = b;
 }
@@ -1890,6 +2235,10 @@ function bookStateChange(id) {
 }
 
 function visibleBookState(book) {
+  if (book && S.lanReader) {
+    const position = readLocalJSON(lanPositionKey(book.id));
+    return position ? { ...book, state: { ...book.state, status: "reading", position } } : book;
+  }
   const change = book && bookStateChange(book.id);
   return change ? { ...book, state: { ...book.state, ...change.values } } : book;
 }
@@ -2168,7 +2517,7 @@ async function enterView(view) {
       break;
     case "settings":
       if (!S.schema.groups?.length) {
-        S.schema = await api("/settings/schema");
+        await loadSettingsSchema();
         render();
       }
       if (S.settingsGroup === "server") await mobileServerCall("Status");
@@ -2210,7 +2559,9 @@ async function loadHome() {
   const filters = queryString({ ...libraryPreferences(S.config.library), limit: 6 });
   const pins = S.config.library.pinned_shelves || [];
   const sections = S.config.library.home_sections || [];
+  const version = collectionsVersion;
   await Promise.all(sections.map(async (key) => {
+    const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion);
     try {
       let items = [];
       if (key === "collections") {
@@ -2219,11 +2570,11 @@ async function loadHome() {
         const path = key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
         items = (await api(path, { signal })).items || [];
       }
-      if (!signal.aborted) home[key] = items;
+      if (current()) home[key] = items;
     } catch (error) {
-      if (!signal.aborted) home.errors[key] = error.message;
+      if (current()) home.errors[key] = error.message;
     }
-    const panel = !signal.aborted && S.view === "home" && document.getElementById(`home-${key}`);
+    const panel = current() && S.view === "home" && document.getElementById(`home-${key}`);
     if (panel) panel.outerHTML = homeSectionHTML(key);
   }));
 }
@@ -2280,6 +2631,27 @@ async function showAndroidConflicts() {
   };
   showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
 }
+function importStage(progress) {
+  return progress?.total > 0 && progress.bytes >= progress.total
+    ? tr("Ждём подтверждения сервера", "Waiting for server confirmation")
+    : tr("Отправляем книгу…", "Uploading a book…");
+}
+function androidImportStatusLines(status) {
+  const imports = status?.imports;
+  if (!imports?.pending) return [];
+  return [
+    tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
+    !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
+    imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.")
+      : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
+    status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
+    imports.active ? importStage(status.import_progress) : "",
+    imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
+    imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.") + ` · ${n(imports.rejected)}` : "",
+    imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.") + ` · ${n(imports.access)}` : "",
+    imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.") + ` · ${n(imports.file)}` : "",
+  ].filter(Boolean);
+}
 function mobileServerHTML() {
   if (androidClient) {
     const status = S.android;
@@ -2287,11 +2659,15 @@ function mobileServerHTML() {
       : status?.connected ? tr("Офлайн · сервер недоступен", "Offline · server unavailable")
         : status?.server_found ? tr("Найден сервер Foliowake в локальной сети", "Foliowake server found on this network")
           : tr("Работа на устройстве", "Reading on this device");
+    const imports = status?.imports;
+    const importStatus = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
     return `<section id="android-server-settings" class="panel settings-section stack"><h3>${esc(tr("Домашний сервер", "Home server"))}</h3><p role="status">${esc(label)}</p>
       ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
-      ${status?.pending ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending)}</p>` : ""}
+      ${importStatus}
+      ${status?.pending > (imports?.pending || 0) ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending - (imports?.pending || 0))}</p>` : ""}
       ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
-      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
+      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>
+      ${status?.connected ? `<a class="btn outline" href="/android/migrate-server">${esc(tr("Сменить адрес сервера", "Change server address"))}</a><a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
       ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "outline") : ""}
       ${status?.online && status.device_admin ? btn("device-list", tr("Подключённые устройства", "Connected devices"), "globe", "outline") : ""}<div id="android-update-option">${androidUpdateHTML()}</div></section>`;
   }
@@ -2343,6 +2719,17 @@ async function copyMobileServerValue(id) {
     field.focus();
     field.select();
   }
+}
+async function shareAndroidBook(id, archive = false) {
+  const response = await withRequestTimeout(archive ? 48000 : 8500, (signal) => fetch("/android/share", {
+    method: "POST", cache: "no-store", signal,
+    headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
+    body: JSON.stringify({ kind: archive ? "book-zip" : "book-file", id }),
+  }));
+  if (response.ok) return;
+  const error = await response.json();
+  if (!archive && error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
+  throw new Error(error.error);
 }
 async function showAndroidShare(kind, id) {
   if (!androidClient || kind !== "app" && !S.android?.online) return;
@@ -2521,7 +2908,7 @@ function settingsContent(draft) {
         ...S.facets.genres.map((x) => x.value),
       ]),
     ].sort();
-    return `<div class="panel"><h3>${esc(tr("Понятные названия жанров", "Meaningful genre names"))}</h3><p class="muted" style="font-size:12px">${esc(tr("Исходный код остаётся в книге. Вы меняете только название, которое показывает библиотека.", "Original genre codes remain in your books. You only change the library’s display labels."))}</p><table class="mapping-table"><thead><tr><th>${esc(tr("Исходный код", "Original code"))}</th><th>${esc(tr("Название в библиотеке", "Library label"))}</th></tr></thead><tbody>${keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><input data-genre-key="${esc(k)}" value="${esc(mapping[k] || "")}" aria-label="${esc(k)}"></td></tr>`).join("")}</tbody></table><div class="divider"></div>${btn("add-genre", tr("Добавить соответствие", "Add mapping"), "plus", "outline")}</div>`;
+    return `<div class="panel"><h3>${esc(tr("Понятные названия жанров", "Meaningful genre names"))}</h3><p class="muted" style="font-size:12px">${esc(tr("Исходный код остаётся в книге. Вы меняете только название, которое показывает библиотека.", "Original genre codes remain in your books. You only change the library’s display labels."))}</p><table class="mapping-table"><thead><tr><th>${esc(tr("Исходный код", "Original code"))}</th><th>${esc(tr("Название в библиотеке", "Library label"))}</th></tr></thead><tbody>${keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><input data-genre-key="${esc(k)}" value="${esc(mapping[k] || "")}" placeholder="${esc(genreLabel(k))}" aria-label="${esc(k)}"></td></tr>`).join("")}</tbody></table><div class="divider"></div>${btn("add-genre", tr("Добавить соответствие", "Add mapping"), "plus", "outline")}</div>`;
   }
   if (id === "sources")
     return `<div class="info-box">${icon("folder")}<span>${esc(tr("Добавление, пути и обновление источников доступны в отдельном рабочем разделе. Полная конфигурация также доступна в редакторе JSON.", "Manage source paths and scanning in the dedicated workspace. The full configuration is also available in the JSON editor."))}</span></div>${btn("navigate", tr("Открыть источники", "Open sources"), "folder", "primary", 'data-view="sources"')}`;
@@ -2926,15 +3313,19 @@ async function refreshVisibleCovers() {
     Date.now() - lastCoverRefresh < 2000
   )
     return;
+  const ready = S.lanReader ? new Set([...imageCache.values()]
+    .filter((cover) => cover.book && cover.metadataState && cover.metadataState !== "basic")
+    .map((cover) => cover.book.id)) : null;
+  const needsRefresh = (book) => needsCoverRefresh(book) && (!ready || ready.has(book.id));
   const books = new Map(S.books.map((book) => [book.id, book]));
   const viewport = document.getElementById("catalog-scroll");
   const visible = [...document.querySelectorAll("[data-book]")].some(
     (element) =>
-      needsCoverRefresh(books.get(element.dataset.book)) &&
+      needsRefresh(books.get(element.dataset.book)) &&
       visibleElement(element, viewport),
   );
   const inspectorID =
-    needsCoverRefresh(S.selected) &&
+    needsRefresh(S.selected) &&
     visibleElement(document.querySelector(".inspect-cover"))
       ? S.selected.id
       : "";
@@ -2970,7 +3361,7 @@ function hasReaderFocus() {
   return S.view === "reader" && !!S.reader?.session && document.visibilityState === "visible" && document.hasFocus();
 }
 async function loadJobs() {
-  if (!serverVisible()) return;
+  if (!serverVisible() || S.lanReader) return;
   const result = await api("/jobs", { activity: hasReaderFocus() ? "reading" : undefined });
   const beforeProgress = scanProgress(S.jobs);
   const previous = new Map(S.jobs.map((job) => [job.id, job.state]));
@@ -3105,9 +3496,12 @@ async function loadSeriesOrder(offset = S.seriesOrder?.offset || 0) {
   }
 }
 
-function seriesVolumeLabel(book) {
-  const number = book.metadata?.series_index;
-  const label = number > 0 ? n(number) : book.metadata?.series_number;
+function seriesEntryLabel(book) {
+  const metadata = book.metadata || {};
+  if (isComicFormat(book.format)) {
+    return comicSeriesParts(metadata).join(" · ") || tr("Номер выпуска не указан", "No issue number");
+  }
+  const label = metadata.series_index > 0 ? n(metadata.series_index) : metadata.series_number;
   return label ? `${tr("Том", "Volume")} ${label}` : tr("Номер не указан", "No volume number");
 }
 
@@ -3139,20 +3533,25 @@ function seriesOrderHTML() {
         : progress(book) ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play",
         startHere ? "primary" : "small outline", `data-id="${esc(book.id)}"`);
     };
+    const startDescription = start?.availability === "unknown"
+      ? tr("Файл ещё не проверен.", "The file is unverified.")
+      : isComicFormat(start?.format)
+        ? tr("Первый доступный пронумерованный выпуск в этой выдаче.", "First available numbered issue in these results.")
+        : tr("Первый доступный пронумерованный том в этой выдаче.", "First available numbered volume in these results.");
     const suggestion = start ? `<section class="panel series-order-start">
       <img src="${cover(start)}" alt="" loading="lazy">
       <div><h2>${esc(tr("С чего начать", "Where to start"))}</h2>
       <strong>${esc(bookTitle(start))}</strong>
-      <p class="muted">${esc(seriesVolumeLabel(start))} · ${esc(start.availability === "unknown"
-        ? tr("Первый пронумерованный том в этой выдаче. Файл ещё не проверен.", "First numbered volume in these results. Its file is unverified.")
-        : tr("Первый доступный пронумерованный том в этой выдаче.", "First available numbered volume in these results."))}</p>
-      ${read(start, true)}</div></section>` : page.total ? `<p class="muted">${esc(tr("Среди доступных книг нет тома, с которого можно предложить начать по каталожному номеру.", "The catalog has no available numbered volume to suggest as a starting point."))}</p>` : "";
+      <p class="muted">${esc(seriesEntryLabel(start))} · ${esc(startDescription)}</p>
+      ${read(start, true)}</div></section>` : page.total ? `<p class="muted">${esc(tr("Каталожных номеров недостаточно, чтобы предложить, с чего начать.", "There are not enough catalog numbers to suggest where to start."))}</p>` : "";
     const items = (page.items || []).map((book) => `<li class="series-order-book panel">
       <img src="${cover(book)}" alt="" loading="lazy" decoding="async">
-      <div><span class="muted">${esc(seriesVolumeLabel(book))}</span>
+      <div><span class="muted">${esc(seriesEntryLabel(book))}</span>
       <h3>${esc(bookTitle(book))}</h3><p>${esc(bookAuthors(book))}</p>
       ${repeated.has(book.metadata?.series_index) ? `<small class="muted">${esc(tr("У этого номера несколько записей", "Several entries share this volume number"))}</small>` : ""}</div>
-      <div class="row wrap series-order-actions">${read(book)}${!S.mobileAccess ? ib("edit-book-metadata", tr("Изменить сведения о томе", "Edit volume details"),
+      <div class="row wrap series-order-actions">${read(book)}${!S.mobileAccess ? ib("edit-book-metadata", isComicFormat(book.format)
+        ? tr("Изменить сведения о выпуске", "Edit issue details")
+        : tr("Изменить сведения о томе", "Edit volume details"),
         "edit", "", `data-id="${esc(book.id)}"`) : ""}</div></li>`).join("");
     const previous = order.offset > 0;
     const next = order.offset + seriesOrderPageSize < page.total;
@@ -3243,7 +3642,7 @@ async function collectionForm(c = {}) {
   const formats = [...new Set(["fb2", "epub", "mobi", "pdf", "txt", ...S.facets.formats.map((item) => item.value).filter(Boolean)])];
   const choices = {
     language: facets(S.facets.languages),
-    genre: facets(S.facets.genres),
+    genre: genreChoices(),
     format: formats.map((format) => [format, format.toUpperCase()]),
     status: ["unread", "reading", "planned", "finished"].map((status) => [status, stateLabel(status)]),
     source_id: S.sources.map((source) => [source.id, source.name]),
@@ -3258,7 +3657,7 @@ async function collectionForm(c = {}) {
     series_language: tr("Язык серии", "Series language"), favorite: tr("Избранное", "Favorite"),
     include_deleted: tr("Включая исключённые в INPX", "Include excluded books"), index_deleted: tr("Исключена в INPX", "Excluded in INPX"),
   };
-  const labelValue = (key, value) => `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes") : value === "false" ? tr("Нет", "No") : value || tr("Не указан", "Unspecified"))}»`;
+  const labelValue = (key, value) => key === "genre" ? `«${genreLabel(value)}»` : `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes") : value === "false" ? tr("Нет", "No") : value || tr("Не указан", "Unspecified"))}»`;
   const sorts = [["added", tr("Недавно добавленные", "Recently added")], ["title", tr("По названию", "Title")], ["author", tr("По автору", "Author")], ["progress", tr("По прогрессу", "Reading progress")], ["series", tr("Порядок серии", "Series order")], ["recent", tr("По недавнему чтению", "Recently read")]];
   let readRules;
   const buildQuery = (data) => queryString({ ...retained, sort: data.get("sort"), rules: data.has("use-rules") ? readRules() : undefined }, false);
@@ -3288,7 +3687,7 @@ async function collectionForm(c = {}) {
       controllers.get("collection-preview")?.abort();
       S.collections = [...S.collections.filter((collection) => collection.id !== saved.id), saved]
         .sort((first, second) => first.name.localeCompare(second.name));
-      updateOverviewView();
+      updateCollectionsView();
       void refreshCollections();
       const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device") : tr("Коллекция сохранена", "Collection saved");
       toast(message, "success", () => openSavedCollection(S.collections.find((collection) => collection.id === saved.id) || saved),
@@ -3299,7 +3698,7 @@ async function collectionForm(c = {}) {
   const retainedFilters = document.getElementById("collection-retained");
   const conditions = document.getElementById("collection-conditions");
   const enableRules = document.getElementById("collection-use-rules");
-  readRules = mountRuleEditor(editor, rules ? JSON.parse(rules) : { op: "and", children: [{ op: "eq", field: "genre", value: "" }] }, tr, choices);
+  readRules = mountRuleEditor(editor, rules ? JSON.parse(rules) : { op: "and", children: [{ op: "eq", field: "genre", value: "" }] }, tr, choices, genreLabel);
   const draw = () => {
     conditions.hidden = form.elements.type.value !== "smart";
     editor.hidden = !enableRules.checked;
@@ -3331,9 +3730,75 @@ function collectionSyncStatus(collection) {
   if (collection.sync_pending && S.android?.connected) return `<small class="muted">${esc(tr("Ожидает синхронизации", "Waiting to sync"))}</small>`;
   return "";
 }
-function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
+function collectionsListHTML() {
+  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"));
+  return `<div class="cards">${S.collections.map((c) => {
+    const deleting = deletingCollections.has(collectionDeleteKey(c.id));
+    const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
+    const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf");
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+  }).join("")}</div>`;
 }
+
+function collectionsHTML() {
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
+}
+
+function updateCollectionsView(animate = false) {
+  const list = document.getElementById("collections-list");
+  if (!list) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const appearance = S.config.appearance;
+  const motion = animate && appearance.theme !== "eink" && !appearance.reduce_motion && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const positions = motion ? new Map([...list.querySelectorAll(".collection-card")].map((card) =>
+    [card.dataset.collectionId, card.getBoundingClientRect()])) : null;
+  list.innerHTML = collectionsListHTML();
+  if (focused) {
+    focusRestore({ element: focused, id: focused.id });
+    if (document.activeElement === document.body) list.querySelector(".collection-open, [data-action='new-collection']")?.focus({ preventScroll: true });
+  }
+  if (!positions) return;
+  list.querySelector(".empty-state")?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+  for (const card of list.querySelectorAll(".collection-card")) {
+    const previous = positions.get(card.dataset.collectionId);
+    if (!previous) continue;
+    const current = card.getBoundingClientRect();
+    const x = previous.x - current.x, y = previous.y - current.y;
+    if (x || y) card.animate?.([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+  }
+}
+
+async function removeCollection(id) {
+  const auth = discoveryAccount(), key = collectionDeleteKey(id);
+  if (deletingCollections.has(key)) return;
+  deletingCollections.add(key);
+  updateCollectionsView();
+  try {
+    await api("/collections/" + encodeURIComponent(id), { method: "DELETE" });
+  } catch (error) {
+    deletingCollections.delete(key);
+    if (auth !== discoveryAccount()) return;
+    updateCollectionsView();
+    throw error;
+  }
+  deletingCollections.delete(key);
+  if (auth !== discoveryAccount()) return;
+  collectionsVersion++;
+  S.collections = S.collections.filter((collection) => collection.id !== id);
+  const pinned = S.config.library.pinned_shelves || [];
+  S.home.collections = S.collections.filter((collection) => pinned.includes(collection.id));
+  if (S.home.errors) delete S.home.errors.collections;
+  const home = document.getElementById("home-collections");
+  if (home) home.outerHTML = homeSectionHTML("collections");
+  if (S.filter.collection_id === id) {
+    delete S.filter.collection_id;
+    catalogDirty = true;
+    if (S.view === "library") fire(loadBooks({ reset: true }));
+  }
+  updateCollectionsView(true);
+  void refreshCollections();
+}
+
 async function addToCollection(ids) {
   if (!S.collections.length) await refreshOverview();
   const shelves = S.collections.filter((c) => !c.query);
@@ -3490,7 +3955,7 @@ function metadataHTML() {
         : noData("check", tr("Пропусков нет", "No missing metadata"), tr("У всех книг в каталоге есть обложка и описание.", "All catalog books have a cover and description."));
   return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("metadata"), tr("Книги без обложки или описания. Извлечение работает с исходными файлами.", "Books without a cover or description. Extraction uses the source files."), btn("enrich-all", tr("Обработать до 100 книг", "Process up to 100 books"), "refresh", "primary"))}${pagination}${content}</div></section>`;
 }
-async function browseOPDS(id, request = {}, history = []) {
+async function browseOPDS(id, request = {}, history = [], firstPage) {
   if (!opdsAvailable()) return;
   const source = S.sources.find((s) => s.id === id) || (S.opds?.source.id === id ? S.opds.source : null);
   if (source?.kind !== "opds" || !source.enabled) return;
@@ -3507,7 +3972,8 @@ async function browseOPDS(id, request = {}, history = []) {
   recordView("opds");
   render();
   try {
-    const feed = await fetchOPDS(id, request, abort("opds"));
+    const signal = abort("opds");
+    const feed = firstPage || await fetchOPDS(id, request, signal);
     if (S.opds !== catalog) return;
     catalog.feed = feed;
     const count = opdsSections(feed).length + (feed.entries?.length || 0);
@@ -3574,7 +4040,7 @@ function interruptDiscoveryLane(lane) {
 
 function discoveryVisible() {
   const { q, format, genre, offset, device, status, favorite, source_id, collection_id, author, series, rules, index_deleted } = S.filter;
-  return S.view === "library" && S.librarySection === "all" &&
+  return !S.lanReader && S.view === "library" && S.librarySection === "all" &&
     !q?.trim() && !format?.length && !genre?.length && !offset && !device && !status &&
     !favorite && !source_id && !collection_id && !author && !series && !rules && !index_deleted;
 }
@@ -3631,7 +4097,7 @@ function discoveryEntryHTML(lane, { item, index, device, volumes }) {
       <strong>${esc(title)}</strong><small>${esc(item.metadata?.authors?.join(", ") || "")}</small></button>`;
   }
   const series = item.book.metadata?.series;
-  const genre = item.genre_label || item.genre;
+  const genre = genreLabel(item.genre, item.genre_label);
   if (lane.name === "genres") return discoveryCard(item.book, [bookAuthors(item.book), genre].filter(Boolean).join(" · "), device);
   const seriesAttrs = `${seriesOrderAttrs(item.book.metadata || {})} data-all-authors="${!device}" data-discovery-device="${device}"`;
   if (lane.name === "series") return `<button type="button" class="discovery-card" data-action="open-series-order" ${seriesAttrs}>
@@ -3640,7 +4106,7 @@ function discoveryEntryHTML(lane, { item, index, device, volumes }) {
   const sorted = [...volumes.values()].sort((a, b) =>
     (a.book.metadata?.series_index || Infinity) - (b.book.metadata?.series_index || Infinity));
   return `<section class="discovery-series"><h3>${btn("open-series-order", series || bookTitle(item.book), "layers", "small ghost", seriesAttrs)}</h3>
-    <div class="discovery-volumes">${sorted.map(({ book, device }) => discoveryCard(book, seriesVolumeLabel(book), device)).join("")}</div></section>`;
+    <div class="discovery-volumes">${sorted.map(({ book, device }) => discoveryCard(book, seriesEntryLabel(book), device)).join("")}</div></section>`;
 }
 
 function updateDiscoveryTrack(track, lane, newScope) {
@@ -3671,6 +4137,7 @@ function updateDiscoveryTrack(track, lane, newScope) {
     prior.delete(entry.key);
   }
   for (const node of prior.values()) node.remove();
+  scheduleImageObservation();
   if (!track.closest(".library-discovery").hidden) {
     const updatedAnchor = anchor && [...track.children].find((node) => node.discoveryKey === anchor.discoveryKey);
     track.scrollLeft = updatedAnchor ? track.scrollLeft + updatedAnchor.getBoundingClientRect().left - anchorOffset : left;
@@ -3917,6 +4384,10 @@ async function loadDiscoveryFeed(lane, feed) {
 function mountLibraryDiscovery() {
   const root = document.getElementById("library-discovery");
   if (!root) return;
+  if (S.lanReader) {
+    root.hidden = true;
+    return;
+  }
   const reveal = root.hidden && discoveryVisible();
   root.hidden = !discoveryVisible();
   const auth = discoveryAccount(), online = S.android?.online, language = S.config.appearance.language;
@@ -3967,22 +4438,30 @@ function mountLibraryDiscovery() {
 }
 
 let libraryOPDS;
-function libraryOPDSQuery() {
+function librarySearchQuery() {
   const { q, device, status, favorite, source_id, collection_id, author, series, rules, availability, index_deleted } = S.filter;
-  return S.view === "library" && S.librarySection === "all" && opdsAvailable() &&
+  return S.view === "library" && S.librarySection === "all" &&
     !device && !status && !favorite && !source_id && !collection_id && !author && !series && !rules && !availability && !index_deleted ? q?.trim() || "" : "";
 }
+const libraryOPDSQuery = () => opdsAvailable() ? librarySearchQuery() : "";
+const groupedOPDS = () => !!androidLibrarySearch && androidLibrarySearch.key === androidSearchKey();
 function stopLibraryOPDS() {
   libraryOPDS?.controller.abort();
   libraryOPDS = null;
 }
 function updateLibraryOPDSContent() {
+  const grouped = document.getElementById("catalog-opds");
+  if (grouped && groupedOPDS()) {
+    grouped.innerHTML = androidOPDSSearchHTML();
+    return;
+  }
   const panel = document.getElementById("catalog-empty");
   if (panel) panel.innerHTML = libraryOPDSHTML() || catalogEmptyHTML();
 }
-function searchLibraryOPDS() {
+function searchLibraryOPDS(retry = false) {
   const query = libraryOPDSQuery();
-  const confirmed = emptyCatalogFilter === queryString(S.filter);
+  const grouped = groupedOPDS();
+  const confirmed = grouped || emptyCatalogFilter === queryString(S.filter);
   const sources = query && runeLength(query) <= 256 && confirmed
     ? S.sources.filter(source => source.kind === "opds" && source.enabled) : [];
   if (!sources.length) {
@@ -3992,18 +4471,28 @@ function searchLibraryOPDS() {
     }
     return;
   }
-  const key = JSON.stringify([query, serverVisible(), sources.map(source => [source.id, source.name, source.url])]);
-  if (libraryOPDS?.key === key) return;
-  stopLibraryOPDS();
-  const controller = new AbortController();
-  const results = sources.map(source => ({ source, mode: "books", feed: null, failed: false }));
-  const search = libraryOPDS = { query, key, controller, results, loading: true };
+  const account = grouped ? androidSearchAccount() : null;
+  const key = JSON.stringify([query, grouped ? account : serverVisible(), sources.map(source => [source.id, source.name, source.url])]);
+  let search = libraryOPDS;
+  const same = search?.key === key;
+  if (same) {
+    if (!retry || search.loading) return;
+  } else {
+    stopLibraryOPDS();
+    const results = sources.map(source => ({ source, mode: "books", feed: null, failed: false }));
+    search = libraryOPDS = { query, key, account, controller: new AbortController(), results };
+  }
+  const { controller, results } = search;
+  const queue = retry && same ? results.filter((result) => result.failed) : [...results];
+  if (!queue.length) return;
+  search.loading = true;
   updateLibraryOPDSContent();
-  const queue = [...results];
-  const active = () => libraryOPDS === search && query === libraryOPDSQuery() && !controller.signal.aborted;
+  const active = () => libraryOPDS === search && query === libraryOPDSQuery() &&
+    (!grouped || account === androidSearchAccount()) && !controller.signal.aborted;
   async function searchSources() {
     while (queue.length && active()) {
       const result = queue.shift();
+      result.failed = false;
       try {
         const find = () => fetchOPDS(result.source.id, { query, mode: result.mode }, controller.signal);
         let feed = await find();
@@ -4013,6 +4502,13 @@ function searchLibraryOPDS() {
         }
         const entries = feed.entries || [];
         const links = opdsSections(feed);
+        if (grouped && entries.length + links.length <= opdsPageSize) {
+          const size = new TextEncoder().encode(JSON.stringify(feed)).byteLength;
+          if (size + (search.firstPageSize || 0) <= 512 * 1024) {
+            result.firstPage = feed;
+            search.firstPageSize = size + (search.firstPageSize || 0);
+          }
+        }
         result.feed = { entries: entries.slice(0, opdsSearchPreviewSize), links: links.slice(0, opdsSearchPreviewSize),
           more: !!feed.next || entries.length > opdsSearchPreviewSize || links.length > opdsSearchPreviewSize };
       } catch {
@@ -4021,7 +4517,7 @@ function searchLibraryOPDS() {
       if (active()) updateLibraryOPDSContent();
     }
   }
-  void Promise.all(results.slice(0, 3).map(searchSources)).then(() => {
+  void Promise.all(queue.slice(0, 3).map(searchSources)).then(() => {
     if (!active()) return;
     search.loading = false;
     updateLibraryOPDSContent();
@@ -4029,11 +4525,29 @@ function searchLibraryOPDS() {
 }
 function libraryOPDSHTML() {
   const search = libraryOPDS;
-  if (!search || search.query !== libraryOPDSQuery() || emptyCatalogFilter !== queryString(S.filter)) return "";
+  const grouped = groupedOPDS();
+  if (!search || search.query !== libraryOPDSQuery() ||
+    (grouped ? search.account !== androidSearchAccount() : emptyCatalogFilter !== queryString(S.filter))) return "";
+  const localISBN = new Set(grouped ? androidSearchBooks(androidLibrarySearch).flat().map((book) => isbnSearchKey(book.metadata)).filter(Boolean) : []);
+  const seenEntries = new Set();
+  const seenURLs = new Set();
   const found = search.results.flatMap(({ source, feed, mode }) => {
     if (!feed) return [];
     const origin = `data-opds-source="${esc(source.id)}" data-mode="${mode}"`;
-    const books = opdsBooksHTML(source.id, feed, origin);
+    const books = opdsBooksHTML(source.id, feed, origin, 0, grouped ? (entry) => {
+      const { language, genres } = entry.metadata || {};
+      if (S.filter.language?.length && language && !S.filter.language.includes(language) ||
+        S.filter.genre?.length && genres?.length && !genres.some((genre) => S.filter.genre.includes(genre)) ||
+        S.filter.format?.length && !entry.links?.some((link) => S.filter.format.includes(link.format))) return false;
+      const key = entry.key ? JSON.stringify([source.id, entry.key]) : "";
+      const url = entry.location?.url || entry.links?.find((link) => link.format)?.url;
+      const isbn = isbnSearchKey(entry.metadata);
+      if (seenEntries.has(key) || seenURLs.has(url) || localISBN.has(isbn)) return false;
+      if (key) seenEntries.add(key);
+      if (url) seenURLs.add(url);
+      if (isbn) localISBN.add(isbn);
+      return true;
+    } : undefined);
     const sections = feed.links.map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section"), "folder", "small outline", origin));
     if (!books && !sections.length) return [];
     const more = feed.more ? btn("opds-show-search", tr("Все результаты каталога", "All catalog results"), "right", "small ghost", origin) : "";
@@ -4046,9 +4560,10 @@ function libraryOPDSHTML() {
   return `<section class="library-opds stack"><h2>${esc(found.length ? tr("Найдено в OPDS", "Found in OPDS") : tr("Поиск в OPDS", "OPDS search"))}</h2>${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${found.join("")}${warning}</section>`;
 }
 
-function opdsBooksHTML(sourceID, feed, origin = "", offset = 0) {
+function opdsBooksHTML(sourceID, feed, origin = "", offset = 0, visible) {
   const inDiscovery = origin.includes("data-opds-discovery");
   return (feed?.entries || []).map((entry, i) => {
+    if (visible && !visible(entry)) return "";
     const index = i + offset;
     const { title, description, authors } = entry.metadata || {};
     const formats = [];
@@ -4143,9 +4658,9 @@ async function openBook(id, annotation, record = true, startPage = 0) {
     page: 1,
     position: null,
     annotations: [],
-    tab: "bookmark",
+    tab: S.lanReader ? "search" : "bookmark",
     toc: innerWidth > 800,
-    aside: innerWidth > 1080,
+    aside: !S.lanReader && innerWidth > 1080,
     focus: false,
     mode: "text",
     zoom: 100,
@@ -4174,15 +4689,15 @@ async function openBook(id, annotation, record = true, startPage = 0) {
     const confirmedPosition = annotationPosition(book.state?.position);
     const lastSaved = JSON.stringify(confirmedPosition);
     let pending;
-    try {
-      const stored = JSON.parse(
-        localStorage.getItem("libreshelf.pendingPosition." + id) || "null",
-      );
+    if (S.lanReader) {
+      pending = readLocalJSON(lanPositionKey(id));
+    } else {
+      const stored = readLocalJSON("libreshelf.pendingPosition." + id);
       if (stored?.position) {
         if (lastSaved === JSON.stringify(stored.base) || lastSaved === JSON.stringify(stored.inflight))
           pending = stored.position;
       } else if (!confirmedPosition.content_id) pending = stored;
-    } catch {}
+    }
     if (
       pending &&
       pending.content_id !==
@@ -4322,7 +4837,7 @@ let narrationVoices = [];
 let voicesRequest, voiceLookup = "idle";
 let nativePreparationReader, nativePreparationTimer;
 let offlineVoiceModels = [], offlineVoiceTimer, offlineVoiceRequest;
-const supportsNarration = (r) => r?.mode === "text" && hasCapability(r.session, "text") && !hasCapability(r.session, "fixed_layout");
+const supportsNarration = (r) => !S.lanReader && r?.mode === "text" && hasCapability(r.session, "text") && !hasCapability(r.session, "fixed_layout");
 const narrationLanguage = (r) => {
   const code = r.book.metadata?.language?.trim().toLowerCase().match(/^[a-z]{2,3}(?![a-z])/)?.[0];
   return { rus: "ru", eng: "en", und: "" }[code] ?? code ?? "";
@@ -4399,31 +4914,73 @@ const offlineVoiceActivity = () => {
 };
 const backgroundJobsActive = () => S.jobs.some((job) => ["running", "queued", "paused"].includes(job.state));
 const activityLabel = () => tr("Фоновые задачи", "Background tasks");
-function activityBell() {
+function androidImportActivity() {
+  const status = androidClient ? S.android : null;
+  const imports = status?.imports;
+  if (!imports?.pending && !imports?.sent) return null;
+  return {
+    busy: !!imports.active,
+    text: imports.active ? importStage(status.import_progress)
+      : imports.pending ? `${tr("Книг ждут отправки", "Books waiting to upload")} · ${n(imports.pending)}`
+        : `${tr("Книг отправлено", "Books uploaded")} · ${n(imports.sent)}`,
+  };
+}
+function paintAndroidImports() {
+  const section = document.getElementById("activity-android-imports");
+  if (!section) return;
+  const status = S.android, imports = status?.imports, progress = status?.import_progress;
+  const active = imports?.active && progress?.total > 0;
+  const value = active ? Math.max(0, Math.min(progress.bytes, progress.total)) : 0;
+  const lines = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
+  const markup = `<h3>${esc(tr("Синхронизация книг", "Book sync"))}</h3>
+    ${active ? `<strong>${esc(progress.title || tr("Книга", "Book"))}</strong>
+      <progress class="android-import-progress" max="${progress.total}" value="${value}" aria-label="${esc(tr("Отправка файла", "File upload"))}"></progress>
+      <p class="muted">${Math.floor(100 * value / progress.total)}% · ${fileSize(value)} / ${fileSize(progress.total)}</p>` : ""}
+    ${lines}
+    ${imports?.sent ? `<p>${esc(tr("Книг отправлено", "Books uploaded"))} · ${n(imports.sent)}</p>` : ""}
+    ${imports?.pending && (imports.auth || imports.access || !status.connected)
+      ? `<a class="btn outline small" href="/android/connect">${esc(tr("Настроить подключение", "Manage connection"))}</a>` : ""}`;
+  const visible = !!androidImportActivity();
+  section.hidden = !visible;
+  if (visible && section.innerHTML !== markup) section.innerHTML = markup;
+}
+function bellActivity() {
   const reader = activityNarrationReader();
-  const download = offlineVoiceActivity();
-  if (!serverVisible() && !reader && !download) return "";
-  const narration = download || (reader ? narrationStatus(reader) : null);
-  const busy = backgroundJobsActive() || narration?.busy;
+  const narration = offlineVoiceActivity() || (reader ? narrationStatus(reader) : null);
+  const imports = androidImportActivity();
+  return {
+    visible: serverVisible() || !!(reader || narration || imports),
+    busy: backgroundJobsActive() || narration?.busy || imports?.busy,
+    text: [narration?.text, imports?.text].filter(Boolean).join(" · "),
+  };
+}
+function activityBell({ visible, busy, text } = bellActivity()) {
+  if (S.lanReader) return "";
+  if (!visible) return '<span class="icon-btn notification-placeholder" aria-hidden="true"></span>';
   return ib("activity-bell", activityLabel(), "bell", `notification-button ${S.view === "jobs" ? "active" : ""}`, 'aria-describedby="bell-activity"')
-    .replace("</button>", `<span id="bell-activity" hidden>${esc(narration?.text || "")}</span><span class="dot ${busy ? "busy" : ""}" aria-hidden="true" ${busy ? "" : "hidden"}></span></button>`);
+    .replace("</button>", `<span id="bell-activity" hidden>${esc(text)}</span><span class="dot ${busy ? "busy" : ""}" aria-hidden="true" ${busy ? "" : "hidden"}></span></button>`);
 }
 function paintActivityBell() {
-  const reader = activityNarrationReader();
-  const status = offlineVoiceActivity() || (reader ? narrationStatus(reader) : null);
-  const button = document.querySelector(".notification-button");
-  if (button) {
-    const busy = backgroundJobsActive() || !!status?.busy;
-    const dot = button.querySelector(".dot");
-    dot.hidden = !busy;
-    dot.classList.toggle("busy", busy);
-    document.getElementById("bell-activity").textContent = status?.text || "";
-    button.title = status ? `${activityLabel()} · ${status.text}` : activityLabel();
+  const activity = bellActivity();
+  let button = document.querySelector(".notification-button");
+  if (activity.visible !== !!button) {
+    const slot = button || document.querySelector(".notification-placeholder");
+    if (slot) slot.outerHTML = activityBell(activity);
+    button = document.querySelector(".notification-button");
   }
+  if (button) {
+    const dot = button.querySelector(".dot");
+    dot.hidden = !activity.busy;
+    dot.classList.toggle("busy", !!activity.busy);
+    document.getElementById("bell-activity").textContent = activity.text;
+    button.title = activity.text ? `${activityLabel()} · ${activity.text}` : activityLabel();
+  }
+  paintAndroidImports();
   const message = document.getElementById("activity-narration-status");
   const modalReader = message?.narrationReader;
   if (modalReader) {
     const modalStatus = narrationStatus(modalReader);
+    message.hidden = !modalStatus.text;
     if (message.textContent !== modalStatus.text) message.textContent = modalStatus.text;
     document.getElementById("activity-narration-retry").hidden = !modalStatus.retry;
     document.getElementById("activity-narration-prepare").hidden = !canPrepareNarration(modalReader);
@@ -4469,14 +5026,17 @@ function loadOfflineVoices(voice) {
 }
 function showNarrationActivity() {
   const reader = activityNarrationReader();
-  const status = reader ? narrationStatus(reader) : offlineVoiceActivity() || { text: "" };
+  const voice = offlineVoiceActivity();
+  const status = reader ? narrationStatus(reader) : voice || { text: "" };
   const retry = androidClient && !narrationOnline() ? tr("Проверить сохранённую озвучку", "Check saved narration") : tr("Проверить голоса снова", "Check voices again");
-  showModal(activityLabel(), tr("Озвучка книги", "Book narration"),
-    `<div class="stack"><p id="activity-narration-status" role="status">${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
+  showModal(activityLabel(), androidImportActivity() ? "" : tr("Озвучка книги", "Book narration"),
+    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
     null, undefined, { cancelText: tr("Готово", "Done") });
   document.getElementById("activity-narration-status").narrationReader = reader;
-  paintOfflineVoices();
-  void loadOfflineVoices();
+  if (reader || voice) {
+    paintOfflineVoices();
+    void loadOfflineVoices();
+  }
   paintActivityBell();
 }
 
@@ -4813,9 +5373,7 @@ async function changeComicMode(r, mode) {
   r.pdfPan = null;
   render();
   try {
-    const settings = await api("/settings");
-    settings.reader.comic_mode = mode;
-    const saved = await api("/settings", { method: "PUT", body: settings });
+    const saved = await updateReadingPreferences((settings) => { settings.reader.comic_mode = mode; });
     S.config.reader.comic_mode = saved.reader.comic_mode;
   } finally {
     r.comicModeSaving = false;
@@ -4827,7 +5385,7 @@ async function changeComicMode(r, mode) {
 function readerHTML() {
   const r = S.reader;
   if (!r)
-    return `<section class="page">${noData("read", tr("Найдите свою следующую историю", "Find your next story"), tr("Откройте книгу из библиотеки. Прогресс, заметки и настройки чтения будут сохранены.", "Open a book from your library. Your position, notes, and reading preferences will be saved."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</section>`;
+    return `<section class="page">${noData("read", tr("Найдите свою следующую историю", "Find your next story"), S.lanReader ? tr("Откройте книгу. Позиция чтения сохранится в этом браузере.", "Open a book. Your reading position will be saved in this browser.") : tr("Откройте книгу из библиотеки. Прогресс, заметки и настройки чтения будут сохранены.", "Open a book from your library. Your position, notes, and reading preferences will be saved."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</section>`;
   if (r.opening)
     return `<section class="page">${noData("read", tr("Готовим книгу к чтению", "Preparing your book"), bookTitle(r.book), '<span class="spinner"></span>' + btn("cancel-open", tr("Отменить", "Cancel"), "close"))}</section>`;
   if (r.error)
@@ -4855,7 +5413,7 @@ function readerHTML() {
   const tocLabel = tr("Оглавление", "Contents");
   const toc = ib("reader-toc", tocLabel, "sidebar", "", 'aria-controls="reader-toc"');
   const annotationsLabel = tr("Закладки и заметки", "Bookmarks & notes");
-  const annotations = ib("reader-aside", annotationsLabel, "notes", "", 'aria-controls="reader-aside"');
+  const annotations = S.lanReader ? "" : ib("reader-aside", annotationsLabel, "notes", "", 'aria-controls="reader-aside"');
   const zoom = pdf ? `${ib("pdf-zoom-out", tr("Уменьшить", "Zoom out"), "minus")}<span id="pdf-zoom-value">${r.zoom}%</span>${ib("pdf-zoom-in", tr("Увеличить", "Zoom in"), "plus")}` : "";
   const mode = (classes = "") => r.comicMode ? comicModeSelect(r, classes) : hasCapability(session, "fixed_layout") ? `<div class="segmented ${classes}"><button data-action="reader-mode" data-mode="pdf" class="${pdf ? "active" : ""}" ${!hasCapability(session, "page_rendering") ? "disabled" : ""}>${icon("image")}<span>${esc(tr("Страница", "Page"))}</span></button><button data-action="reader-mode" data-mode="text" class="${!pdf ? "active" : ""}" ${!text ? "disabled" : ""}>${icon("file")}<span>${esc(tr("Текст", "Text"))}</span></button></div>` : "";
   const narration = narrationEntry(r);
@@ -4869,7 +5427,7 @@ function readerHTML() {
         ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
         ${mode()}${textEncodingButton(r.book)}
         ${btn("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "ghost")}
-        ${btn("reader-aside", annotationsLabel, "notes", "ghost", 'aria-controls="reader-aside"')}
+        ${S.lanReader ? "" : btn("reader-aside", annotationsLabel, "notes", "ghost", 'aria-controls="reader-aside"')}
         <div id="reader-mobile-narration">${narration.options}</div>
       </div>
     </details>
@@ -5091,7 +5649,7 @@ function readerAside() {
     ["note", "notes", tr("Заметки", "Notes")],
     ["search", "search", tr("Поиск", "Search")],
   ]
-    .filter(([tab]) => tab !== "search" || readerTextAvailable(r.session) || serverVisible())
+    .filter(([tab]) => tab === "search" ? readerTextAvailable(r.session) || serverVisible() : !S.lanReader)
     .map(
       ([v, ic, label]) =>
         `<button data-action="reader-tab" data-tab="${v}" class="${r.tab === v ? "active" : ""}" aria-pressed="${r.tab === v}">${icon(ic)}<span>${esc(label)}</span></button>`,
@@ -5801,6 +6359,14 @@ async function saveReaderPosition(keepalive = false) {
   const payload = annotationPosition(r.position);
   const key = JSON.stringify(payload);
   if (r.positionConflict || (!r.positionUpdate && r.lastSaved === key)) return;
+  if (S.lanReader) {
+    localStorage.setItem(lanPositionKey(r.book.id), key);
+    r.lastSaved = key;
+    r.saveState = tr("Позиция сохранена в этом браузере", "Position saved in this browser");
+    const label = document.getElementById("reader-save-state");
+    if (label) label.textContent = r.saveState;
+    return;
+  }
   const storageKey = "libreshelf.pendingPosition." + r.book.id;
   const draft = JSON.stringify({ position: payload, base: r.confirmedPosition, inflight: r.inflightPosition });
   localStorage.setItem(storageKey, draft);
@@ -5841,7 +6407,7 @@ async function saveReaderPosition(keepalive = false) {
 }
 async function loadReaderAnnotations() {
   const r = S.reader;
-  if (!r?.book) return;
+  if (!r?.book || S.lanReader) return;
   const res = await api(`/books/${encodeURIComponent(r.book.id)}/annotations`);
   if (S.reader !== r) return;
   r.annotations = res.items || [];
@@ -5984,6 +6550,7 @@ function selectedPassage() {
 }
 function showSelectionBar() {
   removeSelectionBar();
+  if (S.lanReader && !navigator.clipboard) return;
   const selected = selectedPassage();
   if (!selected?.quote) return;
   S.reader.selection = selected;
@@ -5996,7 +6563,7 @@ function showSelectionBar() {
     "aria-label",
     tr("Действия с выделенным текстом", "Selected text actions"),
   );
-  el.innerHTML = `${selected.position ? [
+  el.innerHTML = `${selected.position && !S.lanReader ? [
     ["yellow", "#e6b563"],
     ["green", "#76c9a3"],
     ["blue", "#2f8cff"],
@@ -6202,12 +6769,7 @@ function typographyForm() {
       <label class="check"><input type="checkbox" name="remember_position" ${draft.remember_position ? "checked" : ""}><span>${esc(tr("Запоминать позицию", "Remember reading position"))}</span></label>
     </div><div class="preview-book" id="type-preview"><h3>${esc(tr("Тихий вечер", "A quiet evening"))}</h3><p>${esc(tr("Хорошая книга не торопит. Найдите удобный ритм, оставьте за окном шум и просто читайте.", "A good book never rushes you. Find your own rhythm, leave the noise behind, and read."))}</p></div>`,
     async (data, form) => {
-      const fresh = await api("/settings");
-      fresh.reader = {
-        ...fresh.reader,
-        ...read(data, form),
-      };
-      const saved = await api("/settings", { method: "PUT", body: fresh });
+      const saved = await updateReadingPreferences((settings) => Object.assign(settings.reader, read(data, form)));
       readCurrentPosition();
       S.config = saved;
       if (S.reader) delete S.reader.fontSize;
@@ -6231,9 +6793,14 @@ function typographyForm() {
   preview();
 }
 
-function filterForm() {
+async function filterForm(returnFocus) {
+  if (androidClient && S.filter.device) {
+    const view = S.view;
+    await refreshFacets();
+    if (S.view !== view || !S.filter.device) return;
+  }
   const group = (key, title, items) =>
-    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
+    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
   showModal(
     tr("Найдите именно свою книгу", "Find exactly your book"),
     tr(
@@ -6241,20 +6808,22 @@ function filterForm() {
       "Values within a group use OR; different groups use AND.",
     ),
     `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label></div>`,
-    async (data) => {
+    (data) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
       for (const k of ["status", "availability", "source_id", "collection_id"])
         S.filter[k] = String(data.get(k) || "");
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
-      S.librarySection = "all";
-      await applyCatalogFilter();
+      S.librarySection = S.filter.device ? "device" : "all";
+      closeCatalogFilterDialog();
+      fire(applyCatalogFilter());
     },
     tr("Применить фильтры", "Apply filters"),
     {
       wide: true,
       className: "catalog-filter-modal",
+      returnFocus,
       hint: tr(
         "Условия можно сохранить в умную подборку",
         "Save these filters as a smart collection",
@@ -6263,18 +6832,39 @@ function filterForm() {
   );
 }
 
-function advancedFilterForm() {
+function advancedFilterForm(returnFocus) {
   const current = S.filter.rules ? JSON.parse(S.filter.rules) : null;
   let readRules;
-  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, async () => {
+  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
     const rules = readRules();
-    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }));
-    S.filter.rules = rules;
-    await applyCatalogFilter();
-  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("rules-preview")?.abort() });
+    closeCatalogFilterDialog();
+    fire(applyAdvancedCatalogFilter(rules));
+  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", returnFocus, onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
-  readRules = mountRuleEditor(editor, current, tr);
+  readRules = mountRuleEditor(editor, current, tr, { genre: genreChoices() }, genreLabel);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
+}
+
+function closeCatalogFilterDialog() {
+  controllers.get("rules-preview")?.abort();
+  controllers.get("apply-rules")?.abort();
+  closeModal(false);
+  if (S.sidebar) setSidebar(false);
+}
+
+async function applyAdvancedCatalogFilter(rules) {
+  const view = S.view, scope = catalogScope(queryString(S.filter));
+  const signal = abort("apply-rules");
+  const current = () => !signal.aborted && S.view === view && scope === catalogScope(queryString(S.filter));
+  try {
+    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }), { signal, activity: "catalog" });
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  S.filter.rules = rules;
+  return applyCatalogFilter();
 }
 
 function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
@@ -6346,6 +6936,7 @@ async function textEncodingForm(id) {
 function metadataOrigin(book) {
   const labels = {
     catalog: tr("Из каталога", "From catalog"),
+    inpx: tr("Из индекса INPX", "From the INPX index"),
     embedded: tr("Из файла книги", "From book file"),
     manual: tr("Ваши исправления", "Your corrections"),
     template: tr("Обложка по шаблону", "Template cover"),
@@ -6616,13 +7207,18 @@ async function editMetadata(id) {
     : S.selected;
   if (!b) return;
   const m = b.metadata || {};
+  const isComic = isComicFormat(b.format);
+  const seriesFields = isComic
+    ? field(tr("Том", "Volume"), input("series_volume", m.series_volume ?? "", "number", 'min="0" max="2147483647" step="1"')) +
+      field(tr("Выпуск", "Issue"), input("series_number", comicIssueNumber(m)))
+    : field(tr("Номер в серии", "Series number"), input("series_index", m.series_index || 0, "number", 'step="any"'));
   showModal(
     tr("Сведения о книге", "Book details"),
     tr(
       "Ручные исправления сохраняются при обновлении индекса. Исходный файл не меняется.",
       "Manual corrections survive reindexing. The original file is not modified.",
     ),
-    `<div class="metadata-form-banner">${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series"), input("series", m.series || ""))}${field(tr("Номер в серии", "Series number"), input("series_index", m.series_index || 0, "number", 'step="any"'))}${field(tr("Издательство", "Publisher"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
+    `<div class="metadata-form-banner">${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series"), input("series", m.series || ""))}${seriesFields}${field(tr("Издательство", "Publisher"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
     async (data) => {
       const payload = Object.fromEntries(data);
       payload.authors = String(data.get("authors") || "")
@@ -6633,7 +7229,12 @@ async function editMetadata(id) {
         .split(/[\s,]+/)
         .filter(Boolean);
       payload.year = String(data.get("year") || "").trim();
-      payload.series_index = Number(data.get("series_index")) || 0;
+      if (isComic) {
+        const volume = data.get("series_volume");
+        payload.series_volume = volume === "" ? "" : String(Number(volume));
+      } else {
+        payload.series_index = Number(data.get("series_index")) || 0;
+      }
       const result = await api(`/books/${encodeURIComponent(b.id)}/metadata`, {
         method: "PATCH",
         body: payload,
@@ -6657,6 +7258,7 @@ async function showMetadataHistory(id) {
   const labels = {
     title: tr("Название", "Title"), authors: tr("Авторы", "Authors"), language: tr("Язык", "Language"),
     genres: tr("Жанры", "Genres"), series: tr("Серия", "Series"), series_index: tr("Номер в серии", "Series number"),
+    series_volume: tr("Том", "Volume"), series_number: isComicFormat(book?.format) ? tr("Выпуск", "Issue") : tr("Номер в серии", "Series number"),
     description: tr("Описание", "Description"), publisher: tr("Издательство", "Publisher"), year: tr("Год", "Year"),
     isbn: "ISBN", cover_id: tr("Обложка", "Cover"),
   };
@@ -6674,6 +7276,7 @@ async function showMetadataHistory(id) {
 function showMenu(items, anchor) {
   closeMenu();
   menus.innerHTML = items
+    .filter((item) => !S.lanReader || !item.separator && actionAvailable(item.action))
     .map((item) => {
       if (item.separator) return '<div class="divider"></div>';
       const body = `${icon(item.icon || "book")}<span>${esc(item.label)}</span>`;
@@ -6713,8 +7316,8 @@ function catalogActions(anchor) {
     items.push({ action: "table-columns", icon: "list", label: tr("Столбцы таблицы", "Table columns") });
   items.push(
     { separator: true },
-    ...(serverVisible() ? [{ action: "advanced-filter", icon: "filter", label: tr("Сложный фильтр", "Advanced filter") },
-    { action: "navigate", icon: "file", label: viewLabel("text-search"), attrs: 'data-view="text-search"' }] : []),
+    ...(serverVisible() ? [{ action: "advanced-filter", icon: "filter", label: tr("Сложный фильтр", "Advanced filter") }] : []),
+    ...(viewAvailable("text-search") ? [{ action: "navigate", icon: "file", label: viewLabel("text-search"), attrs: 'data-view="text-search"' }] : []),
     { action: "reset-filters", icon: "close", label: tr("Сбросить фильтры", "Reset filters") },
   );
   if (S.filter.rules)
@@ -6775,7 +7378,9 @@ function bookMenu(id, anchor) {
         attrs: attr,
       },
       { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note"), attrs: attr },
-      ...(androidClient && S.android?.online ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
+      ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
+      ...(androidClient && (b.downloaded || b.device_book) && ["fb2", "epub", "mobi", "azw3", "cbr", "cbz"].includes(b.format)
+        ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP"), attrs: attr }] : []),
       { separator: true },
       ...["unread", "reading", "planned", "finished"].map((status) => ({
         action: "set-book-status",
@@ -7177,9 +7782,13 @@ function applyCatalogFilter() {
 
 // Команды интерфейса маршрутизируются централизованно и используют тот же HTTP-контракт.
 async function action(name, el, event) {
+  if (!actionAvailable(name)) return;
   const id = el?.dataset?.id;
-  if (el?.getAttribute("aria-disabled") === "true" && el.closest("[data-discovery-lane]")) return;
+  if (el?.getAttribute("aria-disabled") === "true" && el.closest("[data-discovery-lane], .collection-card")) return;
   switch (name) {
+    case "android-import-status":
+      S.settingsGroup = "server";
+      return navigate("settings");
     case "navigate":
       if (mobileNavigation() && el.dataset.view === "library" && S.view === "library" && S.inspector)
         return closeInspector();
@@ -7193,9 +7802,15 @@ async function action(name, el, event) {
     case "report-crash":
       return showCrashReport();
     case "toggle-sidebar":
-      if (!S.sidebar) document.querySelector(".sidebar").outerHTML = sidebar();
+      if (!S.sidebar) {
+        if (androidClient && (selectFacetScope() || S.filter.device)) fire(refreshFacets());
+        document.querySelector(".sidebar").outerHTML = sidebar();
+      }
       setSidebar(!S.sidebar);
-      if (S.sidebar && S.facets.total == null) fire(refreshOverview());
+      if (S.sidebar) {
+        fire(refreshAllBooksCount());
+        if (S.facets.total == null) fire(refreshOverview());
+      }
       return;
     case "retry-facets":
       return refreshFacets();
@@ -7317,6 +7932,15 @@ async function action(name, el, event) {
         return loadBooks({ interactive: true });
       }
       return;
+    case "search-group-page": {
+      const search = androidLibrarySearch;
+      const group = search?.groups.find(({ id }) => id === el.dataset.searchTarget);
+      if (group && (group.id === "device" || serverVisible())) {
+        fire(fetchAndroidSearchGroup(search, group, Math.max(0, group.offset + Number(el.dataset.delta) * group.limit)));
+        render({ keepScroll: true });
+      }
+      return;
+    }
     case "library-section":
       S.librarySection = el.dataset.section;
       delete S.filter.device;
@@ -7374,9 +7998,9 @@ async function action(name, el, event) {
       return loadBooks({ reset: true });
     case "filters":
       if (S.sidebar) setSidebar(false);
-      return filterForm();
+      return filterForm(el.id === "catalog-filters" ? el : document.activeElement);
     case "advanced-filter":
-      return advancedFilterForm();
+      return advancedFilterForm(el.id === "catalog-advanced-filter" ? el : undefined);
     case "search-series": {
       const metadata = S.selected?.metadata;
       if (metadata?.series) return openDirectoryBooks("series", { name: metadata.series, author: metadata.authors?.[0], language: metadata.language });
@@ -7583,11 +8207,9 @@ async function action(name, el, event) {
           "Книги останутся в библиотеке. Будет удалена только подборка.",
           "Your books stay in the library. Only the collection is removed.",
         ),
-        async () => {
-          await api("/collections/" + encodeURIComponent(id), {
-            method: "DELETE",
-          });
-          await refreshOverview();
+        () => {
+          closeModal(false);
+          fire(removeCollection(id));
         },
         tr("Удалить полку", "Delete shelf"),
       );
@@ -7790,7 +8412,9 @@ async function action(name, el, event) {
     case "android-share-apk-only":
       return showAndroidShare("apk");
     case "android-share-book":
-      return showAndroidShare("book", id);
+      return shareAndroidBook(id);
+    case "android-share-book-zip":
+      return shareAndroidBook(id, true);
     case "set-theme":
       setDraft("appearance.theme", el.dataset.theme);
       return renderSettingsPreview();
@@ -7870,10 +8494,14 @@ async function action(name, el, event) {
     case "opds-retry":
       return browseOPDS(S.opds.source.id, S.opds.request, S.opds.history);
     case "opds-search-retry":
+      if (groupedOPDS()) return searchLibraryOPDS(true);
       stopLibraryOPDS();
       return searchLibraryOPDS();
-    case "opds-show-search":
-      return browseOPDS(el.dataset.opdsSource, { query: libraryOPDSQuery(), mode: el.dataset.mode });
+    case "opds-show-search": {
+      const id = el.dataset.opdsSource;
+      const firstPage = groupedOPDS() ? libraryOPDS?.results.find((result) => result.source.id === id)?.firstPage : undefined;
+      return browseOPDS(id, { query: libraryOPDSQuery(), mode: el.dataset.mode }, [], firstPage);
+    }
     case "opds-link": {
       if (el.dataset.opdsSource) {
         const query = libraryOPDSQuery();
@@ -7955,7 +8583,7 @@ async function action(name, el, event) {
     case "reader-listen":
       return toggleNarration(S.reader);
     case "activity-bell":
-      return activityNarrationReader() || downloadingOfflineVoice() ? showNarrationActivity() : navigate("jobs");
+      return activityNarrationReader() || downloadingOfflineVoice() || androidImportActivity() ? showNarrationActivity() : navigate("jobs");
     case "activity-jobs":
       closeModal(false);
       return navigate("jobs");
@@ -8104,7 +8732,7 @@ function handleReaderKey(e) {
     focusReaderSearch();
     return;
   }
-  if (mod && e.key.toLowerCase() === "b") {
+  if (!S.lanReader && mod && e.key.toLowerCase() === "b") {
     e.preventDefault();
     fire(createAnnotation("bookmark", { position: S.reader.position }));
     return;
@@ -8209,6 +8837,7 @@ document.addEventListener("input", (e) => {
   if (e.isComposing) return;
   if (t.id === "catalog-search") {
     S.filter.q = t.value;
+    if (androidLibrarySearch && androidLibrarySearch.key !== androidSearchKey()) stopAndroidSearch();
     if (libraryOPDS && libraryOPDS.query !== libraryOPDSQuery()) {
       stopLibraryOPDS();
       updateLibraryOPDSContent();
@@ -8446,7 +9075,7 @@ document.addEventListener("keydown", (e) => {
   }
   const hotkeys = shortcutsEnabled();
   const mod = hotkeys && (e.ctrlKey || e.metaKey);
-  if (mod && e.key.toLowerCase() === "k") {
+  if (!S.lanReader && mod && e.key.toLowerCase() === "k") {
     e.preventDefault();
     commandPalette();
     return;
@@ -8528,6 +9157,7 @@ let dragDepth = 0;
 document.addEventListener("dragenter", (e) => {
   if (!e.dataTransfer?.types.includes("Files")) return;
   e.preventDefault();
+  if (S.lanReader) return;
   dragDepth++;
   if (!document.getElementById("drop-overlay")) {
     const el = document.createElement("div");
@@ -8547,6 +9177,7 @@ document.addEventListener("dragleave", () => {
 document.addEventListener("drop", (e) => {
   if (!e.dataTransfer?.files.length) return;
   e.preventDefault();
+  if (S.lanReader) return;
   dragDepth = 0;
   document.getElementById("drop-overlay")?.remove();
   fire(importFiles([...e.dataTransfer.files]));
@@ -8648,6 +9279,7 @@ async function refreshAndroidStatus(checkNow = false) {
     void checkAndroidUpdate(localSourceAppeared || checkNow && !next.github_updates);
   }
   updateConnection();
+  paintActivityBell();
   showAndroidUpdate(true);
   if (!previous) return;
   if (S.view === "collections" && previous.online === next.online &&
@@ -8662,7 +9294,12 @@ async function refreshAndroidStatus(checkNow = false) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
   settleAndroidBookStates(next, request);
-  if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded) {
+  const uploadedBook = next.online && (previous.imports?.sent || 0) < (next.imports?.sent || 0);
+  if (uploadedBook) {
+    controllers.get("overview-facets")?.abort();
+    facetRequest = null;
+  }
+  if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded || uploadedBook) {
     selectFacetScope();
     clearFailedImages();
     if (previous.online !== next.online) {
@@ -8709,6 +9346,13 @@ async function refreshAndroidStatus(checkNow = false) {
     if (active === "/android/connect") document.querySelector('#android-server-settings a[href="/android/connect"]')?.focus({ preventScroll: true });
   }
 }
+let schemaRequest;
+function loadSettingsSchema() {
+  schemaRequest ||= api("/settings/schema").then((schema) => {
+    S.schema = schema;
+  }).finally(() => { schemaRequest = null; });
+  return schemaRequest;
+}
 async function bootstrap() {
   clearFailedImages();
   clearTimeout(pollTimer);
@@ -8718,24 +9362,45 @@ async function bootstrap() {
     if (androidClient) {
       S.mobileAccess = true;
       await refreshAndroidStatus();
-    } else if (/Android/i.test(navigator.userAgent)) {
-      const packageInfo = await withRequestTimeout(2500, (signal) => fetch("/downloads/libreshelf.apk", { method: "HEAD", signal })).catch(() => null);
-      androidAPKAvailable = packageInfo?.ok && packageInfo.headers.get("content-type") === "application/vnd.android.package-archive";
     }
     const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
     if (!androidClient && location.protocol === "https:" && /^[A-Za-z0-9_-]{43}$/.test(invite || "")) {
       initialProfileInvite = invite;
       history.replaceState(history.state, "", location.pathname + location.search);
     }
+    let settings;
+    // Сначала определяем режим по анонимному HTTP, чтобы не отправлять токен гостевому серверу.
+    if (!androidClient && location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+      settings = await api("/settings", { anonymous: true }).catch((error) => {
+        if (error.status !== 401) throw error;
+        S.lanReader = false;
+      });
+    }
+    if (!androidClient && !S.lanReader && /Android/i.test(navigator.userAgent)) {
+      const packageInfo = await withRequestTimeout(2500, (signal) => fetch("/downloads/libreshelf.apk", { method: "HEAD", signal })).catch(() => null);
+      androidAPKAvailable = packageInfo?.ok && packageInfo.headers.get("content-type") === "application/vnd.android.package-archive";
+    }
     if (location.hash.startsWith("#access=")) {
       const token = location.hash.slice(8);
       history.replaceState(history.state, "", location.pathname + location.search);
-      if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      if (!S.lanReader && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+        settings = null;
         authToken = token;
         sessionStorage.setItem("libreshelf.token", token);
       }
     }
-    S.config = await api("/settings");
+    S.config = settings || await api("/settings");
+    if (S.lanReader) {
+      const prefs = readLocalJSON(lanPreferencesKey);
+      if (prefs) {
+        if (prefs.theme) S.config.appearance.theme = prefs.theme;
+        Object.assign(S.config.reader, prefs.reader);
+      }
+    }
+    if (!S.schema.groups?.length) void loadSettingsSchema().then(() => {
+      updateOverviewView();
+      updateInspector();
+    }, () => {});
     const view = localStorage.getItem("libreshelf.view");
     if (["grid", "list"].includes(view)) S.config.library.view = view;
     Object.assign(S.filter, libraryPreferences(S.config.library));
@@ -8767,7 +9432,11 @@ async function bootstrap() {
       history.replaceState({ view: "library" }, "", launchURL);
       hash = "library";
     }
-    const hasRemote = !androidClient || S.android?.online;
+    const hasRemote = !S.lanReader && (!androidClient || S.android?.online);
+    if (S.lanReader && hash && !viewAvailable(hash)) {
+      hash = "library";
+      history.replaceState({ view: "library" }, "", "#library");
+    }
     if (!hash && hasRemote && S.config.library.start_screen === "home") hash = "home";
     if (!hash && hasRemote && S.config.library.start_screen === "continue") {
       const books = await api("/reading/continue?" + queryString({ ...libraryPreferences(S.config.library), limit: 1 }));
@@ -8804,10 +9473,18 @@ async function bootstrap() {
     pollTimer = setTimeout(pollJobs, 2000);
   }
 }
+async function pollAndroidStatus() {
+  try {
+    if (document.visibilityState !== "hidden") await refreshAndroidStatus();
+  } catch (e) {
+    if (e.name !== "AbortError") console.warn("Android status unavailable", e.message);
+  } finally {
+    setTimeout(pollAndroidStatus, 2500);
+  }
+}
 async function pollJobs() {
   try {
     if (document.visibilityState !== "hidden") {
-      await refreshAndroidStatus();
       if (androidClient && !S.android?.online) return;
       await loadJobs();
       await refreshVisibleCovers();
@@ -8822,6 +9499,7 @@ async function pollJobs() {
 }
 const started = bootstrap();
 fire(started);
+if (androidClient) setTimeout(pollAndroidStatus, 2000);
 window.mygo?.on?.("launcher-open-book", (id) => {
   if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id))
     fire(started.then(() => openBook(id)));

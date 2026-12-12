@@ -308,18 +308,20 @@ func bookUpsertSQL(rows int) string {
 
 const upsertRowValues = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
+const useScannedMetadata = "books.metadata_state IN ('basic','failed') AND books.metadata_source<>'" + MetadataOriginINPX + "'"
+
 const upsertSQL = `INSERT INTO books(id,account_id,source_id,source_key,library_id,metadata,title,title_norm,author_text,author_norm,language,genres,series,description,format,size,location,archive,member,availability,index_deleted,source_sig,seen_generation,added_at,updated_at)
  VALUES` + upsertRowValues + `
  ON CONFLICT(id) DO UPDATE SET
- metadata_state=CASE WHEN books.metadata_state='failed' THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,metadata=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.metadata ELSE books.metadata END,
- title=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.title ELSE books.title END,
- title_norm=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.title_norm ELSE books.title_norm END,
- author_text=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.author_text ELSE books.author_text END,
- author_norm=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.author_norm ELSE books.author_norm END,
- language=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.language ELSE books.language END,
- genres=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.genres ELSE books.genres END,
- series=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.series ELSE books.series END,
- description=CASE WHEN books.metadata_state IN ('basic','failed') THEN excluded.description ELSE books.description END,
+ metadata_state=CASE WHEN books.metadata_state='failed' THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,metadata=CASE WHEN ` + useScannedMetadata + ` THEN excluded.metadata ELSE books.metadata END,
+ title=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title ELSE books.title END,
+ title_norm=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title_norm ELSE books.title_norm END,
+ author_text=CASE WHEN ` + useScannedMetadata + ` THEN excluded.author_text ELSE books.author_text END,
+ author_norm=CASE WHEN ` + useScannedMetadata + ` THEN excluded.author_norm ELSE books.author_norm END,
+ language=CASE WHEN ` + useScannedMetadata + ` THEN excluded.language ELSE books.language END,
+ genres=CASE WHEN ` + useScannedMetadata + ` THEN excluded.genres ELSE books.genres END,
+ series=CASE WHEN ` + useScannedMetadata + ` THEN excluded.series ELSE books.series END,
+ description=CASE WHEN ` + useScannedMetadata + ` THEN excluded.description ELSE books.description END,
  format=excluded.format,size=excluded.size,location=excluded.location,archive=excluded.archive,member=excluded.member,
  availability=CASE WHEN excluded.availability='unknown' AND books.location=excluded.location THEN books.availability ELSE excluded.availability END,
  index_deleted=excluded.index_deleted,index_present=1,source_sig=excluded.source_sig,seen_generation=excluded.seen_generation,
@@ -477,6 +479,16 @@ func (s *Store) ApplyObservedDetails(ctx context.Context, observed Record, chang
 func writeMetadata(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, id string, m book.Metadata, manual bool, origin string) error {
+	state := "enriched"
+	if manual {
+		state = "manual"
+	}
+	return writeMetadataState(ctx, db, id, m, state, origin)
+}
+
+func writeMetadataState(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, id string, m book.Metadata, state, origin string) error {
 	if strings.TrimSpace(m.Title) == "" {
 		return errors.New("название не может быть пустым")
 	}
@@ -489,14 +501,13 @@ func writeMetadata(ctx context.Context, db interface {
 	if m.Language == "" {
 		m.Language = "und"
 	}
-	mb, _ := json.Marshal(m)
+	mb, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
 	gb, _ := json.Marshal(m.Genres)
 	authors := strings.Join(m.Authors, ", ")
-	state := "enriched"
-	if manual {
-		state = "manual"
-	}
-	_, err := db.ExecContext(ctx, `UPDATE books SET metadata=?,title=?,title_norm=?,author_text=?,author_norm=?,language=?,genres=?,series=?,description=?,metadata_state=?,metadata_source=?,updated_at=? WHERE id=? AND (? OR metadata_state<>'manual')`, string(mb), m.Title, strings.ToLower(m.Title), authors, strings.ToLower(authors), m.Language, string(gb), m.Series, m.Description, state, origin, time.Now().UnixMilli(), id, manual)
+	_, err = db.ExecContext(ctx, `UPDATE books SET metadata=?,title=?,title_norm=?,author_text=?,author_norm=?,language=?,genres=?,series=?,description=?,metadata_state=?,metadata_source=?,updated_at=? WHERE id=? AND (? OR metadata_state<>'manual')`, string(mb), m.Title, strings.ToLower(m.Title), authors, strings.ToLower(authors), m.Language, string(gb), m.Series, m.Description, state, origin, time.Now().UnixMilli(), id, state == "manual")
 	return err
 }
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -43,6 +42,8 @@ type mobileApp struct {
 	deviceConnecting bool
 	switching        bool
 	importing        bool
+	receivedPending  bool
+	checkingReceived bool
 	last             pairing
 	linked           pairing
 	accountTrust     pairing
@@ -61,6 +62,7 @@ func main() {
 	mygo.App.SetName("LibreShelf")
 	mygo.App.OnOpenURL(app.openDeviceURL)
 	mygo.App.OnDidBecomeActive(app.resumeDeviceInvitation)
+	mygo.Native("libreshelfBookImport").On("received", func([]byte) { app.receivedBooks() })
 	mygo.App.WhenReady(func() {
 		dir, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
@@ -137,6 +139,8 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 		switch u.Path {
 		case "/android/connect":
 			a.showConnection(false)
+		case "/android/migrate-server":
+			a.showServerMigration()
 		case "/android/account":
 			a.showConnection(true)
 		case "/android/import":
@@ -215,7 +219,7 @@ func (a *mobileApp) setupView(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
 				instruction := "Запустите мобильный сервер в настройках Foliowake на компьютере. Подключите телефон к той же сети Wi-Fi."
 				if a.mode == "device" {
-					instruction = "Введите адрес компьютера с Foliowake в той же сети Wi-Fi. Приложение запомнит подключение этого устройства."
+					instruction = "Выберите найденный сервер или введите адрес компьютера или NAS с портом. Телефон должен быть в той же домашней сети."
 				} else if a.mode == "account" {
 					instruction = "Введите никнейм или почту и пароль. При первом входе в домашней сети профиль создастся автоматически."
 				}
@@ -380,9 +384,7 @@ func (a *mobileApp) connect() {
 		return
 	}
 	if a.mode == "device" {
-		if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
-			address += ":7410"
-		}
+		address = a.deviceSetupAddress(address)
 	}
 	manualAccountAddress := a.mode == "account" && !strings.Contains(address, "://")
 	if a.mode != "token" {
@@ -529,7 +531,7 @@ func (a *mobileApp) connect() {
 				}
 				return
 			}
-			pair.keepOwnerCache(a.last)
+			pair.keepConnectionCache(a.last)
 			next.pair = pair
 			a.message = "Открываем библиотеку…"
 			a.switching = true
@@ -550,7 +552,10 @@ func (a *mobileApp) disconnect() {
 			Title: "Отключиться от сервера?", Message: "Файлы и прогресс этого профиля сохранятся на устройстве.",
 			Buttons: []string{"Отключиться", "Отмена"}, DefaultButton: 1, CancelButton: 1})
 		if err != nil || answer.Button != 0 {
-			mygo.RunOnMain(func() { a.switching = false })
+			mygo.RunOnMain(func() {
+				a.switching = false
+				a.drainReceivedBooks()
+			})
 			return
 		}
 		a.switchLibrary(nil, previous, newReaderSession(a.ctx, pairing{}, a.client))
@@ -561,18 +566,12 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 	// Чтение на устройстве и синхронизация используют одни файлы состояния.
 	previous.close()
 	pair := next.pair
-	session, err := openOfflineSession(next, a.dataDir)
+	session, err := a.files.commitSession(next)
 	if err == nil {
-		err = a.files.save(pair)
-		if err == nil {
-			a.files.clearPendingDevice()
-		}
+		a.files.clearPendingDevice()
 	}
 	var recoverErr error
 	if err != nil {
-		if session != nil {
-			session.close()
-		}
 		pair = previous.pair
 		session, recoverErr = newOfflineSession(a.ctx, pair, a.client, a.dataDir)
 	}
@@ -625,5 +624,6 @@ func (a *mobileApp) loadLibrary(session *readerSession, pair pairing) error {
 		return err
 	}
 	a.discoverLAN()
+	a.receivedBooks()
 	return nil
 }

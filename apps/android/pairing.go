@@ -18,6 +18,7 @@ type pairing struct {
 	accountID      string
 	device         bool
 	ownerHTTPCache bool
+	cacheOrigin    string
 	book           string
 	page           int
 }
@@ -33,8 +34,26 @@ func (p pairing) ownerHTTPOrigin() string {
 	return "http://" + net.JoinHostPort(p.origin.Hostname(), strconv.Itoa(port-1))
 }
 
-// keepOwnerCache сохраняет локальную библиотеку после подтверждённого перехода владельца на HTTPS.
-func (p *pairing) keepOwnerCache(previous pairing) {
+func (p pairing) storageOrigin() string {
+	if p.cacheOrigin != "" {
+		return p.cacheOrigin
+	}
+	if p.ownerHTTPCache {
+		if previous := p.ownerHTTPOrigin(); previous != "" {
+			return previous
+		}
+	}
+	return p.origin.String()
+}
+
+// keepConnectionCache сохраняет каталог при повторном входе и переходе владельца на HTTPS.
+func (p *pairing) keepConnectionCache(previous pairing) {
+	if previous.cacheOrigin != "" && previous.origin != nil && p.origin != nil && previous.origin.String() == p.origin.String() &&
+		previous.pin == p.pin && previous.accountID == p.accountID && previous.device == p.device &&
+		(p.accountID != "" || previous.token == p.token) {
+		p.cacheOrigin = previous.cacheOrigin
+		return
+	}
 	if previous.origin == nil || previous.accountID != "" || previous.device ||
 		!validToken(previous.token) || previous.token != p.token {
 		return

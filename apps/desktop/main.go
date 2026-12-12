@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,14 +15,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
 	"libreshelf/httpapi"
+	"libreshelf/mobilehost"
 	"libreshelf/service"
 	"libreshelf/web"
 )
@@ -47,7 +45,7 @@ func main() {
 		fmt.Println("Foliowake", service.Version, "· MyGo v0.7.4")
 		return
 	}
-	launch, err := readerLaunchQuery(*bookID, *page)
+	launch, err := mobilehost.ReaderLaunchQuery(*bookID, *page)
 	var mobile netip.AddrPort
 	if err == nil && *mobileAddress != "" {
 		mobile, err = netip.ParseAddrPort(*mobileAddress)
@@ -61,22 +59,18 @@ func main() {
 	}
 }
 
-func readerLaunchQuery(bookID string, page int) (url.Values, error) {
-	if page < 0 || (page > 0 && bookID == "") {
-		return nil, errors.New("физическая страница PDF требует --book-id и положительный номер")
-	}
-	if bookID == "" {
-		return nil, nil
-	}
-	if _, err := hex.DecodeString(bookID); err != nil || len(bookID) != 32 {
-		return nil, errors.New("неверный идентификатор книги")
-	}
-	query := url.Values{"book": {strings.ToLower(bookID)}}
-	if page > 0 {
-		query.Set("page", strconv.Itoa(page))
-	}
-	return query, nil
+type mobileServerControls interface {
+	BookURL(string) (string, error)
+	DeviceInviteQR(string) (map[string]string, error)
+	InviteQR(string) (map[string]string, error)
+	OwnerQR() (map[string]string, error)
+	Start(string, int) (mobilehost.Status, error)
+	Status() mobilehost.Status
+	Stop() mobilehost.Status
 }
+
+// mobileServerIPC ограничивает доступ из веб-интерфейса методами управления сервером.
+type mobileServerIPC struct{ mobileServerControls }
 
 // run ограничивает слушатель loopback-интерфейсом и закрывает ресурсы после оконного цикла.
 func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
@@ -96,16 +90,14 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 	if apk == "" {
 		apk = filepath.Join(app.DataDir, "programs", "LibreShelf-android-debug.apk")
 	}
-	mobile := newMobileServer(ctx, app)
-	mobile.apk = apk
-	defer mobile.close()
+	mobile := mobilehost.New(ctx, app, apk, nil)
+	defer mobile.Close()
 	if mobileAddress.IsValid() {
 		if _, err := mobile.Start(mobileAddress.Addr().String(), int(mobileAddress.Port())); err != nil {
-			mobile.lastError = err.Error()
 			log.Print(err)
 		}
 	}
-	mygo.BindAs("MobileServer", mobile)
+	mygo.BindAs("MobileServer", mobileServerIPC{mobile})
 	mygo.BindAs("DesktopCrash", &desktopCrash{dataDir: app.DataDir})
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

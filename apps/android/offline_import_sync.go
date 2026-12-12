@@ -11,13 +11,45 @@ import (
 	"time"
 )
 
+type importFailure struct {
+	reason string
+	retry  time.Time
+}
+
+type deviceImportProgress struct {
+	BookID string `json:"book_id"`
+	Title  string `json:"title"`
+	Bytes  int64  `json:"bytes"`
+	Total  int64  `json:"total"`
+}
+
+type trackedImportReader struct {
+	source   io.Reader
+	library  *localLibrary
+	progress *deviceImportProgress
+}
+
+func (r trackedImportReader) Read(buffer []byte) (int, error) {
+	n, err := r.source.Read(buffer)
+	if n > 0 {
+		r.library.mu.Lock()
+		if r.library.importActive == r.progress {
+			r.progress.Bytes += int64(n)
+		}
+		r.library.mu.Unlock()
+	}
+	return n, err
+}
+
 func (s *readerSession) pendingImports() []string {
 	l := s.local
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ids := make([]string, 0, 4)
+	now := time.Now()
 	for id, b := range l.deviceBooks {
-		if b.ImportName == "" || b.RemoteID != "" || b.ImportTarget != "" && b.ImportTarget != l.profileKey {
+		if b.ImportName == "" || b.RemoteID != "" || b.ImportTarget != "" && b.ImportTarget != l.profileKey ||
+			now.Before(l.importFailed[id].retry) {
 			continue
 		}
 		if b.ImportTarget == "" {
@@ -35,60 +67,94 @@ func (s *readerSession) pendingImports() []string {
 	return ids
 }
 
-func (s *readerSession) syncDeviceImport(id string) {
+func (s *readerSession) syncDeviceImport(id string) (reason string) {
 	l := s.local
 	b, ok := l.get(id)
 	if !ok || b.ImportTarget != l.profileKey || b.RemoteID != "" {
-		return
+		return ""
 	}
+	progress := &deviceImportProgress{BookID: id, Title: b.Record.Metadata.Title, Total: b.Bytes}
+	l.mu.Lock()
+	l.importActive = progress
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.importActive = nil
+		if reason == "" {
+			delete(l.importFailed, id)
+			return
+		}
+		if l.importFailed == nil {
+			l.importFailed = make(map[string]importFailure)
+		}
+		delay := 8 * time.Second
+		if reason != "retry" {
+			delay = time.Minute
+		}
+		l.importFailed[id] = importFailure{reason: reason, retry: time.Now().Add(delay)}
+	}()
 	file, err := os.Open(l.localPath(b))
 	if err != nil {
-		return
+		return "file"
 	}
 	defer file.Close()
 	var envelope bytes.Buffer
 	form := multipart.NewWriter(&envelope)
 	if _, err := form.CreateFormFile("files", b.ImportName); err != nil {
-		return
+		return "file"
 	}
 	start := envelope.Len()
 	if err := form.Close(); err != nil {
-		return
+		return "file"
 	}
 	parts := envelope.Bytes()
-	body := io.MultiReader(bytes.NewReader(parts[:start]), file, bytes.NewReader(parts[start:]))
+	body := io.MultiReader(bytes.NewReader(parts[:start]), trackedImportReader{source: file, library: l, progress: progress}, bytes.NewReader(parts[start:]))
 	ctx, cancel := context.WithTimeout(s.ctx, 75*time.Second)
 	defer cancel()
 	request, err := s.newRequest(ctx, http.MethodPost, "/api/v1/imports/books", "", body)
 	if err != nil {
-		return
+		return "retry"
 	}
 	request.ContentLength = b.Bytes + int64(len(parts))
 	request.Header.Set("Content-Type", form.FormDataContentType())
 	request.Header.Set("X-LibreShelf-Client", "android")
 	response, err := s.client.Do(request)
 	if err != nil {
-		return
+		return "retry"
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "access"
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUnsupportedMediaType, http.StatusRequestEntityTooLarge, http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return "rejected"
+	default:
+		return "retry"
 	}
 	var result struct {
-		Items []localRecord `json:"items"`
+		Items    []localRecord `json:"items"`
+		Problems []string      `json:"problems"`
 	}
-	if json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result) != nil || len(result.Items) != 1 {
-		return
+	if json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result) != nil {
+		return "retry"
+	}
+	if len(result.Items) != 1 {
+		if len(result.Problems) > 0 {
+			return "rejected"
+		}
+		return "retry"
 	}
 	remote := result.Items[0]
 	if !validBookID(remote.ID) || remote.Format != b.Record.Format {
-		return
+		return "rejected"
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	current := l.books[id]
 	if current.ImportTarget != b.ImportTarget || current.RemoteID != "" {
-		return
+		return ""
 	}
 	current.RemoteID = remote.ID
 	local := current.Record.State
@@ -99,7 +165,11 @@ func (s *readerSession) syncDeviceImport(id string) {
 	}
 	current.Record.State = mergeReadingState(current.Record.State, current.Remote, remote.State)
 	current.Remote = remote.State
-	_ = l.setLocked(id, current)
+	if l.setLocked(id, current) != nil {
+		return "retry"
+	}
+	l.importsSent++
+	return ""
 }
 
 func mergeReadingState(local, base, server recordState) recordState {
