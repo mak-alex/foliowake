@@ -399,7 +399,7 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 			counts["genres"][genre]++
 		}
 	}
-	out := map[string]any{"total": len(items)}
+	out := map[string]any{"total": len(items), "offline": true}
 	for name, values := range counts {
 		facets := []facet{}
 		for value, count := range values {
