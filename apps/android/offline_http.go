@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -308,7 +309,7 @@ func (s *readerSession) listLocal(w http.ResponseWriter, r *http.Request, contin
 	query := r.URL.Query()
 	l := s.local
 	l.mu.Lock()
-	items, shelf := l.localBooksLocked(query, continued)
+	items, shelf := l.localBooksLocked(r.Context(), query, continued)
 	var removed []string
 	shelfBooks := query.Get("collection_id") != "" && query.Get("search_scope") == "device"
 	if shelfBooks && shelf.Collection.Query == "" {
@@ -322,6 +323,9 @@ func (s *readerSession) listLocal(w http.ResponseWriter, r *http.Request, contin
 		}
 	}
 	l.mu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	limit, offset := boundedInt(query.Get("limit"), 60, 1, 200), boundedInt(query.Get("offset"), 0, 0, 1_000_000)
 	start, end := min(offset, len(items)), min(offset+limit, len(items))
 	page := map[string]any{"items": items[start:end], "total": len(items), "limit": limit, "offset": offset}
@@ -353,11 +357,11 @@ func boundedInt(value string, fallback, low, high int) int {
 func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecord {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	items, _ := l.localBooksLocked(query, continued)
+	items, _ := l.localBooksLocked(context.Background(), query, continued)
 	return items
 }
 
-func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]localRecord, shelfSnapshot) {
+func (l *localLibrary) localBooksLocked(ctx context.Context, query url.Values, continued bool) ([]localRecord, shelfSnapshot) {
 	items := []localRecord{}
 	var shelf shelfSnapshot
 	var rule *localRule
@@ -392,6 +396,8 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]loc
 	issue, issueSearch := book.ParseComicIssueSearch(query.Get("q"))
 	aliasKey := book.ComicSeriesNameKey(query.Get("q"))
 	words := strings.Fields(strings.ToLower(query.Get("q")))
+	metadataSearch := book.NewMetadataSearch(query.Get("q"))
+	ranks := map[string]int{}
 	entryMatches := func(key, value string) bool { return len(query[key]) == 0 || slices.Contains(query[key], value) }
 	aliases := map[string]struct{}{}
 	for _, item := range l.books {
@@ -401,6 +407,9 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]loc
 	}
 	confirmedImports := map[string]int{}
 	for _, b := range l.books {
+		if ctx.Err() != nil {
+			return nil, shelfSnapshot{}
+		}
 		r := b.Record
 		if rule != nil && !rule.matches(b, 1) || r.IndexDeleted && query.Get("include_deleted") != "true" {
 			continue
@@ -429,11 +438,18 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]loc
 			if !format.IsComic(r.Format) || !issue.Matches(r.Metadata, r.SeriesAliases...) {
 				continue
 			}
-		} else if len(words) > 0 && !r.matchesSeriesAlias(aliasKey) {
-			value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
-			if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
-				continue
+		} else if len(words) > 0 {
+			rank := metadataSearch.Rank(r.Metadata)
+			if r.matchesSeriesAlias(aliasKey) {
+				rank = max(rank, 2)
 			}
+			if rank == 0 {
+				value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
+				if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
+					continue
+				}
+			}
+			ranks[r.ID] = rank
 		}
 		if query.Get("search_scope") == "device" {
 			r.SearchRemoteID = b.RemoteID
@@ -454,6 +470,9 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]loc
 	}
 	sortOrder := query.Get("sort")
 	slices.SortStableFunc(items, func(a, b localRecord) int {
+		if first, second := ranks[a.ID], ranks[b.ID]; first != second {
+			return second - first
+		}
 		if !continued && sortOrder == "series" {
 			if query.Get("series") != "" {
 				if group := query.Get("series_group"); group != "" && group != "books" {

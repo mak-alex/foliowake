@@ -2164,7 +2164,7 @@ function androidSearchBooks(search) {
     return !search.collectionID || !duplicate;
   });
   const localISBN = search.collectionID ? null : new Set(local.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
-  return [local, search.online && serverVisible() && (!search.collectionID || device.ready)
+  return [local, search.online && serverVisible() && device.ready
     ? server.items.filter((book) => !localIDs.has(book.id) && !search.onDeviceIDs?.has(book.id) &&
       !localISBN?.has(isbnSearchKey(book.metadata))) : []];
 }
@@ -2177,10 +2177,13 @@ function androidSearchHTML() {
     const available = group.id === "device" || search.online && serverVisible();
     const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
     const attrs = `data-search-target="${group.id}"`;
-    const loading = group.pending || search.collectionID && group.id === "server" && !search.groups[0].ready;
+    const waitingForDevice = group.id === "server" && !search.groups[0].ready;
+    const loading = group.pending || waitingForDevice;
     const status = !available ? search.shelfStatus || tr("Сервер недоступен", "Server unavailable")
+      : group.error ? group.error
+      : waitingForDevice && !group.pending ? tr("Ждём книги на устройстве…", "Waiting for books on this device…")
       : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…") : tr("Ищем…", "Searching…"))
-      : group.error ? group.error : books.length ? "" : tr("Совпадений нет", "No matches");
+      : books.length ? "" : tr("Совпадений нет", "No matches");
     const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
       : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`);
     const pager = available && (group.offset > 0 || group.offset + group.limit < group.total)
@@ -5296,13 +5299,14 @@ function libraryOPDSHTML() {
   const grouped = groupedOPDS();
   if (!search || search.query !== libraryOPDSQuery() ||
     (grouped ? search.account !== androidSearchAccount() : emptyCatalogFilter !== queryString(S.filter))) return "";
+  const waitingForDevice = grouped && !androidLibrarySearch.groups[0].ready;
   const localISBN = new Set(grouped ? androidSearchBooks(androidLibrarySearch).flat().map((book) => isbnSearchKey(book.metadata)).filter(Boolean) : []);
   const seenEntries = new Set();
   const seenURLs = new Set();
   const found = search.results.flatMap(({ source, feed, mode }) => {
     if (!feed) return [];
     const origin = `data-opds-source="${esc(source.id)}" data-mode="${mode}"`;
-    const books = opdsBooksHTML(source.id, feed, origin, 0, grouped ? (entry) => {
+    const books = waitingForDevice ? "" : opdsBooksHTML(source.id, feed, origin, 0, grouped ? (entry) => {
       const { language, genres } = entry.metadata || {};
       if (S.filter.language?.length && language && !S.filter.language.includes(language) ||
         S.filter.genre?.length && genres?.length && !genres.some((genre) => S.filter.genre.includes(genre)) ||
@@ -5322,7 +5326,9 @@ function libraryOPDSHTML() {
     return [`<section class="panel stack"><h3>${esc(source.name)}</h3>${books}${sections.length || more ? `<div class="row wrap">${sections.join("")}${more}</div>` : ""}</section>`];
   });
   const failed = search.results.filter(result => result.failed).map(result => result.source.name);
-  const status = search.loading ? tr("Ищем в подключённых OPDS…", "Searching connected OPDS catalogs…")
+  const status = waitingForDevice && search.results.some(({ feed }) => feed?.entries.length)
+    ? tr("Ждём книги на устройстве…", "Waiting for books on this device…")
+    : search.loading ? tr("Ищем в подключённых OPDS…", "Searching connected OPDS catalogs…")
     : !found.length && failed.length < search.results.length ? tr("В проверенных OPDS совпадений нет.", "No matches in the OPDS catalogs checked.") : "";
   const warning = failed.length && !search.loading ? `<p class="muted">${esc(tr("Не удалось проверить", "Could not check"))}: ${esc(failed.join(", "))} ${btn("opds-search-retry", tr("Повторить", "Retry"), "refresh", "small ghost")}</p>` : "";
   return `<section class="library-opds stack"><h2>${esc(found.length ? tr("Найдено в OPDS", "Found in OPDS") : tr("Поиск в OPDS", "OPDS search"))}</h2>${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${found.join("")}${warning}</section>`;

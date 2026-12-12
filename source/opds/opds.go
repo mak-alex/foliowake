@@ -541,17 +541,66 @@ func (p *Provider) Search(ctx context.Context, def source.Definition, query, mod
 			return source.Feed{}, fmt.Errorf("OpenSearch не содержит шаблона Atom")
 		}
 	}
-	address, err := ExpandSearch(template, query)
-	if err != nil {
-		return source.Feed{}, err
-	}
-	if len(feed.SearchModes) == 0 || mode == "" {
-		return p.Browse(ctx, def, address)
-	}
-	if !slices.Contains(feed.SearchModes, mode) {
+	if len(feed.SearchModes) != 0 && mode != "" && !slices.Contains(feed.SearchModes, mode) {
 		return source.Feed{}, fmt.Errorf("неизвестный режим поиска OPDS")
 	}
-	return p.searchFlibusta(ctx, def, address, query, mode)
+	find := func(words string) (source.Feed, error) {
+		address, err := ExpandSearch(template, words)
+		if err != nil {
+			return source.Feed{}, err
+		}
+		if len(feed.SearchModes) != 0 && mode != "" {
+			return p.searchFlibusta(ctx, def, address, words, mode)
+		}
+		return p.Browse(ctx, def, address)
+	}
+	result, err := find(query)
+	if err != nil {
+		return result, err
+	}
+	if mode != "authors" && !hasSearchResults(result) {
+		for _, alternate := range alternateSearchQueries(query) {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			if found, err := find(alternate); err == nil && hasSearchResults(found) {
+				result = found
+				break
+			}
+		}
+	}
+	search := book.NewMetadataSearch(query)
+	ranks := make(map[string]int, len(result.Entries))
+	for _, entry := range result.Entries {
+		ranks[entry.Key] = search.Rank(entry.Metadata)
+	}
+	slices.SortStableFunc(result.Entries, func(a, b source.Entry) int {
+		return ranks[b.Key] - ranks[a.Key]
+	})
+	return result, ctx.Err()
+}
+
+func hasSearchResults(feed source.Feed) bool {
+	return len(feed.Entries) != 0 || feed.Next != "" || slices.ContainsFunc(feed.Links, searchResultLink)
+}
+
+func searchResultLink(link source.Link) bool {
+	controls := []string{"search", "start", "next", "previous", "prev", "up", "last", "first"}
+	return !slices.ContainsFunc(controls, func(rel string) bool { return hasRel(link.Rel, rel) })
+}
+
+func alternateSearchQueries(query string) []string {
+	lower := strings.ToLower(query)
+	var variants []string
+	if strings.Contains(lower, "ё") {
+		variants = append(variants, strings.ReplaceAll(lower, "ё", "е"))
+	} else if strings.Count(lower, "е") == 1 {
+		variants = append(variants, strings.Replace(lower, "е", "ё", 1))
+	}
+	if layout := book.SearchKeyboardVariant(query); layout != "" && !slices.Contains(variants, layout) {
+		variants = append(variants, layout)
+	}
+	return variants
 }
 
 func isFlibusta(address *url.URL) bool {
