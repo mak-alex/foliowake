@@ -4,9 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +17,7 @@ import (
 	"testing"
 
 	"libreshelf-android/internal/bookimportandroid"
+	"libreshelf/book"
 )
 
 type zipImportFixture struct {
@@ -162,12 +166,12 @@ func TestReceivedBookOpensImportedOrExistingCopy(t *testing.T) {
 	one := makeZIPImportFixture(t, "книга.fb2.zip", []zipImportFixture{{name: "книга.fb2", data: fixture}}, "")
 	selection := bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: one, Name: filepath.Base(one)}}}
 	session := openCoverTestLibrary(t, t.TempDir())
-	first := session.importSelection(t.Context(), selection, nil)
+	first := session.importSelection(t.Context(), importReceived, selection, nil)
 	id := first.receivedReaderID(selection)
 	if id == "" || first.added != 1 {
 		t.Fatalf("полученная книга не открывается после импорта: %+v", first)
 	}
-	second := session.importSelection(t.Context(), selection, nil)
+	second := session.importSelection(t.Context(), importReceived, selection, nil)
 	if second.receivedReaderID(selection) != id || second.duplicates != 1 {
 		t.Fatalf("повторный импорт не открыл исходную копию: %+v", second)
 	}
@@ -180,9 +184,116 @@ func TestReceivedBookOpensImportedOrExistingCopy(t *testing.T) {
 		{name: "вторая.fb2", data: strings.ReplaceAll(fixture, "Полученная книга", "Вторая книга")},
 	}, "")
 	selection = bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: two, Name: filepath.Base(two)}}}
-	batch := session.importSelection(t.Context(), selection, nil)
+	batch := session.importSelection(t.Context(), importReceived, selection, nil)
 	if batch.added != 1 || batch.duplicates != 1 || batch.receivedReaderID(selection) != "" {
 		t.Fatalf("архив с несколькими книгами не обработан как пакет: %+v", batch)
+	}
+}
+
+func TestReceivedBookReusesDownloadedCopyOnlyInCurrentProfile(t *testing.T) {
+	const content = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Ночная река</book-title></title-info></description><body><section><title><p>Первая часть</p></title><p>Вступление.</p></section><section><title><p>Вторая часть</p></title><p>Продолжение чтения.</p></section></body></FictionBook>`
+	const id = "aabbccdd11223344556677889900aaaa"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/download") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, content)
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(profile string) *readerSession {
+		t.Helper()
+		session := newReaderSession(t.Context(), pairing{origin: origin, accountID: profile}, server.Client())
+		session.syncReady = make(chan struct{})
+		if _, err := openOfflineSession(session, data); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(session.close)
+		return session
+	}
+	session := open("profile-one")
+	download := func(remoteID, kind string, updatedAt int64) localBook {
+		t.Helper()
+		record := localRecord{ID: remoteID, Format: kind, Size: int64(len(content)), Metadata: book.Metadata{Title: "Ночная река"},
+			State: recordState{Status: "reading", Position: book.Position{Chapter: 1, Fraction: .5}, UpdatedAt: updatedAt}}
+		cached, err := session.obtainBook(t.Context(), remoteID, &record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cached
+	}
+	saved := download(id, "fb2", 1)
+	download(strings.Repeat("b", 32), "txt", 2)
+	server.Close()
+	session.online.Store(false)
+
+	wrap := func(path string) bookimportandroid.Selection {
+		return bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: path, Name: filepath.Base(path)}}}
+	}
+	receivedPath := filepath.Join(t.TempDir(), "Полученная.fb2")
+	if err := os.WriteFile(receivedPath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	external := wrap(receivedPath)
+	zipped := wrap(makeZIPImportFixture(t, "Полученная.fb2.zip", []zipImportFixture{{name: "Книга.fb2", data: content}}, ""))
+	for _, selection := range []bookimportandroid.Selection{external, zipped, external} {
+		report := session.importSelection(t.Context(), importReceived, selection, nil)
+		if report.added != 0 || report.duplicates != 1 || report.receivedReaderID(selection) != id {
+			t.Fatalf("полученная книга не открыла скачанную копию: %+v", report)
+		}
+		response := httptest.NewRecorder()
+		session.ServeHTTP(response, httptest.NewRequest(http.MethodPost, session.androidOrigin()+"/api/v1/books/"+report.lastID+"/open", nil))
+		var reading struct {
+			BookID   string        `json:"book_id"`
+			Position book.Position `json:"position"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &reading); err != nil || response.Code != 200 ||
+			reading.BookID != id || reading.Position.Chapter != 1 || reading.Position.Fraction != .5 {
+			t.Fatalf("читалка потеряла позицию скачанной книги: %d %s (%v)", response.Code, response.Body.Bytes(), err)
+		}
+	}
+
+	otherContent := strings.Replace(content, "Ночная", "Тёмная", 1)
+	if len(otherContent) != len(content) {
+		t.Fatal("образцы для сравнения должны иметь одинаковый размер")
+	}
+	different := filepath.Join(t.TempDir(), "Другая.fb2")
+	if err := os.WriteFile(different, []byte(otherContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	distinct := session.importSelection(t.Context(), importReceived, wrap(different), nil)
+	if distinct.err != nil || distinct.added != 1 || distinct.lastID == id {
+		t.Fatalf("файл того же формата и размера принят за дубль: %+v", distinct)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if result := session.importSelection(cancelled, importReceived, external, nil); !errors.Is(result.err, context.Canceled) || result.lastID != "" {
+		t.Fatalf("отменённый импорт открыл книгу: %+v", result)
+	}
+	partial := external
+	partial.Skipped = 1
+	if result := session.importSelection(t.Context(), importReceived, partial, nil); result.duplicates != 1 || result.receivedReaderID(partial) != "" {
+		t.Fatalf("частичный импорт открыл читалку вместо сводки: %+v", result)
+	}
+
+	other := open("profile-two")
+	stranger := other.importSelection(t.Context(), importReceived, external, nil)
+	if stranger.err != nil || stranger.added != 1 || stranger.lastID == id {
+		t.Fatalf("полученная книга открыла скачанную копию чужого профиля: %+v", stranger)
+	}
+
+	if err := os.Truncate(session.local.localPath(saved), saved.Bytes-1); err != nil {
+		t.Fatal(err)
+	}
+	fallback := session.importSelection(t.Context(), importReceived, external, nil)
+	if fallback.err != nil || fallback.added != 1 || fallback.lastID == id || fallback.receivedReaderID(external) == "" {
+		t.Fatalf("повреждённая скачанная копия помешала обычному импорту: %+v", fallback)
 	}
 }
 

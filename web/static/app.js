@@ -2798,6 +2798,129 @@ async function shareAndroidBook(id, archive = false) {
   if (!archive && error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
   throw new Error(error.error);
 }
+const androidNearbyAvailable = () => androidClient && S.android && Object.prototype.hasOwnProperty.call(S.android, "nearby_transfer");
+const nearbyJob = () => S.android?.nearby_transfer;
+const nearbyActive = (job = nearbyJob()) => !!job && !["done", "failed", "cancelled"].includes(job.phase);
+const nearbyTitle = () => tr("Передача книги рядом", "Nearby book transfer");
+function nearbyStatus(job) {
+  if (!job) return "";
+  return {
+    starting: tr("Устанавливаем связь…", "Connecting…"),
+    waiting: tr("Ждём второе устройство", "Waiting for the other device"),
+    offered: tr("Книга готова к получению", "A book is ready to receive"),
+    transferring: job.sending ? tr("Отправляем книгу", "Sending book") : tr("Получаем книгу", "Receiving book"),
+    saving: job.sending ? tr("Получатель проверяет и сохраняет книгу", "The recipient is verifying and saving the book") : tr("Проверяем и сохраняем книгу", "Verifying and saving book"),
+    stopping: tr("Останавливаем передачу…", "Stopping transfer…"),
+    done: job.sending ? tr("Получатель сохранил книгу", "The recipient saved the book") : tr("Книга сохранена", "Book saved"),
+    cancelled: tr("Передача отменена", "Transfer cancelled"),
+    failed: tr("Передача не завершена", "Transfer did not finish"),
+  }[job.phase] || "";
+}
+function nearbyProgressHTML(job) {
+  if (!job || !["transferring", "saving", "stopping", "done"].includes(job.phase) ||
+      !Number.isSafeInteger(job.total) || job.total <= 0 || !Number.isSafeInteger(job.bytes)) return "";
+  return `<progress class="android-import-progress" data-nearby-progress max="${job.total}" value="0" aria-label="${esc(tr("Подтверждённые байты", "Confirmed bytes"))}"></progress><p class="muted" data-nearby-bytes></p>`;
+}
+function paintNearbyProgress(section, job) {
+  const meter = section.querySelector("[data-nearby-progress]");
+  if (!meter) return;
+  const bytes = clamp(job.bytes, 0, job.total);
+  meter.value = bytes;
+  section.querySelector("[data-nearby-bytes]").textContent = `${Math.floor(100 * bytes / job.total)}% · ${n(bytes)} / ${n(job.total)} ${tr("байт", "bytes")}`;
+}
+function paintNearbyTransfer() {
+  const job = nearbyJob();
+  const activity = document.getElementById("activity-nearby-transfer");
+  if (activity) {
+    const markup = `<h3>${esc(nearbyTitle())}</h3>${job ? `<p>${esc(nearbyStatus(job))}</p>${nearbyProgressHTML(job)}` : ""}${btn("android-nearby", nearbyActive(job) ? tr("Открыть передачу", "Open transfer") : tr("Получить рядом", "Receive nearby"), "share", "outline small")}`;
+    if (activity.nearbyMarkup !== markup) {
+      activity.nearbyMarkup = markup;
+      activity.innerHTML = markup;
+    }
+    paintNearbyProgress(activity, job);
+  }
+  const panel = document.getElementById("nearby-transfer");
+  if (!panel) return;
+  const active = nearbyActive(job);
+  const key = JSON.stringify([job?.id, job?.phase, job?.title, job?.total, job?.qr, panel.nearbyAddresses]);
+  if (panel.nearbyKey !== key) {
+    panel.nearbyKey = key;
+    const command = (name, label, style = "outline") => btn("android-nearby-control", label, "", style,
+      `data-command="${name}"${active ? ` data-job="${esc(job.id)}"` : ""}`);
+    const summary = job ? `<p role="status">${esc(nearbyStatus(job))}</p>${job.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}` : "";
+    if (active) {
+      const qr = job.phase === "waiting" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(job.qr || "")
+        ? `<img class="share-qr" src="${esc(job.qr)}" width="224" height="224" alt="${esc(tr("QR-код передачи книги", "Book transfer QR code"))}">
+          ${field(tr("Одноразовое приглашение", "One-time invitation"), input("nearby", job.link, "text", 'id="nearby-invitation" readonly spellcheck="false"'))}
+          ${btn("mobile-server-copy", tr("Копировать приглашение", "Copy invitation"), "", "outline", 'data-target="nearby-invitation"')}` : "";
+      const offer = job.phase === "offered" && !job.sending;
+      panel.innerHTML = `${job.title ? `<strong>${esc(job.title)}</strong>` : ""}${offer ? `<p class="muted">${esc((job.format || "").toUpperCase())} · ${fileSize(job.total)}</p>` : ""}${summary}${qr}${nearbyProgressHTML(job)}
+        <div class="row wrap">${offer ? command("accept", tr("Принять", "Accept"), "primary") + command("decline", tr("Отклонить", "Decline"))
+          : job.phase !== "stopping" ? command("cancel", tr("Отменить передачу", "Cancel transfer")) : ""}</div>`;
+    } else {
+      const addresses = panel.nearbyAddresses;
+      const pasted = panel.querySelector("[data-nearby-link]")?.value || "";
+      const address = addresses?.length > 1
+        ? field(tr("Адрес в локальной сети", "Local network address"), `<select data-nearby-address>${addresses.map(ip => option(ip, ip, "")).join("")}</select>`) : "";
+      const scan = "/android/nearby-scan" + (panel.dataset.sourceBook ? "?book=" + encodeURIComponent(panel.dataset.sourceBook) : "");
+      panel.innerHTML = `${summary}<p>${esc(tr("Подключите оба устройства к одной сети Wi-Fi. Покажите QR-код или отсканируйте код второго устройства.", "Connect both devices to the same Wi-Fi network. Show your QR code or scan the other device’s code."))}</p>
+        ${address}<div class="row wrap">${addresses?.length ? command("host", tr("Показать QR-код", "Show QR code"), "primary") : ""}<a class="btn outline" href="${esc(scan)}">${esc(tr("Сканировать QR-код", "Scan QR code"))}</a></div>
+        ${addresses && !addresses.length ? `<p class="muted">${esc(tr("Подключитесь к Wi-Fi, чтобы показать QR-код.", "Connect to Wi-Fi to show a QR code."))}</p>` : ""}
+        ${field(tr("Вставить приглашение", "Paste invitation"), input("nearby", pasted, "text", 'data-nearby-link maxlength="512" spellcheck="false" autocomplete="off"'))}
+        ${command("join", tr("Подключиться по приглашению", "Connect with invitation"))}`;
+    }
+  }
+  paintNearbyProgress(panel, job);
+}
+function showNearbyTransfer(id = "") {
+  if (!androidNearbyAvailable()) return;
+  if (nearbyActive()) id = nearbyJob().source_book_id || "";
+  showModal(nearbyTitle(), id ? tr("Отправить книгу", "Send a book") : tr("Получить книгу", "Receive a book"),
+    `<section id="nearby-transfer" class="stack" data-source-book="${esc(id)}"></section>`, null, undefined, { cancelText: tr("Готово", "Done") });
+  const panel = document.getElementById("nearby-transfer");
+  paintNearbyTransfer();
+  fire(withRequestTimeout(3000, async (signal) => {
+    const result = await fetch("/android/nearby", { cache: "no-store", signal });
+    if (!result.ok || !panel.isConnected) return;
+    panel.nearbyAddresses = (await result.json()).addresses;
+    paintNearbyTransfer();
+  }));
+}
+async function controlNearbyTransfer(element) {
+  const panel = element.closest("#nearby-transfer");
+  if (!panel || !androidNearbyAvailable()) return;
+  const action = element.dataset.command;
+  const body = { action };
+  if (action === "host") {
+    Object.assign(body, { book: panel.dataset.sourceBook, address: panel.querySelector("[data-nearby-address]")?.value || panel.nearbyAddresses?.[0] });
+  } else if (action === "join") {
+    const link = panel.querySelector("[data-nearby-link]").value.trim();
+    if (!link) throw new Error(tr("Вставьте приглашение второго устройства.", "Paste the invitation from the other device."));
+    Object.assign(body, { book: panel.dataset.sourceBook, link });
+  } else {
+    body.job = element.dataset.job;
+  }
+  element.disabled = true;
+  try {
+    const result = await withRequestTimeout(5000, (signal) => fetch("/android/nearby", {
+      method: "POST", cache: "no-store", signal, headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
+      body: JSON.stringify(body),
+    }));
+    if (!result.ok) throw new Error((await result.json()).error);
+  } finally {
+    element.disabled = false;
+    await refreshAndroidStatus();
+  }
+}
+function openNearbyBook() {
+  const job = nearbyJob();
+  if (S.loading || job?.phase !== "done" || job.sending || !/^[0-9a-f]{32}$/.test(job.book_id || "") ||
+      sessionStorage.getItem("libreshelf.nearbyOpened") === job.id) return;
+  sessionStorage.setItem("libreshelf.nearbyOpened", job.id);
+  if (document.getElementById("nearby-transfer") || document.getElementById("activity-nearby-transfer")) closeModal(false);
+  if (job.error) toast(job.error, "error");
+  fire(openBook(job.book_id, undefined, true, 0, { localCopy: true }));
+}
 async function showAndroidShare(kind, id) {
   if (!androidClient || kind !== "app" && !S.android?.online) return;
   const request = id ? { kind, id } : { kind };
@@ -4154,7 +4277,7 @@ async function openAnnotationLink(id) {
     const a = await api(`/annotations/${encodeURIComponent(id)}`, { signal, reauthenticate: false });
     if (signal.aborted || profile !== discoveryAccount() || view !== S.view || reader !== S.reader) return;
     if (a?.id !== id || !annotationLinkPattern.test(a.book_id)) throw new Error();
-    await openBook(a.book_id, a, true, 0, true);
+    await openBook(a.book_id, a, true, 0, { linkedAnnotation: true });
   } catch {
     if (!signal.aborted && profile === discoveryAccount())
       toast(tr("Запись недоступна в этой библиотеке или профиле", "This annotation is unavailable in this library or profile"), "error");
@@ -4953,10 +5076,10 @@ function closeReaderSession(session) {
 }
 
 // Изолированный ридер не разрешает выполнение сценариев или сетевых ресурсов из книги.
-async function openBook(id, annotation, record = true, startPage = 0, linkedAnnotation = false) {
+async function openBook(id, annotation, record = true, startPage = 0, { linkedAnnotation = false, localCopy = false } = {}) {
   rememberLibrary(id);
   S.inspector = false;
-  if (S.view === "library" && S.selected?.id !== id && S.books.some((b) => b.id === id))
+  if (!localCopy && S.view === "library" && S.selected?.id !== id && S.books.some((b) => b.id === id))
     fire(selectBook(id, false));
   const generation = ++readerGeneration;
   const signal = abort("reader-open");
@@ -5000,9 +5123,11 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
   if (record) recordView("reader", id);
   render();
   const bookPath = `/books/${encodeURIComponent(id)}`;
-  const sessionRequest = api(bookPath + "/open", { method: "POST", body: {}, signal });
+  const sessionRequest = api(bookPath + "/open" + (localCopy ? "?device=true" : ""), { method: "POST", body: {}, signal });
   // При запуске APK сначала открываем файл: это позволяет проверить сохранённый сервер до запроса карточки.
-  const bookRequest = androidClient && S.android?.connected && !S.android.online
+  const bookRequest = localCopy
+    ? api(bookPath + "?device=true", { signal })
+    : androidClient && S.android?.connected && !S.android.online
     ? sessionRequest.then(() => api(bookPath, { signal }))
     : api(bookPath, { signal });
   let attached = false;
@@ -5279,9 +5404,9 @@ function bellActivity() {
   const narration = offlineVoiceActivity() || (reader ? narrationStatus(reader) : null);
   const imports = androidImportActivity();
   return {
-    visible: serverVisible() || !!(reader || narration || imports),
-    busy: backgroundJobsActive() || narration?.busy || imports?.busy,
-    text: [narration?.text, imports?.text].filter(Boolean).join(" · "),
+    visible: serverVisible() || androidNearbyAvailable() || !!(reader || narration || imports),
+    busy: backgroundJobsActive() || narration?.busy || imports?.busy || nearbyActive(),
+    text: [narration?.text, imports?.text, nearbyStatus(nearbyJob())].filter(Boolean).join(" · "),
   };
 }
 function activityBell({ visible, busy, text } = bellActivity()) {
@@ -5306,6 +5431,7 @@ function paintActivityBell() {
     button.title = activity.text ? `${activityLabel()} · ${activity.text}` : activityLabel();
   }
   paintAndroidImports();
+  paintNearbyTransfer();
   const message = document.getElementById("activity-narration-status");
   const modalReader = message?.narrationReader;
   if (modalReader) {
@@ -5359,8 +5485,8 @@ function showNarrationActivity() {
   const voice = offlineVoiceActivity();
   const status = reader ? narrationStatus(reader) : voice || { text: "" };
   const retry = androidClient && !narrationOnline() ? tr("Проверить сохранённую озвучку", "Check saved narration") : tr("Проверить голоса снова", "Check voices again");
-  showModal(activityLabel(), androidImportActivity() ? "" : tr("Озвучка книги", "Book narration"),
-    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
+  showModal(activityLabel(), androidImportActivity() || !reader && !voice ? "" : tr("Озвучка книги", "Book narration"),
+    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}${androidNearbyAvailable() ? '<section id="activity-nearby-transfer" class="panel stack"></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
     null, undefined, { cancelText: tr("Готово", "Done") });
   document.getElementById("activity-narration-status").narrationReader = reader;
   if (reader || voice) {
@@ -7716,6 +7842,8 @@ function bookMenu(id, anchor) {
       ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
       ...(androidClient && (b.downloaded || b.device_book) && ["fb2", "epub", "mobi", "azw3", "cbr", "cbz"].includes(b.format)
         ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP"), attrs: attr }] : []),
+      ...(androidNearbyAvailable() && (b.downloaded || b.device_book)
+        ? [{ action: "android-nearby", icon: "share", label: tr("Передать в Foliowake рядом", "Send to nearby Foliowake"), attrs: attr }] : []),
       { separator: true },
       ...["unread", "reading", "planned", "finished"].map((status) => ({
         action: "set-book-status",
@@ -8847,6 +8975,10 @@ async function action(name, el, event) {
       return shareAndroidBook(id);
     case "android-share-book-zip":
       return shareAndroidBook(id, true);
+    case "android-nearby":
+      return showNearbyTransfer(id);
+    case "android-nearby-control":
+      return controlNearbyTransfer(el);
     case "set-theme":
       setDraft("appearance.theme", el.dataset.theme);
       return renderSettingsPreview();
@@ -9015,7 +9147,8 @@ async function action(name, el, event) {
     case "reader-listen":
       return toggleNarration(S.reader);
     case "activity-bell":
-      return activityNarrationReader() || downloadingOfflineVoice() || androidImportActivity() ? showNarrationActivity() : navigate("jobs");
+      return androidNearbyAvailable() || activityNarrationReader() || downloadingOfflineVoice() || androidImportActivity()
+        ? showNarrationActivity() : navigate("jobs");
     case "activity-jobs":
       closeModal(false);
       return navigate("jobs");
@@ -9717,6 +9850,7 @@ async function refreshAndroidStatus(checkNow = false) {
   }
   updateConnection();
   paintActivityBell();
+  openNearbyBook();
   showAndroidUpdate(true);
   if (!previous) return;
   if (S.view === "collections" && previous.online === next.online &&
@@ -9918,7 +10052,7 @@ async function pollAndroidStatus() {
   } catch (e) {
     if (e.name !== "AbortError") console.warn("Android status unavailable", e.message);
   } finally {
-    setTimeout(pollAndroidStatus, 2500);
+    setTimeout(pollAndroidStatus, nearbyActive() || document.getElementById("nearby-transfer") ? 700 : 2500);
   }
 }
 async function pollJobs() {

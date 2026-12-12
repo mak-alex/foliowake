@@ -21,11 +21,11 @@ func TestLocalImportChecksContentBeforeCopying(t *testing.T) {
 	data := t.TempDir()
 	s := openCoverTestLibrary(t, data)
 	path := writeCoverTestEPUB(t, "", "", nil)
-	id, duplicate, err := s.importLocalBook(t.Context(), path, "Книга.epub", book.Metadata{})
+	id, duplicate, err := s.importLocalBook(t.Context(), path, "Книга.epub", book.Metadata{}, false)
 	if err != nil || duplicate || id == "" {
 		t.Fatalf("первая книга не добавлена: %q, %t, %v", id, duplicate, err)
 	}
-	if found, duplicate, err := s.importLocalBook(t.Context(), path, "Копия.EPUB", book.Metadata{}); err != nil || !duplicate || found != id {
+	if found, duplicate, err := s.importLocalBook(t.Context(), path, "Копия.EPUB", book.Metadata{}, false); err != nil || !duplicate || found != id {
 		t.Fatalf("оригинал и переименованная копия должны совпадать: %q, %t, %v", found, duplicate, err)
 	}
 	s.close()
@@ -36,7 +36,7 @@ func TestLocalImportChecksContentBeforeCopying(t *testing.T) {
 	}
 	defer remote.close()
 	defer remote.local.reader.Close()
-	if found, duplicate, err := remote.importLocalBook(t.Context(), path, "Ещё одна копия.epub", book.Metadata{}); err != nil || !duplicate || found != id {
+	if found, duplicate, err := remote.importLocalBook(t.Context(), path, "Ещё одна копия.epub", book.Metadata{}, false); err != nil || !duplicate || found != id {
 		t.Fatalf("подключение устройства не должно создавать копию его исходной книги: %q, %t, %v", found, duplicate, err)
 	}
 }

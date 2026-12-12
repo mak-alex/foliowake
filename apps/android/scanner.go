@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/netip"
+	"net/url"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/camera"
@@ -10,32 +12,48 @@ import (
 )
 
 type qrScanner struct {
-	window  *mygo.Window
-	camera  *camera.Camera
-	message string
-	found   *pairing
+	window      *mygo.Window
+	camera      *camera.Camera
+	message     string
+	prompt      string
+	invalid     string
+	denied      string
+	unavailable string
+	closeLabel  string
+	accept      func(string) bool
+	matched     bool
 }
 
 func (a *mobileApp) scanQR() {
 	if a.scanner != nil || a.connecting || a.setup == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
-	scan := &qrScanner{}
 	setup := a.setup
-	a.scanner = scan
-	scan.window = mygo.NewWindow(mygo.WindowOptions{Title: "Сканировать QR-код", Hidden: true, Content: ui.View(scan.view)})
-	scan.window.OnClosed(func() {
-		cancel()
-		if scan.camera != nil {
-			scan.camera.Destroy()
-		}
-		a.scanner = nil
+	var found pairing
+	scan := &qrScanner{
+		prompt:      "Наведите камеру на QR-код в LibreShelf на компьютере.",
+		invalid:     "В кадре нет QR-кода приглашения, подключения или книги LibreShelf.",
+		denied:      "Разрешите камеру в настройках Android или введите адрес и токен вручную.",
+		unavailable: "Камера недоступна. Адрес и токен можно ввести вручную.",
+		closeLabel:  "Ввести вручную",
+		accept: func(raw string) bool {
+			pair, err := parseDeviceInvitation(raw)
+			if err != nil {
+				pair, err = parsePairing(raw, "")
+			}
+			if err != nil || !pair.device && pair.token == "" && pair.book == "" && pair.pin == "" {
+				return false
+			}
+			found = pair
+			return true
+		},
+	}
+	a.openQRScanner(a.ctx, setup, scan, func() {
 		setup.Update(func() {
-			if scan.found == nil || a.setup != setup {
+			if a.setup != setup {
 				return
 			}
-			pair := *scan.found
+			pair := found
 			if pair.device {
 				a.startDeviceInvitation(pair, true)
 				return
@@ -63,7 +81,74 @@ func (a *mobileApp) scanQR() {
 			}
 		})
 	})
-	setup.Push(scan.window)
+}
+
+func nearbyScanBook(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if len(raw) > 90 {
+		return "", false
+	}
+	query, err := url.ParseQuery(raw)
+	id := query.Get("book")
+	return id, err == nil && len(query) == 1 && len(query["book"]) == 1 && validBookID(id)
+}
+
+func (a *mobileApp) scanNearbyQR(bookID string) {
+	if a.library == nil || a.session == nil || a.scanner != nil || a.switching || a.deviceConnecting || a.importing {
+		return
+	}
+	session, library := a.session, a.library
+	if job := session.nearbyJobs.snapshot(); job != nil && job.active() {
+		return
+	}
+	prompt := "Наведите камеру на QR-код, который показал отправитель."
+	if bookID != "" {
+		prompt = "Наведите камеру на QR-код, который показал получатель."
+	}
+	var invitation string
+	scan := &qrScanner{
+		prompt: prompt, invalid: "Нужен действующий QR-код передачи книги от второго устройства.",
+		denied:      "Разрешите камеру или введите приглашение вручную.",
+		unavailable: "Камера недоступна. Покажите QR-код на этом устройстве или введите приглашение.",
+		closeLabel:  "Вернуться к передаче",
+		accept: func(raw string) bool {
+			if validateNearbyRole(raw, bookID != "") != nil {
+				return false
+			}
+			invitation = raw
+			return true
+		},
+	}
+	a.openQRScanner(session.ctx, library, scan, func() {
+		if a.session != session || a.library != library {
+			return
+		}
+		if err := session.startNearbyJob(bookID, netip.Addr{}, invitation); err != nil {
+			go func() {
+				_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: library, Type: mygo.MessageInfo,
+					Title: "Передача книги", Message: nearbyJobError(err)})
+			}()
+		}
+	})
+}
+
+func (a *mobileApp) openQRScanner(parent context.Context, window *mygo.Window, scan *qrScanner, accepted func()) {
+	ctx, cancel := context.WithCancel(parent)
+	a.scanner = scan
+	scan.window = mygo.NewWindow(mygo.WindowOptions{Title: "Сканировать QR-код", Hidden: true, Content: ui.View(scan.view)})
+	scan.window.OnClosed(func() {
+		cancel()
+		if scan.camera != nil {
+			scan.camera.Destroy()
+		}
+		a.scanner = nil
+		if scan.matched && parent.Err() == nil {
+			accepted()
+		}
+	})
+	window.Push(scan.window)
 	go func() {
 		status, err := permissionflow.Request(ctx, permissionflow.Camera)
 		scan.window.Update(func() {
@@ -71,46 +156,48 @@ func (a *mobileApp) scanQR() {
 				return
 			}
 			if err != nil || status != permissionflow.Granted {
-				scan.message = "Разрешите камеру в настройках Android или введите адрес и токен вручную."
+				scan.message = scan.denied
 				return
 			}
 			scan.camera, err = camera.New(scan.window, camera.Options{OnCode: scan.receive})
 			if err != nil {
-				scan.message = "Камера недоступна. Адрес и токен можно ввести вручную."
+				scan.message = scan.unavailable
 			}
 		})
 	}()
 }
 
 func (s *qrScanner) receive(code camera.Code) {
-	if s.found != nil {
-		return
-	}
-	pair, err := parseDeviceInvitation(code.Text)
-	if err != nil {
-		pair, err = parsePairing(code.Text, "")
-	}
-	if err != nil || !pair.device && pair.token == "" && pair.book == "" && pair.pin == "" {
+	if !s.acceptCode(code.Text) {
 		s.window.Update(func() {
-			s.message = "В кадре нет QR-кода приглашения, подключения или книги LibreShelf."
+			s.message = s.invalid
 		})
-		return
 	}
-	s.found = &pair
+}
+
+func (s *qrScanner) acceptCode(raw string) bool {
+	if s.matched {
+		return true
+	}
+	if !s.accept(raw) {
+		return false
+	}
+	s.matched = true
 	s.window.Pop()
+	return true
 }
 
 func (s *qrScanner) view(c *ui.Context) {
 	theme := c.Theme()
 	c.Root().Background(theme.Background)
 	ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-		ui.Text(c, "Наведите камеру на QR-код в LibreShelf на компьютере.").TextColor(theme.TextMuted)
+		ui.Text(c, s.prompt).TextColor(theme.TextMuted)
 		if s.camera != nil {
 			ui.WebView(c, s.camera).Grow(1).FillWidth()
 		}
 		if s.message != "" {
 			ui.Text(c, s.message).TextColor(theme.TextMuted)
 		}
-		ui.Button(c, "Ввести вручную").OnClick(s.window.Pop)
+		ui.Button(c, s.closeLabel).OnClick(s.window.Pop)
 	})
 }

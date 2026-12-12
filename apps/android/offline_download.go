@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,11 +172,11 @@ func (l *localLibrary) freeSpace() int64 {
 }
 
 func (s *readerSession) importLocal(ctx context.Context, path, name string) (string, error) {
-	id, _, err := s.importLocalBook(ctx, path, name, book.Metadata{})
+	id, _, err := s.importLocalBook(ctx, path, name, book.Metadata{}, false)
 	return id, err
 }
 
-func (s *readerSession) importLocalBook(ctx context.Context, path, name string, opds book.Metadata) (string, bool, error) {
+func (s *readerSession) importLocalBook(ctx context.Context, path, name string, opds book.Metadata, reuseDownload bool) (string, bool, error) {
 	if s.local == nil {
 		return "", false, errors.New("локальная библиотека недоступна")
 	}
@@ -210,8 +213,12 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		_, _ = io.WriteString(unlinkedDigest, "libreshelf-device\x00")
 		contents = io.MultiWriter(digest, unlinkedDigest)
 	}
-	if _, err = io.Copy(contents, source.LimitReadCloser(ctx, input, offlineBookBytes)); err != nil {
+	readBytes, err := io.Copy(contents, source.LimitReadCloser(ctx, input, offlineBookBytes))
+	if err != nil {
 		return "", false, err
+	}
+	if readBytes != info.Size() {
+		return "", false, errors.New("файл книги изменился во время импорта")
 	}
 	id := hex.EncodeToString(digest.Sum(nil)[:16])
 	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
@@ -221,6 +228,12 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		unlinkedID := hex.EncodeToString(unlinkedDigest.Sum(nil)[:16])
 		if saved, ok := l.get(unlinkedID); ok && l.localPath(saved) != "" {
 			return unlinkedID, true, nil
+		}
+		if reuseDownload {
+			copyID, err := l.matchDownloadedBook(ctx, input, handler.ID(), info.Size())
+			if copyID != "" || err != nil {
+				return copyID, copyID != "", err
+			}
 		}
 	}
 	if _, err = input.Seek(0, io.SeekStart); err != nil {
@@ -246,7 +259,8 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		return "", false, err
 	}
 	n := localBookName(id, handler.ID())
-	bytes, err := atomicOfflineFile(l.deviceDir, n, input, l.freeSpace())
+	limit := l.freeSpace()
+	bytes, err := atomicOfflineFileContext(ctx, l.deviceDir, n, source.LimitReadCloser(ctx, input, limit+1), limit)
 	if err != nil {
 		return "", false, err
 	}
@@ -289,7 +303,7 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 		l.storeOfflineCover(&b, cover)
 	}
 	l.mu.Lock()
-	err = l.setLocked(id, b)
+	err = l.setLockedContext(ctx, id, b)
 	l.mu.Unlock()
 	if err != nil {
 		_ = os.Remove(filepath.Join(l.deviceDir, n))
@@ -300,6 +314,80 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	}
 	s.wakeOffline()
 	return id, false, nil
+}
+
+func (l *localLibrary) matchDownloadedBook(ctx context.Context, input *os.File, kind string, size int64) (string, error) {
+	l.mu.Lock()
+	var candidates []localRecord
+	for _, cached := range l.books {
+		record := cached.Record
+		if record.Downloaded && !record.DeviceBook && cached.Bytes == size && record.Format == kind && validBookID(record.ID) {
+			candidates = append(candidates, record)
+		}
+	}
+	l.mu.Unlock()
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	slices.SortFunc(candidates, func(a, b localRecord) int {
+		if recent := cmp.Compare(b.State.UpdatedAt, a.State.UpdatedAt); recent != 0 {
+			return recent
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	cache, err := os.OpenRoot(l.dir)
+	if err != nil {
+		return "", ctx.Err()
+	}
+	defer cache.Close()
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		saved, err := cache.Open(localBookName(candidate.ID, kind))
+		if err != nil {
+			continue
+		}
+		identical, err := sameDownloadedBytes(ctx, input, saved, size)
+		_ = saved.Close()
+		if err != nil {
+			return "", err
+		}
+		if identical {
+			return candidate.ID, nil
+		}
+	}
+	return "", ctx.Err()
+}
+
+func sameDownloadedBytes(ctx context.Context, input, saved *os.File, size int64) (bool, error) {
+	before, err := saved.Stat()
+	if err != nil || !before.Mode().IsRegular() || before.Size() != size {
+		return false, nil
+	}
+	var received, downloaded [32 << 10]byte
+	for offset := int64(0); offset < size; {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		chunk := min(int64(len(received)), size-offset)
+		if _, err := input.ReadAt(received[:chunk], offset); err != nil {
+			return false, err
+		}
+		if _, err := saved.ReadAt(downloaded[:chunk], offset); err != nil || !bytes.Equal(received[:chunk], downloaded[:chunk]) {
+			return false, nil
+		}
+		offset += chunk
+	}
+	info, err := input.Stat()
+	if err != nil {
+		return false, err
+	}
+	if info.Size() != size {
+		return false, errors.New("полученный файл изменился во время сравнения")
+	}
+	after, err := saved.Stat()
+	return err == nil && after.Size() == size && after.ModTime().Equal(before.ModTime()), ctx.Err()
 }
 
 func (s *readerSession) saveBookNotes(ctx context.Context, id string) {

@@ -132,6 +132,8 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 	s.opdsHome = opdsHomeClient(s.client)
 	s.opdsDownload = make(chan struct{}, 1)
 	s.mux.HandleFunc("GET /android/status", s.localStatus)
+	s.mux.HandleFunc("GET /android/nearby", s.nearbyHTTP)
+	s.mux.HandleFunc("POST /android/nearby", s.nearbyHTTP)
 	s.mux.HandleFunc("GET /android/discovery", s.localDiscovery)
 	s.mux.HandleFunc("GET /android/series/order", s.localSeriesOrder)
 	s.mux.HandleFunc("GET /android/share", s.share)
@@ -147,6 +149,8 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 	stop, done := s.close, make(chan struct{})
 	s.close = sync.OnceFunc(func() {
 		stop()
+		// Новая сессия прочитает тот же локальный манифест после завершения записи.
+		s.nearbyJobs.wait()
 		<-done
 		if s.opdsHome != s.client {
 			s.opdsHome.CloseIdleConnections()
@@ -287,6 +291,13 @@ func (l *localLibrary) get(id string) (localBook, bool) {
 }
 
 func (l *localLibrary) setLocked(id string, b localBook) error {
+	return l.setLockedContext(context.Background(), id, b)
+}
+
+func (l *localLibrary) setLockedContext(ctx context.Context, id string, b localBook) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	previous, had := l.books[id]
 	previousDevice, hadDevice := l.deviceBooks[id]
 	l.books[id] = b
@@ -303,7 +314,7 @@ func (l *localLibrary) setLocked(id string, b localBook) error {
 	}
 	serialized, err := json.Marshal(shard)
 	if err == nil {
-		_, err = atomicOfflineFile(l.bookDir(b.Record), "library.json", strings.NewReader(string(serialized)), int64(len(serialized)))
+		_, err = atomicOfflineFileContext(ctx, l.bookDir(b.Record), "library.json", strings.NewReader(string(serialized)), int64(len(serialized)))
 	}
 	if err != nil {
 		if had {
@@ -328,6 +339,13 @@ func (l *localLibrary) bookDir(book localRecord) string {
 }
 
 func atomicOfflineFile(dir, name string, input io.Reader, limit int64) (int64, error) {
+	return atomicOfflineFileContext(context.Background(), dir, name, input, limit)
+}
+
+func atomicOfflineFileContext(ctx context.Context, dir, name string, input io.Reader, limit int64) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	f, err := os.CreateTemp(dir, ".pending-*")
 	if err != nil {
 		return 0, err
@@ -341,6 +359,9 @@ func atomicOfflineFile(dir, name string, input io.Reader, limit int64) (int64, e
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	return n, os.Rename(f.Name(), filepath.Join(dir, name))

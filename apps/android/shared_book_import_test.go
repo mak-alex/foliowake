@@ -58,12 +58,12 @@ func TestSharedImportContinuesPastPreviouslyImportedBooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	downloads := bookimportandroid.Selection{Selected: true, SharedRoot: filepath.Join(storage, "Download")}
-	first := session.importSelection(t.Context(), downloads, nil)
+	first := session.importSelection(t.Context(), importDownloads, downloads, nil)
 	if first.added != 1 || first.duplicates != 207 || first.skipped != 0 || first.limited || first.err != nil {
 		t.Fatalf("импорт из загрузок: %+v", first)
 	}
 	internal := bookimportandroid.Selection{Selected: true, SharedRoot: storage}
-	second := session.importSelection(t.Context(), internal, nil)
+	second := session.importSelection(t.Context(), importStorage, internal, nil)
 	if second.added != 1 || second.duplicates != 208 || second.skipped != 0 || second.limited || second.err != nil {
 		t.Fatalf("импорт из внутренней памяти: %+v", second)
 	}

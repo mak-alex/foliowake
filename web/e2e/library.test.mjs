@@ -4734,6 +4734,95 @@ test("browser-android-share Локальная книга и публичный 
   ]);
 });
 
+test("browser-android-nearby QR, подтверждённые байты и открытие офлайн-копии", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const title = "Архитектура тишины";
+  const id = await (await findBook(page, title)).getAttribute("data-book");
+  const backend = new URL(page.url()).origin, android = "http://nearby.test.mygo.localhost";
+  await page.addInitScript(() => { Object.hasOwn = undefined; });
+  const address = "192.168.20.46";
+  const link = "foliowake://transfer?test=one-time-invitation";
+  const qr = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
+  const commands = [];
+  const opened = [];
+  const total = 65536;
+  let job = null;
+  await page.route(`${android}/**`, async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname === "/android/status") {
+      return route.fulfill({ json: { connected: true, online: false, downloaded: 1, nearby_transfer: job } });
+    }
+    if (url.pathname === "/android/nearby") {
+      if (request.method() === "GET") return route.fulfill({ json: { addresses: [address] } });
+      assert.equal(request.headers()["x-libreshelf-client"], "android");
+      const command = request.postDataJSON();
+      commands.push(command);
+      if (command.action === "host") {
+        job = command.book ? { id: "sender", phase: "waiting", sending: true, source_book_id: id, title, qr, link, bytes: 0, total }
+          : { id: "recipient", phase: "waiting", sending: false, qr, link, bytes: 0 };
+      }
+      else if (command.action === "cancel") job = { ...job, phase: "cancelled", qr: "", link: "" };
+      else if (command.action === "accept") job = { ...job, phase: "transferring", bytes: total / 2 };
+      else assert.fail(`Лишняя команда: ${command.action}`);
+      return route.fulfill({ status: 204 });
+    }
+    const headers = { ...request.headers() };
+    if (headers.origin === android) headers.origin = backend;
+    const response = await route.fetch({ url: backend + url.pathname + url.search, headers });
+    if (url.pathname === "/api/v1/books") {
+      const result = await response.json();
+      result.items = result.items.map((item) => item.id === id ? { ...item, downloaded: true, device_book: true } : item);
+      return route.fulfill({ response, json: result });
+    }
+    if (url.searchParams.get("device") === "true" && [`/api/v1/books/${id}`, `/api/v1/books/${id}/open`].includes(url.pathname))
+      opened.push([request.method(), url.pathname]);
+    return route.fulfill({ response });
+  });
+  await page.goto(android);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await page.getByRole("menuitem", { name: "Передать в Foliowake рядом" }).tap();
+  const transfer = page.getByRole("dialog", { name: "Передача книги рядом" });
+  const scan = transfer.getByRole("link", { name: "Сканировать QR-код" });
+  assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
+  await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
+  assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).getAttribute("src"), qr);
+  assert.equal(await transfer.getByRole("textbox", { name: "Одноразовое приглашение" }).inputValue(), link);
+  job = { ...job, phase: "transferring", bytes: total / 4 };
+  await transfer.getByText(/^25%/).waitFor();
+  assert.equal(await transfer.getByRole("progressbar", { name: "Подтверждённые байты" }).evaluate((meter) => meter.value), total / 4);
+  await transfer.getByRole("button", { name: "Готово" }).tap();
+  await page.locator(".notification-button").tap();
+  await page.locator("#activity-nearby-transfer").getByText(/^25%/).waitFor();
+  await page.getByRole("button", { name: "Открыть передачу" }).tap();
+  await transfer.getByRole("button", { name: "Отменить передачу" }).tap();
+  await transfer.getByText("Передача отменена", { exact: true }).waitFor();
+  assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
+  assert.equal(await transfer.getByRole("img").count(), 0);
+  await transfer.getByRole("button", { name: "Готово" }).tap();
+  await page.locator(".notification-button").tap();
+  await page.getByRole("button", { name: "Получить рядом" }).tap();
+  assert.equal(await scan.getAttribute("href"), "/android/nearby-scan");
+
+  await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
+  assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).getAttribute("src"), qr);
+  job = { id: "recipient", phase: "offered", sending: false, title, format: "epub", bytes: 0, total };
+  await transfer.getByText(title, { exact: true }).waitFor();
+  await transfer.getByText(/^EPUB · /).waitFor();
+  assert.equal(opened.length, 0);
+  await transfer.getByRole("button", { name: "Принять", exact: true }).tap();
+  await transfer.getByText(/^50%/).waitFor();
+  assert.equal(await transfer.getByRole("progressbar", { name: "Подтверждённые байты" }).evaluate((meter) => meter.value), total / 2);
+  job = { ...job, phase: "done", bytes: total, book_id: id };
+  await readText(page);
+  await transfer.waitFor({ state: "hidden" });
+  assert.deepEqual(opened.sort(), [["GET", `/api/v1/books/${id}`], ["POST", `/api/v1/books/${id}/open`]]);
+  assert.deepEqual(commands, [
+    { action: "host", book: id, address }, { action: "cancel", job: "sender" },
+    { action: "host", book: "", address }, { action: "accept", job: "recipient" },
+  ]);
+});
+
 test("browser-pages-share Язык QR-ссылки определяется настройками браузера получателя", { timeout: 15000 }, async (t) => {
   const javascript = await readFile(new URL("../../site/interactions.js", import.meta.url), "utf8");
   const prefix = "/foliowake/";

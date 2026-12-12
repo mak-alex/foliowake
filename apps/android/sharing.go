@@ -104,22 +104,7 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter, id string, archive bool, shareFile func(context.Context, string, string) error) {
-	l := s.local
-	l.mu.Lock()
-	item := l.books[id]
-	filename := l.localPath(item)
-	if filename == "" {
-		for _, saved := range l.books {
-			if saved.RemoteID != id {
-				continue
-			}
-			if path := l.localPath(saved); path != "" {
-				item, filename = saved, path
-				break
-			}
-		}
-	}
-	l.mu.Unlock()
+	item, filename, name := s.local.bookFileForSharing(id)
 	if filename == "" {
 		offlineError(w, http.StatusNotFound, "book_not_local", "Файл книги ещё не сохранён на устройстве")
 		return
@@ -128,24 +113,9 @@ func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter
 		offlineError(w, http.StatusBadRequest, "invalid_request", "Для этой книги доступна обычная отправка файла")
 		return
 	}
-	name := filepath.Base(strings.ReplaceAll(item.ImportName, "\\", "/"))
+	var temporary string
 	extension := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, extension)
-	if handler, err := l.formats.ForPath(name); err != nil || handler.ID() != item.Record.Format {
-		stem, extension = item.Record.Metadata.Title, "."+item.Record.Format
-	}
-	stem = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("/\\:*?\"<>|", r) {
-			return '_'
-		}
-		return r
-	}, stem)
-	runes := []rune(stem)
-	stem = strings.Trim(string(runes[:min(100, len(runes))]), ". ")
-	if stem == "" {
-		stem = "Книга"
-	}
-	var temporary string
 	if archive && !strings.EqualFold(extension, ".zip") {
 		for len(stem)+len(extension) > 240 {
 			_, size := utf8.DecodeLastRuneInString(stem)
@@ -171,14 +141,61 @@ func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (l *localLibrary) bookFileForSharing(id string) (localBook, string, string) {
+	l.mu.Lock()
+	item := l.books[id]
+	filename := l.localPath(item)
+	if filename == "" {
+		for _, saved := range l.books {
+			if saved.RemoteID != id {
+				continue
+			}
+			if path := l.localPath(saved); path != "" {
+				item, filename = saved, path
+				break
+			}
+		}
+	}
+	l.mu.Unlock()
+	if filename == "" {
+		return localBook{}, "", ""
+	}
+	name := filepath.Base(strings.ReplaceAll(item.ImportName, "\\", "/"))
+	extension := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, extension)
+	if handler, err := l.formats.ForPath(name); err != nil || handler.ID() != item.Record.Format {
+		stem, extension = item.Record.Metadata.Title, "."+item.Record.Format
+	}
+	stem = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("/\\:*?\"<>|", r) {
+			return '_'
+		}
+		return r
+	}, stem)
+	runes := []rune(stem)
+	stem = strings.Trim(string(runes[:min(100, len(runes))]), ". ")
+	if stem == "" {
+		stem = "Книга"
+	}
+	return item, filename, stem + extension
+}
+
 func writeShareQR(w http.ResponseWriter, target shareLink) {
-	image, err := qrcode.Encode(target.URL, qrcode.Medium, 256)
+	qr, err := shareQRImage(target.URL)
 	if err != nil {
 		offlineError(w, http.StatusInternalServerError, "qr_unavailable", "Не удалось создать QR-код")
 		return
 	}
-	target.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(image)
+	target.QR = qr
 	offlineJSON(w, http.StatusOK, target)
+}
+
+func shareQRImage(link string) (string, error) {
+	image, err := qrcode.Encode(link, qrcode.Medium, 256)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(image), nil
 }
 
 func (s *readerSession) canInviteDevice() bool {
