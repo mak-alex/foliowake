@@ -336,6 +336,7 @@ func parseRecord(text string, fields map[string]int, inp, root, sourceID string)
 			Year: get("YEAR"), ISBN: get("ISBN"),
 		},
 	}
+	entry.Metadata.SeriesVolume, _ = book.NormalizeSeriesVolume(get("SERIESVOLUME"))
 	if n, err := strconv.ParseFloat(strings.ReplaceAll(get("SERNO"), ",", "."), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		entry.Metadata.SeriesIndex = n
 	}
