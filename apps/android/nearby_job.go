@@ -9,9 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
+
+	"libreshelf-android/internal/platformandroid"
 )
 
 type nearbyJobView struct {
@@ -55,11 +58,26 @@ func (v nearbyJobView) active() bool {
 	return v.Phase != "done" && v.Phase != "cancelled" && v.Phase != "failed"
 }
 
-func nearbyAddresses() []netip.Addr {
-	addresses, _ := net.InterfaceAddrs()
+func nearbyAddresses(ctx context.Context) []netip.Addr {
+	var prefixes []string
+	if runtime.GOOS == "android" {
+		// Android запрещает приложению перечислять адреса через netlink.
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		prefixes, _ = platformandroid.LANPrefixes(ctx)
+	} else {
+		addresses, _ := net.InterfaceAddrs()
+		for _, address := range addresses {
+			prefixes = append(prefixes, address.String())
+		}
+	}
+	return nearbyIPv4Addresses(prefixes)
+}
+
+func nearbyIPv4Addresses(prefixes []string) []netip.Addr {
 	result := []netip.Addr{}
-	for _, item := range addresses {
-		prefix, err := netip.ParsePrefix(item.String())
+	for _, item := range prefixes {
+		prefix, err := netip.ParsePrefix(item)
 		if err == nil && prefix.Addr().Is4() && prefix.Addr().IsPrivate() {
 			result = append(result, prefix.Addr())
 		}
@@ -223,7 +241,7 @@ func (s *nearbyJobState) control(id, action string) bool {
 func (s *readerSession) nearbyHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
-		offlineJSON(w, http.StatusOK, map[string][]netip.Addr{"addresses": nearbyAddresses()})
+		offlineJSON(w, http.StatusOK, map[string][]netip.Addr{"addresses": nearbyAddresses(r.Context())})
 		return
 	}
 	if clients := r.Header.Values("X-LibreShelf-Client"); len(clients) != 1 || clients[0] != "android" {
@@ -247,7 +265,7 @@ func (s *readerSession) nearbyHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case input.Action == "host" && input.Link == "" && input.Job == "":
 		address, parseErr := netip.ParseAddr(input.Address)
-		if parseErr != nil || !slices.Contains(nearbyAddresses(), address) {
+		if parseErr != nil || !slices.Contains(nearbyAddresses(r.Context()), address) {
 			offlineError(w, http.StatusBadRequest, "nearby_address", "Подключитесь к локальной сети и выберите её адрес")
 			return
 		}

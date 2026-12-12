@@ -5,10 +5,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestNearbyIPv4AddressesKeepPrivateIPv4(t *testing.T) {
+	prefixes := []string{"192.168.2.5/24", "10.0.2.16/24", "192.168.2.5/32", "8.8.8.8/24", "127.0.0.1/8", "fc00::2/64", "bad"}
+	want := []netip.Addr{netip.MustParseAddr("10.0.2.16"), netip.MustParseAddr("192.168.2.5")}
+	if got := nearbyIPv4Addresses(prefixes); !slices.Equal(got, want) {
+		t.Fatalf("адреса для приглашения: %v, ожидаются %v", got, want)
+	}
+}
 
 func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 	sender := openCoverTestLibrary(t, t.TempDir())
