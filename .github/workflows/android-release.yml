@@ -24,6 +24,8 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.signed-apk.outputs.artifact-id }}
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
@@ -132,8 +134,69 @@ jobs:
               raise SystemExit('Неверная версия, идентификатор или режим Android-сборки')
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: signed-apk
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-android-release/
           if-no-files-found: error
           compression-level: 0
+
+  offline-smoke:
+    name: Install signed APK and read offline
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.apk.outputs.artifact_id }}
+          path: ${{ runner.temp }}/foliowake-android-release
+      - name: Install emulator and verify candidate
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chown "$(id -un)" /dev/kvm
+          fi
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-36;google_apis;x86_64'
+          (set +o pipefail; yes | "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
+          "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'build-tools;35.0.0' "$image"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
+            "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
+      - name: Import, read offline, and restore position
+        shell: bash
+        run: |
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/foliowake-android-avd"
+          artifacts="$RUNNER_TEMP/foliowake-android-smoke"
+          mkdir -p "$ANDROID_AVD_HOME" "$artifacts"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          serial=emulator-5554
+          printf 'no\n' | "$tools/avdmanager" create avd --name foliowake-smoke \
+            --package 'system-images;android-36;google_apis;x86_64' --device pixel_7
+          "$ANDROID_HOME/emulator/emulator" -avd foliowake-smoke -port 5554 -no-window \
+            -no-audio -no-boot-anim -no-snapshot -gpu software -accel on > "$artifacts/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 240 "$adb" -s "$serial" wait-for-device
+          timeout 240 bash -c 'until [[ $("$1" -s "$2" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' _ "$adb" "$serial"
+          "$adb" -s "$serial" shell wm dismiss-keyguard
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$adb" -s "$serial" shell settings put global "$setting" 0
+          done
+          python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" \
+            --artifacts "$artifacts" \
+            "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: foliowake-android-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/foliowake-android-smoke/
+          if-no-files-found: ignore
