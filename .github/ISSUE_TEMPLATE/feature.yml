@@ -1,0 +1,29 @@
+name: Улучшение
+description: Предложить новую возможность или изменение
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Проверьте [существующие задачи](https://github.com/mak-alex/foliowake/issues?q=is%3Aissue)
+        и [дорожную карту](https://github.com/mak-alex/foliowake/issues/13).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу вы хотите решить?
+      description: Опишите реальный сценарий и укажите, где вы столкнулись с ограничением.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Как должно работать улучшение?
+      description: Опишите ожидаемый результат. Если важно, укажите платформы, форматы файлов или работу без сети.
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Примеры и ссылки
+      description: Добавьте пример из другого приложения, снимок или ссылку на связанную задачу, если они помогут.

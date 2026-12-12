@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Руководство пользователя
+    url: https://github.com/mak-alex/foliowake/wiki
+    about: Установка, подключение сервера, книги и чтение без сети.
+  - name: Дорожная карта
+    url: https://github.com/mak-alex/foliowake/issues/13
+    about: Приоритеты проекта и ссылки на задачи.
