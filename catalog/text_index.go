@@ -28,6 +28,12 @@ CREATE TRIGGER IF NOT EXISTS text_parts_ad AFTER DELETE ON text_parts BEGIN
 END;
 `
 
+// TextScope ограничивает полнотекстовый индекс источником и/или полкой.
+type TextScope struct {
+	SourceID     string `json:"source_id,omitempty"`
+	CollectionID string `json:"collection_id,omitempty"`
+}
+
 // TextCoverage описывает полноту индекса среди доступных публикаций поддерживаемых форматов.
 type TextCoverage struct {
 	Eligible  int `json:"eligible"`
@@ -66,30 +72,37 @@ const currentTextDocuments = ` FROM books b LEFT JOIN text_archive_versions av O
  LEFT JOIN text_documents d ON d.book_id=b.id AND d.source_version=` + textSourceVersion + ` AND d.archive_version=COALESCE(av.version,'') `
 
 const textEligible = ` b.index_present=1 AND b.index_deleted=0 AND b.availability='present'
- AND b.account_id IN ('',@profile)
- AND b.format IN (SELECT value FROM json_each(@formats)) AND (@source='' OR b.source_id=@source) `
+ AND ` + bookVisibility + ` AND b.format IN (SELECT value FROM json_each(?)) AND (?='' OR b.source_id=?) `
 
-func textScope(ctx context.Context, sourceID string, formats []string) []any {
+func (s *Store) textScope(ctx context.Context, scope TextScope, formats []string) (string, []any, error) {
 	encoded, _ := json.Marshal(formats)
-	return []any{sql.Named("formats", string(encoded)), sql.Named("source", sourceID), sql.Named("profile", ProfileID(ctx))}
+	where, args, err := s.collectionBookFilter(ctx, scope.CollectionID)
+	return textEligible + where, append([]any{ProfileID(ctx), string(encoded), scope.SourceID, scope.SourceID}, args...), err
 }
 
 // TextCoverage сверяет готовые записи с действующими версиями источников.
-func (s *Store) TextCoverage(ctx context.Context, sourceID string, formats []string) (TextCoverage, error) {
+func (s *Store) TextCoverage(ctx context.Context, scope TextScope, formats []string) (TextCoverage, error) {
 	var out TextCoverage
-	err := s.db.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(d.state='indexed'),0),COALESCE(sum(d.state='no_text'),0)`+
-		currentTextDocuments+`WHERE `+textEligible, textScope(ctx, sourceID, formats)...).Scan(&out.Eligible, &out.Indexed, &out.NoText)
+	where, args, err := s.textScope(ctx, scope, formats)
+	if err != nil {
+		return out, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(d.state='indexed'),0),COALESCE(sum(d.state='no_text'),0)`+
+		currentTextDocuments+`WHERE `+where, args...).Scan(&out.Eligible, &out.Indexed, &out.NoText)
 	out.Unindexed = out.Eligible - out.Indexed - out.NoText
 	return out, err
 }
 
 // TextTargets отбирает ограниченную порцию публикаций без готового индекса текущей версии.
-func (s *Store) TextTargets(ctx context.Context, sourceID string, ids, formats []string, limit int) ([]TextTarget, error) {
+func (s *Store) TextTargets(ctx context.Context, scope TextScope, ids, formats []string, limit int) ([]TextTarget, error) {
+	where, args, err := s.textScope(ctx, scope, formats)
+	if err != nil {
+		return nil, err
+	}
 	encoded, _ := json.Marshal(ids)
-	args := append(textScope(ctx, sourceID, formats), sql.Named("all", len(ids) == 0), sql.Named("books", string(encoded)), sql.Named("limit", limit))
 	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.location,b.format,b.text_encoding,`+textSourceVersion+`,COALESCE(av.version,'')`+currentTextDocuments+
-		`WHERE `+textEligible+` AND d.book_id IS NULL AND (@all OR b.id IN (SELECT value FROM json_each(@books)))
-		ORDER BY b.source_id,b.archive,b.source_key LIMIT @limit`, args...)
+		`WHERE `+where+` AND d.book_id IS NULL AND (? OR b.id IN (SELECT value FROM json_each(?)))
+		ORDER BY b.source_id,b.archive,b.source_key LIMIT ?`, append(args, len(ids) == 0, string(encoded), limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -164,18 +177,22 @@ func recordArchiveTextVersion(ctx context.Context, tx *sql.Tx, sourceID, path, v
 }
 
 // SearchText возвращает совпадения с координатами исходных блоков и физическими страницами PDF.
-func (s *Store) SearchText(ctx context.Context, q, sourceID string, formats []string, limit, offset int) (Page[TextHit], error) {
+func (s *Store) SearchText(ctx context.Context, q string, scope TextScope, formats []string, limit, offset int) (Page[TextHit], error) {
 	limit = max(1, min(200, limit))
 	offset = max(0, offset)
 	out := Page[TextHit]{Items: []TextHit{}, Limit: limit, Offset: offset}
+	where, args, err := s.textScope(ctx, scope, formats)
+	if err != nil {
+		return out, err
+	}
 	match := searchTerms(q)
 	if match == "" {
 		return out, nil
 	}
 	from := ` FROM text_fts JOIN text_parts p ON p.id=text_fts.rowid JOIN text_documents d ON d.book_id=p.book_id
 		JOIN books b ON b.id=p.book_id LEFT JOIN text_archive_versions av ON av.source_id=b.source_id AND av.path=b.archive
-		WHERE text_fts MATCH @match AND d.source_version=` + textSourceVersion + ` AND d.archive_version=COALESCE(av.version,'') AND ` + textEligible
-	args := append(textScope(ctx, sourceID, formats), sql.Named("match", match))
+		WHERE text_fts MATCH ? AND d.source_version=` + textSourceVersion + ` AND d.archive_version=COALESCE(av.version,'') AND ` + where
+	args = append([]any{match}, args...)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
@@ -185,8 +202,7 @@ func (s *Store) SearchText(ctx context.Context, q, sourceID string, formats []st
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.title,d.content_id,p.chapter,p.block,p.page,p.offset,p.body,
-		instr(highlight(text_fts,0,char(1),char(2)),char(1))-1`+from+` ORDER BY rank,p.id LIMIT @limit OFFSET @offset`,
-		append(args, sql.Named("limit", limit), sql.Named("offset", offset))...)
+		instr(highlight(text_fts,0,char(1),char(2)),char(1))-1`+from+` ORDER BY rank,p.id LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return out, err
 	}

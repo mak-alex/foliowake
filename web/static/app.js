@@ -79,7 +79,7 @@ const S = {
   opds: null,
   metadataBooks: [],
   metadataPage: { offset: 0, requestedOffset: null, total: 0, loading: false, error: "" },
-  textSearch: { query: "", source: "", offset: 0, total: 0, items: [], loading: false },
+  textSearch: { query: "", source: "", collection: "", offset: 0, total: 0, items: [], notes: [], loading: false },
   authors: { query: "", offset: 0, items: [] },
   series: { query: "", offset: 0, items: [], author: "" },
   seriesOrder: null,
@@ -3761,28 +3761,45 @@ function textSearchHTML() {
   const scope = `<div class="segmented" aria-label="${esc(tr("Область поиска", "Search scope"))}">${btn("navigate", tr("Книги", "Books"), "book", "", 'data-view="library"')}${btn("navigate", tr("Текст", "Text"), "file", "active", 'data-view="text-search" aria-current="page"')}${btn("navigate", tr("Заметки", "Notes"), "notes", "", 'data-view="notes"')}</div>`;
   const sources = S.sources.filter((source) => ["files", "inpx"].includes(source.kind));
   const chooseSource = `<select id="text-search-source" aria-label="${esc(tr("Источник", "Source"))}">${option("", tr("Все источники", "All sources"), s.source)}${sources.map((source) => option(source.id, source.name, s.source)).join("")}</select>`;
-  const index = !S.mobileAccess && s.coverage && s.coverage.unindexed > 0 && s.source
+  const chooseShelf = S.collections.length ? `<select id="text-search-collection" aria-label="${esc(tr("Полка", "Shelf"))}">${option("", tr("Все полки", "All shelves"), s.collection)}${S.collections.map((collection) => option(collection.id, collection.name, s.collection)).join("")}</select>` : "";
+  const index = !S.mobileAccess && s.coverage && s.coverage.unindexed > 0 && (s.source || s.collection)
     ? btn("text-index", tr("Индексировать тексты", "Index book text"), "refresh", "outline")
     : "";
   const coverage = s.coverage ? `${tr("Обработано", "Processed")} ${n(s.coverage.indexed + s.coverage.no_text)} ${tr("из", "of")} ${n(s.coverage.eligible)} · ${tr("Нет текста", "No text")} ${n(s.coverage.no_text)}` : "";
   const results = s.items.map((item, i) => `<article class="panel"><h2>${btn("text-search-open", item.title, "book", "ghost", `data-index="${i}"`)}</h2><p>${esc(item.excerpt)}</p><small>${esc(item.position.page ? `${tr("Страница", "Page")} ${item.position.page}` : `${tr("Глава", "Chapter")} ${item.position.chapter + 1}`)}</small></article>`).join("");
-  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("text-search"), "", scope)}<div class="row wrap">${chooseSource}${index}</div><div role="status" class="muted">${esc(coverage)}</div><form class="row" id="text-search-form"><input id="text-search-query" class="grow" type="search" name="q" value="${esc(s.draft ?? s.query)}" aria-label="${esc(tr("Текст всех книг", "Book text"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search"))}</button></form>${s.error ? `<div class="error-box">${esc(s.error)} ${btn("text-search-retry", tr("Повторить", "Retry"))}</div>` : s.loading ? `<div role="status">${esc(tr("Загрузка…", "Loading…"))}</div>` : `<div class="stack">${results || (s.query ? `<p>${esc(tr("В индексированных текстах совпадений нет.", "No matches in the indexed text."))}</p>` : "")}</div>`}${s.total > textSearchPageSize ? `<div class="pagination">${btn("text-search-page", tr("Назад", "Previous"), "left", "small", s.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(s.offset + 1)}–${n(Math.min(s.total, s.offset + textSearchPageSize))} / ${n(s.total)}${btn("text-search-page", tr("Далее", "Next"), "right", "small", s.offset + textSearchPageSize >= s.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
+  const notes = s.notes.map((note) => `<article class="panel"><h3>${btn("goto-annotation", note.title || note.book_title, "notes", "ghost", `data-id="${esc(note.id)}"`)}</h3><p>${esc(note.text)}</p><small>${esc(note.book_title)}</small></article>`).join("");
+  const noteResults = s.collection && s.query ? `<div class="stack"><h2>${esc(tr("Заметки на полке", "Shelf notes"))}</h2>${notes || `<p>${esc(tr("В заметках совпадений нет.", "No matches in notes."))}</p>`}</div>` : "";
+  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("text-search"), "", scope)}<div class="row wrap">${chooseSource}${chooseShelf}${index}</div><div role="status" class="muted">${esc(coverage)}</div><form class="row" id="text-search-form"><input id="text-search-query" class="grow" type="search" name="q" value="${esc(s.draft ?? s.query)}" aria-label="${esc(s.collection ? tr("Тексты и заметки полки", "Shelf text and notes") : tr("Текст всех книг", "Book text"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search"))}</button></form>${s.error ? `<div class="error-box">${esc(s.error)} ${btn("text-search-retry", tr("Повторить", "Retry"))}</div>` : s.loading ? `<div role="status">${esc(tr("Загрузка…", "Loading…"))}</div>` : `<div class="stack">${results || (s.query ? `<p>${esc(tr("В индексированных текстах совпадений нет.", "No matches in the indexed text."))}</p>` : "")}${noteResults}</div>`}${s.total > textSearchPageSize ? `<div class="pagination">${btn("text-search-page", tr("Назад", "Previous"), "left", "small", s.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(s.offset + 1)}–${n(Math.min(s.total, s.offset + textSearchPageSize))} / ${n(s.total)}${btn("text-search-page", tr("Далее", "Next"), "right", "small", s.offset + textSearchPageSize >= s.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
+}
+
+function selectTextSearchScope(source, collection) {
+  Object.assign(S.textSearch, { source, collection, offset: 0, coverage: null });
+  return S.view === "text-search" ? loadTextSearch() : navigate("text-search");
 }
 
 async function loadTextSearch({ background = false } = {}) {
   const s = S.textSearch;
   const signal = abort("text-search");
-  const query = new URLSearchParams({ source_id: s.source, q: s.query, limit: textSearchPageSize, offset: s.offset });
+  const scope = { source_id: s.source, collection_id: s.collection };
+  const query = new URLSearchParams({ ...scope, q: s.query, limit: textSearchPageSize, offset: s.offset });
+  const noteQuery = new URLSearchParams({ collection_id: s.collection, q: s.query, kind: "note" });
   s.loading = true;
   s.error = "";
   if (S.view === "text-search") render();
   try {
-    const [coverage, hits] = await Promise.all([
-      api("/text-index?" + new URLSearchParams({ source_id: s.source }), { signal }),
+    const [coverage, hits, notes] = await Promise.all([
+      api("/text-index?" + new URLSearchParams(scope), { signal }),
       s.query ? api("/text-search?" + query, { signal, activity: background ? "background" : undefined }) : { items: [], total: 0 },
+      s.query && s.collection ? api("/annotations?" + noteQuery, { signal }) : { items: [] },
     ]);
+    if (signal.aborted) return;
+    if (scope.collection_id && (coverage.collection_id !== scope.collection_id ||
+      (s.query && (hits.collection_id !== scope.collection_id || notes.collection_id !== scope.collection_id)))) {
+      throw new Error(tr("Сервер не подтвердил поиск в этой полке.", "The server did not confirm the selected shelf for this search."));
+    }
     s.coverage = coverage;
     s.items = hits.items || [];
+    s.notes = notes.items || [];
     s.total = hits.total || 0;
   } catch (error) {
     if (!signal.aborted) s.error = error.message;
@@ -5001,8 +5018,8 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
         (session.content_id || session.position?.content_id)
     )
       pending = null;
-    const review = location?.status === "unresolved" ? annotation : null;
-    const pos = annotationPosition((!review && location?.position) || pending || session.position || {});
+    const unresolved = location?.status === "unresolved";
+    const pos = annotationPosition((!unresolved && location?.position) || pending || session.position || {});
     pos.content_id = session.content_id || session.position?.content_id || "";
     const fixed =
       hasCapability(session, "fixed_layout") || book.format === "pdf";
@@ -5018,7 +5035,7 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
       session,
       opening: false,
       position: pos,
-      annotationReview: linkedAnnotation ? null : review,
+      annotationReview: unresolved && annotation?.id && !linkedAnnotation ? annotation : null,
       confirmedPosition,
       lastSaved,
       chapter: clamp(
@@ -5029,10 +5046,12 @@ async function openBook(id, annotation, record = true, startPage = 0, linkedAnno
       page: clamp(pos.page || 1, 1, Math.max(1, session.pages || 1)),
       mode: fixed && hasCapability(session, "page_rendering") ? "pdf" : "text",
       comicMode: isComicFormat(book.format) ? S.config.reader.comic_mode || (book.format === "cbr" && mobileReader() ? "webtoon" : "ltr") : "",
-      pdfTarget: annotation && !review && pos.quote ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), scroll: true } : null,
+      pdfTarget: annotation && !unresolved && pos.quote ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), scroll: true } : null,
     });
     attached = true;
-    if (linkedAnnotation && review)
+    if (unresolved && !annotation?.id)
+      toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again."), "error");
+    else if (unresolved && linkedAnnotation)
       toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
@@ -7778,6 +7797,7 @@ function sourceMenu(id, anchor) {
 function collectionMenu(id, anchor) {
   showMenu(
     [
+      ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "edit-collection",
         label: tr("Изменить коллекцию", "Edit collection"),
@@ -8192,11 +8212,11 @@ async function action(name, el, event) {
       return loadTextSearch();
     case "text-search-open": {
       const hit = S.textSearch.items[Number(el.dataset.index)];
-      if (hit) return openBook(hit.book_id, hit.position);
+      if (hit) return openBook(hit.book_id, hit);
       return;
     }
     case "text-index":
-      await api("/text-index", { method: "POST", body: { source_id: S.textSearch.source } });
+      await api("/text-index", { method: "POST", body: { source_id: S.textSearch.source, collection_id: S.textSearch.collection } });
       return loadJobs();
     case "directory-retry":
       return loadDirectory(S.view);
@@ -8570,6 +8590,8 @@ async function action(name, el, event) {
       return collectionForm({ query: queryString(S.filter, false) });
     case "open-collection":
       return openSavedCollection(S.collections.find((c) => c.id === id));
+    case "search-collection":
+      return selectTextSearchScope("", id);
     case "delete-collection":
       return confirmAction(
         tr("Удалить полку?", "Delete this shelf?"),
@@ -8641,6 +8663,7 @@ async function action(name, el, event) {
       const annotation =
         S.annotations.find((a) => a.id === id) ||
         S.selectedAnnotations.find((a) => a.id === id) ||
+        S.textSearch.notes.find((a) => a.id === id) ||
         S.reader?.annotations.find((a) => a.id === id);
       if (!annotation) return;
       const r = S.reader, view = S.view;
@@ -8665,7 +8688,7 @@ async function action(name, el, event) {
     case "reattach-annotation": {
       const r = S.reader;
       const annotation = r?.annotationReview;
-      if (!annotation) return;
+      if (!annotation?.id) return;
       readCurrentPosition();
       const position = annotationPosition(selectedPassage()?.position || r.position);
       return confirmAction(
@@ -9290,9 +9313,9 @@ document.addEventListener("change", (e) => {
     S.notesKind = t.value;
     fire(loadAnnotations());
   } else if (t.id === "text-search-source") {
-    S.textSearch.source = t.value;
-    S.textSearch.offset = 0;
-    fire(loadTextSearch());
+    fire(selectTextSearchScope(t.value, ""));
+  } else if (t.id === "text-search-collection") {
+    fire(selectTextSearchScope("", t.value));
   } else if (t.id === "source-kind") updateSourceFields();
   else if (t.dataset.preferredLanguage !== undefined) {
     const values = new Set(S.settingsDraft.library.languages || []);

@@ -12,7 +12,7 @@ import (
 func (m *model) openTextSearch(query string) {
 	from := m.view
 	m.enqueue("text-coverage", func(ctx context.Context) (any, error) {
-		return m.app.TextCoverage(ctx, "")
+		return m.app.TextCoverage(ctx, catalog.TextScope{})
 	}, func(m *model, value any, err error) {
 		if m.view != from || m.dialog != nil {
 			return
@@ -42,11 +42,11 @@ func (m *model) findIndexedText(query string, offset int) {
 		coverage catalog.TextCoverage
 	}
 	m.enqueue("text-search", func(ctx context.Context) (any, error) {
-		page, err := m.app.SearchText(ctx, query, "", limit, offset)
+		page, err := m.app.SearchText(ctx, query, catalog.TextScope{}, limit, offset)
 		if err != nil {
 			return nil, err
 		}
-		coverage, err := m.app.TextCoverage(ctx, "")
+		coverage, err := m.app.TextCoverage(ctx, catalog.TextScope{})
 		return results{page, coverage}, err
 	}, func(m *model, value any, err error) {
 		if m.view != from || m.dialog != form {
@@ -89,8 +89,8 @@ func (m *model) selectTextIndexSource() {
 }
 
 func (m *model) startTextIndex(sourceID string) {
-	m.mutate(func(context.Context) (any, error) {
-		return m.app.IndexText(service.TextIndexSelection{SourceID: sourceID})
+	m.mutate(func(ctx context.Context) (any, error) {
+		return m.app.IndexText(ctx, service.TextIndexSelection{TextScope: catalog.TextScope{SourceID: sourceID}})
 	}, func(m *model, _ any, err error) {
 		if err != nil {
 			m.failure(err)

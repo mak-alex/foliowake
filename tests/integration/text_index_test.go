@@ -3,6 +3,7 @@ package integration
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"libreshelf/book"
 	"libreshelf/catalog"
@@ -62,6 +63,112 @@ func corpusPDF(text bool) []byte {
 	}
 	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
 	return b.Bytes()
+}
+
+func TestShelfSearchScopesTextNotesAndIndexJobs(t *testing.T) {
+	ctx := t.Context()
+	app := newApp(t, t.TempDir())
+	handler := httpapi.New(app)
+	const phrase = "riverstone"
+	add := func(name, body string) string {
+		t.Helper()
+		book, err := app.ImportBook(ctx, name+".txt", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return book.ID
+	}
+	first := add("alpha", "A first riverstone paragraph.")
+	second := add("beta", "A second riverstone paragraph.")
+	if err := app.Catalog.SetMetadata(ctx, second, book.Metadata{Title: "Beta Reader"}, true); err != nil {
+		t.Fatal(err)
+	}
+	save := func(shelf catalog.Collection) catalog.Collection {
+		t.Helper()
+		result, err := app.Catalog.SaveCollection(ctx, shelf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	manual := save(catalog.Collection{Name: "One shelf"})
+	if err := app.Catalog.AddToCollection(ctx, manual.ID, []string{first}); err != nil {
+		t.Fatal(err)
+	}
+	smart := save(catalog.Collection{Name: "Smart shelf", Query: "q=Beta"})
+	for _, id := range []string{first, second} {
+		if _, err := app.Catalog.AddAnnotation(ctx, id, catalog.Annotation{Kind: "note", Text: phrase}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := catalog.WithProfile(ctx, catalog.NewID())
+	if _, err := app.Catalog.AddAnnotation(other, first, catalog.Annotation{Kind: "note", Text: phrase}); err != nil {
+		t.Fatal(err)
+	}
+	private, err := app.Catalog.SaveCollection(other, catalog.Collection{Name: "Private shelf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage := func(id string, want textCoverage) {
+		t.Helper()
+		var got textCoverage
+		decodeResponse(t, apiRequest(t, handler, http.MethodGet, "/api/v1/text-index?collection_id="+id, nil), &got)
+		if got != want {
+			t.Fatalf("shelf coverage: got %+v, want %+v", got, want)
+		}
+	}
+	index := func(id string) {
+		t.Helper()
+		var job jobs.Snapshot
+		decodeResponse(t, apiRequest(t, handler, http.MethodPost, "/api/v1/text-index", map[string]string{"collection_id": id}), &job)
+		if done := awaitJob(t, app, job); done.State != "completed" {
+			t.Fatal(done)
+		}
+	}
+	coverage(manual.ID, textCoverage{Eligible: 1, Unindexed: 1})
+	blocked, release := context.WithCancel(ctx)
+	defer release()
+	for range app.Config().Indexing.Workers {
+		if _, err := app.Jobs.Submit("test", "worker gate", "", func(context.Context, *jobs.Progress) error {
+			<-blocked.Done()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cancelled jobs.Snapshot
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, "/api/v1/text-index", map[string]string{"collection_id": manual.ID}), &cancelled)
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, "/api/v1/jobs/"+cancelled.ID+"/cancel", map[string]any{}), &cancelled)
+	if done := awaitJob(t, app, cancelled); done.State != "cancelled" {
+		t.Fatal(done)
+	}
+	release()
+	coverage(manual.ID, textCoverage{Eligible: 1, Unindexed: 1})
+	index(manual.ID)
+	coverage(manual.ID, textCoverage{Eligible: 1, Indexed: 1})
+	coverage(smart.ID, textCoverage{Eligible: 1, Unindexed: 1})
+	index(smart.ID)
+	for shelf, id := range map[string]string{manual.ID: first, smart.ID: second} {
+		qs := "?collection_id=" + shelf + "&q=" + phrase
+		var hits catalog.Page[textHit]
+		decodeResponse(t, apiRequest(t, handler, http.MethodGet, "/api/v1/text-search"+qs, nil), &hits)
+		if hits.Total != 1 || len(hits.Items) != 1 || hits.Items[0].BookID != id || hits.Items[0].Position.ContentID == "" {
+			t.Fatalf("text hits for shelf %s: %+v", shelf, hits)
+		}
+		var notes struct{ Items []catalog.Annotation }
+		decodeResponse(t, apiRequest(t, handler, http.MethodGet, "/api/v1/annotations?kind=note&"+strings.TrimPrefix(qs, "?"), nil), &notes)
+		if len(notes.Items) != 1 || notes.Items[0].BookID != id {
+			t.Fatalf("note hits for shelf %s: %+v", shelf, notes)
+		}
+	}
+	if response := apiRequest(t, handler, http.MethodPost, "/api/v1/text-index", map[string]string{"collection_id": private.ID}); response.Code != http.StatusNotFound {
+		t.Fatalf("foreign shelf index: HTTP %d", response.Code)
+	}
+	for _, path := range []string{"text-index", "text-search", "annotations"} {
+		if response := apiRequest(t, handler, http.MethodGet, "/api/v1/"+path+"?q="+phrase+"&collection_id="+private.ID, nil); response.Code != http.StatusNotFound {
+			t.Fatalf("foreign shelf %s: HTTP %d", path, response.Code)
+		}
+	}
 }
 
 func TestCorpusTextSearchTracksCoverageAndFileVersion(t *testing.T) {

@@ -252,11 +252,11 @@ func (s *Store) AddAnnotation(ctx context.Context, id string, a Annotation) (Ann
 
 // Annotations возвращает заметки с ограничением, пригодным для интерактивного поиска.
 func (s *Store) Annotations(ctx context.Context, bookID, kind, q string) ([]Annotation, error) {
-	return s.AnnotationsWithTag(ctx, bookID, kind, q, "")
+	return s.AnnotationsWithTag(ctx, bookID, kind, q, "", "")
 }
 
-// AnnotationsWithTag добавляет точное совпадение тега к поиску заметок.
-func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag string) ([]Annotation, error) {
+// AnnotationsWithTag ограничивает поиск заметок указанным тегом и полкой.
+func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag, collectionID string) ([]Annotation, error) {
 	query := `SELECT ` + annotationColumns + ` FROM annotations a JOIN books b ON b.id=a.book_id WHERE a.account_id=?`
 	args := []any{ProfileID(ctx)}
 	if bookID != "" {
@@ -267,8 +267,12 @@ func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag str
 		query += ` AND a.kind=?`
 		args = append(args, kind)
 	}
-	query += ` ORDER BY a.updated_at DESC LIMIT 10000`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	scope, scopeArgs, err := s.collectionBookFilter(ctx, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	query += scope + ` ORDER BY a.updated_at DESC LIMIT 10000`
+	rows, err := s.db.QueryContext(ctx, query, append(args, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +390,7 @@ func (s *Store) SaveCollectionCompare(ctx context.Context, c Collection, base *C
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if base != nil || absent {
-		current, err := s.collectionDetails(ctx, c.ID)
+		current, err := s.CollectionDetails(ctx, c.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return c, err
 		}
@@ -418,7 +422,7 @@ func (s *Store) DeleteCollectionCompare(ctx context.Context, id string, base *Co
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if base != nil {
-		current, err := s.collectionDetails(ctx, id)
+		current, err := s.CollectionDetails(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -433,7 +437,8 @@ func (s *Store) DeleteCollectionCompare(ctx context.Context, id string, base *Co
 	return err
 }
 
-func (s *Store) collectionDetails(ctx context.Context, id string) (Collection, error) {
+// CollectionDetails возвращает описание полки текущего профиля.
+func (s *Store) CollectionDetails(ctx context.Context, id string) (Collection, error) {
 	var current Collection
 	err := s.db.QueryRowContext(ctx, `SELECT name,description,query FROM collections WHERE id=? AND account_id=?`, id, ProfileID(ctx)).Scan(&current.Name, &current.Description, &current.Query)
 	return current, err

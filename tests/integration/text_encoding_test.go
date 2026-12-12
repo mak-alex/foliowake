@@ -68,7 +68,7 @@ func TestBookTextEncodingPreviewIsReadOnlyAndSavedOverrideSurvivesRestart(t *tes
 	if done := awaitJob(t, app, indexing); done.State != "completed" {
 		t.Fatal(done)
 	}
-	if page, err := app.SearchText(ctx, "привет", "", 20, 0); err != nil || page.Total != 1 {
+	if page, err := app.SearchText(ctx, "привет", catalog.TextScope{}, 20, 0); err != nil || page.Total != 1 {
 		t.Fatalf("исходный текст отсутствует в индексе: %+v, %v", page, err)
 	}
 	if invalid := apiRequest(t, handler, http.MethodPut, base+"/text-encoding", map[string]string{"encoding": "unsupported"}); invalid.Code != http.StatusBadRequest {
@@ -79,7 +79,7 @@ func TestBookTextEncodingPreviewIsReadOnlyAndSavedOverrideSurvivesRestart(t *tes
 	if applied["text_encoding"] != "windows-1251" {
 		t.Fatalf("сохранённая кодировка не добавлена в книгу: %+v", applied)
 	}
-	if page, err := app.SearchText(ctx, "привет", "", 20, 0); err != nil || page.Total != 0 {
+	if page, err := app.SearchText(ctx, "привет", catalog.TextScope{}, 20, 0); err != nil || page.Total != 0 {
 		t.Fatalf("поиск выдаёт прежнее декодирование: %+v, %v", page, err)
 	}
 	var later service.ReadingSession
