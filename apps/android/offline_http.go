@@ -308,17 +308,15 @@ func (s *readerSession) listLocal(w http.ResponseWriter, r *http.Request, contin
 	query := r.URL.Query()
 	l := s.local
 	l.mu.Lock()
-	items := l.localBooksLocked(query, continued)
+	items, shelf := l.localBooksLocked(query, continued)
 	var removed []string
 	shelfBooks := query.Get("collection_id") != "" && query.Get("search_scope") == "device"
-	if id := query.Get("collection_id"); shelfBooks {
-		if shelf, ok := l.shelf(id); ok && !shelf.Deleted && shelf.Collection.Query == "" {
-			for id, added := range shelf.Changes {
-				if !added {
-					removed = append(removed, id)
-					if remote := l.books[id].RemoteID; remote != "" {
-						removed = append(removed, remote)
-					}
+	if shelfBooks && shelf.Collection.Query == "" {
+		for id, added := range shelf.Changes {
+			if !added {
+				removed = append(removed, id)
+				if remote := l.books[id].RemoteID; remote != "" {
+					removed = append(removed, remote)
 				}
 			}
 		}
@@ -355,10 +353,11 @@ func boundedInt(value string, fallback, low, high int) int {
 func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecord {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.localBooksLocked(query, continued)
+	items, _ := l.localBooksLocked(query, continued)
+	return items
 }
 
-func (l *localLibrary) localBooksLocked(query url.Values, continued bool) []localRecord {
+func (l *localLibrary) localBooksLocked(query url.Values, continued bool) ([]localRecord, shelfSnapshot) {
 	items := []localRecord{}
 	var shelf shelfSnapshot
 	var rule *localRule
@@ -366,12 +365,18 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) []loca
 		var ok bool
 		shelf, ok = l.shelf(id)
 		if !ok || shelf.Deleted {
-			return items
+			return items, shelfSnapshot{}
 		}
 		if shelf.Collection.Query != "" {
 			conditions, err := url.ParseQuery(strings.TrimPrefix(shelf.Collection.Query, "?"))
 			if err != nil {
-				return items
+				return items, shelfSnapshot{}
+			}
+			if memberID := conditions.Get("collection_id"); memberID != "" {
+				shelf, ok = l.shelf(memberID)
+				if !ok || shelf.Deleted || shelf.Collection.Query != "" {
+					return items, shelfSnapshot{}
+				}
 			}
 			for key, value := range query {
 				conditions[key] = value
@@ -381,7 +386,7 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) []loca
 	}
 	if raw := query.Get("rules"); raw != "" {
 		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &rule) != nil || rule == nil {
-			return items
+			return items, shelfSnapshot{}
 		}
 	}
 	issue, issueSearch := book.ParseComicIssueSearch(query.Get("q"))
@@ -479,7 +484,7 @@ func (l *localLibrary) localBooksLocked(query url.Values, continued bool) []loca
 		}
 		return strings.Compare(strings.ToLower(a.Metadata.Title), strings.ToLower(b.Metadata.Title))
 	})
-	return items
+	return items, shelf
 }
 
 func (s *readerSession) localFacets(w http.ResponseWriter) {

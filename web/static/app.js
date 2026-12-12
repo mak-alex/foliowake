@@ -1923,6 +1923,7 @@ let androidLibrarySearch;
 const androidSearchAccount = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
 const androidCatalogGrouped = () => androidClient && S.view === "library" && !S.filter.device &&
   !!(S.filter.collection_id || S.filter.q?.trim());
+const androidSearchShelf = () => S.filter.collection_id && S.collections.find(({ id }) => id === S.filter.collection_id);
 function androidSearchKey() {
   return androidCatalogGrouped()
     ? JSON.stringify([androidSearchAccount(), queryString({ ...S.filter, q: S.filter.q?.trim() }, false)]) : "";
@@ -1953,7 +1954,7 @@ function androidSearchBooks(search) {
     return !search.collectionID || !duplicate;
   });
   const localISBN = search.collectionID ? null : new Set(local.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
-  return [local, serverVisible() && (!search.collectionID || device.ready)
+  return [local, search.online && serverVisible() && (!search.collectionID || device.ready)
     ? server.items.filter((book) => !localIDs.has(book.id) && !search.onDeviceIDs?.has(book.id) &&
       !localISBN?.has(isbnSearchKey(book.metadata))) : []];
 }
@@ -1963,11 +1964,11 @@ function androidSearchHTML() {
   const rows = androidSearchBooks(search);
   const groupHTML = search.groups.map((group, index) => {
     const books = rows[index].map(visibleBookState).filter((book) => stateMatchesCatalog(book.state));
-    const available = group.id === "device" || serverVisible();
+    const available = group.id === "device" || search.online && serverVisible();
     const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
     const attrs = `data-search-target="${group.id}"`;
     const loading = group.pending || search.collectionID && group.id === "server" && !search.groups[0].ready;
-    const status = !available ? tr("Сервер недоступен", "Server unavailable")
+    const status = !available ? search.shelfStatus || tr("Сервер недоступен", "Server unavailable")
       : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…") : tr("Ищем…", "Searching…"))
       : group.error ? group.error : books.length ? "" : tr("Совпадений нет", "No matches");
     const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
@@ -1994,11 +1995,17 @@ function androidOPDSSearchHTML() {
   return libraryOPDSHTML() || `<section class="stack"><h2>OPDS</h2><p class="muted">${esc(status)}</p></section>`;
 }
 async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
-  if (group.pending || search.key !== androidSearchKey()) return;
+  if (group.pending || search.key !== androidSearchKey() || group.id === "server" && !(search.online && serverVisible())) return;
   const controller = group.controller = new AbortController();
   group.pending = true;
   group.error = "";
-  const params = new URLSearchParams(queryString({ ...S.filter, q: S.filter.q?.trim(), limit: pageSize(), offset }));
+  let params = new URLSearchParams(queryString({ ...S.filter, q: S.filter.q?.trim(), limit: pageSize(), offset }));
+  const legacyShelf = group.id === "device" && S.android?.offline_writes === false && androidSearchShelf();
+  if (legacyShelf?.query && !legacyShelf.sync_pending && !legacyShelf.sync_conflict) {
+    // Старый сервер не передаёт снимки полок в локальный каталог.
+    params.delete("collection_id");
+    params = new URLSearchParams(queryString({ ...parseQuery(legacyShelf.query), ...parseQuery(params) }));
+  }
   params.set("search_scope", group.id);
   if (group.id === "device") params.set("device", "true");
   const active = () => androidLibrarySearch === search && search.key === androidSearchKey() && !controller.signal.aborted;
@@ -2034,7 +2041,10 @@ async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
   }
 }
 function loadAndroidSearch(reset, interactive) {
-  const key = androidSearchKey(), online = serverVisible(), uploads = S.android?.imports?.sent || 0;
+  const key = androidSearchKey(), uploads = S.android?.imports?.sent || 0;
+  const shelf = androidSearchShelf();
+  const shelfStatus = shelf?.query ? collectionSyncMessage(shelf) : "";
+  const online = serverVisible() && !shelfStatus;
   let search = androidLibrarySearch;
   const fresh = !search || search.key !== key;
   if (fresh) {
@@ -2051,6 +2061,10 @@ function loadAndroidSearch(reset, interactive) {
     if (reset) libraryScroll = 0;
   }
   const [device, server] = search.groups;
+  const wasOnline = search.online;
+  search.online = online;
+  if (shelfStatus && !search.shelfStatus) Object.assign(server, { items: [], total: 0, offset: 0, error: "" });
+  search.shelfStatus = shelfStatus;
   const shelfChanged = search.collectionID && search.shelfRevision !== S.android?.shelf_revision;
   const refreshShelf = search.collectionID && interactive;
   const resultsChanged = search.stateVersion !== bookStateVersion || search.uploads !== uploads || shelfChanged;
@@ -2067,13 +2081,12 @@ function loadAndroidSearch(reset, interactive) {
     search.downloaded = S.android?.downloaded;
     fire(fetchAndroidSearchGroup(search, device));
   }
-  if (!online && search.online) {
+  if (!online && wasOnline) {
     server.controller?.abort();
     server.pending = false;
     S.books = device.items;
   }
-  if (online && (fresh || resultsChanged || refreshShelf || !search.online)) fire(fetchAndroidSearchGroup(search, server));
-  search.online = online;
+  if (online && (fresh || resultsChanged || refreshShelf || !wasOnline)) fire(fetchAndroidSearchGroup(search, server));
   S.loading = search.groups.some((group) => group.pending);
   catalogDirty = false;
   render({ keepScroll: !fresh });
@@ -2262,6 +2275,7 @@ async function refreshCollections() {
   if (JSON.stringify(items) === JSON.stringify(S.collections)) return;
   S.collections = items;
   updateCollectionsView();
+  if (androidCatalogGrouped() && S.filter.collection_id) fire(loadBooks({ background: true }));
 }
 
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
@@ -2710,7 +2724,8 @@ async function loadHome() {
         if (pins.length) {
           const result = await api("/collections", { signal });
           if (!current() || !acceptCollectionRevision(result)) return;
-          items = result.items.filter((collection) => pins.includes(collection.id));
+          S.collections = result.items;
+          items = S.collections.filter((collection) => pins.includes(collection.id));
         }
       } else {
         const path = key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
@@ -4115,15 +4130,20 @@ async function collectionForm(c = {}) {
 
 function openSavedCollection(collection) {
   if (!collection) return;
-  const filters = collection.query ? parseQuery(collection.query) : { collection_id: collection.id };
+  const query = collection.query && parseQuery(collection.query);
+  const filters = androidClient && query ? {
+    collection_id: collection.id,
+    sort: query.sort || "added",
+    include_deleted: query.include_deleted === "true",
+    device: query.device === "true" || undefined,
+  } : query || { collection_id: collection.id };
   delete filters.limit;
   delete filters.offset;
-  if (androidClient && collection.query && collection.sync_pending) filters.device = true;
   return openCatalogScope({ language: [], include_deleted: false, availability: "", ...filters });
 }
-function collectionSyncStatus(collection) {
-  if (collection.sync_conflict) return `<small class="muted">${esc(tr("Не удалось синхронизировать коллекцию", "Could not sync the collection"))}</small>`;
-  if (collection.sync_pending && S.android?.connected) return `<small class="muted">${esc(tr("Ожидает синхронизации", "Waiting to sync"))}</small>`;
+function collectionSyncMessage(collection) {
+  if (collection.sync_conflict) return tr("Не удалось синхронизировать коллекцию", "Could not sync the collection");
+  if (collection.sync_pending && S.android?.connected) return tr("Ожидает синхронизации", "Waiting to sync");
   return "";
 }
 function collectionsListHTML() {
@@ -4132,7 +4152,8 @@ function collectionsListHTML() {
     const deleting = deletingCollections.has(collectionDeleteKey(c.id));
     const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
     const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf");
-    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+    const sync = collectionSyncMessage(c);
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
   }).join("")}</div>`;
 }
 
