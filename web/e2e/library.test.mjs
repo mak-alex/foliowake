@@ -1532,16 +1532,17 @@ test("browser-series-order Рекомендация открывает всю с
   await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
 });
 
-test("browser-comic-preview Проверка источника позволяет пропустить или исправить неоднозначный выпуск", { timeout: 30000 }, async (t) => {
+test("browser-comic-preview Проверка источника, исправление выпуска и поиск по варианту серии", { timeout: 30000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const root = join(temp, "Тихий порт");
   const names = ["Тихий порт 02-03.cbz", "Тихий порт #04 и #05.cbz"];
+  const seventh = "Тихий порт #7";
   await mkdir(root);
   await runCLI("python3", ["-c", `import base64, sys, zipfile
 for filename in sys.argv[1:]:
     with zipfile.ZipFile(filename, "w") as archive:
         archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII="))
-`, ...names.map((name) => join(root, name))]);
+`, ...[...names, seventh + ".cbz"].map((name) => join(root, name))]);
   const origin = new URL(page.url()).origin;
   const catalog = async () => (await (await page.request.get(origin + "/api/v1/books")).json()).items;
   await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
@@ -1622,6 +1623,39 @@ for filename in sys.argv[1:]:
   assert.equal(corrected.metadata.series_number, "02");
   assert.equal(corrected.metadata.series_volume, "1");
   assert.equal(corrected.metadata_state, "manual");
+
+  await openSource();
+  const aliases = dialog.getByRole("textbox", { name: /Варианты названий серий комиксов/ });
+  const variant = "Quiet Harbor";
+  const rule = variant + " => Тихий порт";
+  await aliases.fill(rule);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Источник сохранён", { exact: true }).waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  await openSource();
+  assert.equal(await aliases.inputValue(), rule);
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+
+  async function searchAlias(query) {
+    const searched = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/v1/books" && url.searchParams.get("q") === query;
+    });
+    await catalogSearch(page).fill(query);
+    return (await searched).json();
+  }
+  const matches = await searchAlias(variant);
+  assert.equal(matches.total, 2);
+  const anotherIssue = page.locator(".book-card").getByText(seventh, { exact: true });
+  await anotherIssue.waitFor();
+  const exact = await searchAlias(variant + " #2");
+  assert.equal(exact.total, 1);
+  assert.equal(exact.items[0].id, bookID);
+  assert.equal(exact.items[0].metadata.series, "Тихий порт");
+  assert.equal(exact.items[0].metadata.series_number, "02");
+  await page.locator(".book-card").getByText(corrected.metadata.title, { exact: true }).waitFor();
+  await anotherIssue.waitFor({ state: "detached" });
 });
 
 test("browser-15 Предпросмотр перепривязки сохраняет книгу и закладку", { timeout: 45000 }, async (t) => {
