@@ -85,6 +85,7 @@ type localRecord struct {
 	State          recordState    `json:"state"`
 	Downloaded     bool           `json:"downloaded,omitempty"`
 	DeviceBook     bool           `json:"device_book,omitempty"`
+	SearchRemoteID string         `json:"search_remote_id,omitempty"`
 }
 
 type localBook struct {
