@@ -2759,16 +2759,19 @@ test("browser-mobile-drawer Касание вне панели фильтров 
   const sidebar = page.getByRole("complementary", { name: "Навигация и фильтры" });
   for (const origin of [backend, android]) {
     await page.goto(origin);
-    const card = page.locator(".book-card").nth(1);
-    await card.scrollIntoViewIfNeeded();
     await toggle.tap();
     await sidebar.waitFor();
     await sidebar.locator("summary").filter({ hasText: "Жанры" }).tap();
-    assert.equal(await sidebar.isVisible(), true);
-    const book = await card.boundingBox();
-    assert.ok(book.y + 12 >= 0 && book.y + 12 < page.viewportSize().height);
-    assert.ok(book.x + book.width - 10 > (await sidebar.boundingBox()).width);
-    await page.touchscreen.tap(book.x + book.width - 10, book.y + 12);
+    const point = await page.waitForFunction(() => {
+      const card = document.querySelectorAll(".book-card")[1];
+      if (!card) return null;
+      card.scrollIntoView({ block: "nearest" });
+      const { right, top } = card.getBoundingClientRect();
+      const x = right - 10, y = top + 12;
+      return document.elementFromPoint(x, y)?.matches(".sidebar-backdrop") ? { x, y } : null;
+    });
+    const { x, y } = await point.jsonValue();
+    await page.touchscreen.tap(x, y);
     await sidebar.waitFor({ state: "hidden" });
     assert.equal(await page.locator(".inspector.drawer-open").count(), 0);
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
