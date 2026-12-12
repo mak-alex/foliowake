@@ -579,9 +579,8 @@ test("browser-discovery-opds Лента новых поступлений сле
 });
 
 async function readText(page) {
-  const text = page.frameLocator("#book-frame").locator("body");
+  const text = page.frameLocator("#book-frame").locator("body", { hasText: /\S/ });
   await text.waitFor({ state: "visible" });
-  assert.ok((await text.innerText()).trim(), "Ридер отрисовал текст книги");
   return text;
 }
 
