@@ -26,6 +26,9 @@ type Membership struct {
 
 // OpenSnapshotSource открывает каталог закрытого профиля исключительно на чтение.
 func OpenSnapshotSource(ctx context.Context, path string) (*Store, error) {
+	if err := registerComicQueries(); err != nil {
+		return nil, err
+	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
