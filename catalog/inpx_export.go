@@ -3,14 +3,27 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"os"
 
 	"libreshelf/source"
 )
 
 // EnumerateINPX читает согласованную выборку физического каталога и сводит одну книгу по её местоположению.
 func (s *Store) EnumerateINPX(ctx context.Context, sourceID string, comics bool, yield func(source.Entry) error) error {
+	return s.enumerateINPX(ctx, sourceID, comics, bookVisibility, yield)
+}
+
+// EnumeratePrivateINPX ограничивает экспорт собственными книгами проверенного профиля.
+func (s *Store) EnumeratePrivateINPX(ctx context.Context, sourceID string, comics bool, yield func(source.Entry) error) error {
+	if !ValidProfileID(ProfileID(ctx)) || sourceID == "" {
+		return os.ErrPermission
+	}
+	return s.enumerateINPX(ctx, sourceID, comics, `b.account_id=?`, yield)
+}
+
+func (s *Store) enumerateINPX(ctx context.Context, sourceID string, comics bool, visibility string, yield func(source.Entry) error) error {
 	query := `SELECT b.id,b.library_id,b.metadata,b.location,b.format,b.size,b.added_at
-		FROM books b WHERE ` + inpxExportRow("b") + ` AND ` + bookVisibility + ` AND ` + inpxComicRow("b") + `=?`
+		FROM books b WHERE ` + inpxExportRow("b") + ` AND ` + visibility + ` AND ` + inpxComicRow("b") + `=?`
 	args := []any{ProfileID(ctx), comics}
 	if sourceID != "" {
 		query += ` AND b.source_id=?`
