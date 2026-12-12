@@ -49,7 +49,11 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 	if err != nil {
 		return result, err
 	}
-	info, err := os.Stat(root)
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return result, err
+	}
+	info, err := os.Stat(canonicalRoot)
 	if err != nil {
 		return result, err
 	}
@@ -89,6 +93,8 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 	}
 	defer os.Remove(file.Name())
 	count := 0
+	var aliasDirectory, relativeDirectory, aliasFile string
+	var aliasFileIsLink bool
 	entries := func(yield func(source.Entry) error) error {
 		return enumerate(ctx, sourceID, kind == "comics", func(entry source.Entry) error {
 			if control != nil && count%128 == 0 {
@@ -105,7 +111,28 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 			}
 			rel, err := filepath.Rel(root, filename)
 			if err != nil || !filepath.IsLocal(rel) || rel == "." {
-				return nil
+				dir := filepath.Dir(filename)
+				if dir != aliasDirectory {
+					aliasDirectory = dir
+					relativeDirectory = inpxExportAliasDirectory(canonicalRoot, info, dir)
+				}
+				if relativeDirectory == "" {
+					return nil
+				}
+				if filename != aliasFile {
+					aliasFile = filename
+					stat, err := os.Lstat(filename)
+					aliasFileIsLink = err == nil && stat.Mode()&os.ModeSymlink != 0
+				}
+				if aliasFileIsLink {
+					return nil
+				}
+				rel = filepath.Join(relativeDirectory, filepath.Base(filename))
+			}
+			if entry.Location.Archive != "" {
+				entry.Location.Archive = rel
+			} else {
+				entry.Location.Path = rel
 			}
 			if err := yield(entry); err != nil {
 				return err
@@ -132,13 +159,13 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 		if err := control.checkpoint(); err != nil {
 			return result, err
 		}
-		after, err := os.Stat(root)
-		if err != nil {
-			return result, err
-		}
-		if !os.SameFile(info, after) {
-			return result, errors.New("папка книг стала недоступна во время экспорта INPX")
-		}
+	}
+	after, err := os.Stat(root)
+	if err != nil {
+		return result, err
+	}
+	if !os.SameFile(info, after) {
+		return result, errors.New("папка книг изменилась во время экспорта INPX")
 	}
 	commit := func() error {
 		if err := ctx.Err(); err != nil {
@@ -165,4 +192,43 @@ func exportINPX(ctx context.Context, enumerate func(context.Context, string, boo
 		return result, err
 	}
 	return INPXExportResult{Format: kind, Records: count, Output: output}, nil
+}
+
+// Относительный суффикс должен совпасть, чтобы разрешать псевдоним корня, а не ссылки внутри коллекции.
+func inpxExportAliasDirectory(root string, rootInfo os.FileInfo, directory string) string {
+	existing := directory
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) || existing == filepath.Dir(existing) {
+			return ""
+		}
+		existing = filepath.Dir(existing)
+	}
+	actual, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(root, actual)
+	if err != nil || !filepath.IsLocal(rel) {
+		return ""
+	}
+	ancestor := existing
+	for suffix := rel; suffix != "."; suffix = filepath.Dir(suffix) {
+		if filepath.Base(ancestor) != filepath.Base(suffix) {
+			return ""
+		}
+		ancestor = filepath.Dir(ancestor)
+	}
+	if ancestor != root {
+		info, err := os.Stat(ancestor)
+		if err != nil || !os.SameFile(rootInfo, info) {
+			return ""
+		}
+	}
+	remaining, err := filepath.Rel(existing, directory)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(rel, remaining)
 }

@@ -42,7 +42,7 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 	if check.path != def.Path {
 		check = inpxCheck{}
 	}
-	rootKey := source.StableKey(root)
+	rootKey := inpxPublicationRootKey(root)
 	items := []INPXStatus{{Kind: "books"}, {Kind: "comics"}}
 	for i, revision := range []int64{revisions.Books, revisions.Comics} {
 		item := &items[i]

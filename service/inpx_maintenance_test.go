@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,6 +158,93 @@ func TestMaintainINPXIncludesSharedImportsOnly(t *testing.T) {
 	waitMaintainedINPX(t, app, def, "books", 2)
 }
 
+func TestMaintainINPXRebuildsPreviousEmptyPublication(t *testing.T) {
+	ctx := t.Context()
+	base, data := t.TempDir(), t.TempDir()
+	root, alias := filepath.Join(base, "collection"), filepath.Join(base, "alias")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "one.txt"), []byte("Тестовая книга"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(ctx, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+		t.Fatalf("initial scan: %+v %v", done, err)
+	}
+	def.Path = alias
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := app.Catalog.INPXRevisions(ctx, def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(data, "indices", inpxIndexKey(ctx, def.ID))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for kind, revision := range map[string]int64{"books": revisions.Books, "comics": revisions.Comics} {
+		file, err := os.Create(filepath.Join(dir, kind+".inpx"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamp := fmt.Sprintf("%s:%d", source.StableKey(alias), revision)
+		err = inpx.WriteManaged(ctx, file, alias, kind, stamp, func(func(source.Entry) error) error { return nil })
+		if err := errors.Join(err, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if !inpxPublishedCurrent(file.Name(), source.StableKey(alias), revision) {
+			t.Fatal("test index does not have the previous publication stamp")
+		}
+		previous, err := app.OpenSourceINPX(ctx, def.ID, kind)
+		if err != nil {
+			t.Fatalf("previous publication unavailable before rebuild: %v", err)
+		}
+		if err := previous.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.MarkArchiveActivity()
+	if err := app.SetSourceINPX(ctx, def.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(ctx, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = restarted
+	books := waitMaintainedINPX(t, app, def, "books", 1)
+	comics := waitMaintainedINPX(t, app, def, "comics", 0)
+	if err := app.refreshINPX(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertINPXUnchanged(t, books, waitMaintainedINPX(t, app, def, "books", 1))
+	assertINPXUnchanged(t, comics, waitMaintainedINPX(t, app, def, "comics", 0))
+	status, err := app.SourceINPXStatus(ctx, def.ID)
+	if err != nil || len(status.Items) != 2 || status.Items[0].State != "ready" || status.Items[1].State != "ready" {
+		t.Fatalf("rebuilt indices are not ready: %+v %v", status, err)
+	}
+}
+
 func waitMaintainedINPX(t *testing.T, app *App, def source.Definition, kind string, count int) os.FileInfo {
 	t.Helper()
 	path := filepath.Join(app.DataDir, "indices", source.StableKey(def.ID), kind+".inpx")
@@ -172,7 +261,7 @@ func waitMaintainedINPX(t *testing.T, app *App, def source.Definition, kind stri
 		if kind == "comics" {
 			revision = revisions.Comics
 		}
-		if inpxPublishedCurrent(path, source.StableKey(def.Path), revision) {
+		if inpxPublishedCurrent(path, inpxPublicationRootKey(def.Path), revision) {
 			read := 0
 			if err := inpx.New().Scan(ctx, source.Definition{Path: path, ArchiveRoot: def.Path}, func(source.Entry) error {
 				read++

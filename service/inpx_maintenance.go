@@ -192,7 +192,7 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 	if catalog.ProfileID(ctx) != "" {
 		enumerate = a.Catalog.EnumeratePrivateINPX
 	}
-	rootKey := source.StableKey(root)
+	rootKey := inpxPublicationRootKey(root)
 	var failures error
 	for _, item := range []struct {
 		kind     string
