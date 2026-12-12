@@ -51,6 +51,8 @@ type localLibrary struct {
 	downloadSlot chan struct{}
 	wake         chan struct{}
 	syncMu       sync.Mutex
+	importActive string
+	importFailed map[string]importFailure
 	remoteMu     sync.Mutex
 	readers      map[string]onlineReader
 	audioMu      sync.Mutex

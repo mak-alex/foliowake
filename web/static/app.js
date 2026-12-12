@@ -662,14 +662,19 @@ function updateConnection() {
   if (!el) return;
   if (androidClient) {
     const status = S.android;
+    const imports = status?.imports;
     const label = status?.conflicts
       ? tr("Есть различия между устройствами", "Changes differ across devices")
       : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
-        : status.pending ? tr("Синхронизация изменений", "Syncing changes") : "";
+        : imports?.active ? tr("Отправляем книги", "Uploading books") + ` · ${n(imports.pending)}`
+          : imports?.pending && (imports.rejected || imports.access || imports.file || status.offline_writes === false)
+            ? tr("Есть неотправленные книги", "Some books were not uploaded")
+            : status.pending ? tr("Синхронизация изменений", "Syncing changes") : "";
     const found = status?.server_found && !status.connected && !status.online;
     const brief = S.view !== "library" ? "" : status?.conflicts ? btn("android-conflicts", label, "refresh", "small outline")
       : found ? `<span>${esc(tr("Foliowake найден в локальной сети", "Foliowake found on this network"))}</span><a class="btn small outline" href="/android/connect">${esc(tr("Подключить", "Connect"))}</a>`
-        : status?.pending ? esc(label) : "";
+        : status?.connected && imports?.pending ? btn("android-import-status", label, "refresh", "small ghost")
+          : status?.pending ? esc(label) : "";
     const markup = brief ? `<div class="android-connection row wrap" role="status">${brief}</div>` : "";
     if (el.innerHTML !== markup) el.innerHTML = markup;
     return;
@@ -2287,9 +2292,22 @@ function mobileServerHTML() {
       : status?.connected ? tr("Офлайн · сервер недоступен", "Offline · server unavailable")
         : status?.server_found ? tr("Найден сервер Foliowake в локальной сети", "Foliowake server found on this network")
           : tr("Работа на устройстве", "Reading on this device");
+    const imports = status?.imports;
+    const importStatus = imports?.pending ? [
+      tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
+      !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
+      status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
+      status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
+      imports.active ? tr("Отправляем книгу…", "Uploading a book…") : "",
+      imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
+      imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.") + ` · ${n(imports.rejected)}` : "",
+      imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.") + ` · ${n(imports.access)}` : "",
+      imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.") + ` · ${n(imports.file)}` : "",
+    ].filter(Boolean).map((line) => `<p class="muted">${esc(line)}</p>`).join("") : "";
     return `<section id="android-server-settings" class="panel settings-section stack"><h3>${esc(tr("Домашний сервер", "Home server"))}</h3><p role="status">${esc(label)}</p>
       ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
-      ${status?.pending ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending)}</p>` : ""}
+      ${importStatus}
+      ${status?.pending > (imports?.pending || 0) ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending - (imports?.pending || 0))}</p>` : ""}
       ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
       <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
       ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "outline") : ""}
@@ -7170,6 +7188,9 @@ async function action(name, el, event) {
   const id = el?.dataset?.id;
   if (el?.getAttribute("aria-disabled") === "true" && el.closest("[data-discovery-lane]")) return;
   switch (name) {
+    case "android-import-status":
+      S.settingsGroup = "server";
+      return navigate("settings");
     case "navigate":
       if (mobileNavigation() && el.dataset.view === "library" && S.view === "library" && S.inspector)
         return closeInspector();
@@ -8652,7 +8673,8 @@ async function refreshAndroidStatus(checkNow = false) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
   settleAndroidBookStates(next, request);
-  if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded) {
+  const uploadedBook = next.online && (previous.imports?.pending || 0) > (next.imports?.pending || 0);
+  if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded || uploadedBook) {
     selectFacetScope();
     clearFailedImages();
     if (previous.online !== next.online) {

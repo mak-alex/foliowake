@@ -3474,6 +3474,44 @@ test("browser-android-reading-state Офлайн-изменение сохран
   assert.equal(await card.count(), 0);
 });
 
+test("browser-android-import-status Android объясняет отказ сервера и обновляет форматы после отправки", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const comic = { id: "0123456789abcdef0123456789abcdef", format: "cbr", availability: "present", downloaded: true,
+    metadata: { title: "Локальный комикс" }, metadata_state: "enriched" };
+  let uploaded = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, downloaded: 1,
+      pending: Number(!uploaded), offline_writes: true, imports: uploaded ? {} : { pending: 1, rejected: 1 } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/books" || pathname === "/api/v1/facets") {
+      const device = searchParams.get("device") === "true";
+      const items = (uploaded || device) ? [comic] : [];
+      return route.fulfill({ json: pathname.endsWith("/books") ? { items, total: items.length } :
+        { total: items.length, genres: [], languages: [], formats: items.map(() => ({ value: "cbr", count: 1 })), offline: device } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  await page.goto(`${android}/#library`);
+  await page.getByRole("button", { name: "Есть неотправленные книги" }).tap();
+  await page.getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
+  await page.getByText(/Сервер отклонил файлы/).waitFor();
+  await page.goto(`${android}/#library`);
+  await page.getByRole("button", { name: "Есть неотправленные книги" }).waitFor();
+  const refreshed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/facets" && !url.searchParams.get("device") && response.ok();
+  });
+  uploaded = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const { formats } = await (await refreshed).json();
+  assert.equal(formats[0].value, "cbr");
+  await page.locator(`.book-card[data-book="${comic.id}"]`).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Есть неотправленные книги" }).count(), 0);
+});
+
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
