@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	maxLocalZIPBytes     = offlineBookBytes + 1024
 	maxLocalZIPEntries   = 10_000
 	maxLocalZIPDirectory = 2 << 20
 	maxLocalZIPExpanded  = 512 << 20
@@ -36,7 +37,7 @@ func eachLocalZIPBook(ctx context.Context, archivePath string, visit func(bookim
 	if !info.Mode().IsRegular() {
 		return 0, false, zip.ErrFormat
 	}
-	if info.Size() > offlineBookBytes {
+	if info.Size() > maxLocalZIPBytes {
 		return 0, true, nil
 	}
 	directory := localZIPReader{ReaderAt: input, ctx: ctx, remaining: maxLocalZIPDirectory, bounded: true}

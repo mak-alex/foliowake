@@ -2686,6 +2686,7 @@ test("browser-mobile-apk Офлайн-старт и импорт ведут к �
   await openSettings(page);
   await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
   assert.equal(await page.getByRole("link", { name: "Подключить сервер", exact: true }).getAttribute("href"), "/android/connect");
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).count(), 0);
 
   await page.goto(backend);
   assert.equal(await page.locator('a[href="/android/import-downloads"], a[href="/android/import-storage"]').count(), 0);
@@ -3542,6 +3543,7 @@ test("browser-android-share Локальная книга и публичный 
   online = false;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.getByText("Офлайн · сервер недоступен", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Сменить адрес сервера", exact: true }).getAttribute("href"), "/android/migrate-server");
   assert.equal(await page.getByRole("button", { name: "Пригласить устройство", exact: true }).count(), 0);
   await shareButton.tap();
   assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
@@ -3553,11 +3555,16 @@ test("browser-android-share Локальная книга и публичный 
     response.request().postDataJSON()?.kind === "book-file");
   await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
   assert.equal((await file).status(), 204);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  const archive = page.waitForResponse((response) => response.url() === android + "/android/share" &&
+    response.request().postDataJSON()?.kind === "book-zip");
+  await page.getByRole("menuitem", { name: "Поделиться в ZIP", exact: true }).tap();
+  assert.equal((await archive).status(), 204);
   assert.equal(await book.count(), 0);
   assert.equal(bookQRs, 1);
   assert.deepEqual(sent, [
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
-    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id },
+    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id }, { kind: "book-zip", id },
   ]);
 });
 
@@ -4151,7 +4158,7 @@ test("browser-android-import-status Android объясняет отказ сер
 
   await page.goto(`${android}/#library`);
   await page.getByRole("button", { name: "Есть неотправленные книги" }).tap();
-  await page.getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
+  await page.locator("#android-server-settings").getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
   await page.getByText(/Сервер отклонил файлы/).waitFor();
   try {
     await page.goto(`${android}/#library`);
@@ -4172,6 +4179,64 @@ test("browser-android-import-status Android объясняет отказ сер
   } finally {
     releaseFacets.resolve();
   }
+});
+
+test("browser-android-import-bell Колокольчик показывает очередь, байты и подтверждение отправки", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const pending = { connected: true, online: false, downloaded: 1, pending: 1, imports: { pending: 1 } };
+  const active = { ...pending, online: true, imports: { pending: 1, active: 1 }, offline_writes: true };
+  const book = { book_id: "0123456789abcdef0123456789abcdef", title: "Тестовая книга", total: 8192 };
+  let status = pending;
+  const jobsBlocked = Promise.withResolvers(), releaseJobs = Promise.withResolvers();
+  t.after(() => releaseJobs.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/narration-model") return route.fulfill({ status: 404 });
+    if (pathname === "/api/v1/jobs" && status.online) {
+      jobsBlocked.resolve();
+      await releaseJobs.promise;
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#library`);
+  const bell = page.getByRole("button", { name: "Фоновые задачи" });
+  await bell.tap();
+  const panel = page.locator("#activity-android-imports");
+  await panel.getByText("Книг ждут отправки · 1").waitFor();
+  await panel.getByText("Отправка продолжится после восстановления соединения.").waitFor();
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const progress = panel.getByRole("progressbar", { name: "Отправка файла" });
+
+  status = { ...active, import_progress: { ...book, bytes: 3072 } };
+  await refresh();
+  await panel.getByText(book.title).waitFor();
+  await panel.getByText(/37%/).waitFor();
+  assert.equal(await progress.getAttribute("value"), "3072");
+  assert.equal(await progress.getAttribute("max"), "8192");
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+  const sendingBell = await bell.elementHandle();
+  await jobsBlocked.promise;
+
+  status = { ...active, import_progress: { ...book, bytes: book.total } };
+  await panel.getByText("Ждём подтверждения сервера").waitFor();
+  assert.equal(await progress.getAttribute("value"), "8192");
+  assert.equal(await sendingBell.evaluate((button) => button.isConnected), true);
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+
+  status = { ...pending, online: true, imports: { pending: 1, retry: 1 } };
+  await refresh();
+  await panel.getByText("Отправка не завершилась. Повторим автоматически.").waitFor();
+  assert.equal(await progress.count(), 0);
+  assert.equal(await panel.getByText("Книг ждут отправки · 1").count(), 1);
+
+  status = { ...active, pending: 0, imports: { sent: 1 } };
+  await refresh();
+  await panel.getByText("Книг отправлено · 1").waitFor();
+  assert.equal(await panel.getByText(/Книг ждут отправки|Ждём подтверждения сервера/).count(), 0);
+  releaseJobs.resolve();
 });
 
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {

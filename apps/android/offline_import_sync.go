@@ -16,6 +16,31 @@ type importFailure struct {
 	retry  time.Time
 }
 
+type deviceImportProgress struct {
+	BookID string `json:"book_id"`
+	Title  string `json:"title"`
+	Bytes  int64  `json:"bytes"`
+	Total  int64  `json:"total"`
+}
+
+type trackedImportReader struct {
+	source   io.Reader
+	library  *localLibrary
+	progress *deviceImportProgress
+}
+
+func (r trackedImportReader) Read(buffer []byte) (int, error) {
+	n, err := r.source.Read(buffer)
+	if n > 0 {
+		r.library.mu.Lock()
+		if r.library.importActive == r.progress {
+			r.progress.Bytes += int64(n)
+		}
+		r.library.mu.Unlock()
+	}
+	return n, err
+}
+
 func (s *readerSession) pendingImports() []string {
 	l := s.local
 	l.mu.Lock()
@@ -48,13 +73,14 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 	if !ok || b.ImportTarget != l.profileKey || b.RemoteID != "" {
 		return ""
 	}
+	progress := &deviceImportProgress{BookID: id, Title: b.Record.Metadata.Title, Total: b.Bytes}
 	l.mu.Lock()
-	l.importActive = id
+	l.importActive = progress
 	l.mu.Unlock()
 	defer func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.importActive = ""
+		l.importActive = nil
 		if reason == "" {
 			delete(l.importFailed, id)
 			return
@@ -83,7 +109,7 @@ func (s *readerSession) syncDeviceImport(id string) (reason string) {
 		return "file"
 	}
 	parts := envelope.Bytes()
-	body := io.MultiReader(bytes.NewReader(parts[:start]), file, bytes.NewReader(parts[start:]))
+	body := io.MultiReader(bytes.NewReader(parts[:start]), trackedImportReader{source: file, library: l, progress: progress}, bytes.NewReader(parts[start:]))
 	ctx, cancel := context.WithTimeout(s.ctx, 75*time.Second)
 	defer cancel()
 	request, err := s.newRequest(ctx, http.MethodPost, "/api/v1/imports/books", "", body)
