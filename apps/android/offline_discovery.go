@@ -68,9 +68,9 @@ func (s *readerSession) localDiscovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Total = int64(len(recommendations))
-	genres := s.local.preferences.Snapshot().Library.GenreMapping
+	library := s.local.preferences.Snapshot().Library
 	for _, choice := range recommendations[min(page.Offset, len(recommendations)):min(page.Offset+page.Limit, len(recommendations))] {
-		choice.item.GenreLabel = genres[choice.item.Genre]
+		choice.item.GenreLabel = library.GenreLabel(choice.item.Genre)
 		page.Items = append(page.Items, choice.item)
 	}
 	offlineJSON(w, http.StatusOK, page)
