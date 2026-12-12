@@ -15,15 +15,34 @@ type portableUpdateLayout struct {
 	profileEntry             string
 }
 
-// CheckPortableUpdateLayout сверяет пакет и открытый профиль перед предложением установки.
-func (a *App) CheckPortableUpdateLayout(installDir string) error {
-	settingsPath, err := filepath.Abs(a.Settings.Path())
+// CheckPortableUpdateSettingsPath проверяет, что новый выпуск откроет те же настройки.
+func CheckPortableUpdateSettingsPath(profileDir, settingsPath string) error {
+	if settingsPath == "" {
+		return nil
+	}
+	absolute, err := filepath.Abs(settingsPath)
 	if err != nil {
 		return err
 	}
-	standard := filepath.Join(a.DataDir, "settings.json")
-	if settingsPath != standard && !(runtime.GOOS == "windows" && strings.EqualFold(settingsPath, standard)) {
-		return errors.New("отдельный файл настроек нельзя включить в снимок профиля")
+	standard := filepath.Join(profileDir, "settings.json")
+	if absolute == standard {
+		return nil
+	}
+	if runtime.GOOS == "windows" && strings.EqualFold(absolute, standard) {
+		actual, actualErr := os.Lstat(absolute)
+		expected, expectedErr := os.Lstat(standard)
+		if actualErr == nil && expectedErr == nil && actual.Mode().IsRegular() &&
+			expected.Mode().IsRegular() && os.SameFile(actual, expected) {
+			return nil
+		}
+	}
+	return errors.New("отдельный файл настроек нельзя включить в снимок профиля")
+}
+
+// CheckPortableUpdateLayout сверяет пакет и открытый профиль перед предложением установки.
+func (a *App) CheckPortableUpdateLayout(installDir string) error {
+	if err := CheckPortableUpdateSettingsPath(a.DataDir, a.Settings.Path()); err != nil {
+		return err
 	}
 	layout, err := inspectPortableUpdateLayout(installDir, a.DataDir, Version)
 	if err != nil {

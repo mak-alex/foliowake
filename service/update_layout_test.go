@@ -19,6 +19,47 @@ import (
 	"libreshelf/source"
 )
 
+func TestPortableUpdateSettingsPath(t *testing.T) {
+	profile := t.TempDir()
+	standard := filepath.Join(profile, "settings.json")
+	if err := os.WriteFile(standard, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", standard} {
+		if err := CheckPortableUpdateSettingsPath(profile, path); err != nil {
+			t.Fatalf("штатный конфиг отклонён: %v", err)
+		}
+	}
+	alias := filepath.Join(profile, "Settings.json")
+	link := alias
+	if _, err := os.Lstat(alias); err == nil {
+		if runtime.GOOS == "windows" {
+			if err := CheckPortableUpdateSettingsPath(profile, alias); err != nil {
+				t.Fatalf("тот же файл с другим регистром отклонён: %v", err)
+			}
+		}
+		link = filepath.Join(profile, "alternate.json")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("{\"sources\":[]}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPortableUpdateSettingsPath(profile, link); err == nil {
+		t.Fatal("принят другой файл настроек")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(standard, link); err != nil {
+		t.Logf("символические ссылки недоступны: %v", err)
+		return
+	}
+	if err := CheckPortableUpdateSettingsPath(profile, link); err == nil {
+		t.Fatal("принята абсолютная ссылка на файл настроек")
+	}
+}
+
 func TestPortableUpdatePublishesBesideInstallWithNestedProfile(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("требуется переносимая сборка")

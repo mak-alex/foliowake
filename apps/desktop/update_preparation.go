@@ -6,7 +6,6 @@ import (
 	"go/version"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -57,11 +56,8 @@ func newDesktopUpdate(ctx context.Context, profile, config, apk, readyTicket str
 			}
 			original, pathErr := os.Stat(executable)
 			apkPath, apkErr := filepath.Abs(apk)
-			configPath, configErr := filepath.Abs(config)
 			workingDir, _ := os.Getwd()
-			standard := filepath.Join(profile, "settings.json")
-			if pathErr == nil && apkErr == nil && (config == "" || configErr == nil &&
-				(configPath == standard || runtime.GOOS == "windows" && strings.EqualFold(configPath, standard))) {
+			if pathErr == nil && apkErr == nil && service.CheckPortableUpdateSettingsPath(profile, config) == nil {
 				update.state.CanInstall = true
 				update.install = func(path, version string) (*os.File, error) {
 					current, err := os.Lstat(executable)
