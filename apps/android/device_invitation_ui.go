@@ -103,6 +103,7 @@ func (a *mobileApp) startDeviceInvitation(invitation pairing, confirm bool) {
 		cancelled := ctx.Err() != nil
 		mygo.RunOnMain(func() {
 			a.connecting, a.deviceConnecting = false, false
+			defer a.drainReceivedBooks()
 			if setup != a.setup || cancelled {
 				if next != nil {
 					next.close()

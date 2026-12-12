@@ -43,6 +43,8 @@ type mobileApp struct {
 	deviceConnecting bool
 	switching        bool
 	importing        bool
+	receivedPending  bool
+	checkingReceived bool
 	last             pairing
 	linked           pairing
 	accountTrust     pairing
@@ -61,6 +63,7 @@ func main() {
 	mygo.App.SetName("LibreShelf")
 	mygo.App.OnOpenURL(app.openDeviceURL)
 	mygo.App.OnDidBecomeActive(app.resumeDeviceInvitation)
+	mygo.Native("libreshelfBookImport").On("received", func([]byte) { app.receivedBooks() })
 	mygo.App.WhenReady(func() {
 		dir, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
@@ -550,7 +553,10 @@ func (a *mobileApp) disconnect() {
 			Title: "Отключиться от сервера?", Message: "Файлы и прогресс этого профиля сохранятся на устройстве.",
 			Buttons: []string{"Отключиться", "Отмена"}, DefaultButton: 1, CancelButton: 1})
 		if err != nil || answer.Button != 0 {
-			mygo.RunOnMain(func() { a.switching = false })
+			mygo.RunOnMain(func() {
+				a.switching = false
+				a.drainReceivedBooks()
+			})
 			return
 		}
 		a.switchLibrary(nil, previous, newReaderSession(a.ctx, pairing{}, a.client))
@@ -625,5 +631,6 @@ func (a *mobileApp) loadLibrary(session *readerSession, pair pairing) error {
 		return err
 	}
 	a.discoverLAN()
+	a.receivedBooks()
 	return nil
 }
