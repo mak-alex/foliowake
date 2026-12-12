@@ -11,9 +11,134 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"libreshelf/book"
 )
+
+func TestRejectedImportsDoNotBlockQueueOrLoseOriginals(t *testing.T) {
+	const remoteID = "01020304050607080900112233445566"
+	const contents = "Книга остаётся на устройстве, даже если сервер не принимает оригинал."
+	var lock sync.Mutex
+	var acceptAll, denyHealth bool
+	var uploaded, rejected int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			lock.Lock()
+			denied := denyHealth
+			lock.Unlock()
+			if denied {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true})
+			return
+		}
+		if r.URL.Path != "/api/v1/imports/books" {
+			t.Errorf("неожиданный запрос %s", r.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		form, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		part, err := form.NextPart()
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		data, err := io.ReadAll(part)
+		if err != nil || !strings.HasPrefix(string(data), contents) {
+			t.Errorf("неполный оригинал: %d, %v", len(data), err)
+		}
+		lock.Lock()
+		defer lock.Unlock()
+		if !acceptAll && strings.HasPrefix(part.FileName(), "comic") {
+			rejected++
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []localRecord{}, "problems": []string{"пример отказа со служебным путём"}})
+			return
+		}
+		uploaded++
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []localRecord{{ID: remoteID, Format: "txt"}}})
+	}))
+	defer upstream.Close()
+	origin, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin}, upstream.Client())
+	t.Cleanup(s.close)
+	s.local, err = openLocalLibrary(t.TempDir(), "test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.local.reader.Close)
+	path := filepath.Join(t.TempDir(), "file")
+	names := []string{"comic 1.txt", "comic 2.txt", "comic 3.txt", "comic 4.txt", "book.txt"}
+	ids := make([]string, 0, len(names))
+	for _, name := range names {
+		if err := os.WriteFile(path, []byte(contents+"\n\n"+name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		id, err := s.importLocal(t.Context(), path, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	s.syncOffline()
+	s.syncOffline()
+	s.syncOffline()
+	lock.Lock()
+	failures, successes := rejected, uploaded
+	lock.Unlock()
+	if failures != 4 || successes != 1 {
+		t.Fatalf("очередь: %d отказов, %d успешных отправок", failures, successes)
+	}
+	for _, id := range ids[:4] {
+		b, ok := s.local.get(id)
+		if !ok || b.RemoteID != "" || s.local.localPath(b) == "" {
+			t.Fatalf("оригинал потерян после отказа: %+v", b)
+		}
+	}
+	status := httptest.NewRecorder()
+	s.localStatus(status, httptest.NewRequest("GET", "/android/status", nil))
+	var value struct{ Imports map[string]int }
+	if err := json.Unmarshal(status.Body.Bytes(), &value); err != nil || value.Imports["pending"] != 4 ||
+		value.Imports["rejected"] != 4 || value.Imports["sent"] != 1 || strings.Contains(status.Body.String(), "служебным") {
+		t.Fatalf("состояние импорта: %s; %v", status.Body, err)
+	}
+
+	lock.Lock()
+	denyHealth = true
+	lock.Unlock()
+	s.syncOffline()
+	status = httptest.NewRecorder()
+	s.localStatus(status, httptest.NewRequest("GET", "/android/status", nil))
+	value.Imports = nil
+	if err := json.Unmarshal(status.Body.Bytes(), &value); err != nil || value.Imports["auth"] != 1 ||
+		value.Imports["pending"] != 4 || s.online.Load() {
+		t.Fatalf("отказ при проверке входа: %s; %v", status.Body, err)
+	}
+	lock.Lock()
+	acceptAll, denyHealth = true, false
+	lock.Unlock()
+	for id, issue := range s.local.importFailed {
+		issue.retry = time.Time{}
+		s.local.importFailed[id] = issue
+	}
+	s.syncOffline()
+	lock.Lock()
+	successes = uploaded
+	lock.Unlock()
+	if successes != len(names) || len(s.local.importFailed) != 0 {
+		t.Fatalf("повторная отправка: %d, %+v", successes, s.local.importFailed)
+	}
+}
 
 func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	const remoteID = "01020304050607080900112233445566"
