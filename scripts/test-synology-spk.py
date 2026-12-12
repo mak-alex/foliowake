@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 from hashlib import md5
 from io import BytesIO
+from os import environ
 from pathlib import Path
+import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
@@ -47,6 +49,28 @@ class SynologyPackageTest(unittest.TestCase):
         for invalid in ("v0.3.5", "0.3.05", "0.3.5-beta", "999.0.0"):
             with self.subTest(version=invalid), self.assertRaises(ValueError):
                 revision(invalid)
+
+    def test_install_and_upgrade_keep_explicit_lan_choice(self):
+        hook = Path(__file__).resolve().parent.parent / "packaging/synology/scripts/postinst"
+        with TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            env = {**environ, "SYNOPKG_PKGVAR": temporary, "SYNOPKG_TEMP_LOGFILE": str(state / "error")}
+            flag = state / "lan-web"
+
+            def install(value="", address=""):
+                settings = dict(env, foliowake_lan_web=value, foliowake_bind=address)
+                return subprocess.run(["sh", hook], env=settings, check=False).returncode
+
+            self.assertNotEqual(install("on"), 0)
+            self.assertEqual(install("on", "192.168.1.20"), 0)
+            self.assertTrue(flag.is_file())
+            self.assertEqual(install(), 0)
+            self.assertTrue(flag.is_file())
+            self.assertNotEqual(install("unknown"), 0)
+            self.assertTrue(flag.is_file())
+            self.assertEqual(install("off"), 0)
+            self.assertFalse(flag.exists())
+            self.assertEqual((state / "bind").read_text().strip(), "192.168.1.20")
 
     def test_archive_members_and_metadata(self):
         version = "0.3.5"

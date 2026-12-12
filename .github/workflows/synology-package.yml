@@ -18,6 +18,7 @@ on:
       - 'packaging/synology/**'
       - 'scripts/build-synology-spk.sh'
       - 'scripts/synology_spk.py'
+      - 'scripts/test-synology-spk.py'
       - 'service/app.go'
       - 'go.mod'
       - 'go.sum'
@@ -47,6 +48,7 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = x86_64
+          python3 -B scripts/test-synology-spk.py
           version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' service/app.go)"
           revision="$(python3 -B scripts/synology_spk.py "$version")"
           timestamp="$(git log -1 --format=%ct)"
