@@ -29,20 +29,24 @@ before(async () => {
   });
 });
 
-test("browser-lan-reader Домашний каталог и читалка работают без входа и записей на сервер", { timeout: 45000 }, async (t) => {
+test("browser-lan-reader Домашний каталог уточняет карточку и открывает читалку без входа", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const owner = new URL(page.url()).origin;
   const title = "Книга в домашней сети";
+  const fallbackTitle = "00123";
+  const annotation = "Аннотация из файла книги";
   const chapter = "Дальний берег";
   const passage = "На горизонте зажёгся маяк.";
   const path = join(temp, `${title}.fb2`);
-  await writeFile(path, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf_adventure</genre><book-title>${title}</book-title><lang>ru</lang></title-info></description><body><section><title><p>Первый раздел</p></title><p>Пролог.</p></section><section><title><p>${chapter}</p></title><p>${passage}</p></section></body></FictionBook>`);
+  await writeFile(path, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf_adventure</genre><book-title>${title}</book-title><annotation><p>${annotation}</p></annotation><lang>ru</lang></title-info></description><body><section><title><p>Первый раздел</p></title><p>Пролог.</p></section><section><title><p>${chapter}</p></title><p>${passage}</p></section></body></FictionBook>`);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
   await (await chooser).setFiles(path);
   const id = await (await findBook(page, title)).getAttribute("data-book");
   const guest = "http://foliowake-dsm.invalid";
   const denied = [], withCredentials = [];
+  let guestCoverRequests = 0;
+  let detailsReady = false;
   const reads = /^\/api\/v1\/(?:settings(?:\/schema)?|sources|facets|books(?:\/[a-f0-9]{32}(?:\/(?:cover|excerpt))?)?|reader\/[^/]+\/(?:chapters|resources|pages|search)(?:\/.*)?)$/;
   await page.route(guest + "/**", async (route) => {
     const request = route.request();
@@ -72,6 +76,20 @@ test("browser-lan-reader Домашний каталог и читалка ра�
     if (path === "/api/v1/settings") {
       return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "lan-reader" } });
     }
+    if (path === `/api/v1/books/${id}/cover`) {
+      detailsReady = ++guestCoverRequests > 1;
+      return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Metadata-State": detailsReady ? "enriched" : "basic" } });
+    }
+    if (!detailsReady && path === "/api/v1/books") {
+      const catalog = await response.json();
+      for (const book of catalog.items) {
+        if (book.id === id) {
+          book.metadata = { title: fallbackTitle, language: "und" };
+          book.metadata_state = "basic";
+        }
+      }
+      return route.fulfill({ response, json: catalog });
+    }
     return route.fulfill({ response });
   });
   const stored = "A".repeat(43);
@@ -81,7 +99,9 @@ test("browser-lan-reader Домашний каталог и читалка ра�
     if (!sessionStorage.getItem("libreshelf.token")) sessionStorage.setItem("libreshelf.token", stored);
   }, { guest, stored });
   await page.goto(guest + "/#access=" + "B".repeat(43));
-  await page.locator(".book-card").first().waitFor();
+  await page.locator(".book-card").getByText(fallbackTitle, { exact: true }).waitFor();
+  await page.locator(".inspector").getByText(annotation, { exact: true }).waitFor();
+  assert.ok(guestCoverRequests > 1, "Карточка должна обновиться после фонового извлечения");
   const card = await findBook(page, title);
   assert.equal(await page.evaluate(() => location.hash), "");
   assert.equal(await page.getByRole("dialog").count(), 0);

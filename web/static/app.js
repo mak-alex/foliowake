@@ -477,12 +477,13 @@ function scheduleImageObservation() {
     }
   });
 }
+function tracksCover(book) {
+  return S.config.indexing?.extract_visible_covers &&
+    (book?.cover_source === "embedded" && book.metadata_state !== "failed" ||
+      S.lanReader && book?.format !== "txt" && needsCoverRefresh(book));
+}
 function protectedImage(path, book = null) {
-  const tracked = !!(
-    S.config.indexing?.extract_visible_covers &&
-    book?.cover_source === "embedded" &&
-    book.metadata_state !== "failed"
-  );
+  const tracked = tracksCover(book);
   if (!authToken && !tracked) return path;
   const existing = imageCache.get(path);
   if (existing) {
@@ -539,10 +540,11 @@ function fetchImageRecord(record) {
     return {
       blob: await response.blob(),
       state: response.headers.get("X-LibreShelf-Cover-State") || "",
+      metadataState: response.headers.get("X-LibreShelf-Metadata-State") || "",
     };
   };
   return (record.book ? withRequestTimeout(10000, read) : read())
-    .then(async ({ blob, state }) => {
+    .then(async ({ blob, state, metadataState }) => {
       if (imageCache.get(record.path) !== record) return;
       const url = URL.createObjectURL(blob);
       // Декодирование до замены сохраняет прежнюю обложку при медленном или повреждённом ответе.
@@ -565,8 +567,9 @@ function fetchImageRecord(record) {
       record.url = url;
       imageSources.set(record.url, record);
       record.state = state;
+      record.metadataState = metadataState;
       record.error = "";
-      if (state === "fallback" && record.tracked) {
+      if ((state === "fallback" || metadataState === "basic") && record.tracked) {
         record.deadline ||= Date.now() + 30000;
         record.nextRetry =
           Date.now() +
@@ -608,7 +611,7 @@ function refreshEvictedCovers() {
     const record = imageRecord(image);
     if (
       !record?.tracked ||
-      record.state !== "fallback" ||
+      (record.state !== "fallback" && record.metadataState !== "basic") ||
       record.pending ||
       record.attempts >= 6 ||
       now > record.deadline ||
@@ -616,11 +619,7 @@ function refreshEvictedCovers() {
       !visibleElement(image, image.closest(".catalog-scroll,.inspector,.page,.modal-body"))
     )
       continue;
-    if (
-      record.book?.cover_source !== "embedded" ||
-      record.book?.metadata_state === "failed"
-    )
-      continue;
+    if (!tracksCover(record.book)) continue;
     requests.add(record);
   }
   for (const record of requests) loadImageRecord(record);
@@ -3096,15 +3095,19 @@ async function refreshVisibleCovers() {
     Date.now() - lastCoverRefresh < 2000
   )
     return;
+  const ready = S.lanReader ? new Set([...imageCache.values()]
+    .filter((cover) => cover.book && cover.metadataState && cover.metadataState !== "basic")
+    .map((cover) => cover.book.id)) : null;
+  const needsRefresh = (book) => needsCoverRefresh(book) && (!ready || ready.has(book.id));
   const books = new Map(S.books.map((book) => [book.id, book]));
   const viewport = document.getElementById("catalog-scroll");
   const visible = [...document.querySelectorAll("[data-book]")].some(
     (element) =>
-      needsCoverRefresh(books.get(element.dataset.book)) &&
+      needsRefresh(books.get(element.dataset.book)) &&
       visibleElement(element, viewport),
   );
   const inspectorID =
-    needsCoverRefresh(S.selected) &&
+    needsRefresh(S.selected) &&
     visibleElement(document.querySelector(".inspect-cover"))
       ? S.selected.id
       : "";
@@ -9158,7 +9161,7 @@ async function bootstrap() {
     S.error = e.message;
     app.innerHTML = `<main class="boot">${noData("warning", tr("Не удалось подключиться к Foliowake", "Could not connect to Foliowake"), e.message, btn("retry", tr("Повторить", "Retry"), "refresh", "primary"))}</main>`;
   } finally {
-    if (!S.lanReader) pollTimer = setTimeout(pollJobs, 2000);
+    pollTimer = setTimeout(pollJobs, 2000);
   }
 }
 async function pollAndroidStatus() {
