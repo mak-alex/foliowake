@@ -399,10 +399,23 @@ function forgetImage(record) {
 const missingCoverImage = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450"><rect width="300" height="450" rx="12" fill="#171e28"/><rect x="16" y="16" width="268" height="418" rx="7" fill="none" stroke="#667788"/><path d="M150 193c-21-14-45-13-63-4v69c18-9 42-10 63 4 21-14 45-13 63-4v-69c-18-9-42-10-63 4zm0 0v69" fill="none" stroke="#a6b3c5" stroke-width="5" stroke-linejoin="round"/></svg>',
 );
+const coverPath = /^\/api\/v1\/books\/[^/]+\/cover(?:\?|$)/;
+const waitingCoverImages = new WeakMap();
+document.addEventListener("load", ({ target }) => {
+  if (!(target instanceof HTMLImageElement)) return;
+  const source = target.getAttribute("src");
+  if (waitingCoverImages.get(target) !== source || !target.naturalWidth) return;
+  waitingCoverImages.delete(target);
+  target.classList.remove("cover-loading");
+  target.classList.add("cover-arrived");
+}, true);
 document.addEventListener("error", ({ target }) => {
   if (!(target instanceof HTMLImageElement)) return;
   const path = imageRecord(target)?.path || target.getAttribute("src") || "";
-  if (/^\/api\/v1\/books\/[^/]+\/cover(?:\?|$)/.test(path)) target.src = missingCoverImage;
+  if (!coverPath.test(path)) return;
+  waitingCoverImages.delete(target);
+  target.classList.remove("cover-loading");
+  target.src = missingCoverImage;
 }, true);
 function scheduleImageObservation() {
   if (imageObservationQueued) return;
@@ -418,6 +431,10 @@ function scheduleImageObservation() {
     for (const image of document.querySelectorAll("img")) {
       const record = imageRecord(image);
       if (record) mounted.add(record);
+      else if (!image.complete && coverPath.test(image.getAttribute("src") || "")) {
+        waitingCoverImages.set(image, image.getAttribute("src"));
+        image.classList.add("cover-loading");
+      }
       if (!record?.tracked || record.url || record.pending || record.error)
         continue;
       if (coverImageObserver) {
@@ -508,10 +525,27 @@ function fetchImageRecord(record) {
     };
   };
   return (record.book ? withRequestTimeout(10000, read) : read())
-    .then(({ blob, state }) => {
+    .then(async ({ blob, state }) => {
       if (imageCache.get(record.path) !== record) return;
+      const url = URL.createObjectURL(blob);
+      // Декодирование до замены сохраняет прежнюю обложку при медленном или повреждённом ответе.
+      if (record.book && typeof Image.prototype.decode === "function") {
+        const image = new Image();
+        image.src = url;
+        try {
+          await image.decode();
+        } catch (error) {
+          URL.revokeObjectURL(url);
+          throw error;
+        }
+      }
+      if (imageCache.get(record.path) !== record) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       const previous = record.url;
-      record.url = URL.createObjectURL(blob);
+      const reveal = record.book && state !== "fallback" && (!previous || record.state === "fallback");
+      record.url = url;
       imageSources.set(record.url, record);
       record.state = state;
       record.error = "";
@@ -528,8 +562,9 @@ function fetchImageRecord(record) {
       for (const doc of docs)
         doc.querySelectorAll("img").forEach((image) => {
           const src = image.getAttribute("src");
-          if (src === record.placeholder || (previous && src === previous))
-            image.src = record.url;
+          if (src !== record.placeholder && (!previous || src !== previous)) return;
+          if (reveal) waitingCoverImages.set(image, url);
+          image.src = url;
         });
       if (previous) {
         imageSources.delete(previous);
@@ -1080,7 +1115,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
     for (const [track, left] of discoveryScroll) track.scrollLeft = left;
     mountLibraryDiscovery();
   }
-  if (imageCache.size) scheduleImageObservation();
+  if (imageCache.size || S.view === "library") scheduleImageObservation();
 }
 function topbar() {
   const drawerLabel = esc(`Foliowake · ${tr("Фильтры и навигация", "Filters and navigation")}`);
@@ -1327,8 +1362,14 @@ function libraryHTML(keepCatalog = false) {
     <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
+  const grid = S.config.library.view !== "list";
   if (S.loading && !books.length)
-    return `<div class="skeleton-grid" aria-label="${esc(tr("Загрузка каталога", "Loading catalog"))}">${Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("")}</div>`;
+    return grid ? `<div class="book-grid catalog-placeholder" aria-hidden="true" style="--cover-width:${catalogCoverSize()}px">${`
+      <article class="catalog-placeholder-card"><div class="cover-wrap skeleton"></div><div class="book-meta">
+        <div class="book-title"><span class="skeleton"></span></div><div class="book-author"><span class="skeleton"></span></div>
+        <div class="book-bottom"><span class="skeleton"></span><span class="book-card-actions"><span class="icon-btn"></span></span></div>
+      </div></article>`.repeat(12)}</div>`
+      : bookTable([], true);
   if (S.error)
     return noData(
       "warning",
@@ -1338,7 +1379,6 @@ function catalogContent(books, total) {
     );
   if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
-  const grid = S.config.library.view !== "list";
   return (
     (grid
       ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
@@ -1470,12 +1510,16 @@ function tableColumns() {
   return S.config.library.table_columns?.length ? S.config.library.table_columns
     : ["title", "language", "format", "progress"].map((key) => ({ key, width: 0 }));
 }
-function bookTable(books) {
+function bookTable(books, loading = false) {
   const columns = tableColumns();
   const labels = columnLabels();
   const widths = columns.map(({ key, width }) => `<col class="list-col-${esc(key)}"${width > 0 ? ` style="width:${clamp(width, 52, 1200)}px"` : ""}>`).join("");
   const headings = columns.map(({ key }) => `<th scope="col" class="list-col-${esc(key)}">${esc(labels[key])}</th>`).join("");
-  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
+  const rows = loading ? `<tr>${columns.map(({ key }) => `<td class="list-col-${esc(key)}">${key === "title" ?
+      '<div class="row list-book"><span class="list-cover skeleton"></span><div class="list-book-copy"><div class="list-title"><span class="skeleton"></span></div><small class="list-author"><span class="skeleton"></span></small></div></div>' :
+      '<span class="skeleton"></span>'}</td>`).join("")}<td class="list-col-actions"></td></tr>`.repeat(8)
+    : books.map((book) => bookRow(book, columns)).join("");
+  return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function bookRow(b, columns) {
   const cells = {
@@ -1642,7 +1686,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
     catalogRefreshQueued = true;
     return;
   }
-  const keepCatalog = !!document.getElementById("catalog-scroll") && (!S.loading || S.books.length > 0);
+  const keepCatalog = !!document.getElementById("catalog-scroll") && (catalogPageKey !== "" || S.books.length > 0);
   const previousBooks = S.books;
   S.filter.limit = pageSize();
   if (reset) {
@@ -1683,7 +1727,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
       emptyCatalogFilter = S.total === 0 ? filter : "";
       searchLibraryOPDS();
       const changed = previousBooks.length !== S.books.length || previousBooks.some((record, index) => record.id !== S.books[index]?.id);
-      render({ animateCatalog: !background && keepCatalog && changed, keepScroll: background });
+      render({ animateCatalog: !background && changed, keepScroll: background });
     }
     fire(loadRecommendations());
   } catch (e) {
@@ -3690,6 +3734,7 @@ function updateDiscoveryTrack(track, lane, newScope) {
     prior.delete(entry.key);
   }
   for (const node of prior.values()) node.remove();
+  scheduleImageObservation();
   if (!track.closest(".library-discovery").hidden) {
     const updatedAnchor = anchor && [...track.children].find((node) => node.discoveryKey === anchor.discoveryKey);
     track.scrollLeft = updatedAnchor ? track.scrollLeft + updatedAnchor.getBoundingClientRect().left - anchorOffset : left;

@@ -2493,6 +2493,128 @@ test("browser-discovery-bounded Android ограничивает карточк�
   assert.equal(requests, 2);
 });
 
+test("browser-catalog-loading Загрузка сетки и обложки сохраняет размер карточки", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.evaluate(() => localStorage.setItem("libreshelf.coverSize", "187"));
+  const book = { id: "39491bd5d5d04bdca41381219c18dfa1", format: "epub", availability: "present",
+    metadata: { title: "Книга с медленной обложкой", authors: ["Тестовый автор"] } };
+  const catalog = Promise.withResolvers(), cover = Promise.withResolvers();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/api/v1/books?*", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { items: [book], total: 1 } });
+  });
+  await page.route(`**/api/v1/books/${book.id}/cover`, async (route) => {
+    await cover.promise;
+    await route.fulfill({ body: png, contentType: "image/png" });
+  });
+
+  try {
+    await page.reload();
+    const loading = page.locator(".book-grid.catalog-placeholder");
+    await loading.waitFor();
+    assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "true");
+    assert.equal(await loading.evaluate((grid) => getComputedStyle(grid).animationIterationCount), "2");
+    assert.equal(await loading.evaluate((grid) => getComputedStyle(grid).getPropertyValue("--cover-width")), "187px");
+    const bounds = await loading.locator(".cover-wrap").first().boundingBox();
+    catalog.resolve();
+    const image = page.locator(`[data-book="${book.id}"] .cover-wrap img`);
+    await image.locator("..").waitFor();
+    await page.waitForFunction((id) => document.querySelector(`[data-book="${id}"] img`).classList.contains("cover-loading"), book.id);
+    assert.deepEqual(await image.boundingBox(), bounds);
+    assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "false");
+
+    cover.resolve();
+    await page.waitForFunction((id) => {
+      const image = document.querySelector(`[data-book="${id}"] img`);
+      return image?.classList.contains("cover-arrived") && image.naturalWidth > 0;
+    }, book.id);
+    assert.deepEqual(await image.boundingBox(), bounds);
+    assert.equal(await image.evaluate((item) => getComputedStyle(item).animationName), "cover-arrive");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await image.evaluate((item) => getComputedStyle(item).animationName), "none");
+  } finally {
+    catalog.resolve();
+    cover.resolve();
+  }
+});
+
+test("browser-catalog-loading-eink Первичная загрузка списка E-Ink статична, запасная обложка остаётся до замены", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const book = { id: "6fdd517ba90f4d87886577a8dc2ad414", format: "epub", availability: "present",
+    cover_source: "embedded", metadata_state: "enriched", metadata: { title: "Книга с запасной обложкой" } };
+  const catalog = Promise.withResolvers(), nextCover = Promise.withResolvers(), cover = Promise.withResolvers();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  let requests = 0;
+  await page.addInitScript(() => {
+    let covers = 0;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      const decoded = decode.call(this);
+      if (!this.isConnected && this.src.startsWith("blob:") && ++covers === 2) {
+        return decoded.then(() => new Promise((resolve) => { window.finishCoverDecode = resolve; }));
+      }
+      return decoded;
+    };
+  });
+  const geometry = (image) => image.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y: y + element.closest("#catalog-scroll").scrollTop, width, height };
+  });
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    const settings = await response.json();
+    settings.appearance.theme = "eink";
+    await route.fulfill({ response, json: settings });
+  });
+  await page.route("**/api/v1/books?*", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { items: [book], total: 1 } });
+  });
+  await page.route(`**/api/v1/books/${book.id}/cover`, async (route) => {
+    const first = ++requests === 1;
+    if (!first) {
+      nextCover.resolve();
+      await cover.promise;
+    }
+    await route.fulfill({ body: png, contentType: "image/png", headers: { "X-LibreShelf-Cover-State": first ? "fallback" : "ready" } });
+  });
+  try {
+    await page.reload();
+    const loading = page.locator(".book-list.catalog-placeholder");
+    await loading.waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "eink");
+    assert.equal(await loading.evaluate((table) => getComputedStyle(table).animationName), "none");
+    const row = loading.locator("tbody tr").first();
+    await row.scrollIntoViewIfNeeded();
+    const bounds = await geometry(row.locator(".list-cover"));
+    catalog.resolve();
+    const image = page.locator(`[data-book="${book.id}"] .list-cover`);
+    await image.waitFor();
+    await image.scrollIntoViewIfNeeded();
+    await page.waitForFunction((id) => document.querySelector(`[data-book="${id}"] img`)?.src.startsWith("blob:"), book.id);
+    const fallback = await image.getAttribute("src");
+    assert.equal(await image.evaluate((img) => img.classList.contains("cover-arrived")), false);
+
+    await nextCover.promise;
+    assert.equal(await image.getAttribute("src"), fallback);
+    assert.deepEqual(await geometry(image), bounds);
+    cover.resolve();
+    await page.waitForFunction(() => typeof window.finishCoverDecode === "function");
+    assert.equal(await image.getAttribute("src"), fallback);
+    await page.evaluate(() => window.finishCoverDecode());
+    await page.waitForFunction(({ id, fallback }) => {
+      const image = document.querySelector(`[data-book="${id}"] img`);
+      return image?.src.startsWith("blob:") && image.src !== fallback && image.naturalWidth > 0;
+    }, { id: book.id, fallback });
+    assert.equal(await image.evaluate((img) => getComputedStyle(img).animationName), "none");
+    assert.deepEqual(await geometry(image), bounds);
+  } finally {
+    catalog.resolve();
+    cover.resolve();
+  }
+});
+
 test("browser-covers-bounded Android ограничивает одновременную загрузку обложек в длинном списке", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
