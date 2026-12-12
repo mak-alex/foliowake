@@ -30,6 +30,20 @@ test("каталог, фильтры, чтение, настройки, заме
   w.console.warn = () => {};
   w.console.error = (...a) => errors.push(a.join(" "));
   const calls = [];
+  const releaseTimers = new Map();
+  const windowSetTimeout = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => {
+    if ([5000, 60000, 3600000, 86400000].includes(delay)) {
+      releaseTimers.set(delay, async () => {
+        releaseTimers.delete(delay);
+        await fn(...args);
+      });
+      return -1;
+    }
+    return windowSetTimeout(fn, delay, ...args);
+  };
+  let desktopUpdates = false, releaseOffline = false, networkOnline = true;
+  Object.defineProperty(w.navigator, "onLine", { get: () => networkOnline });
   const config = defaultConfig();
   config.library.view = "grid";
   const book = {
@@ -117,10 +131,19 @@ test("каталог, фильтры, чтение, настройки, заме
     }
     if (route === "/books/not-found") return new Response("404 page not found\n", { status: 404 });
     let value;
+    const headers = { "Content-Type": "application/json" };
     if (route === "/health") value = { ok: true };
     else if (route === "/settings") {
       if (method === "PUT") Object.assign(config, body);
+      headers["X-LibreShelf-Release-Check"] = "0.3.4";
+      if (desktopUpdates) headers["X-LibreShelf-Release-Automatic"] = "1";
       value = config;
+    } else if (route === "/updates/check") {
+      if (releaseOffline) throw new TypeError("offline");
+      value = {
+        current: "0.3.4", latest: "0.3.5", newer: true, notes: "Улучшения читалки",
+        release_url: "https://github.com/mak-alex/foliowake/releases/tag/v0.3.5",
+      };
     } else if (route === "/settings/schema")
       value = {
         groups: [
@@ -263,7 +286,7 @@ test("каталог, фильтры, чтение, настройки, заме
     else throw new Error("Unexpected API route " + method + " " + route);
     return new Response(JSON.stringify(value), {
       status: 200,
-      headers: { "Content-Type": "application/json" },
+      headers,
     });
   };
   const source =
@@ -302,6 +325,41 @@ test("каталог, фильтры, чтение, настройки, заме
     assert.equal(calls.find((call) => call.route === "/books").headers["X-LibreShelf-Activity"], "catalog");
     firstCatalogPage.resolve();
     await until(() => w.document.querySelector(".book-card"));
+    const releaseRequests = () => calls.filter(({ route }) => route === "/updates/check").length;
+    assert.equal(releaseRequests(), 0);
+    assert.equal(releaseTimers.has(5000), false, "ручная проверка обычного веба не запускает фоновую");
+    desktopUpdates = true;
+    await w.__test.api("/settings");
+    networkOnline = false;
+    await releaseTimers.get(5000)();
+    assert.equal(releaseRequests(), 0, "офлайн фоновая проверка ждёт сеть");
+    assert.ok(w.document.querySelector(".book-card"));
+    networkOnline = true;
+    releaseOffline = true;
+    await releaseTimers.get(60000)();
+    assert.equal(releaseRequests(), 1);
+    assert.equal(w.__test.S.offline, false, "сбой проверки не меняет статус библиотеки");
+    assert.equal(w.document.querySelector("#release-status"), null);
+    releaseOffline = false;
+    await releaseTimers.get(3600000)();
+    assert.ok(releaseTimers.has(86400000));
+    assert.equal(releaseRequests(), 2);
+    const notice = [...w.document.querySelectorAll("#toasts .toast")].find((el) => /Доступно обновление · 0\.3\.5/.test(el.textContent));
+    assert.ok(notice);
+    assert.equal(w.document.querySelector("#release-status"), null, "диалог не открывается автоматически");
+    click(notice.querySelector(".btn"));
+    assert.match(w.document.querySelector("#release-details").textContent, /Улучшения читалки/);
+    assert.equal(releaseRequests(), 2, "описание использует результат фоновой проверки");
+    await releaseTimers.get(86400000)();
+    assert.equal(releaseRequests(), 3);
+    assert.equal(w.document.querySelector("#toasts .toast"), null, "тот же выпуск повторно не показывается");
+    const releaseForm = w.document.querySelector("#modal-form");
+    releaseForm.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    await until(() => /Улучшения читалки/.test(w.document.querySelector("#release-details")?.textContent));
+    assert.equal(releaseRequests(), 4);
+    assert.equal(calls.filter(({ route }) => route === "/updates/check").at(-1).query.has("background"), false);
+    click(w.document.querySelector('[data-action="modal-close"]'));
+    w.setTimeout = windowSetTimeout;
     assert.equal(
       w.__test.S.facets.total,
       undefined,

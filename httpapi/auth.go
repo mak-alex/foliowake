@@ -22,6 +22,7 @@ type credentials struct {
 	token   string
 	owner   bool
 	secure  bool
+	local   bool
 }
 
 func requestCredentials(r *http.Request) credentials {
@@ -78,7 +79,7 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 		authError(w, http.StatusForbidden, "upgrade_required", errors.New(message))
 		return r, false
 	}
-	identity := credentials{secure: secure}
+	identity := credentials{secure: secure, local: local}
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !bearer && secure {
 		if cookie, err := r.Cookie(profileCookie); err == nil {

@@ -54,9 +54,10 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 		return releaseupdate.Result{Version: "0.4.0", URL: releaseURL, Notes: "Улучшения читалки", Newer: true}, nil
 	}
 	remote := func() config.Server { return config.Server{AllowRemote: true, Token: owner} }
-	loopback := newHandler(app, func() config.Server { return config.Server{} }, false, check)
-	protected := newHandler(app, remote, false, check)
-	mobile := newHandler(app, remote, true, check)
+	loopback := newHandler(app, func() config.Server { return config.Server{} }, false, true, check)
+	desktopBrowser := newHandler(app, remote, false, true, check)
+	protected := newHandler(app, remote, false, false, check)
+	mobile := newHandler(app, remote, true, false, check)
 	guest := NewLANReader(app, netip.MustParseAddrPort("192.168.1.10:7410"), netip.MustParsePrefix("192.168.1.0/24"), "")
 	call := func(h http.Handler, method, url, peer, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, url, nil)
@@ -75,15 +76,20 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 		name, url, peer, token string
 		handler                http.Handler
 		code                   int
+		automatic              bool
 	}{
-		{"владелец в локальном окне", localURL, localPeer, "", loopback, http.StatusOK},
-		{"владелец на HTTPS-сервере", secureURL, homePeer, owner, protected, http.StatusOK},
-		{"владелец на домашнем HTTPS-сервере", secureURL, homePeer, owner, mobile, http.StatusOK},
-		{"токен владельца на HTTP", insecureURL, homePeer, owner, mobile, http.StatusForbidden},
-		{"HTTPS без учётной записи", secureURL, homePeer, "", mobile, http.StatusUnauthorized},
-		{"учётная запись читателя", secureURL, homePeer, member.Token, protected, http.StatusForbidden},
-		{"подключённое устройство", secureURL, homePeer, device.Token, mobile, http.StatusForbidden},
-		{"гостевая читалка", insecureURL, homePeer, "", guest, http.StatusForbidden},
+		{"владелец в локальном окне", localURL, localPeer, "", loopback, http.StatusOK, true},
+		{"владелец при браузерном запуске", localURL, localPeer, owner, desktopBrowser, http.StatusOK, true},
+		{"локальный читатель в браузере", localURL, localPeer, member.Token, desktopBrowser, http.StatusForbidden, false},
+		{"удалённый владелец браузерной сборки", secureURL, homePeer, owner, desktopBrowser, http.StatusOK, false},
+		{"владелец на локальном сервере", localURL, localPeer, owner, protected, http.StatusOK, false},
+		{"владелец на HTTPS-сервере", secureURL, homePeer, owner, protected, http.StatusOK, false},
+		{"владелец на домашнем HTTPS-сервере", secureURL, homePeer, owner, mobile, http.StatusOK, false},
+		{"токен владельца на HTTP", insecureURL, homePeer, owner, mobile, http.StatusForbidden, false},
+		{"HTTPS без учётной записи", secureURL, homePeer, "", mobile, http.StatusUnauthorized, false},
+		{"учётная запись читателя", secureURL, homePeer, member.Token, protected, http.StatusForbidden, false},
+		{"подключённое устройство", secureURL, homePeer, device.Token, mobile, http.StatusForbidden, false},
+		{"гостевая читалка", insecureURL, homePeer, "", guest, http.StatusForbidden, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const path = "/api/v1/updates/check"
@@ -92,11 +98,23 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 			if checks != before {
 				t.Fatal("проверка запустилась при загрузке настроек")
 			}
+			if enabled := settings.Header().Get(automaticReleaseCheckHeader) == "1"; enabled != tc.automatic {
+				t.Fatalf("в настройках фоновая проверка = %v, ожидается %v", enabled, tc.automatic)
+			}
 			w := call(tc.handler, http.MethodPost, tc.url+path, tc.peer, tc.token)
 			if w.Code != tc.code {
 				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 			}
 			header := settings.Header().Get(releaseCheckHeader)
+			afterManual := checks
+			automatic := call(tc.handler, http.MethodPost, tc.url+path+"?background=1", tc.peer, tc.token)
+			wantAutomatic := tc.code
+			if !tc.automatic && wantAutomatic == http.StatusOK {
+				wantAutomatic = http.StatusForbidden
+			}
+			if automatic.Code != wantAutomatic || checks != afterManual {
+				t.Fatalf("фоновая проверка: HTTP %d, обращений к GitHub %d: %s", automatic.Code, checks-afterManual, automatic.Body)
+			}
 			if tc.code != http.StatusOK {
 				if header != "" || checks != before {
 					t.Fatal("читать версию и запускать проверку может только владелец")
@@ -115,6 +133,40 @@ func TestReleaseCheckRequiresSecureOwner(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "GitHub недоступен") {
 		t.Fatalf("недоступность GitHub: HTTP %d %s", w.Code, w.Body)
 	}
+}
+
+func TestBackgroundReleaseCheckBackoffAndManualRetry(t *testing.T) {
+	calls := 0
+	unavailable := true
+	h := &handler{desktop: true, checkRelease: func(context.Context, string) (releaseupdate.Result, error) {
+		calls++
+		if unavailable {
+			return releaseupdate.Result{}, errors.New("GitHub недоступен")
+		}
+		return releaseupdate.Result{Version: "0.4.0", Newer: true}, nil
+	}}
+	ctx := context.WithValue(t.Context(), credentialsKey{}, credentials{owner: true, local: true})
+	call := func(suffix string, code, count int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.releaseStatus(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/updates/check"+suffix, nil))
+		if w.Code != code || calls != count {
+			t.Fatalf("HTTP %d, обращений к GitHub %d: %s", w.Code, calls, w.Body)
+		}
+	}
+	call("?background=1", http.StatusBadGateway, 1)
+	call("?background=1", http.StatusBadGateway, 1)
+	if left := time.Until(h.releaseCache.until); left < 59*time.Minute || left > time.Hour {
+		t.Fatalf("повтор после сбоя через %v", left)
+	}
+	unavailable = false
+	call("", http.StatusOK, 2)
+	call("?background=1", http.StatusOK, 2)
+	if left := time.Until(h.releaseCache.until); left < 23*time.Hour || left > 24*time.Hour {
+		t.Fatalf("следующая проверка через %v", left)
+	}
+	h.releaseCache.until = time.Now().Add(-time.Second)
+	call("?background=1", http.StatusOK, 3)
 }
 
 func TestReleaseCheckRejectsConcurrentRequest(t *testing.T) {

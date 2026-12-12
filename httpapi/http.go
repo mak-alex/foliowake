@@ -33,21 +33,26 @@ import (
 
 // New создаёт HTTP-представление без запуска слушателя и без зависимости от оконной среды.
 func New(app *service.App) http.Handler {
-	return newHandler(app, func() config.Server { return app.Config().Server }, false, releaseupdate.Check)
+	return newHandler(app, func() config.Server { return app.Config().Server }, false, false, releaseupdate.Check)
 }
 
 // NewLoopback создаёт транспорт окна с доступом только с этого компьютера.
 func NewLoopback(app *service.App) http.Handler {
-	return newHandler(app, func() config.Server { return config.Server{} }, false, releaseupdate.Check)
+	return newHandler(app, func() config.Server { return config.Server{} }, false, true, releaseupdate.Check)
+}
+
+// NewDesktopBrowser сохраняет настройки входа при запуске настольной сборки в браузере.
+func NewDesktopBrowser(app *service.App) http.Handler {
+	return newHandler(app, func() config.Server { return app.Config().Server }, false, true, releaseupdate.Check)
 }
 
 // NewMobile создаёт транспорт локальной сети с отдельным токеном запущенного сеанса.
 func NewMobile(app *service.App, token string) http.Handler {
-	return newHandler(app, func() config.Server { return config.Server{AllowRemote: true, Token: token} }, true, releaseupdate.Check)
+	return newHandler(app, func() config.Server { return config.Server{AllowRemote: true, Token: token} }, true, false, releaseupdate.Check)
 }
 
-func newHandler(app *service.App, auth func() config.Server, mobile bool, checkRelease releaseChecker) http.Handler {
-	h := &handler{app: app, auth: auth, mobile: mobile, checkRelease: checkRelease}
+func newHandler(app *service.App, auth func() config.Server, mobile, desktop bool, checkRelease releaseChecker) http.Handler {
+	h := &handler{app: app, auth: auth, mobile: mobile, desktop: desktop, checkRelease: checkRelease}
 	mux := http.NewServeMux()
 	h.registerAuth(mux)
 	mux.HandleFunc("GET /api/v1/profile/inpx/{kind}", h.downloadProfileINPX)
@@ -216,9 +221,11 @@ type handler struct {
 	app            *service.App
 	auth           func() config.Server
 	mobile         bool
+	desktop        bool
 	throttle       profileThrottle
 	checkRelease   releaseChecker
 	releaseCheckMu sync.Mutex
+	releaseCache   releaseCheckCache
 }
 
 func setSecurityHeaders(w http.ResponseWriter) {
@@ -945,6 +952,9 @@ func (h *handler) enrich(w http.ResponseWriter, r *http.Request) {
 func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if identity := requestCredentials(r); identity.owner && identity.secure {
 		w.Header().Set(releaseCheckHeader, service.Version)
+		if h.desktop && identity.local {
+			w.Header().Set(automaticReleaseCheckHeader, "1")
+		}
 		w.Header().Set(lanReaderPolicyFlag, "1")
 	}
 	if catalog.ProfileID(r.Context()) != "" {
