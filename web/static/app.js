@@ -61,6 +61,7 @@ const S = {
   android: null,
   mobileAccess: false,
   lanReader: false,
+  releaseVersion: "",
   profile: null,
   sidebar: false,
   inspector: false,
@@ -703,6 +704,7 @@ async function api(path, options = {}) {
     const access = response.headers.get("X-LibreShelf-Access");
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
+    S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
   }
   return value;
 }
@@ -874,6 +876,42 @@ function closeModal(cancelled = true) {
   const target = modalFocus;
   modalFocus = null;
   if (target) focusRestore({ element: target, id: target.id });
+}
+
+function showReleaseCheck() {
+  if (!S.releaseVersion) return;
+  let controller;
+  const currentLabel = tr("Текущая версия", "Current version");
+  const latestLabel = tr("Последняя стабильная версия", "Latest stable version");
+  showModal(tr("Обновления Foliowake", "Foliowake updates"), "",
+    `<p>${esc(currentLabel)} <strong id="release-installed">${esc(S.releaseVersion)}</strong></p><p id="release-status" role="status"></p><div id="release-details"></div>`,
+    async (_, form) => {
+      const status = form.querySelector("#release-status");
+      const details = form.querySelector("#release-details");
+      const request = new AbortController();
+      controller = request;
+      const timer = setTimeout(() => request.abort(), 12000);
+      status.textContent = tr("Проверяем GitHub Releases…", "Checking GitHub Releases…");
+      details.replaceChildren();
+      try {
+        const release = await api("/updates/check", { method: "POST", signal: request.signal, reauthenticate: false });
+        if (!form.isConnected) return;
+        form.querySelector("#release-installed").textContent = release.current;
+        status.textContent = release.newer ? tr("Доступно обновление", "Update available") : tr("Новых обновлений нет", "No updates available");
+        const url = safeURL(release.release_url);
+        details.innerHTML = `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${release.notes ?
+          `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
+          `<a class="btn outline" href="${esc(url)}" ${canManageLocalServer() ? "" : 'target="_blank" rel="noopener noreferrer"'}>${esc(tr("Открыть выпуск на GitHub", "Open release on GitHub"))}</a>` : ""}`;
+      } catch (error) {
+        if (!form.isConnected) return;
+        status.textContent = "";
+        if (request.signal.aborted) throw new Error(tr("Проверка обновлений заняла слишком много времени. Попробуйте ещё раз.", "Checking for updates took too long. Try again."));
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    }, tr("Проверить обновления", "Check for updates"),
+    { keepOpen: true, cancelText: tr("Закрыть", "Close"), onCancel: () => controller?.abort() });
 }
 
 const androidInstallStages = {
@@ -2880,6 +2918,7 @@ function settingsHTML() {
     <div class="searchbox">${icon("search")}<input id="settings-search" placeholder="${esc(tr("Найти настройку…", "Find a setting…"))}" aria-label="${esc(tr("Поиск настроек", "Search settings"))}" value="${esc(S.settingsSearch)}"></div>
     <select id="settings-group-picker" aria-label="${esc(tr("Разделы настроек", "Settings sections"))}">${groups.map((id) => option(id, label(id), S.settingsGroup)).join("")}</select>
     <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts"), "key", "small ghost wide") : ""}</div>
+    ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates"), "refresh", "small ghost wide") : ""}
   </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes") : tr("Изменения применяются после сохранения", "Changes take effect when saved"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings"), "check", "primary")}</footer>` : ""}</div></section>`;
 }
 function settingsContent(draft) {
@@ -8379,6 +8418,8 @@ async function action(name, el, event) {
       return showAndroidConflicts();
     case "android-update-details":
       return showAndroidUpdate();
+    case "release-check":
+      return showReleaseCheck();
     case "android-check-update": {
       const result = await checkAndroidUpdate(true);
       if (result?.build) return showAndroidUpdate();

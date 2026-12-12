@@ -10,6 +10,7 @@ import (
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/config"
+	"libreshelf/internal/releaseupdate"
 	"libreshelf/jobs"
 	"libreshelf/reader"
 	"libreshelf/service"
@@ -24,27 +25,28 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
 
 // New создаёт HTTP-представление без запуска слушателя и без зависимости от оконной среды.
 func New(app *service.App) http.Handler {
-	return newHandler(app, func() config.Server { return app.Config().Server }, false)
+	return newHandler(app, func() config.Server { return app.Config().Server }, false, releaseupdate.Check)
 }
 
 // NewLoopback создаёт транспорт окна с доступом только с этого компьютера.
 func NewLoopback(app *service.App) http.Handler {
-	return newHandler(app, func() config.Server { return config.Server{} }, false)
+	return newHandler(app, func() config.Server { return config.Server{} }, false, releaseupdate.Check)
 }
 
 // NewMobile создаёт транспорт локальной сети с отдельным токеном запущенного сеанса.
 func NewMobile(app *service.App, token string) http.Handler {
-	return newHandler(app, func() config.Server { return config.Server{AllowRemote: true, Token: token} }, true)
+	return newHandler(app, func() config.Server { return config.Server{AllowRemote: true, Token: token} }, true, releaseupdate.Check)
 }
 
-func newHandler(app *service.App, auth func() config.Server, mobile bool) http.Handler {
-	h := &handler{app: app, auth: auth, mobile: mobile}
+func newHandler(app *service.App, auth func() config.Server, mobile bool, checkRelease releaseChecker) http.Handler {
+	h := &handler{app: app, auth: auth, mobile: mobile, checkRelease: checkRelease}
 	mux := http.NewServeMux()
 	h.registerAuth(mux)
 	if mobile {
@@ -190,6 +192,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	mux.HandleFunc("GET /api/v1/settings", h.getSettings)
 	mux.HandleFunc("GET /api/v1/settings/schema", h.settingsSchema)
 	mux.HandleFunc("PUT /api/v1/settings", h.settings)
+	mux.HandleFunc(releaseCheckRoute, h.releaseStatus)
 	mux.HandleFunc("GET /api/v1/backup", h.downloadBackup)
 	mux.HandleFunc("POST /api/v1/backup/inspect", h.uploadBackup)
 	mux.HandleFunc("POST /api/v1/backup/restore", h.uploadBackup)
@@ -201,10 +204,12 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 }
 
 type handler struct {
-	app      *service.App
-	auth     func() config.Server
-	mobile   bool
-	throttle profileThrottle
+	app            *service.App
+	auth           func() config.Server
+	mobile         bool
+	throttle       profileThrottle
+	checkRelease   releaseChecker
+	releaseCheckMu sync.Mutex
 }
 
 func setSecurityHeaders(w http.ResponseWriter) {
@@ -864,6 +869,9 @@ func (h *handler) enrich(w http.ResponseWriter, r *http.Request) {
 	result(w, value, err)
 }
 func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
+	if identity := requestCredentials(r); identity.owner && identity.secure {
+		w.Header().Set(releaseCheckHeader, service.Version)
+	}
 	if catalog.ProfileID(r.Context()) != "" {
 		w.Header().Set("X-LibreShelf-Access", "reader")
 		value, err := h.app.Catalog.ProfileSettings(r.Context())
