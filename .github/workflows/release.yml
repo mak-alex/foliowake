@@ -103,6 +103,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       DSM_REVISION: ${{ needs.metadata.outputs.synology_revision }}
@@ -174,6 +176,13 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           compression-level: 0
+      - name: Attest desktop and Synology release packages
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/*.zip
+            ${{ runner.temp }}/release/*.spk
       - name: Publish the verified stable release
         if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
