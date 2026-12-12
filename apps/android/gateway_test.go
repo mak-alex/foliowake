@@ -121,6 +121,7 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 
 func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
 	shelfID, remoteID, removedRemoteID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	smartID := strings.Repeat("8", 32)
 	const token = "123456789abcdefghijklmnopqrstuvwx"
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,11 +158,15 @@ func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
 	storeDiscoveryFixture(t, s.local, removed, true)
 	other := discoveryFixture("f", "Книга вне полки", "ru", "", "", 0)
 	storeDiscoveryFixture(t, s.local, other, true)
-	nextPage := discoveryFixture("9", "Ящики с книгами", "ru", "", "", 0)
+	nextPage := discoveryFixture("9", "Ящики с книгами", "en", "", "", 0)
 	storeDiscoveryFixture(t, s.local, nextPage, true)
 	shelf := shelfSnapshot{Collection: localCollection{ID: shelfID, Name: "Ручная полка"},
 		Members: map[string]bool{remoteID: true, removedRemoteID: true, nextPage.Record.ID: true}, Changes: map[string]bool{removed.Record.ID: false}}
 	if err := s.local.putShelfLocked(shelfID, &shelf); err != nil {
+		t.Fatal(err)
+	}
+	smart := shelfSnapshot{Collection: localCollection{ID: smartID, Name: "Умная полка", Query: "collection_id=" + shelfID + "&language=ru"}}
+	if err := s.local.putShelfLocked(smartID, &smart); err != nil {
 		t.Fatal(err)
 	}
 	s = open("first")
@@ -171,29 +176,39 @@ func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
 		Removed     []string `json:"removed_members"`
 		OnDeviceIDs []string `json:"on_device_ids"`
 	}
-	list := func(s *readerSession, params string) shelfResult {
+	list := func(s *readerSession, collectionID, params string) shelfResult {
 		t.Helper()
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?collection_id="+shelfID+"&"+params, nil))
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?collection_id="+collectionID+"&"+params, nil))
 		var page shelfResult
 		if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != http.StatusOK || err != nil {
 			t.Fatalf("не удалось открыть полку: %d %s", w.Code, w.Body.String())
 		}
 		return page
 	}
-	localPage := list(s, "device=true&search_scope=device&limit=1&sort=title")
+	localPage := list(s, shelfID, "device=true&search_scope=device&limit=1&sort=title")
 	if len(localPage.Items) != 1 || localPage.Items[0].ID != local.Record.ID ||
 		localPage.Items[0].SearchRemoteID != remoteID || !slices.Contains(localPage.Removed, removedRemoteID) ||
 		!slices.Contains(localPage.OnDeviceIDs, nextPage.Record.ID) || reads.Load() != 0 {
 		t.Fatalf("устройство не вернуло локальное членство после запуска: %+v", localPage)
 	}
-	remotePage := list(s, "search_scope=server")
+	smartPage := list(s, smartID, "device=true&search_scope=device&sort=title")
+	if len(smartPage.Items) != 1 || smartPage.Items[0].ID != local.Record.ID ||
+		!slices.Contains(smartPage.Removed, removedRemoteID) || reads.Load() != 0 {
+		t.Fatalf("умная полка потеряла условия членства: %+v", smartPage)
+	}
+	remotePage := list(s, shelfID, "search_scope=server")
 	if len(remotePage.Items) != 2 || remotePage.Items[0].ID != remoteID || reads.Load() != 1 {
 		t.Fatalf("серверная выдача была заменена локальной: %+v", remotePage)
 	}
-	foreign := list(open("second"), "device=true&search_scope=device")
+	second := open("second")
+	foreign := list(second, shelfID, "device=true&search_scope=device")
 	if len(foreign.Items) != 0 || len(foreign.Removed) != 0 || len(foreign.OnDeviceIDs) != 0 || reads.Load() != 1 {
 		t.Fatalf("членство внутренней полки видно в другом профиле: %+v", foreign)
+	}
+	foreignSmart := list(second, smartID, "device=true&search_scope=device")
+	if len(foreignSmart.Items) != 0 || len(foreignSmart.Removed) != 0 {
+		t.Fatalf("фильтр полки доступен другому профилю: %+v", foreignSmart)
 	}
 }
 

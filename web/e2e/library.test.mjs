@@ -2420,28 +2420,59 @@ test("browser-android-smart-shelf Предпросмотр и сохранённ
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
   const id = "1".repeat(32);
   const book = { id: "2".repeat(32), format: "epub", metadata: { title: "Локальная книга для умной полки" }, downloaded: true, availability: "present" };
-  let saved;
+  const editedBook = { ...book, id: "3".repeat(32), format: "mobi", metadata: { title: "Локальная книга по новым условиям" } };
+  const remoteBook = { ...book, id: "4".repeat(32), downloaded: false, metadata: { title: "Книга с сервера" } };
+  const timeoutResponse = Promise.withResolvers(), remoteStarted = Promise.withResolvers();
+  const refreshStatus = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  let saved, remoteQuery, revision = 0, online = true, pinned = false, offlineWrites = true;
   const remoteRules = [];
   await page.route(`${android}/**`, async (route) => {
     const { pathname, search, searchParams } = new URL(route.request().url());
-    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1, pending: Number(!!saved?.sync_pending) } });
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online, downloaded: 2,
+      pending: Number(!!saved?.sync_pending), shelf_revision: revision, offline_writes: offlineWrites } });
     if (pathname === "/android/update") return route.fulfill({ status: 204 });
-    if (pathname === "/api/v1/collections" && route.request().method() === "POST") {
+    if (pathname === "/api/v1/settings") {
+      if (route.request().method() === "PUT") {
+        const settings = route.request().postDataJSON();
+        pinned = settings.library.pinned_shelves.includes(id);
+        return route.fulfill({ json: settings });
+      }
+      const settings = await (await route.fetch({ url: backend + pathname })).json();
+      settings.library.pinned_shelves = pinned ? [id] : [];
+      return route.fulfill({ json: settings });
+    }
+    if (pathname === "/api/v1/collections" && route.request().method() === "POST" ||
+      pathname === `/api/v1/collections/${id}` && route.request().method() === "PATCH") {
       saved = { ...route.request().postDataJSON(), id, sync_pending: true };
+      revision++;
       return route.fulfill({ json: saved });
     }
-    if (pathname === `/api/v1/collections/${id}` && route.request().method() === "PATCH") {
-      saved = { ...route.request().postDataJSON(), id };
-      return route.fulfill({ json: saved });
-    }
-    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: saved ? [saved] : [] } });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: saved ? [saved] : [], shelf_revision: revision } });
     if (pathname === "/api/v1/books") {
-      const rules = searchParams.get("rules");
-      if (rules && searchParams.get("device") !== "true") remoteRules.push(rules);
-      const items = rules && !rules.includes('"value":"epub"') ? [] : [book];
+      const local = searchParams.get("device") === "true";
+      const shelfID = searchParams.get("collection_id");
+      let rules = searchParams.get("rules");
+      if (shelfID) {
+        assert.equal(shelfID, id);
+        assert.equal(searchParams.get("search_scope"), local ? "device" : "server");
+        assert.equal(searchParams.get("sort"), "title");
+        assert.equal(rules, null, "Условия загружаются по ID сохранённой коллекции");
+        if (local && !offlineWrites) return route.fulfill({ json: { items: [], total: 0 } });
+        rules = new URLSearchParams(local ? saved.query : remoteQuery).get("rules");
+      }
+      if (!local && (shelfID || rules)) {
+        remoteRules.push(rules);
+        assert.equal(saved.sync_pending, false, "Пока редакция ожидает синхронизации, серверные условия устарели");
+        if (remoteRules.length === 1) {
+          remoteStarted.resolve();
+          await timeoutResponse.promise;
+          return route.fulfill({ status: 504, json: { error: "Сервер не успел ответить" } }).catch(() => {});
+        }
+      }
+      const items = (local ? [book, editedBook] : [remoteBook]).filter(({ format }) => rules?.includes(`"value":"${format}"`));
       return route.fulfill({ json: { items, total: items.length } });
     }
-    if (pathname === "/api/v1/facets") return route.fulfill({ json: { total: 1, genres: [], languages: [], formats: [] } });
+    if (pathname === "/api/v1/facets") return route.fulfill({ json: { total: 2, genres: [], languages: [], formats: [], offline: searchParams.get("device") === "true" } });
     if (pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
     return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
   });
@@ -2454,31 +2485,79 @@ test("browser-android-smart-shelf Предпросмотр и сохранённ
   await dialog.getByRole("combobox", { name: "Поле", exact: true }).selectOption("format");
   const value = dialog.getByRole("combobox", { name: "Значение", exact: true });
   const preview = dialog.getByRole("button", { name: "Предпросмотр на устройстве", exact: true });
-  await value.selectOption("mobi");
+  await value.selectOption("pdf");
   await preview.tap();
   await dialog.getByText("На устройстве нет подходящих книг", { exact: true }).waitFor();
   await value.selectOption("epub");
   await preview.tap();
   await dialog.getByRole("status").getByText(/Локальная книга для умной полки/).waitFor();
+  await dialog.getByRole("combobox", { name: "Сортировка", exact: true }).selectOption("title");
   assert.deepEqual(remoteRules, []);
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
   const localReceipt = page.getByRole("status").filter({ hasText: "Сохранено на устройстве" });
   await localReceipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).tap();
-  await page.locator(".catalog-main").getByText(book.metadata.title, { exact: true }).waitFor();
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  await device.getByText(book.metadata.title, { exact: true }).waitFor();
+  await server.getByText("Ожидает синхронизации", { exact: true }).waitFor();
   assert.deepEqual(remoteRules, []);
+
+  const confirm = async () => {
+    remoteQuery = saved.query;
+    saved = { ...saved, sync_pending: false };
+    revision++;
+    await refreshStatus();
+  };
+  try {
+    await confirm();
+    await remoteStarted.promise;
+    await server.getByText("Загружаем книги…", { exact: true }).waitFor();
+    await device.getByText(book.metadata.title, { exact: true }).waitFor();
+    timeoutResponse.resolve();
+    await server.getByText("Сервер не успел ответить", { exact: true }).waitFor();
+    await device.getByText(book.metadata.title, { exact: true }).waitFor();
+    await server.getByRole("button", { name: "Повторить", exact: true }).tap();
+    await server.getByText(remoteBook.metadata.title, { exact: true }).waitFor();
+  } finally {
+    timeoutResponse.resolve();
+  }
 
   await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).tap();
   const collection = page.locator(".collection-card").filter({ hasText: "Форматы на устройстве" });
   await collection.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
   await page.getByRole("menuitem", { name: "Изменить коллекцию", exact: true }).tap();
   await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Сохранённые форматы");
+  await value.selectOption("mobi");
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
-  const receipt = page.getByRole("status").filter({ hasText: "Коллекция сохранена" });
-  await receipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).tap();
-  await page.locator(".catalog-main").getByText(book.metadata.title, { exact: true }).waitFor();
+  await localReceipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).tap();
+  await device.getByText(editedBook.metadata.title, { exact: true }).waitFor();
+  await server.getByText("Ожидает синхронизации", { exact: true }).waitFor();
+  assert.equal(await server.getByText(remoteBook.metadata.title, { exact: true }).count(), 0);
+  assert.equal(remoteRules.length, 2);
+
+  await confirm();
+  await server.getByText("Совпадений нет", { exact: true }).waitFor();
+  assert.match(remoteRules.at(-1), /"value":"mobi"/);
+  online = false;
+  await refreshStatus();
+  await server.getByText("Сервер недоступен", { exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).tap();
+  await page.getByRole("button", { name: "Закрепить", exact: true }).tap();
+  await page.getByRole("button", { name: "Открепить", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Сохранённые форматы", exact: true }).tap();
+  await device.getByText(editedBook.metadata.title, { exact: true }).waitFor();
+  await page.goto(`${android}/#home`);
+  await page.reload();
+  await page.locator("#home-collections").getByRole("button", { name: "Сохранённые форматы", exact: true }).tap();
+  await device.getByText(editedBook.metadata.title, { exact: true }).waitFor();
+  offlineWrites = false;
+  online = true;
+  await page.goto(`${android}/#collections`);
+  await page.reload();
+  await page.getByRole("button", { name: "Сохранённые форматы", exact: true }).tap();
+  await device.getByText(editedBook.metadata.title, { exact: true }).waitFor();
+  await server.getByText("Совпадений нет", { exact: true }).waitFor();
   assert.equal(saved.name, "Сохранённые форматы");
-  assert.ok(remoteRules.length > 0);
-  assert.equal(await localReceipt.count(), 0);
 });
 
 test("browser-21 Очередь метаданных показывает пропуски за пределами первой страницы", { timeout: 45000 }, async (t) => {
