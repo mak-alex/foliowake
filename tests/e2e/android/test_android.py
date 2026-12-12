@@ -1,0 +1,186 @@
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+PACKAGE = "org.libreshelf.android"
+TITLE = "Foliowake E2E Offline"
+MARKERS = ("The first offline page is visible.", "The second offline page is visible.")
+UI_DUMP = "/sdcard/foliowake-e2e-window.xml"
+FIXTURE = "foliowake-e2e-offline.epub"
+
+
+def make_book(path):
+    icon = Path(__file__).resolve().parents[3] / "web/static/touch-icon.png"
+    with ZipFile(path, "w") as book:
+        book.writestr("mimetype", "application/epub+zip")
+        book.writestr("META-INF/container.xml", """<container version="1.0"
+ xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
+ <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+ </rootfiles></container>""", ZIP_DEFLATED)
+        book.writestr("content.opf", f"""<package xmlns="http://www.idpf.org/2007/opf"
+ version="3.0" unique-identifier="id">
+ <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+ <dc:identifier id="id">urn:foliowake:android-e2e</dc:identifier>
+ <dc:title>{TITLE}</dc:title><dc:language>ru</dc:language>
+ <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
+ <manifest>
+ <item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
+ <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+ <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
+ <item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
+ </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>""", ZIP_DEFLATED)
+        book.writestr("nav.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml"
+ xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+ <body><nav epub:type="toc"><ol><li><a href="one.xhtml">First chapter</a></li>
+ <li><a href="two.xhtml">Second chapter</a></li></ol></nav></body></html>""", ZIP_DEFLATED)
+        for name, heading, marker in zip(("one", "two"), ("First chapter", "Second chapter"), MARKERS):
+            book.writestr(f"{name}.xhtml", f"""<html xmlns="http://www.w3.org/1999/xhtml">
+ <head><title>{heading}</title></head><body><h1>{heading}</h1><p>{marker}</p></body></html>""", ZIP_DEFLATED)
+        book.write(icon, "cover.png", ZIP_DEFLATED)
+
+
+def run_smoke(args, report):
+    def adb(*command, timeout=15):
+        return subprocess.check_output([args.adb, "-s", args.serial, *command], timeout=timeout)
+
+    def find(*labels, part=False, class_name=None, wait=30):
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            try:
+                adb("shell", "uiautomator", "dump", UI_DUMP, timeout=7)
+                layout = adb("exec-out", "cat", UI_DUMP, timeout=5)
+                (args.artifacts / "last-window.xml").write_bytes(layout)
+                for node in ET.fromstring(layout).iter("node"):
+                    if class_name and node.get("class") != class_name:
+                        continue
+                    values = (node.get("text", ""), node.get("content-desc", ""))
+                    if not any(label in value if part else label == value for label in labels for value in values):
+                        continue
+                    bounds = tuple(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+                    if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                        return bounds
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+                pass
+            time.sleep(0.25)
+        raise AssertionError(f"В интерфейсе отсутствует один из элементов {labels!r}")
+
+    def tap(*labels, **options):
+        left, top, right, bottom = find(*labels, **options)
+        adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+    def launch():
+        activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+                       "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
+        assert activity.startswith(PACKAGE + "/"), activity
+        adb("shell", "am", "start", "-W", "-n", activity)
+        find("Действия каталога", "Catalog actions")
+
+    if not args.serial.startswith("emulator-") or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
+        raise ValueError("Требуется отдельный одноразовый Android emulator")
+    try:
+        if adb("shell", "pm", "path", PACKAGE).strip():
+            raise ValueError("Foliowake уже установлен. Для проверки требуется чистый эмулятор.")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or error.output.strip():
+            raise
+
+    manifest = json.loads(Path(str(args.apk) + ".json").read_text())
+    with args.apk.open("rb") as apk:
+        digest = hashlib.file_digest(apk, "sha256").hexdigest()
+    if args.apk.stat().st_size != manifest["size"] or digest != manifest["sha256"]:
+        raise ValueError("Размер или SHA-256 APK не соответствует манифесту")
+    report.update(sha256=digest, version=manifest["version"],
+                  abi=adb("shell", "getprop", "ro.product.cpu.abi").decode().strip(),
+                  sdk=adb("shell", "getprop", "ro.build.version.sdk").decode().strip(),
+                  webview=next((line.strip() for line in adb("shell", "dumpsys", "webviewupdate").decode().splitlines()
+                                if "Current WebView package" in line), ""))
+    try:
+        adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+        adb("shell", "svc", "wifi", "disable")
+        adb("shell", "svc", "data", "disable")
+        assert adb("shell", "cmd", "connectivity", "airplane-mode").strip() == b"enabled"
+        for _ in range(15):
+            connectivity = adb("shell", "dumpsys", "connectivity").decode()
+            if re.search(r"^Active default network: none\s*$", connectivity, re.MULTILINE):
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError("Эмулятор сохранил активное подключение к сети")
+        adb("install", str(args.apk), timeout=60)
+        installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
+        assert f"versionName={manifest['version']}\n" in installed
+        assert re.search(rf"\bversionCode={int(manifest['version_code'])}\b", installed)
+        assert not re.search(r"^\s*(?:pkgFlags|flags)=\[[^\]\n]*\bDEBUGGABLE\b", installed, re.MULTILINE)
+        report["stage"] = "installed"
+        with tempfile.TemporaryDirectory(prefix="foliowake-android-book-") as directory:
+            fixture = Path(directory) / FIXTURE
+            make_book(fixture)
+            adb("shell", "mkdir", "-p", "/sdcard/Download")
+            adb("push", str(fixture), f"/sdcard/Download/{FIXTURE}")
+        launch()
+        tap("Действия каталога", "Catalog actions")
+        tap("Выбрать файлы", "Choose files", "Добавить книгу", "Add book", class_name="android.view.MenuItem")
+        try:
+            tap(FIXTURE, wait=8)
+        except AssertionError:
+            tap("Show roots", "Показать корневые папки")
+            tap("Downloads", "Загрузки")
+            tap(FIXTURE)
+        find(TITLE, class_name="android.widget.Image", part=True)
+        tap("Начать чтение", "Start reading")
+        find(MARKERS[0], part=True)
+        tap("Следующая", "Next")
+        find(MARKERS[1], part=True)
+        report["stage"] = "reading"
+        tap("Инструменты чтения", "Reading tools")
+        tap("Поставить закладку", "Add bookmark")
+        find("Закладка добавлена", "Bookmark added")
+        tap("Вернуться в библиотеку", "Back to library")
+        adb("shell", "am", "force-stop", PACKAGE)
+        launch()
+        tap("Чтение", "Reading", class_name="android.widget.Button")
+        find(MARKERS[1], part=True)
+        tap("Инструменты чтения", "Reading tools")
+        tap("Закладки и заметки", "Bookmarks & notes")
+        find("Изменить запись", "Edit annotation")
+        report["stage"] = "restored_book_and_bookmark"
+    except Exception:
+        for filename, command in (
+            ("screenshot.png", ("exec-out", "screencap", "-p")),
+            ("logcat.txt", ("logcat", "-d", "-t", "200", "AndroidRuntime:E", "ActivityManager:I", "*:S")),
+        ):
+            try:
+                (args.artifacts / filename).write_bytes(adb(*command))
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                pass
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Офлайн-проверка подписанного APK Foliowake на одноразовом эмуляторе.")
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    args = parser.parse_args()
+    args.artifacts.mkdir(parents=True, exist_ok=True)
+    report = {"result": "FAIL", "stage": "preflight"}
+    try:
+        run_smoke(args, report)
+        report["result"] = "PASS"
+    finally:
+        summary = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        (args.artifacts / "result.json").write_text(summary, encoding="utf-8")
+        print(summary, end="")
+
+
+if __name__ == "__main__":
+    main()

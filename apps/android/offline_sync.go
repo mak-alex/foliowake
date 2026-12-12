@@ -82,7 +82,15 @@ func (s *readerSession) patchLocal(w http.ResponseWriter, id string, p localPatc
 	if b.Pending && !b.Conflict {
 		s.wakeOffline()
 	}
-	offlineJSON(w, 200, b.Record)
+	offlineJSON(w, 200, struct {
+		localRecord
+		StatePending bool `json:"state_pending,omitempty"`
+	}{b.Record, b.pendingBookState()})
+}
+
+func (b localBook) pendingBookState() bool {
+	return b.Pending && (b.Record.State.Status != b.Remote.Status ||
+		b.Record.State.Favorite != b.Remote.Favorite || b.Record.State.Rating != b.Remote.Rating)
 }
 
 func (s *readerSession) syncOffline() {

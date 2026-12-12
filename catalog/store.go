@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS books(
 );
 CREATE INDEX IF NOT EXISTS books_account ON books(account_id);
 CREATE INDEX IF NOT EXISTS books_visible_count ON books(account_id,index_deleted,language);
+CREATE INDEX IF NOT EXISTS books_facet_values ON books(account_id,language,format,source_id);
 CREATE INDEX IF NOT EXISTS books_source ON books(source_id,seen_generation);
 CREATE INDEX IF NOT EXISTS books_library_id ON books(source_id,library_id);
 CREATE INDEX IF NOT EXISTS books_title ON books(title_norm,id);

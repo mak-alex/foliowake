@@ -53,6 +53,27 @@ func (s *Store) ImportCopyCandidates(ctx context.Context, size int64, format, ti
 	return result, rows.Err()
 }
 
+// FB2EditionCandidates возвращает ограниченную группу одноимённых локальных изданий.
+func (s *Store) FB2EditionCandidates(ctx context.Context, title, language string) ([]Record, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+recordColumns+` FROM books b INDEXED BY books_title`+readingJoin+`
+		WHERE `+bookVisibility+` AND b.title_norm=? AND b.language=? AND b.format='fb2'
+		AND b.index_present=1 AND b.index_deleted=0 AND b.availability IN ('present','unknown')
+		AND COALESCE(json_extract(b.location,'$.url'),'')='' ORDER BY b.id LIMIT ?`, ProfileID(ctx), ProfileID(ctx), title, language, maxCopyCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []Record
+	for rows.Next() {
+		record, err := scanRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, rows.Err()
+}
+
 // IndexedFB2Copies находит проверяемые локальные записи по идентификатору исходного INPX.
 func (s *Store) IndexedFB2Copies(ctx context.Context, sourceID, libraryID string) ([]Record, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+recordColumns+recordFrom+`

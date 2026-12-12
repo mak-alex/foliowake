@@ -96,3 +96,53 @@ func TestManualAndOPDSShareManagedBooksAndDeduplication(t *testing.T) {
 		t.Fatalf("повтор добавил лишнюю запись или нет каталога авторов: %+v", zipfile.File)
 	}
 }
+
+func TestManagedFB2ImportKeepsEditionWhenAuthorsAreReordered(t *testing.T) {
+	app := newApp(t, t.TempDir())
+	handler := httpapi.New(app)
+	const firstAuthor = `<author><first-name>Анна</first-name><last-name>Лесная</last-name></author>`
+	const secondAuthor = `<author><first-name>Борис</first-name><last-name>Речной</last-name></author>`
+	const fixture = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info>` + firstAuthor + secondAuthor +
+		`<book-title>Дорога к маяку</book-title><lang>ru</lang><translator><nickname>Первый переводчик</nickname></translator>` +
+		`<sequence name="Побережье" number="1"/></title-info><document-info><id>test-fictionbook-85</id><version>1.0</version></document-info>` +
+		`</description><body><section><title><p>Первая глава</p></title><p>Смотритель зажёг свет.</p></section></body></FictionBook>`
+	importFile := func(name, data string) managedImportReply {
+		t.Helper()
+		var result struct{ Items []managedImportReply }
+		decodeResponse(t, uploadManagedBook(t, handler, name, []byte(data)), &result)
+		if len(result.Items) != 1 {
+			t.Fatalf("ожидалась одна книга: %+v", result.Items)
+		}
+		return result.Items[0]
+	}
+	first := importFile("Маяк.fb2", fixture)
+	opened, err := app.OpenBook(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	position := map[string]any{"content_id": opened.ContentID, "chapter": 0, "block": 1, "fraction": 0.5, "quote": "Смотритель зажёг свет."}
+	path := "/api/v1/books/" + first.ID
+	var read catalog.Record
+	decodeResponse(t, apiRequest(t, handler, http.MethodPatch, path+"/state", map[string]any{"position": position, "favorite": true}), &read)
+	var note catalog.Annotation
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, path+"/annotations", map[string]any{"kind": "note", "text": "Сохранённое примечание", "position": position}), &note)
+
+	reordered := strings.Replace(fixture, firstAuthor+secondAuthor, secondAuthor+"\n"+firstAuthor, 1)
+	duplicate := importFile("Соавторы в обратном порядке.fb2", reordered)
+	if !duplicate.Duplicate || duplicate.ID != first.ID || duplicate.Location != first.Location || duplicate.State != read.State {
+		t.Fatalf("перестановка соавторов создала новую книгу или изменила прогресс: %+v", duplicate)
+	}
+	var annotations struct{ Items []catalog.Annotation }
+	decodeResponse(t, apiRequest(t, handler, http.MethodGet, path+"/annotations", nil), &annotations)
+	if len(annotations.Items) != 1 || annotations.Items[0].ID != note.ID || annotations.Items[0].Position != note.Position {
+		t.Fatalf("исходная привязка заметки была изменена: %+v", annotations.Items)
+	}
+	for _, change := range [][2]string{{"number=\"1\"", "number=\"2\""}, {"1.0</version>", "2.0</version>"},
+		{"Первый переводчик", "Другой переводчик"}, {"Смотритель зажёг свет.", "Герои искали маяк."},
+		{"Смотритель зажёг свет.", "Смотритель  зажёг свет."}, {"test-fictionbook-85", ""}} {
+		other := importFile("Другое издание.fb2", strings.Replace(reordered, change[0], change[1], 1))
+		if other.Duplicate || other.ID == first.ID {
+			t.Fatalf("отличие %q ошибочно объединено с первым изданием: %+v", change[0], other)
+		}
+	}
+}

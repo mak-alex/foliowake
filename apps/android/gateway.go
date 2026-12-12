@@ -189,7 +189,11 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
 	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") {
-		bounded, finish := context.WithTimeout(ctx, 5*time.Second)
+		timeout := 5 * time.Second
+		if r.Pattern == "GET /api/v1/facets" {
+			timeout = 15 * time.Second
+		}
+		bounded, finish := context.WithTimeout(ctx, timeout)
 		defer finish()
 		ctx = bounded
 	}

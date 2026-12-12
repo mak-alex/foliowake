@@ -770,7 +770,7 @@ function showModal(
 ) {
   closeMenu();
   if (layer.firstChild) closeModal(true);
-  modalFocus = document.activeElement;
+  modalFocus = options.returnFocus || document.activeElement;
   modalSubmit = submit;
   modalCancel = options.onCancel || null;
   const confirm = options.confirmLink
@@ -1183,7 +1183,7 @@ function viewHTML(keepCatalog) {
   }
 }
 function navItem(section, label, ic, count) {
-  return `<button class="navitem ${S.librarySection === section ? "active" : ""}" data-action="library-section" data-section="${section}">${icon(ic)}<span>${esc(label)}</span>${count == null ? "" : `<span class="count">${n(count)}</span>`}</button>`;
+  return `<button class="navitem ${S.librarySection === section ? "active" : ""}" data-action="library-section" data-section="${section}">${icon(ic)}<span>${esc(label)}</span>${count == null ? "" : `<span class="count">${n(Math.max(0, count))}</span>`}</button>`;
 }
 function drawerHTML() {
   return `<div id="catalog-drawer" class="catalog-drawer" ${S.sidebar ? "" : "hidden"}><button type="button" class="sidebar-backdrop" data-action="toggle-sidebar" tabindex="-1" aria-label="${esc(tr("Закрыть навигацию и фильтры", "Close navigation and filters"))}"></button>${sidebar()}</div>`;
@@ -1215,21 +1215,31 @@ function facetHTML(kind, title, ic, items, limit = 9) {
     )}${(items || []).length > limit ? `<button class="btn small ghost wide" data-action="filters">${esc(tr("Все значения…", "All values…"))}</button>` : ""}</details>`;
 }
 function sidebarFacetStatus() {
-  if (facetFailed) return `<p class="muted" role="status">${esc(tr("Не удалось загрузить фильтры", "Could not load filters"))}</p>${btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"')}`;
+  const fromDevice = androidClient && facetOnline && S.facets.offline === true;
+  const status = (message) => `<p class="muted" role="status">${esc(message)}</p>`;
+  const device = fromDevice ? status(tr("Показаны значения с устройства", "Showing values from this device")) : "";
+  if (facetFailed) return device + status(fromDevice
+    ? tr("Фильтры сервера временно недоступны", "Server filters are temporarily unavailable")
+    : tr("Не удалось загрузить фильтры", "Could not load filters")) +
+    btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"');
+  if (fromDevice) return device + status(tr("Загружаем фильтры сервера…", "Loading server filters…"));
   if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…"))}</p>`;
   if (![S.facets.genres, S.facets.languages, S.facets.formats].some((items) => items.length))
     return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet"))}</p>`;
+  if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device"));
   return "";
 }
 function sidebar() {
   const online = serverVisible();
+  const total = online && S.facets.offline === true ? S.stats.books : S.facets.total ?? S.stats.books;
+  const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
   const disconnected = androidClient && S.android?.connected && !online;
   const localSources = online || !opdsAvailable() ? [] : (offlineDiscoverySources || (onlineDiscoverySources ? [] : S.sources))
     .filter((source) => source.kind === "opds" && source.enabled);
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", S.facets.total ?? S.stats.books)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", total)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", deviceTotal) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1290,7 +1300,8 @@ function libraryHTML(keepCatalog = false) {
   const selection = S.selectedIDs.size;
   const filtersLabel = tr("Все фильтры", "All filters");
   const pageKnown = catalogPageKey === catalogScope(queryString(S.filter));
-  const clearReading = onReadingList() && ((pageKnown && S.total) || S.stats.reading)
+  const { books, total } = visibleCatalogPage();
+  const clearReading = onReadingList() && ((pageKnown && total) || S.stats.reading > 0)
     ? btn("clear-reading-list", tr("Очистить «Читаю»", "Clear reading list"), "", "small ghost") : "";
   const chips = activeChips();
   const reset = !clearReading || chips || S.filter.q
@@ -1304,19 +1315,19 @@ function libraryHTML(keepCatalog = false) {
       ${ib("saved-views", tr("Представления", "Saved views"), "layers", "catalog-wide-action")}
       ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns"), "list", "catalog-wide-action") : ""}
       ${serverVisible() ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
-      <button type="button" class="icon-btn catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
-      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action") : ""}
+      <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
+      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
     </div>
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
-      <span class="result-count" aria-live="polite">${pageKnown ? `${n(S.total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent()}</div></section>`;
+      <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div><h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
-function catalogContent() {
-  if (S.loading && !S.books.length)
+function catalogContent(books, total) {
+  if (S.loading && !books.length)
     return `<div class="skeleton-grid" aria-label="${esc(tr("Загрузка каталога", "Loading catalog"))}">${Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("")}</div>`;
   if (S.error)
     return noData(
@@ -1325,14 +1336,14 @@ function catalogContent() {
       S.error,
       btn("refresh-library", tr("Повторить", "Retry"), "refresh", "primary"),
     );
-  if (!S.books.length)
+  if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
   const grid = S.config.library.view !== "list";
   return (
     (grid
-      ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${S.books.map(bookCard).join("")}</div>`
-      : bookTable()) +
-    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(S.total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= S.total ? "disabled" : "")}</div>` +
+      ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
+      : bookTable(books)) +
+    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
     (S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
   );
 }
@@ -1446,7 +1457,8 @@ async function loadRecommendations() {
 function bookCard(b) {
   const p = progress(b),
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
-  return `<article class="book-card ${selected ? "selected" : ""}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}"`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  const saving = !!bookStateChange(b.id)?.writing;
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
@@ -1458,12 +1470,12 @@ function tableColumns() {
   return S.config.library.table_columns?.length ? S.config.library.table_columns
     : ["title", "language", "format", "progress"].map((key) => ({ key, width: 0 }));
 }
-function bookTable() {
+function bookTable(books) {
   const columns = tableColumns();
   const labels = columnLabels();
   const widths = columns.map(({ key, width }) => `<col class="list-col-${esc(key)}"${width > 0 ? ` style="width:${clamp(width, 52, 1200)}px"` : ""}>`).join("");
   const headings = columns.map(({ key }) => `<th scope="col" class="list-col-${esc(key)}">${esc(labels[key])}</th>`).join("");
-  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${S.books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
+  return `<table class="book-list" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${books.map((book) => bookRow(book, columns)).join("")}</tbody></table>`;
 }
 function bookRow(b, columns) {
   const cells = {
@@ -1477,7 +1489,7 @@ function bookRow(b, columns) {
   cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
-  return `<tr data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
+  return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
 }
 function columnsForm() {
   const labels = columnLabels();
@@ -1572,7 +1584,7 @@ async function showBookCopies(id) {
   }
 }
 function inspectorHTML() {
-  const b = S.selected;
+  const b = visibleBookState(S.selected);
   if (!b)
     return `<aside class="inspector"><div class="empty-state" style="min-height:80%;padding:20px"><div class="empty-icon">${icon("book")}</div><h2 style="font-size:18px">${esc(tr("История за каждой обложкой", "A story behind every cover"))}</h2><p>${esc(tr("Выберите книгу, чтобы узнать больше и начать читать.", "Select a book to learn more and start reading."))}</p><small>${esc(tr("Двойной щелчок открывает ридер", "Double-click opens the reader"))}</small></div></aside>`;
   const m = b.metadata || {},
@@ -1625,6 +1637,7 @@ let catalogPageKey = "";
 const catalogConnection = () => JSON.stringify([S.android?.online, S.android?.connected, S.android?.auth_mode]);
 const catalogScope = (filter) => JSON.stringify([filter, catalogConnection(), authToken]);
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
+  if (androidClient && selectFacetScope()) fire(refreshFacets());
   if (background && catalogRequests) {
     catalogRefreshQueued = true;
     return;
@@ -1643,9 +1656,10 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   if (S.view === "library" && !background) render({ keepCatalog });
   const filter = queryString(S.filter);
   const connection = catalogConnection();
+  const stateVersion = bookStateVersion;
   catalogRequests++;
   const signal = abort("books");
-  const isCurrent = () => !signal.aborted && connection === catalogConnection() && filter === queryString(S.filter);
+  const isCurrent = () => !signal.aborted && stateVersion === bookStateVersion && connection === catalogConnection() && filter === queryString(S.filter);
   const fetchPage = () => api("/books?" + filter, { signal, activity: background ? "background" : "catalog" });
   try {
     const result = await fetchPage().catch((error) => {
@@ -1700,45 +1714,53 @@ let facetAccount, facetOnline, facetRequest, facetFailed = false;
 
 function selectFacetScope() {
   const account = JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
-  const online = serverVisible();
-  if (account === facetAccount && online === facetOnline) return;
+  const online = serverVisible() && !(androidClient && S.filter.device);
+  if (account === facetAccount && online === facetOnline) return false;
   controllers.get("overview-facets")?.abort();
   facetRequest = null;
   if (account !== facetAccount) facetCache.clear();
   facetAccount = account;
   facetOnline = online;
-  S.facets = facetCache.get(online) || emptyFacets();
+  S.facets = facetCache.get(online) || facetCache.get(false) || emptyFacets();
   facetFailed = false;
+  return true;
 }
 
 function refreshFacets() {
   selectFacetScope();
   if (facetRequest) return facetRequest;
+  const online = facetOnline;
   const signal = abort("overview-facets");
-  const fetchFacets = () => api("/facets", { signal });
+  const fetchFacets = (server) => api(server ? "/facets" : "/facets?device=true", { signal });
+  const accept = (result, server) => {
+    if (signal.aborted || !Number.isInteger(result?.total) ||
+      ![result.genres, result.languages, result.formats].every(Array.isArray)) return false;
+    if (androidClient && (result.offline === true) === server) {
+      if (server === online) fire(refreshAndroidStatus());
+      return false;
+    }
+    facetCache.set(server, result);
+    if (server === online || !facetCache.has(online)) S.facets = result;
+    return true;
+  };
   if (facetFailed) {
     facetFailed = false;
     updateOverviewView();
   }
-  facetRequest = fetchFacets().catch((error) => {
-    if (!signal.aborted && androidClient && [408, 504].includes(error.status)) return fetchFacets();
+  const local = androidClient && online && !facetCache.has(true)
+    ? fetchFacets(false).then((result) => {
+        if (accept(result, false) && S.facets === result) updateOverviewView();
+      }).catch(() => {})
+    : null;
+  const primary = fetchFacets(online).catch((error) => {
+    if (!signal.aborted && androidClient && online && [408, 504].includes(error.status)) return fetchFacets(online);
     throw error;
   }).then((result) => {
-    if (signal.aborted) return;
-    if (!Number.isInteger(result?.total) || ![result.genres, result.languages, result.formats].every(Array.isArray)) {
-      facetFailed = true;
-      return;
-    }
-    if (androidClient && (result.offline === true) === facetOnline) {
-      facetFailed = true;
-      fire(refreshAndroidStatus());
-      return;
-    }
-    facetCache.set(facetOnline, result);
-    S.facets = result;
+    if (!signal.aborted) facetFailed = !accept(result, online);
   }).catch(() => {
     if (!signal.aborted) facetFailed = true;
-  }).finally(() => {
+  });
+  facetRequest = Promise.allSettled([primary, local]).finally(() => {
     if (signal.aborted) return;
     facetRequest = null;
     updateOverviewView();
@@ -1768,11 +1790,21 @@ function updateOverviewView() {
     render();
 }
 
+async function refreshCollections() {
+  const online = S.android?.online, auth = discoveryAccount();
+  const signal = abort("overview-collections");
+  const result = await api("/collections", { signal }).catch(() => null);
+  if (!result || signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
+  S.collections = result.items || [];
+  updateOverviewView();
+}
+
 // Фасеты и сводные счётчики поступают независимо от первой страницы каталога.
 async function refreshOverview() {
   const online = S.android?.online, auth = discoveryAccount();
-  await Promise.allSettled([refreshFacets(),
-    ...["stats", "collections", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
+  const stateVersion = bookStateVersion;
+  await Promise.allSettled([refreshFacets(), refreshCollections(),
+    ...["stats", ...(opdsAvailable() ? ["sources"] : [])].map(async (key) => {
       const signal = abort("overview-" + key);
       let result;
       try {
@@ -1784,7 +1816,14 @@ async function refreshOverview() {
         }
         throw error;
       }
-      if (signal.aborted || online !== S.android?.online || (key === "sources" && auth !== discoveryAccount())) return;
+      if (signal.aborted || online !== S.android?.online || auth !== discoveryAccount()) return;
+      if (key === "stats") {
+        if (stateVersion !== bookStateVersion) return;
+        if ([...bookStateChanges.values()].some((change) => change.scope === bookStateScope() && (change.writing || online))) {
+          const { reading, finished, favorites } = S.stats;
+          result = { ...result, reading, finished, favorites };
+        }
+      }
       if (key === "sources") {
         const items = result.items || [];
         discoverySourcesFailed = false;
@@ -1799,7 +1838,7 @@ async function refreshOverview() {
         S.sourcesReady = true;
         searchLibraryOPDS();
         mountLibraryDiscovery();
-      } else S[key] = key === "collections" ? result.items || [] : result;
+      } else S[key] = result;
       updateOverviewView();
     }),
   ]);
@@ -1858,43 +1897,128 @@ function replaceBook(b) {
   if (S.selected?.id === b.id) S.selected = b;
   if (S.reader?.book.id === b.id) S.reader.book = b;
 }
-async function changeBookState(id, patch, undoable = true) {
-  const current =
-    S.books.find((b) => b.id === id) ||
-    (S.selected?.id === id && S.selected) ||
-    (S.reader?.book.id === id && S.reader.book);
-  const previous = {};
-  for (const k of Object.keys(patch))
-    previous[k] =
-      current?.state?.[k] ??
-      (k === "favorite" ? false : k === "rating" ? 0 : "unread");
-  const updated = await api(`/books/${encodeURIComponent(id)}/state`, {
-    method: "PATCH",
-    body: patch,
+const bookStateChanges = new Map();
+const bookStateDefaults = { status: "unread", favorite: false, rating: 0 };
+// Время запуска запроса каталога определяет, допустим ли его снимок после записи.
+let bookStateVersion = 0;
+const bookStateScope = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
+
+function bookStateChange(id) {
+  const change = bookStateChanges.get(id);
+  return change && change.scope === bookStateScope() ? change : undefined;
+}
+
+function visibleBookState(book) {
+  const change = book && bookStateChange(book.id);
+  return change ? { ...book, state: { ...book.state, ...change.values } } : book;
+}
+
+function stateMatchesCatalog(state) {
+  return (!S.filter.status || (state?.status || "unread") === S.filter.status) &&
+    (!S.filter.favorite || !!state?.favorite);
+}
+
+function visibleCatalogPage() {
+  if (!bookStateChanges.size) return { books: S.books, total: S.total };
+  const books = S.books.flatMap((book) => {
+    const visible = visibleBookState(book);
+    return visible === book || stateMatchesCatalog(visible.state) ? [visible] : [];
   });
+  return { books, total: Math.max(0, S.total - (S.books.length - books.length)) };
+}
+
+function adjustBookCounters(before, after) {
+  for (const [key, test] of [["reading", (state) => state.status === "reading"],
+    ["finished", (state) => state.status === "finished"], ["favorites", (state) => !!state.favorite]]) {
+    if (Number.isInteger(S.stats[key])) S.stats[key] += Number(test(after)) - Number(test(before));
+  }
+}
+
+function renderBookState() {
+  if (S.view === "library") render({ keepScroll: true });
+  else updateOverviewView();
+}
+
+function commitBookState(updated) {
   replaceBook(updated);
-  if (onReadingList() && patch.status && updated.state.status !== "reading")
-    await refreshReadingList([id]);
-  else if (S.view === "library") render();
-  if (undoable)
-    toast(tr("Сохранено", "Saved"), "success", () =>
-      changeBookState(id, previous, false),
-    );
+  if (catalogPageKey !== catalogScope(queryString(S.filter)) || stateMatchesCatalog(updated.state)) return;
+  const rows = S.books.filter((book) => book.id !== updated.id);
+  S.total = Math.max(0, S.total - (S.books.length - rows.length));
+  S.books = rows;
+}
+
+async function writeBookState(id, patch, reauthenticate = true) {
+  const oldChange = bookStateChange(id);
+  if (oldChange?.writing) return;
+  const current = visibleBookState(S.books.find((book) => book.id === id) ||
+    (S.selected?.id === id && S.selected) || (S.reader?.book.id === id && S.reader.book));
+  const before = { ...bookStateDefaults, ...current?.state };
+  const fieldNames = Object.keys(bookStateDefaults).filter((key) => key in patch);
+  const values = Object.fromEntries(fieldNames.map((key) => [key, patch[key]]));
+  const after = { ...before, ...values };
+  const change = { scope: bookStateScope(), writing: true, values: { ...oldChange?.values, ...values } };
+  bookStateChanges.set(id, change);
+  if (current) {
+    adjustBookCounters(before, after);
+    renderBookState();
+  }
+  try {
+    const updated = await api(`/books/${encodeURIComponent(id)}/state`, { method: "PATCH", body: patch, reauthenticate });
+    if (change.scope !== bookStateScope()) return;
+    if (current) adjustBookCounters(after, updated.state);
+    if (androidClient && S.android?.connected && updated.state_pending) {
+      // Снимки сервера могут содержать старый статус до синхронизации локальной правки.
+      change.writing = false;
+      change.checkFrom = androidStatusRequest + 1;
+      for (const key of Object.keys(change.values)) change.values[key] = updated.state[key];
+      replaceBook(updated);
+    } else {
+      bookStateChanges.delete(id);
+      commitBookState(updated);
+    }
+    return { updated, previous: Object.fromEntries(fieldNames.map((key) => [key, before[key]])) };
+  } catch (error) {
+    if (change.scope === bookStateScope()) {
+      if (current) adjustBookCounters(after, before);
+      if (oldChange) bookStateChanges.set(id, oldChange);
+      else bookStateChanges.delete(id);
+    }
+    throw error;
+  } finally {
+    if (change.scope === bookStateScope()) {
+      bookStateVersion++;
+      renderBookState();
+    } else if (bookStateChanges.get(id) === change) bookStateChanges.delete(id);
+  }
+}
+
+function refreshBookState() {
+  if (S.view === "library") fire(loadBooks({ background: true }));
+  else catalogDirty = true;
   fire(refreshOverview());
-  return updated;
+}
+
+async function changeBookState(id, patch, undoable = true) {
+  try {
+    const saved = await writeBookState(id, patch);
+    if (saved && patch.status && saved.updated.state.status !== "reading") closeReadingInspector([id]);
+    if (saved && undoable) toast(tr("Сохранено", "Saved"), "success", () => changeBookState(id, saved.previous, false));
+    return saved?.updated;
+  } finally {
+    refreshBookState();
+  }
 }
 
 let readingListBusy = false;
 const readingListChunk = 200;
 const onReadingList = () => S.view === "library" && S.librarySection === "reading";
 
-async function refreshReadingList(removed) {
-  if (removed.includes(S.selected?.id)) {
+function closeReadingInspector(removed) {
+  if (onReadingList() && removed.includes(S.selected?.id)) {
     closeInspector();
     S.selected = null;
     S.selectedAnnotations = [];
   }
-  await loadBooks({ reset: true });
 }
 
 async function readingListIDs(path, query, ids) {
@@ -1914,20 +2038,19 @@ async function changeReadingList(ids, status) {
   const base = status === "unread" ? "reading" : "unread";
   for (let offset = 0; offset < ids.length; offset += 6) {
     const results = await Promise.allSettled(ids.slice(offset, offset + 6).map((id) =>
-      api(`/books/${encodeURIComponent(id)}/state`, {
-        method: "PATCH", body: { status, status_base: base }, reauthenticate: false,
-      })));
+      writeBookState(id, { status, status_base: base }, false)));
     for (const result of results) {
-      if (result.status === "fulfilled") {
-        replaceBook(result.value);
-        updated.push(result.value.id);
-      } else failures.push(result.reason);
+      if (result.status === "rejected") failures.push(result.reason);
+      else if (result.value) updated.push(result.value.updated.id);
     }
     if (failures.some((error) => !error.status || error.status === 401 || error.status === 403 || error.status >= 500)) break;
   }
-  if (onReadingList()) await refreshReadingList(status === "unread" ? updated : []);
-  else if (S.view === "library") render();
-  fire(refreshOverview());
+  if (onReadingList() && updated.length) {
+    if (status === "unread") closeReadingInspector(updated);
+    if (S.filter.offset && !visibleCatalogPage().books.length) S.filter.offset = 0;
+  }
+  refreshBookState();
+  if (ids.length === 1 && failures.length) throw failures[0];
   const count = n(updated.length);
   const message = failures.length
     ? `${tr("Обновлено книг", "Books updated")}: ${count}. ${tr("Часть изменений не применена.", "Some changes could not be applied.")}`
@@ -3075,6 +3198,8 @@ function openCatalogScope(scope) {
   };
   S.librarySection = "all";
   if (S.view !== "library") {
+    controllers.get("books")?.abort();
+    S.loading = false;
     S.books = [];
     S.total = 0;
     catalogPageKey = "";
@@ -3125,7 +3250,7 @@ async function loadTextSearch({ background = false } = {}) {
   }
 }
 async function collectionForm(c = {}) {
-  if (S.facets.total == null) {
+  if (!androidClient && S.facets.total == null) {
     const view = S.view;
     await refreshFacets();
     if (S.view !== view) return;
@@ -3165,19 +3290,28 @@ async function collectionForm(c = {}) {
         <label class="check"><input type="radio" name="type" value="smart" ${c.query ? "checked" : ""}><span>${esc(tr("Умная коллекция", "Smart collection"))}</span></label>
       </fieldset>
       <section id="collection-conditions" class="stack" ${c.query ? "" : "hidden"}>
+        <p class="muted">${esc(tr("Например, условие «Формат равен EPUB» автоматически добавляет книги этого формата.", "For example, the rule ‘Format equals EPUB’ automatically includes books in that format."))}</p>
         <div class="row wrap" id="collection-retained"></div>
         <label class="check"><input type="checkbox" name="use-rules" id="collection-use-rules" ${rules || !c.query ? "checked" : ""}><span>${esc(tr("Подбирать по условиям", "Match by rules"))}</span></label>
         <div id="collection-rules"></div>
         ${field(tr("Сортировка", "Sort"), `<select name="sort">${sorts.map(([id, label]) => option(id, label, sort || "added")).join("")}</select>`)}
-        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
+        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(androidClient ? tr("Предпросмотр на устройстве", "Preview on device") : tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
       </section>
     </div>`, async (data) => {
-      await api(c.id ? `/collections/${encodeURIComponent(c.id)}` : "/collections", {
+      const auth = discoveryAccount();
+      const saved = await api(c.id ? `/collections/${encodeURIComponent(c.id)}` : "/collections", {
         method: c.id ? "PATCH" : "POST",
         body: { name: String(data.get("name")).trim(), description: String(data.get("description") || ""), query: data.get("type") === "smart" ? buildQuery(data) : "" },
       });
-      await refreshOverview();
-      toast(tr("Коллекция сохранена", "Collection saved"));
+      if (auth !== discoveryAccount()) return;
+      controllers.get("collection-preview")?.abort();
+      S.collections = [...S.collections.filter((collection) => collection.id !== saved.id), saved]
+        .sort((first, second) => first.name.localeCompare(second.name));
+      updateOverviewView();
+      void refreshCollections();
+      const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device") : tr("Коллекция сохранена", "Collection saved");
+      toast(message, "success", () => openSavedCollection(S.collections.find((collection) => collection.id === saved.id) || saved),
+        tr("Открыть коллекцию", "Open collection"));
     }, undefined, { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("collection-preview")?.abort() });
   const form = document.getElementById("modal-form");
   const editor = document.getElementById("collection-rules");
@@ -3200,10 +3334,24 @@ async function collectionForm(c = {}) {
     if (["type", "use-rules"].includes(event.target.name)) draw();
   });
   draw();
-  bindRulePreview("collection-preview", "collection-result", form, () => buildQuery(new FormData(form)));
+  bindRulePreview("collection-preview", "collection-result", form, () => buildQuery(new FormData(form)), androidClient);
+}
+
+function openSavedCollection(collection) {
+  if (!collection) return;
+  const filters = collection.query ? parseQuery(collection.query) : { collection_id: collection.id };
+  delete filters.limit;
+  delete filters.offset;
+  if (androidClient && collection.sync_pending) filters.device = true;
+  return openCatalogScope({ language: [], include_deleted: false, availability: "", ...filters });
+}
+function collectionSyncStatus(collection) {
+  if (collection.sync_conflict) return `<small class="muted">${esc(tr("Не удалось синхронизировать коллекцию", "Could not sync the collection"))}</small>`;
+  if (collection.sync_pending && S.android?.connected) return `<small class="muted">${esc(tr("Ожидает синхронизации", "Waiting to sync"))}</small>`;
+  return "";
 }
 function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p><div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}${S.collections.length ? `<div class="cards">${S.collections.map((c) => `<article class="collection-card">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", `data-id="${esc(c.id)}"`)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" data-id="${esc(c.id)}">${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${collectionSyncStatus(c)}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books"))}</small>`}<span class="pill ${c.query ? "blue" : ""}">${esc(c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf"))}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", `data-id="${esc(c.id)}"`)}</div></article>`).join("")}</div>` : noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"))}</div></section>`;
 }
 async function addToCollection(ids) {
   if (!S.collections.length) await refreshOverview();
@@ -6095,7 +6243,12 @@ function typographyForm() {
   preview();
 }
 
-function filterForm() {
+async function filterForm(returnFocus) {
+  if (androidClient && S.filter.device) {
+    const view = S.view;
+    await refreshFacets();
+    if (S.view !== view || !S.filter.device) return;
+  }
   const group = (key, title, items) =>
     `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
   showModal(
@@ -6105,20 +6258,22 @@ function filterForm() {
       "Values within a group use OR; different groups use AND.",
     ),
     `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label></div>`,
-    async (data) => {
+    (data) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
       for (const k of ["status", "availability", "source_id", "collection_id"])
         S.filter[k] = String(data.get(k) || "");
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
-      S.librarySection = "all";
-      await applyCatalogFilter();
+      S.librarySection = S.filter.device ? "device" : "all";
+      closeCatalogFilterDialog();
+      fire(applyCatalogFilter());
     },
     tr("Применить фильтры", "Apply filters"),
     {
       wide: true,
       className: "catalog-filter-modal",
+      returnFocus,
       hint: tr(
         "Условия можно сохранить в умную подборку",
         "Save these filters as a smart collection",
@@ -6127,21 +6282,42 @@ function filterForm() {
   );
 }
 
-function advancedFilterForm() {
+function advancedFilterForm(returnFocus) {
   const current = S.filter.rules ? JSON.parse(S.filter.rules) : null;
   let readRules;
-  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, async () => {
+  showModal(tr("Сложный фильтр", "Advanced filter"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
     const rules = readRules();
-    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }));
-    S.filter.rules = rules;
-    await applyCatalogFilter();
-  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("rules-preview")?.abort() });
+    closeCatalogFilterDialog();
+    fire(applyAdvancedCatalogFilter(rules));
+  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", returnFocus, onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
   readRules = mountRuleEditor(editor, current, tr);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
 }
 
-function bindRulePreview(buttonID, resultID, editor, readQuery) {
+function closeCatalogFilterDialog() {
+  controllers.get("rules-preview")?.abort();
+  controllers.get("apply-rules")?.abort();
+  closeModal(false);
+  if (S.sidebar) setSidebar(false);
+}
+
+async function applyAdvancedCatalogFilter(rules) {
+  const view = S.view, scope = catalogScope(queryString(S.filter));
+  const signal = abort("apply-rules");
+  const current = () => !signal.aborted && S.view === view && scope === catalogScope(queryString(S.filter));
+  try {
+    await api("/books?" + queryString({ ...S.filter, rules, limit: 1, offset: 0 }), { signal, activity: "catalog" });
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  S.filter.rules = rules;
+  return applyCatalogFilter();
+}
+
+function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
   const button = document.getElementById(buttonID);
   const result = document.getElementById(resultID);
   const requestKey = buttonID === "preview-rules" ? "rules-preview" : buttonID;
@@ -6157,8 +6333,14 @@ function bindRulePreview(buttonID, resultID, editor, readQuery) {
       const query = new URLSearchParams(readQuery());
       query.set("limit", "1");
       query.set("offset", "0");
+      if (local) query.set("device", "true");
       const page = await api("/books?" + query, { signal, activity: "catalog" });
-      result.textContent = `${tr("Книг в выдаче", "Matching books")}: ${n(page.total)}`;
+      if (signal.aborted) return;
+      if (local) {
+        result.textContent = page.total ? `${tr("Совпадений на устройстве", "Matches on device")} · ${n(page.total)}`
+          : tr("На устройстве нет подходящих книг", "No matching books on this device");
+        if (page.items?.length) result.textContent += ` · ${bookTitle(page.items[0])}`;
+      } else result.textContent = `${tr("Книг в выдаче", "Matching books")}: ${n(page.total)}`;
     } catch (error) {
       if (!signal.aborted) result.textContent = error.message;
     }
@@ -6602,9 +6784,10 @@ function catalogActions(anchor) {
   showMenu(items, anchor);
 }
 function bookMenu(id, anchor) {
-  const b = S.books.find((x) => x.id === id) || S.selected;
+  const b = visibleBookState(S.books.find((x) => x.id === id) || S.selected);
   if (!b) return;
   const attr = `data-id="${esc(b.id)}"`;
+  const stateAttrs = bookStateChange(b.id)?.writing ? attr + " disabled" : attr;
   if (touchLayout()) window.getSelection()?.removeAllRanges();
   showMenu(
     [
@@ -6623,7 +6806,7 @@ function bookMenu(id, anchor) {
         label: b.state?.favorite
           ? tr("Убрать из избранного", "Remove from favorites")
           : tr("Добавить в избранное", "Add to favorites"),
-        attrs: attr,
+        attrs: stateAttrs,
       },
       {
         action: "add-to-collection",
@@ -6638,7 +6821,7 @@ function bookMenu(id, anchor) {
         action: "set-book-status",
         icon: status === "finished" ? "check" : status === "unread" && b.state?.status === "reading" ? "close" : "book",
         label: status === "unread" && b.state?.status === "reading" ? tr("Убрать из «Читаю»", "Remove from Reading") : stateLabel(status),
-        attrs: attr + ` data-status="${status}"`,
+        attrs: stateAttrs + ` data-status="${status}"`,
       })),
       { separator: true },
       {
@@ -6882,7 +7065,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -6900,7 +7083,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|cbr|cbz|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -6953,7 +7136,7 @@ let importPreview = null;
 
 function importPreviewActions(book, item) {
   const pending = item.metadata_job && !S.jobs.some((job) => job.id === item.metadata_job && ["completed", "failed", "cancelled"].includes(job.state));
-  const notice = item.duplicate ? tr("Этот файл уже есть в библиотеке.", "This file is already in your library.")
+  const notice = item.duplicate ? tr("Книга уже есть в библиотеке.", "This book is already in your library.")
     : pending ? tr("Ищем недостающие сведения…", "Looking for missing details…")
       : tr("Книга добавлена в библиотеку.", "Book added to the library.");
   const id = `data-id="${esc(book.id)}"`;
@@ -7050,7 +7233,10 @@ async function action(name, el, event) {
     case "report-crash":
       return showCrashReport();
     case "toggle-sidebar":
-      if (!S.sidebar) document.querySelector(".sidebar").outerHTML = sidebar();
+      if (!S.sidebar) {
+        if (androidClient && (selectFacetScope() || S.filter.device)) fire(refreshFacets());
+        document.querySelector(".sidebar").outerHTML = sidebar();
+      }
       setSidebar(!S.sidebar);
       if (S.sidebar && S.facets.total == null) fire(refreshOverview());
       return;
@@ -7168,7 +7354,7 @@ async function action(name, el, event) {
       libraryScroll = 0;
       return loadBooks({ interactive: true });
     case "next-page":
-      if (S.filter.offset + S.filter.limit < S.total) {
+      if (S.filter.offset + S.filter.limit < visibleCatalogPage().total) {
         S.filter.offset += S.filter.limit;
         libraryScroll = 0;
         return loadBooks({ interactive: true });
@@ -7231,9 +7417,9 @@ async function action(name, el, event) {
       return loadBooks({ reset: true });
     case "filters":
       if (S.sidebar) setSidebar(false);
-      return filterForm();
+      return filterForm(el.id === "catalog-filters" ? el : document.activeElement);
     case "advanced-filter":
-      return advancedFilterForm();
+      return advancedFilterForm(el.id === "catalog-advanced-filter" ? el : undefined);
     case "search-series": {
       const metadata = S.selected?.metadata;
       if (metadata?.series) return openDirectoryBooks("series", { name: metadata.series, author: metadata.authors?.[0], language: metadata.language });
@@ -7248,7 +7434,7 @@ async function action(name, el, event) {
     case "cancel-open":
       return navigate("library");
     case "favorite": {
-      const b = S.books.find((b) => b.id === id) || S.selected;
+      const b = visibleBookState(S.books.find((b) => b.id === id) || S.selected);
       if (b) return changeBookState(b.id, { favorite: !b.state?.favorite });
       return;
     }
@@ -7256,12 +7442,12 @@ async function action(name, el, event) {
       if (S.selected) {
         const rating = Number(el.dataset.rating);
         return changeBookState(S.selected.id, {
-          rating: S.selected.state?.rating === rating ? 0 : rating,
+          rating: visibleBookState(S.selected).state?.rating === rating ? 0 : rating,
         });
       }
       return;
     case "set-book-status": {
-      const book = S.books.find((b) => b.id === id) || S.selected;
+      const book = visibleBookState(S.books.find((b) => b.id === id) || S.selected);
       if (el.dataset.status === "unread" && book?.state?.status === "reading")
         return changeReadingList([id], "unread");
       return changeBookState(id, { status: el.dataset.status });
@@ -7431,35 +7617,8 @@ async function action(name, el, event) {
       return collectionForm(S.collections.find((c) => c.id === id));
     case "save-search":
       return collectionForm({ query: queryString(S.filter, false) });
-    case "open-collection": {
-      const c = S.collections.find((c) => c.id === id);
-      if (c?.query) {
-        S.filter = {
-          q: "",
-          language: [],
-          genre: [],
-          format: [],
-          sort: "added",
-          ...parseQuery(c.query),
-          limit: pageSize(),
-          offset: 0,
-        };
-      } else {
-        S.filter = {
-          q: "",
-          language: [],
-          genre: [],
-          format: [],
-          sort: "added",
-          collection_id: id,
-          limit: pageSize(),
-          offset: 0,
-        };
-      }
-      S.librarySection = "all";
-      await navigate("library");
-      return loadBooks({ reset: true });
-    }
+    case "open-collection":
+      return openSavedCollection(S.collections.find((c) => c.id === id));
     case "delete-collection":
       return confirmAction(
         tr("Удалить полку?", "Delete this shelf?"),
@@ -7491,18 +7650,13 @@ async function action(name, el, event) {
           const failures = [];
           for (const bookID of ids) {
             try {
-              const updated = await api(`/books/${encodeURIComponent(bookID)}/state`, {
-                method: "PATCH",
-                body: { favorite: true },
-              });
-              replaceBook(updated);
-              S.selectedIDs.delete(bookID);
+              if (await writeBookState(bookID, { favorite: true })) S.selectedIDs.delete(bookID);
             } catch (e) {
               failures.push(e.message);
             }
           }
           render();
-          fire(refreshOverview());
+          refreshBookState();
           toast(
             `${tr("Добавлено в избранное: ", "Added to favorites: ")}${ids.length - failures.length}/${ids.length}${failures.length ? " · " + failures[0] : ""}`,
             failures.length ? "error" : "success",
@@ -8425,7 +8579,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });
@@ -8503,6 +8657,22 @@ window.addEventListener("hashchange", () => {
   if (location.hash !== lastLocation) restoreView(history.state);
 });
 let androidStatusRequest = 0, androidStatusApplied = 0;
+function settleAndroidBookStates(next, request) {
+  if (!bookStateChanges.size || !Array.isArray(next.pending_book_states)) return;
+  const unsynced = new Set(next.pending_book_states);
+  const scope = bookStateScope();
+  let changed = false;
+  for (const [id, change] of bookStateChanges) {
+    if (change.scope !== scope || (!change.writing && request >= change.checkFrom && !unsynced.has(id))) {
+      bookStateChanges.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    bookStateVersion++;
+    refreshBookState();
+  }
+}
 async function refreshAndroidStatus(checkNow = false) {
   if (!androidClient) return;
   const request = ++androidStatusRequest;
@@ -8526,6 +8696,8 @@ async function refreshAndroidStatus(checkNow = false) {
   updateConnection();
   showAndroidUpdate(true);
   if (!previous) return;
+  if (S.view === "collections" && previous.online === next.online &&
+    (previous.pending !== next.pending || previous.conflicts !== next.conflicts)) void refreshCollections();
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
   if (pairingChanged) {
     S.profile = null;
@@ -8535,6 +8707,7 @@ async function refreshAndroidStatus(checkNow = false) {
   } else if (previous.online !== next.online) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
+  settleAndroidBookStates(next, request);
   if (pairingChanged || previous.online !== next.online || previous.opds_available !== next.opds_available || previous.downloaded !== next.downloaded) {
     selectFacetScope();
     clearFailedImages();

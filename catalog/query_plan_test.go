@@ -28,3 +28,32 @@ func TestCatalogCountAvoidsReadingBookRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestBookFacetCountsUseCoveringIndexWithoutSorting(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+bookFacetCountsSQL, "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 1 || !strings.Contains(plan[0], "COVERING INDEX books_facet_values") {
+		t.Fatalf("фильтры читают строки каталога или сортируют их: %v", plan)
+	}
+}

@@ -2,11 +2,59 @@ package catalog
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"libreshelf/book"
 	"libreshelf/source"
 )
+
+func TestFacetsCountOnlyBooksVisibleToTheProfile(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	member, other := WithProfile(ctx, NewID()), WithProfile(ctx, NewID())
+	public := []source.Entry{
+		{SourceID: "public", Key: "one", Format: "fb2", Metadata: book.Metadata{Title: "Первая книга", Language: "ru", Genres: []string{"shared"}}},
+		{SourceID: "public", Key: "two", Format: "epub", IndexDeleted: true, Metadata: book.Metadata{Title: "Second book", Language: "en", Genres: []string{"shared"}}},
+	}
+	private := []source.Entry{
+		{SourceID: "member", Key: "one", Format: "fb2", Metadata: book.Metadata{Title: "Книга профиля", Language: "ru", Genres: []string{"own"}}},
+	}
+	if err := store.UpsertBatch(ctx, public, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertBatch(member, private, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertBatch(other, []source.Entry{
+		{SourceID: "other", Key: "one", Format: "mobi", Metadata: book.Metadata{Title: "Басқа кітап", Language: "kk", Genres: []string{"hidden"}}},
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	status := "reading"
+	if _, err := store.PatchState(member, ID(public[0].SourceID, public[0].Key), StatePatch{Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Facets(member)
+	want := Facets{
+		Total: 3, Languages: []Facet{{"ru", "ru", 2}, {"en", "en", 1}},
+		Formats:  []Facet{{"fb2", "fb2", 2}, {"epub", "epub", 1}},
+		Sources:  []Facet{{"member", "member", 1}, {"public", "public", 2}},
+		Genres:   []Facet{{"shared", "shared", 2}, {"own", "own", 1}},
+		Statuses: []Facet{{"reading", "reading", 1}, {"unread", "unread", 2}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("неверные фильтры профиля: %+v, ошибка: %v", got, err)
+	}
+	owner, err := store.Facets(ctx)
+	if err != nil || owner.Total != 2 || !reflect.DeepEqual(owner.Sources, []Facet{{"public", "public", 2}}) {
+		t.Fatalf("неверные фильтры владельца: %+v, ошибка: %v", owner, err)
+	}
+}
 
 func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 	ctx := t.Context()
@@ -37,6 +85,7 @@ func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 	_, err = store.db.ExecContext(ctx, `
 		DROP INDEX books_account;
 		DROP INDEX books_visible_count;
+		DROP INDEX books_facet_values;
 		DROP INDEX annotations_account;
 		ALTER TABLE books DROP COLUMN account_id;
 		ALTER TABLE annotations DROP COLUMN account_id;
