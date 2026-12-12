@@ -682,6 +682,7 @@ async function api(path, options = {}) {
   if (S.offline && options.trackConnection !== false) {
     S.offline = false;
     updateConnection();
+    void checkBrowserServerVersion(true);
   }
   if (response.status === 401 && !anonymous && !S.lanReader && options.reauthenticate !== false) {
     await requireToken();
@@ -708,6 +709,7 @@ async function api(path, options = {}) {
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
+    if (!androidClient && !canManageLocalServer()) browserServerVersion ||= S.releaseVersion;
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
     scheduleDesktopReleaseCheck();
     S.lanReaderPolicy = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-LAN-Reader-Policy") === "1";
@@ -743,9 +745,12 @@ function updateConnection() {
     if (el.innerHTML !== markup) el.innerHTML = markup;
     return;
   }
-  el.innerHTML = S.offline
-      ? `<div class="top-alert">${icon("warning")}${esc(tr("Нет связи с приложением. Ваши изменения остаются на экране.", "Connection lost. Your changes remain on screen."))}${btn("retry", tr("Повторить", "Retry"), "refresh", "small ghost")}</div>`
+  const markup = S.offline
+    ? `<div class="top-alert">${icon("warning")}${esc(tr("Нет связи с приложением. Ваши изменения остаются на экране.", "Connection lost. Your changes remain on screen."))}${btn("retry", tr("Повторить", "Retry"), "refresh", "small ghost")}</div>`
+    : browserServerChanged
+      ? `<div class="top-alert server-version-alert" role="status">${esc(tr("Версия Foliowake на сервере изменилась.", "The Foliowake server version has changed."))}${btn("refresh-browser-interface", tr("Обновить интерфейс", "Refresh interface"), "refresh", "small ghost")}</div>`
       : "";
+  if (el.innerHTML !== markup) el.innerHTML = markup;
 }
 let androidEInkAppearance = false;
 function applyAppearance(config = S.config) {
@@ -932,6 +937,53 @@ async function showOPDSPublication(publication) {
 }
 
 let releaseCheckTimer, desktopRelease;
+let browserServerVersion = "", browserServerChanged = false;
+let browserVersionChecking = false, nextBrowserVersionCheck = 0, browserRefreshPending = false;
+
+async function checkBrowserServerVersion(reconnected = false) {
+  if (androidClient || canManageLocalServer() || document.visibilityState === "hidden" || navigator.onLine === false ||
+      browserVersionChecking || (!reconnected && Date.now() < nextBrowserVersionCheck)) return;
+  browserVersionChecking = true;
+  nextBrowserVersionCheck = Date.now() + 3000;
+  try {
+    const server = await withRequestTimeout(4000, (signal) => api("/health", { signal, reauthenticate: false, trackConnection: false }));
+    if (!server?.ready || typeof server.version !== "string" || !server.version) return;
+    browserServerVersion ||= server.version;
+    const changed = browserServerVersion !== server.version;
+    if (changed !== browserServerChanged || S.offline) {
+      browserServerChanged = changed;
+      S.offline = false;
+      updateConnection();
+    }
+  } catch {
+    // Следующее переподключение или возвращение во вкладку даёт новую попытку.
+  } finally {
+    browserVersionChecking = false;
+  }
+}
+
+async function refreshBrowserInterface() {
+  if (browserRefreshPending || !browserServerChanged) return;
+  const editing = () => S.settingsDirty || Boolean(layer.firstChild);
+  const editingMessage = tr("Сначала завершите редактирование или закройте диалог.", "Finish editing or close the dialog before refreshing.");
+  if (editing()) throw new Error(editingMessage);
+  browserRefreshPending = true;
+  try {
+    const reader = S.view === "reader" ? S.reader : null;
+    if (reader?.session) {
+      await stopNarration(reader);
+      await saveReaderPosition();
+      if (S.reader !== reader || (!S.lanReader && (reader.positionConflict || localStorage.getItem("libreshelf.pendingPosition." + reader.book.id)))) {
+        throw new Error(tr("Дождитесь сохранения позиции чтения.", "Wait for the reading position to save."));
+      }
+    }
+    if (editing()) throw new Error(editingMessage);
+    location.reload();
+  } finally {
+    browserRefreshPending = false;
+  }
+}
+
 const releaseRetryDelay = 60 * 60 * 1000;
 function scheduleDesktopReleaseCheck(delay = 5000) {
   if (!S.automaticReleaseCheck || releaseCheckTimer) return;
@@ -1088,9 +1140,14 @@ function showReleaseCheck() {
     }
     const preparation = S.automaticReleaseCheck && canManageLocalServer() && release.newer && size > 0
       ? `<section data-prepare-release="${esc(release.latest)}"></section>` : "";
+    const updateMethods = release.newer && !canManageLocalServer() ? `<h3>${esc(tr("Установка на сервере", "Updating the server"))}</h3>
+      <ul><li>${esc(tr("Synology DSM. Установите пакет SPK через Центр пакетов.", "Synology DSM. Install the SPK through Package Center."))}</li>
+      <li>${esc(tr("Менеджер пакетов. Обновите приложение тем же менеджером, через который установили его.", "Package manager. Use the same package manager you installed the application with."))}</li>
+      <li>${esc(tr("Переносимая сборка. Закройте сервер и запустите CLI из родительской папки установки.", "Portable build. Stop the server and run its CLI from the parent folder of the installation."))} <code>check-update --install --data PROFILE</code></li></ul>
+      ${link("https://github.com/mak-alex/foliowake/blob/main/docs/INSTALL.md#проверка-обновления-переносимой-сборки", tr("Инструкция по установке и откату", "Install and rollback instructions"))}` : "";
     return `<p>${esc(latestLabel)} <strong>${esc(release.latest)}</strong></p>${packageDetails}${release.notes ?
       `<h3>${esc(tr("Что изменилось", "What’s new"))}</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(release.notes)}</p>` : ""}${url ?
-      link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}${preparation}`;
+      link(url, tr("Открыть выпуск на GitHub", "Open release on GitHub")) : ""}${preparation}${updateMethods}`;
   };
   const known = S.automaticReleaseCheck && desktopRelease?.current === S.releaseVersion ? desktopRelease : null;
   showModal(tr("Обновления Foliowake", "Foliowake updates"), "",
@@ -9209,6 +9266,8 @@ async function action(name, el, event) {
       return showAndroidUpdate();
     case "release-check":
       return showReleaseCheck();
+    case "refresh-browser-interface":
+      return refreshBrowserInterface();
     case "lan-reader-policy":
       return showLANReaderPolicy();
     case "opds-publication":
@@ -10019,12 +10078,17 @@ window.addEventListener("pagehide", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") fire(saveReaderPosition(true));
   else if (androidClient) fire(refreshAndroidStatus(true));
-  else fire(loadJobs());
+  else {
+    fire(loadJobs());
+    void checkBrowserServerVersion();
+  }
 });
 window.addEventListener("focus", () => {
   if (hasReaderFocus()) fire(loadJobs());
+  void checkBrowserServerVersion();
 });
 window.addEventListener("online", () => {
+  void checkBrowserServerVersion(true);
   clearFailedImages();
   if (S.view !== "home" || S.sidebar) fire(refreshOverview());
   if (S.view === "home") fire(loadHome());
@@ -10256,6 +10320,7 @@ async function bootstrap() {
     Object.assign(S.filter, libraryPreferences(S.config.library));
     S.filter.limit = pageSize();
     S.loading = false;
+    if (!browserServerVersion) void checkBrowserServerVersion();
     const linkedAnnotation = takeAnnotationLink();
     const launchURL = new URL(location.href);
     const details = androidClient && launchURL.searchParams.get("details");

@@ -56,11 +56,14 @@ test("browser-release-check Владелец проверяет стабильн
   await dialog.getByText("Доступно обновление", { exact: true }).waitFor();
   await dialog.getByText("Последняя стабильная версия 0.4.0", { exact: true }).waitFor();
   assert.equal(await dialog.getByRole("link", { name: "Открыть выпуск на GitHub" }).getAttribute("href"), releaseURL);
+  await dialog.getByText("Synology DSM. Установите пакет SPK через Центр пакетов.", { exact: true }).waitFor();
+  assert.ok((await dialog.getByRole("link", { name: "Инструкция по установке и откату" }).getAttribute("href")).includes("docs/INSTALL.md"));
   assert.ok((await dialog.textContent()).includes(notes));
   assert.equal(await dialog.locator("#release-note-markup").count(), 0);
   await check.click();
   await dialog.getByText("Новых обновлений нет", { exact: true }).waitFor();
   assert.equal(await dialog.getByText("Что изменилось", { exact: true }).count(), 0);
+  assert.equal(await dialog.getByText("Установка на сервере", { exact: true }).count(), 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await page.route("**/api/v1/settings", async (route) => {
@@ -73,6 +76,123 @@ test("browser-release-check Владелец проверяет стабильн
   await page.getByRole("button", { name: "Сохранить настройки", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Обновления", exact: true }).count(), 0);
   assert.equal(checks, 3);
+});
+
+test("browser-server-upgrade Обновление интерфейса ждёт сохранения открытой книги", { timeout: 45000 }, async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "foliowake-browser-restart-"));
+  const profile = join(temp, "profile"), books = join(temp, "books");
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const saveGate = Promise.withResolvers();
+  let server;
+  t.after(async () => {
+    saveGate.resolve();
+    try {
+      await context.close();
+      if (server) await server.stop();
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+  await mkdir(books);
+  await writeFile(join(books, "Проверка перезапуска.txt"), Array.from({ length: 120 }, (_, i) =>
+    `Абзац ${i + 1}. Позиция чтения остаётся на месте при смене версии.`).join("\n\n"));
+  await runCLI(binary, ["import", "--data", profile, "--kind", "files", "--path", books]);
+  server = await serve(profile);
+  const origin = server.origin;
+  const healthURL = origin + "/api/v1/health";
+  const book = (await page.request.get(origin + "/api/v1/books").then((result) => result.json())).items[0];
+  assert.ok(book?.id);
+  const config = await page.request.get(origin + "/api/v1/settings").then((result) => result.json());
+  config.reader.flow = "scroll";
+  assert.ok((await page.request.put(origin + "/api/v1/settings", { headers: { "X-LibreShelf-Client": "web" }, data: config })).ok());
+  const initialVersion = (await (await page.request.get(healthURL)).json()).version;
+  await page.goto(origin + "/?book=" + book.id);
+  const chapter = page.frameLocator("#book-frame");
+  await chapter.getByText(/Абзац 1\./).first().waitFor();
+  await page.evaluate(() => { window.rolloutInitialDocument = true; });
+  const refresh = page.getByRole("button", { name: "Обновить интерфейс", exact: true });
+  const upgradeBinary = process.env.LIBRESHELF_E2E_UPGRADE_BINARY;
+  if (upgradeBinary) {
+    const previous = server;
+    server = undefined;
+    await previous.stop();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByText("Нет связи с приложением.", { exact: false }).waitFor();
+    server = await serve(profile, { executable: resolve(upgradeBinary), port: new URL(origin).port });
+    assert.equal(server.origin, origin);
+    assert.notEqual((await (await page.request.get(healthURL)).json()).version, initialVersion);
+    await refresh.waitFor();
+  } else {
+    await page.route(healthURL, (route) => route.fulfill({ json: { ready: true, version: initialVersion + "-test" } }));
+  }
+  // Переподключение может самостоятельно проверить версию до серии событий.
+  await delay(3100);
+  let checks = 0;
+  page.on("request", (request) => { if (request.url() === healthURL) checks++; });
+  const checked = page.waitForResponse((response) => response.url() === healthURL && response.ok());
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await checked;
+  await refresh.waitFor();
+  assert.equal(checks, 1, "одновременные события должны запускать одну проверку");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await page.evaluate(() => window.rolloutInitialDocument), true, "страница не перезагружается сама");
+
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await refresh.evaluate((button) => button.click());
+  await page.getByText("Сначала завершите редактирование или закройте диалог.", { exact: true }).waitFor();
+  assert.equal(await dialog.count(), 1);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+
+  const stateURL = origin + "/api/v1/books/" + book.id + "/state";
+  const saving = Promise.withResolvers();
+  await page.route(stateURL, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    saving.resolve(route.request().postDataJSON().position);
+    await saveGate.promise;
+    await route.continue();
+  });
+  await chapter.getByText(/Абзац 65\./).evaluate((paragraph) => paragraph.scrollIntoView({ block: "start" }));
+  await refresh.click();
+  const position = await saving.promise;
+  assert.ok(position.block > 0 || position.offset > 0);
+  assert.equal(await page.evaluate(() => window.rolloutInitialDocument), true, "ожидается подтверждение сохранения");
+  const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
+  saveGate.resolve();
+  await reloaded;
+  await chapter.getByText(/Абзац 65\./).waitFor();
+  assert.equal(await page.evaluate(() => window.rolloutInitialDocument), undefined);
+  assert.equal(await refresh.count(), 0);
+  const restored = await page.request.get(origin + "/api/v1/books/" + book.id).then((result) => result.json());
+  assert.equal(restored.state.position.content_id, position.content_id);
+  assert.equal(restored.state.position.block, position.block);
+});
+
+test("browser-server-upgrade-native Окно MyGo использует штатный механизм обновления", { timeout: 15000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.addInitScript(() => { window.mygo = { call: async () => null }; });
+  let checks = 0;
+  await page.route("**/api/v1/health", (route) => {
+    checks++;
+    return route.fulfill({ json: { ready: true, version: "88.0.0" } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).waitFor();
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await delay(150);
+  assert.equal(checks, 0);
+  assert.equal(await page.locator("[data-action=refresh-browser-interface]").count(), 0);
 });
 
 test("browser-lan-reader-policy Владелец сохраняет выбранные гостевые источники", { timeout: 30000 }, async (t) => {
@@ -117,7 +237,8 @@ test("browser-lan-reader Домашний каталог уточняет кар
   const denied = [], withCredentials = [];
   let guestCoverRequests = 0;
   let detailsReady = false;
-  const reads = /^\/api\/v1\/(?:settings(?:\/schema)?|sources|facets|books(?:\/[a-f0-9]{32}(?:\/(?:cover|excerpt))?)?|reader\/[^/]+\/(?:chapters|resources|pages|search)(?:\/.*)?)$/;
+  let guestVersion = "10.0.0";
+  const reads = /^\/api\/v1\/(?:health|settings(?:\/schema)?|sources|facets|books(?:\/[a-f0-9]{32}(?:\/(?:cover|excerpt))?)?|reader\/[^/]+\/(?:chapters|resources|pages|search)(?:\/.*)?)$/;
   await page.route(guest + "/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -142,6 +263,7 @@ test("browser-lan-reader Домашний каталог уточняет кар
     delete headers.referer;
     delete headers.authorization;
     delete headers.cookie;
+    if (path === "/api/v1/health") return route.fulfill({ json: { ready: true, version: guestVersion } });
     const response = await route.fetch({ url: owner + path + url.search, headers });
     if (path === "/api/v1/settings") {
       return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "lan-reader" } });
@@ -195,7 +317,9 @@ test("browser-lan-reader Домашний каталог уточняет кар
   await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
   await page.getByText("Позиция сохранена в этом браузере", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
+  guestVersion = "10.0.1";
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByRole("button", { name: "Обновить интерфейс", exact: true }).click();
   await page.locator(".reader-mobile-toolbar").waitFor();
   await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
@@ -429,8 +553,8 @@ after(async () => {
   }
 });
 
-async function serve(dataDir) {
-  const server = spawn(binary, ["serve", "--data", dataDir, "--addr", "127.0.0.1:0"], {
+async function serve(dataDir, { executable = binary, port = "0" } = {}) {
+  const server = spawn(executable, ["serve", "--data", dataDir, "--addr", "127.0.0.1:" + port], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   const closed = once(server, "close");
