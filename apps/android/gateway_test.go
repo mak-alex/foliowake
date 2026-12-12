@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,6 +116,84 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 	request("search_scope=server", http.StatusServiceUnavailable)
 	if got := request("", http.StatusOK); len(got) != 1 || got[0].ID != local.Record.ID || got[0].SearchRemoteID != "" {
 		t.Fatalf("обычная библиотека потеряла офлайн-подстановку: %+v", got)
+	}
+}
+
+func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
+	shelfID, remoteID, removedRemoteID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	const token = "123456789abcdefghijklmnopqrstuvwx"
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.URL.Path != "/api/v1/books" || r.URL.Query().Get("collection_id") != shelfID ||
+			r.URL.Query().Has("search_scope") || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Errorf("некорректный запрос коллекции: %s", r.URL)
+		}
+		offlineJSON(w, http.StatusOK, map[string]any{"items": []localRecord{{ID: remoteID}, {ID: removedRemoteID}}})
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(profile string) *readerSession {
+		t.Helper()
+		s := newReaderSession(t.Context(), pairing{origin: origin, token: token, accountID: profile}, server.Client())
+		s.local, err = openLocalLibrary(data, profile, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		t.Cleanup(s.local.reader.Close)
+		return s
+	}
+	s := open("first")
+	local := discoveryFixture("d", "Сохранённая книга", "ru", "", "", 0)
+	local.Record.DeviceBook, local.ImportTarget, local.RemoteID = true, s.local.profileKey, remoteID
+	storeDiscoveryFixture(t, s.local, local, true)
+	removed := discoveryFixture("e", "Удалённая с полки книга", "ru", "", "", 0)
+	removed.Record.DeviceBook, removed.ImportTarget, removed.RemoteID = true, s.local.profileKey, removedRemoteID
+	storeDiscoveryFixture(t, s.local, removed, true)
+	other := discoveryFixture("f", "Книга вне полки", "ru", "", "", 0)
+	storeDiscoveryFixture(t, s.local, other, true)
+	nextPage := discoveryFixture("9", "Ящики с книгами", "ru", "", "", 0)
+	storeDiscoveryFixture(t, s.local, nextPage, true)
+	shelf := shelfSnapshot{Collection: localCollection{ID: shelfID, Name: "Ручная полка"},
+		Members: map[string]bool{remoteID: true, removedRemoteID: true, nextPage.Record.ID: true}, Changes: map[string]bool{removed.Record.ID: false}}
+	if err := s.local.putShelfLocked(shelfID, &shelf); err != nil {
+		t.Fatal(err)
+	}
+	s = open("first")
+	s.online.Store(true)
+	type shelfResult struct {
+		Items       []localRecord
+		Removed     []string `json:"removed_members"`
+		OnDeviceIDs []string `json:"on_device_ids"`
+	}
+	list := func(s *readerSession, params string) shelfResult {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?collection_id="+shelfID+"&"+params, nil))
+		var page shelfResult
+		if err := json.Unmarshal(w.Body.Bytes(), &page); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("не удалось открыть полку: %d %s", w.Code, w.Body.String())
+		}
+		return page
+	}
+	localPage := list(s, "device=true&search_scope=device&limit=1&sort=title")
+	if len(localPage.Items) != 1 || localPage.Items[0].ID != local.Record.ID ||
+		localPage.Items[0].SearchRemoteID != remoteID || !slices.Contains(localPage.Removed, removedRemoteID) ||
+		!slices.Contains(localPage.OnDeviceIDs, nextPage.Record.ID) || reads.Load() != 0 {
+		t.Fatalf("устройство не вернуло локальное членство после запуска: %+v", localPage)
+	}
+	remotePage := list(s, "search_scope=server")
+	if len(remotePage.Items) != 2 || remotePage.Items[0].ID != remoteID || reads.Load() != 1 {
+		t.Fatalf("серверная выдача была заменена локальной: %+v", remotePage)
+	}
+	foreign := list(open("second"), "device=true&search_scope=device")
+	if len(foreign.Items) != 0 || len(foreign.Removed) != 0 || len(foreign.OnDeviceIDs) != 0 || reads.Load() != 1 {
+		t.Fatalf("членство внутренней полки видно в другом профиле: %+v", foreign)
 	}
 }
 

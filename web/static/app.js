@@ -1473,10 +1473,10 @@ function libraryHTML(keepCatalog = false) {
       <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
       <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
     ${androidClient ? '<div id="connection-state"></div>' : ""}
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidClient && androidSearchQuery() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidCatalogGrouped() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
-  if (androidClient && androidSearchQuery()) return androidSearchHTML();
+  if (androidCatalogGrouped()) return androidSearchHTML();
   const grid = S.config.library.view !== "list";
   if (S.loading && !books.length)
     return grid ? `<div class="book-grid catalog-placeholder" aria-hidden="true" style="--cover-width:${catalogCoverSize()}px">${`
@@ -1853,7 +1853,7 @@ function allBooksCount() {
 
 async function refreshAllBooksCount() {
   const query = overallCatalogQuery();
-  if (query === catalogCountQuery(S.filter) && !(androidClient && androidSearchQuery())) {
+  if (query === catalogCountQuery(S.filter) && !androidCatalogGrouped()) {
     // Общий каталог уже запрашивает итог по этим условиям вместе со страницей.
     controllers.get("all-books-count")?.abort();
     overallCountRequest = undefined;
@@ -1880,10 +1880,11 @@ async function refreshAllBooksCount() {
 
 let androidLibrarySearch;
 const androidSearchAccount = () => JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
-const androidSearchQuery = () => S.view === "library" && !S.filter.device && !S.filter.collection_id ? S.filter.q?.trim() || "" : "";
+const androidCatalogGrouped = () => androidClient && S.view === "library" && !S.filter.device &&
+  !!(S.filter.collection_id || S.filter.q?.trim());
 function androidSearchKey() {
-  const q = androidSearchQuery();
-  return q ? JSON.stringify([androidSearchAccount(), queryString({ ...S.filter, q }, false)]) : "";
+  return androidCatalogGrouped()
+    ? JSON.stringify([androidSearchAccount(), queryString({ ...S.filter, q: S.filter.q?.trim() }, false)]) : "";
 }
 function stopAndroidSearch() {
   if (!androidLibrarySearch) return;
@@ -1903,10 +1904,17 @@ function isbnSearchKey(metadata) {
 }
 function androidSearchBooks(search) {
   const [device, server] = search.groups;
-  const localIDs = new Set(device.items.flatMap(({ id, search_remote_id }) => search_remote_id ? [id, search_remote_id] : [id]));
-  const localISBN = new Set(device.items.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
-  return [device.items, serverVisible()
-    ? server.items.filter((book) => !localIDs.has(book.id) && !localISBN.has(isbnSearchKey(book.metadata))) : []];
+  const localIDs = new Set();
+  const local = device.items.filter(({ id, search_remote_id }) => {
+    const duplicate = localIDs.has(id) || localIDs.has(search_remote_id);
+    localIDs.add(id);
+    if (search_remote_id) localIDs.add(search_remote_id);
+    return !search.collectionID || !duplicate;
+  });
+  const localISBN = search.collectionID ? null : new Set(local.map((book) => isbnSearchKey(book.metadata)).filter(Boolean));
+  return [local, serverVisible() && (!search.collectionID || device.ready)
+    ? server.items.filter((book) => !localIDs.has(book.id) && !search.onDeviceIDs?.has(book.id) &&
+      !localISBN?.has(isbnSearchKey(book.metadata))) : []];
 }
 function androidSearchHTML() {
   const search = androidLibrarySearch;
@@ -1917,7 +1925,9 @@ function androidSearchHTML() {
     const available = group.id === "device" || serverVisible();
     const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
     const attrs = `data-search-target="${group.id}"`;
-    const status = !available ? tr("Сервер недоступен", "Server unavailable") : group.pending ? tr("Ищем…", "Searching…")
+    const loading = group.pending || search.collectionID && group.id === "server" && !search.groups[0].ready;
+    const status = !available ? tr("Сервер недоступен", "Server unavailable")
+      : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…") : tr("Ищем…", "Searching…"))
       : group.error ? group.error : books.length ? "" : tr("Совпадений нет", "No matches");
     const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
       : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`);
@@ -1927,7 +1937,7 @@ function androidSearchHTML() {
         <span>${n(Math.floor(group.offset / group.limit) + 1)} / ${n(Math.max(1, Math.ceil(group.total / group.limit)))}</span>
         ${btn("search-group-page", tr("Далее", "Next"), "right", "small", `${attrs} data-delta="1" ${group.offset + group.limit >= group.total || group.pending ? "disabled" : ""}`)}
       </div>` : "";
-    return `<section class="stack" data-search-group="${group.id}" aria-busy="${group.pending}">
+    return `<section class="stack" data-search-group="${group.id}" aria-busy="${!!loading}">
       <h2>${esc(title)}</h2>
       ${status ? `<p class="muted" role="status">${esc(status)}</p>` : ""}
       ${available && group.error ? btn("search-group-page", tr("Повторить", "Retry"), "refresh", "small outline", `${attrs} data-delta="0"`) : ""}
@@ -1947,7 +1957,7 @@ async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
   const controller = group.controller = new AbortController();
   group.pending = true;
   group.error = "";
-  const params = new URLSearchParams(queryString({ ...S.filter, q: androidSearchQuery(), limit: pageSize(), offset }));
+  const params = new URLSearchParams(queryString({ ...S.filter, q: S.filter.q?.trim(), limit: pageSize(), offset }));
   params.set("search_scope", group.id);
   if (group.id === "device") params.set("device", "true");
   const active = () => androidLibrarySearch === search && search.key === androidSearchKey() && !controller.signal.aborted;
@@ -1959,11 +1969,21 @@ async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
     group.total = result.total || 0;
     group.limit = result.limit || pageSize();
     group.offset = result.offset ?? offset;
+    if (search.collectionID && group.id === "device") {
+      search.removedMembers = new Set(result.removed_members || []);
+      search.onDeviceIDs = new Set(result.on_device_ids || []);
+    }
   } catch (error) {
     if (active()) group.error = error.message;
   } finally {
     if (active()) {
       group.pending = false;
+      group.ready = true;
+      // Удалённая локально книга не должна вернуться из прежней страницы сервера после подтверждения записи.
+      if (search.removedMembers?.size) {
+        const server = search.groups[1];
+        server.items = server.items.filter((book) => !search.removedMembers.has(book.id));
+      }
       S.books = androidSearchBooks(search).flat();
       S.loading = search.groups.some((part) => part.pending);
       const selected = S.books.find((book) => book.id === S.selected?.id);
@@ -1972,7 +1992,7 @@ async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
     }
   }
 }
-function loadAndroidSearch(reset) {
+function loadAndroidSearch(reset, interactive) {
   const key = androidSearchKey(), online = serverVisible(), uploads = S.android?.imports?.sent || 0;
   let search = androidLibrarySearch;
   const fresh = !search || search.key !== key;
@@ -1980,7 +2000,8 @@ function loadAndroidSearch(reset) {
     stopAndroidSearch();
     controllers.get("books")?.abort();
     const groups = ["device", "server"].map((id) => ({ id, items: [], limit: pageSize(), offset: 0, total: 0, pending: false }));
-    search = androidLibrarySearch = { key, groups, online, downloaded: S.android?.downloaded, stateVersion: bookStateVersion, uploads };
+    search = androidLibrarySearch = { key, groups, online, downloaded: S.android?.downloaded, stateVersion: bookStateVersion,
+      collectionID: S.filter.collection_id, shelfRevision: S.android?.shelf_revision, uploads };
     S.books = [];
     S.total = 0;
     S.error = "";
@@ -1989,16 +2010,19 @@ function loadAndroidSearch(reset) {
     if (reset) libraryScroll = 0;
   }
   const [device, server] = search.groups;
-  const resultsChanged = search.stateVersion !== bookStateVersion || search.uploads !== uploads;
+  const shelfChanged = search.collectionID && search.shelfRevision !== S.android?.shelf_revision;
+  const refreshShelf = search.collectionID && interactive;
+  const resultsChanged = search.stateVersion !== bookStateVersion || search.uploads !== uploads || shelfChanged;
   if (resultsChanged) {
     search.stateVersion = bookStateVersion;
     search.uploads = uploads;
+    search.shelfRevision = S.android?.shelf_revision;
     for (const group of search.groups) {
       group.controller?.abort();
       group.pending = false;
     }
   }
-  if (fresh || resultsChanged || search.downloaded !== S.android?.downloaded) {
+  if (fresh || resultsChanged || refreshShelf || search.downloaded !== S.android?.downloaded) {
     search.downloaded = S.android?.downloaded;
     fire(fetchAndroidSearchGroup(search, device));
   }
@@ -2007,7 +2031,7 @@ function loadAndroidSearch(reset) {
     server.pending = false;
     S.books = device.items;
   }
-  if (online && (fresh || resultsChanged || !search.online)) fire(fetchAndroidSearchGroup(search, server));
+  if (online && (fresh || resultsChanged || refreshShelf || !search.online)) fire(fetchAndroidSearchGroup(search, server));
   search.online = online;
   S.loading = search.groups.some((group) => group.pending);
   catalogDirty = false;
@@ -2017,7 +2041,7 @@ function loadAndroidSearch(reset) {
 }
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
   if (androidClient && selectFacetScope()) fire(refreshFacets());
-  if (androidClient && androidSearchQuery()) return loadAndroidSearch(reset);
+  if (androidCatalogGrouped()) return loadAndroidSearch(reset, interactive);
   stopAndroidSearch();
   if (background && catalogRequests) {
     catalogRefreshQueued = true;
@@ -4038,7 +4062,7 @@ function openSavedCollection(collection) {
   const filters = collection.query ? parseQuery(collection.query) : { collection_id: collection.id };
   delete filters.limit;
   delete filters.offset;
-  if (androidClient && collection.sync_pending) filters.device = true;
+  if (androidClient && collection.query && collection.sync_pending) filters.device = true;
   return openCatalogScope({ language: [], include_deleted: false, availability: "", ...filters });
 }
 function collectionSyncStatus(collection) {
@@ -9910,6 +9934,8 @@ async function refreshAndroidStatus(checkNow = false) {
     if (S.view === "home") fire(loadHome());
     if (S.view !== "reader" && (S.view !== "home" || S.sidebar)) fire(refreshOverview());
   }
+  if (S.view === "library" && S.filter.collection_id && previous.shelf_revision !== next.shelf_revision)
+    fire(loadBooks({ background: true }));
   const settings = document.getElementById("android-server-settings");
   if (settings && JSON.stringify(previous) !== JSON.stringify(next)) {
     const active = document.activeElement?.getAttribute("href");

@@ -44,6 +44,7 @@ type localLibrary struct {
 	books        map[string]localBook
 	deviceBooks  map[string]localBook
 	shelves      map[string]shelfSnapshot
+	shelfVersion uint64
 	opds         []source.Definition
 	preferences  *config.Store
 	reader       *reader.Manager

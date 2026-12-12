@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -86,6 +87,7 @@ func (l *localLibrary) putShelfLocked(id string, item *shelfSnapshot) error {
 		return err
 	}
 	l.shelves = items
+	l.shelfVersion++
 	return nil
 }
 
@@ -294,8 +296,9 @@ func (s *readerSession) refreshShelves() {
 		}
 		items[view.ID] = item
 	}
-	if writeShelves(l.dir, items) == nil {
+	if !reflect.DeepEqual(items, l.shelves) && writeShelves(l.dir, items) == nil {
 		l.shelves = items
+		l.shelfVersion++
 	}
 }
 
