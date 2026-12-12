@@ -4667,7 +4667,7 @@ function pdfHTML() {
   const pages = spread
     ? `<div class="pdf-page-pair" style="width:${r.zoom}%">${first}${pdfSheetHTML(r, r.page + 1, "pdf-facing-page-image")}</div>`
     : first;
-  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
+  return `<div class="pdf-viewport" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(r.book.format === "cbr" ? tr("Не удалось открыть изображение комикса.", "Could not open this comic page.") : tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
 }
 
 function rememberPDFScroll(r) {
@@ -6712,7 +6712,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.pdf,.cbr,.txt,.text,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -6730,7 +6730,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|pdf|cbr|txt|text)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -8250,7 +8250,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, PDF, TXT, ZIP и INPX", "EPUB, FB2, PDF, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP и INPX", "EPUB, FB2, MOBI, PDF, CBR, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });

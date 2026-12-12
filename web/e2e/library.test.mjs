@@ -524,6 +524,37 @@ test("browser-03 Пользователь импортирует файл чер
   assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
 });
 
+test("browser-cbr Диалог импорта сохраняет комикс с обложкой без дубликатов", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Проверочный комикс";
+  const file = join(temp, `${title}.cbr`);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==";
+  await runCLI("python3", ["-c", "import base64, sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'w') as archive:\n    archive.writestr('1.png', base64.b64decode(sys.argv[2]))", file, png]);
+  let id;
+  for (const duplicate of [false, true]) {
+    const uploaded = page.waitForResponse((response) => response.request().method() === "POST" && /\/api\/v1\/imports(?:\/books)?$/.test(new URL(response.url()).pathname));
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+    await (await chooser).setFiles(file);
+    const response = await uploaded;
+    assert.equal(new URL(response.url()).pathname, "/api/v1/imports/books");
+    assert.ok(response.ok(), await response.text());
+    const { items: [item] } = await response.json();
+    assert.equal(item.format, "cbr");
+    assert.equal(item.duplicate, duplicate);
+    assert.equal(item.metadata.title, title);
+    assert.equal(item.cover_source, "embedded");
+    if (id) assert.equal(item.id, id);
+    id = item.id;
+    const message = duplicate ? "Этот файл уже есть в библиотеке." : "Книга добавлена в библиотеку.";
+    await page.getByRole("region", { name: "Предпросмотр импорта" }).getByText(message, { exact: true }).waitFor();
+  }
+  const cover = await page.request.get(new URL(`/api/v1/books/${id}/cover`, page.url()).href);
+  assert.ok(cover.ok());
+  assert.equal(cover.headers()["content-type"], "image/png");
+  assert.deepEqual(await cover.body(), Buffer.from(png, "base64"));
+});
+
 test("browser-23 Импорт INPX и ZIP через диалог открывает книгу из архива", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const generator = fileURLToPath(new URL("../../tests/e2e/process/test_import_restart.py", import.meta.url));

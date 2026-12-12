@@ -30,7 +30,7 @@ func (a *App) textFormats() []string {
 	var formats []string
 	for _, handler := range a.Formats.Handlers() {
 		caps := handler.Capabilities()
-		if !caps.Text && !caps.FixedLayout {
+		if !caps.Text && (!caps.FixedLayout || handler.ID() == "cbr") {
 			continue
 		}
 		formats = append(formats, source.NormalizeFormat(handler.ID()))

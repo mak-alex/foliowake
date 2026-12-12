@@ -5,8 +5,10 @@ go 1.27.3
 require (
 	github.com/gdamore/tcell/v2 v2.8.1
 	github.com/mattn/go-runewidth v0.0.16
+	github.com/nwaples/rardecode/v2 v2.4.6
+	golang.org/x/image v0.46.0
 	golang.org/x/net v0.48.0
-	golang.org/x/text v0.32.0
+	golang.org/x/text v0.42.0
 	modernc.org/sqlite v1.64.0
 )
 
