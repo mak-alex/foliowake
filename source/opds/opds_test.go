@@ -8,6 +8,7 @@ import (
 	"libreshelf/source"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +139,72 @@ func TestOpenSearchDescriptionAndQueryEncoding(t *testing.T) {
 	}
 	if len(feed.Entries) != 1 {
 		t.Fatal("результаты поиска потеряны")
+	}
+}
+
+func TestSearchRanksMatchingMetadataAndRetriesOnlyAnEmptyResult(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var mu sync.Mutex
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			io.WriteString(w, `<feed xmlns="http://www.w3.org/2005/Atom"><link rel="search" href="/query?q={searchTerms}" type="application/atom+xml"/></feed>`)
+			return
+		}
+		query := r.URL.Query().Get("q")
+		mu.Lock()
+		queries = append(queries, query)
+		mu.Unlock()
+		io.WriteString(w, `<feed xmlns="http://www.w3.org/2005/Atom">`)
+		var titles []string
+		switch query {
+		case "Comet":
+			titles = []string{"Comat", "Cometland", "The Comet Observatory", "Comet"}
+		case "comet":
+			titles = []string{"Comet"}
+		case "и проснётс":
+			titles = []string{"И проснётся"}
+		case "нёт":
+			cancel()
+		}
+		for i, title := range titles {
+			fmt.Fprintf(w, `<entry><id>%d</id><title>%s</title><link rel="http://opds-spec.org/acquisition" href="/%d.epub" type="application/epub+zip"/></entry>`, i, title, i)
+		}
+		io.WriteString(w, `</feed>`)
+	}))
+	defer server.Close()
+	p := New(Options{HTTPClient: server.Client()})
+	def := source.Definition{URL: server.URL + "/catalog"}
+	for _, tc := range []struct {
+		query  string
+		titles []string
+	}{
+		{"Comet", []string{"The Comet Observatory", "Comet", "Cometland", "Comat"}},
+		{"И проснетс", []string{"И проснётся"}},
+		{"сщьуе", []string{"Comet"}},
+		{"Co", nil},
+		{"Unknown", nil},
+	} {
+		result, err := p.Search(t.Context(), def, tc.query, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var titles []string
+		for _, entry := range result.Entries {
+			titles = append(titles, entry.Metadata.Title)
+		}
+		if !slices.Equal(titles, tc.titles) {
+			t.Errorf("поиск %q: %v, ожидалось %v", tc.query, titles, tc.titles)
+		}
+	}
+	if _, err := p.Search(canceled, def, "нет", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("отменённый поиск: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if expected := []string{"Comet", "И проснетс", "и проснётс", "сщьуе", "сщьуё", "comet", "Co", "Unknown", "гтлтщцт", "нет", "нёт"}; !slices.Equal(queries, expected) {
+		t.Fatalf("запросы %v, ожидалось %v", queries, expected)
 	}
 }
 

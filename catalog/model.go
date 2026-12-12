@@ -75,6 +75,7 @@ type Query struct {
 	Limit          int
 	Offset         int
 
+	metadataMatch            string
 	comicAliasMatches        []comicAliasMatch
 	comicLiteralAliasMatches []comicAliasMatch
 }

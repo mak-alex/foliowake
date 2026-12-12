@@ -119,6 +119,49 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 	}
 }
 
+func TestAndroidDeviceSearchAcceptsSpellingOffline(t *testing.T) {
+	s := newReaderSession(t.Context(), pairing{}, nil)
+	t.Cleanup(s.close)
+	var err error
+	s.local, err = openLocalLibrary(t.TempDir(), "local", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.local.reader.Close)
+	for i, fixture := range []struct{ title, language string }{
+		{"И проснётся", "ru"}, {"Comet", "en"}, {"A Comat", "en"}, {"A Cometland", "en"}, {"Қазақстан", "kk"}, {"Северо-восток", "ru"},
+		{"The Comet Observatory", "en"}, {"A Comet Near Observatory", "en"},
+	} {
+		item := discoveryFixture("abcdef12"[i:i+1], fixture.title, fixture.language, "", "", 0)
+		storeDiscoveryFixture(t, s.local, item, true)
+	}
+	for _, tc := range []struct{ query, titles string }{
+		{"И проснетс", "И проснётся"}, {"b ghjcytncz", "И проснётся"},
+		{"cmoet", "A Comet Near Observatory|Comet|The Comet Observatory"},
+		{"Comet", "A Comet Near Observatory|Comet|The Comet Observatory|A Cometland|A Comat"},
+		{"Comet Observatory", "The Comet Observatory|A Comet Near Observatory"},
+		{"Қазақтсан", "Қазақстан"}, {"северо – восток", "Северо-восток"},
+		{"Co", "A Comat|A Comet Near Observatory|A Cometland|Comet|The Comet Observatory"}, {"cca", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?"+url.Values{
+			"q": {tc.query}, "search_scope": {"device"}, "device": {"true"}, "sort": {"title"},
+		}.Encode(), nil)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		var page struct{ Items []localRecord }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+			t.Fatalf("поиск %q: HTTP %d: %s", tc.query, w.Code, w.Body.String())
+		}
+		var names []string
+		for _, item := range page.Items {
+			names = append(names, item.Metadata.Title)
+		}
+		if got := strings.Join(names, "|"); got != tc.titles {
+			t.Errorf("поиск %q: %q, ожидалось %q", tc.query, got, tc.titles)
+		}
+	}
+}
+
 func TestAndroidManualShelfKeepsScopedFilesAndPendingChanges(t *testing.T) {
 	shelfID, remoteID, removedRemoteID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
 	smartID := strings.Repeat("8", 32)

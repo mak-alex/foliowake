@@ -88,15 +88,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	}
 	out := Page[Record]{Items: []Record{}, Limit: q.Limit, Offset: q.Offset}
 	aliasRules := s.comicAliasRules()
-	issue, issueSearch := book.ParseComicIssueSearch(q.Q)
-	if len(aliasRules) > 0 && q.Q != "" {
-		key := issue.Series
-		if !issueSearch {
-			key = book.ComicSeriesNameKey(q.Q)
-		}
-		q.comicAliasMatches = confirmedComicMatches(aliasRules, key)
-		q.comicLiteralAliasMatches = confirmedComicMatches(aliasRules, issue.LiteralSeries)
-	}
+	issueSearch, exact, prefix := prepareBookSearch(&q, aliasRules)
 	where, args, err := scopedWhere(ctx, q)
 	if err != nil {
 		return out, err
@@ -169,7 +161,14 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	if ftsScan && !aliasRows && (!count || out.Total < narrowCatalogPage) {
 		from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
 	}
-	query := `SELECT ` + recordColumns + from + where + ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
+	matchOrder := ""
+	for _, match := range []string{exact, prefix} {
+		if match != "" {
+			matchOrder += `b.rowid IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?) DESC,`
+			profileArgs = append(profileArgs, match)
+		}
+	}
+	query := `SELECT ` + recordColumns + from + where + ` ORDER BY ` + matchOrder + order + ` LIMIT ? OFFSET ?`
 	args = append(profileArgs, q.Limit, q.Offset)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -225,6 +224,7 @@ func (s *Store) collectionBookFilter(ctx context.Context, id string) (string, []
 		if err != nil {
 			return "", nil, err
 		}
+		prepareBookSearch(&q, s.comicAliasRules())
 	}
 	where, args, err := scopedWhere(ctx, q)
 	return ` AND b.id IN (SELECT b.id` + recordFrom + where + `)`, append([]any{ProfileID(ctx)}, args...), err
@@ -261,7 +261,10 @@ func buildWhere(q Query) (string, []any, error) {
 			}
 		}
 	} else if strings.TrimSpace(q.Q) != "" {
-		match := searchTerms(q.Q)
+		match := q.metadataMatch
+		if match == "" {
+			match = searchTerms(q.Q)
+		}
 		if match == "" {
 			parts = append(parts, "0=1")
 		} else {
