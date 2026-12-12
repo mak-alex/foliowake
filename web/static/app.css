@@ -3964,7 +3964,7 @@ small,
     transition: none;
   }
 }
-.android-app:not(.reading-view) .topbar {
+.android-app .topbar {
   height: 48px;
   min-height: 48px;
 }
