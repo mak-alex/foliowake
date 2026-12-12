@@ -12,13 +12,14 @@ import (
 )
 
 type onlineReader struct {
-	ID           string            `json:"id"`
-	BookID       string            `json:"book_id"`
-	ContentID    string            `json:"content_id"`
-	Capabilities book.Capabilities `json:"capabilities"`
-	TOC          []book.TOCEntry   `json:"toc"`
-	localBookID  string
-	lastUsed     time.Time
+	ID             string            `json:"id"`
+	BookID         string            `json:"book_id"`
+	ContentID      string            `json:"content_id"`
+	Capabilities   book.Capabilities `json:"capabilities"`
+	TOC            []book.TOCEntry   `json:"toc"`
+	localBookID    string
+	localContentID string
+	lastUsed       time.Time
 }
 
 func (l *localLibrary) rememberRemoteReader(localID, bookID, contentID string) {
@@ -34,7 +35,7 @@ func (l *localLibrary) rememberRemoteReader(localID, bookID, contentID string) {
 		}
 		delete(l.readers, oldestID)
 	}
-	l.readers[localID] = onlineReader{localBookID: bookID, ContentID: contentID, lastUsed: time.Now()}
+	l.readers[localID] = onlineReader{localBookID: bookID, localContentID: contentID, lastUsed: time.Now()}
 }
 
 func (s *readerSession) remoteReader(ctx context.Context, localID string) onlineReader {
@@ -54,7 +55,7 @@ func (s *readerSession) remoteReader(ctx context.Context, localID string) online
 		return state
 	}
 	item, exists := l.get(state.localBookID)
-	if !exists || !validBookID(item.remoteID()) || state.ContentID == "" {
+	if !exists || !validBookID(item.remoteID()) || state.localContentID == "" {
 		return onlineReader{}
 	}
 	bookID := item.remoteID()
@@ -69,11 +70,12 @@ func (s *readerSession) remoteReader(ctx context.Context, localID string) online
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil || !readerID(result.ID) {
 		return onlineReader{}
 	}
-	if result.BookID != bookID || result.ContentID != state.ContentID {
+	expected := item.serverAnchor(book.Position{ContentID: state.localContentID}).ContentID
+	if result.BookID != bookID || (result.ContentID != state.localContentID && result.ContentID != expected) {
 		s.deleteRemoteReader(ctx, result.ID)
 		return onlineReader{}
 	}
-	result.localBookID, result.lastUsed = state.localBookID, time.Now()
+	result.localBookID, result.localContentID, result.lastUsed = state.localBookID, state.localContentID, time.Now()
 	l.readers[localID] = result
 	return result
 }

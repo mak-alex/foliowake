@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,10 @@ func (s *readerSession) prefetchReading() bool {
 				s.saveBookCover(s.ctx, record.ID)
 				s.saveBookNotes(s.ctx, record.ID)
 			}
+			continue
+		}
+		if s.local.hasEquivalentCopy(record.ID) {
+			s.observeRemote(record)
 			continue
 		}
 		if _, err := s.obtainBook(s.ctx, record.ID, &record); err == nil {
@@ -322,10 +327,11 @@ func (s *readerSession) cacheBookNotes(id string, notes []byte) {
 		if b.remoteID() != id || len(b.NoteChanges) != 0 {
 			continue
 		}
-		for index := range page.Items {
-			page.Items[index].BookID = key
+		items := slices.Clone(page.Items)
+		for index := range items {
+			items[index].BookID, items[index].Position = key, b.localAnchor(items[index].Position)
 		}
-		b.Notes, _ = json.Marshal(page)
+		b.Notes, _ = json.Marshal(annotationPage{Items: items})
 		_ = l.setLocked(key, b)
 	}
 }

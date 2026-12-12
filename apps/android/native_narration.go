@@ -167,7 +167,7 @@ func (s *readerSession) nativeReader(session string) (*reader.Session, localBook
 	bound := l.readers[session]
 	l.remoteMu.Unlock()
 	stored, ok := l.get(bound.localBookID)
-	return opened, stored, ok && bound.ContentID == opened.Document.ContentID && l.localPath(stored) != ""
+	return opened, stored, ok && bound.localContentID == opened.Document.ContentID && l.localPath(stored) != ""
 }
 
 func (s *readerSession) startNativeNarration(req nativeNarrationRequest) (*nativePlayback, error) {

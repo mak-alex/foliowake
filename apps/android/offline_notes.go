@@ -70,6 +70,9 @@ func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool
 			return s.changeLocalNote(w, r, id, "")
 		}
 		if item.Record.DeviceBook || len(item.NoteChanges) != 0 || !s.online.Load() {
+			if item.AnchorEquivalence != nil && len(item.NoteChanges) == 0 && s.online.Load() {
+				s.saveBookNotes(r.Context(), item.remoteID())
+			}
 			s.listLocalNotes(w, r, id)
 			return true
 		}
@@ -99,7 +102,7 @@ func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id
 				offlineError(w, http.StatusNotFound, "not_found", "Заметка недоступна в текущем профиле")
 				return true
 			}
-			if online && item.remoteID() != "" && !pending {
+			if online && item.remoteID() != "" && !pending && item.AnchorEquivalence == nil {
 				continue
 			}
 			notes := localAnnotations(item)
@@ -338,7 +341,7 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 			method, path = http.MethodPost, "/api/v1/books/"+remoteID+"/annotations"
 		}
 		note := items[index]
-		note.BookID = remoteID
+		note.BookID, note.Position = remoteID, b.serverAnchor(note.Position)
 		encoded, _ := json.Marshal(struct {
 			localAnnotation
 			Base int64 `json:"updated_at_base,omitempty"`
@@ -360,6 +363,9 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if at := annotationIndex(page.Items, noteID); at >= 0 {
 			remote = &page.Items[at]
 		}
+		if remote != nil {
+			remote.BookID, remote.Position = id, b.localAnchor(remote.Position)
+		}
 		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], *remote) {
 			code = http.StatusOK
 		} else {
@@ -370,15 +376,13 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(remote) != nil || remote.ID != noteID || remote.BookID != remoteID {
 			return
 		}
+		remote.BookID, remote.Position = id, b.localAnchor(remote.Position)
 		if change.Base == 0 && !sameLocalNote(items[index], *remote) {
 			code = http.StatusConflict
 		}
 	}
 	if code != http.StatusOK && code != http.StatusNoContent && code != http.StatusConflict && !(code == http.StatusNotFound && change.Delete) {
 		return
-	}
-	if remote != nil {
-		remote.BookID = id
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
