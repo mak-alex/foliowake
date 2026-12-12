@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,12 +12,12 @@ const maxNotesExportBytes = 256 << 20
 
 func (s *readerSession) saveNotesExport(w http.ResponseWriter, r *http.Request, saveCopy func(string, string) (string, error)) {
 	const endpoint = "/api/v1/annotations/export"
-	var name string
+	var name, expectedType string
 	switch r.URL.Query().Get("format") {
 	case "markdown":
-		name = "foliowake-notes.md"
+		name, expectedType = "foliowake-notes.md", "text/markdown"
 	case "json":
-		name = "foliowake-notes.json"
+		name, expectedType = "foliowake-notes.json", "application/json"
 	default:
 		offlineError(w, http.StatusBadRequest, "invalid_notes_export_format", "Неизвестный формат экспорта заметок")
 		return
@@ -44,7 +45,9 @@ func (s *readerSession) saveNotesExport(w http.ResponseWriter, r *http.Request, 
 	output := &noteExportFile{file: file, header: make(http.Header), remaining: maxNotesExportBytes, status: http.StatusOK}
 	streamErr := s.forwardResponse(output, request.WithContext(r.Context()))
 	closeErr := file.Close()
-	if output.status != http.StatusOK || errors.Join(streamErr, closeErr, output.err, r.Context().Err(), s.ctx.Err()) != nil {
+	mediaType, _, typeErr := mime.ParseMediaType(output.Header().Get("Content-Type"))
+	if output.status != http.StatusOK || mediaType != expectedType ||
+		errors.Join(streamErr, closeErr, typeErr, output.err, r.Context().Err(), s.ctx.Err()) != nil {
 		offlineError(w, http.StatusBadGateway, "notes_export_failed", "Не удалось подготовить файл заметок")
 		return
 	}

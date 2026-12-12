@@ -3952,6 +3952,14 @@ async function loadAnnotations() {
   }
 }
 const annotationLinkPattern = /^[a-f0-9]{32}$/;
+function annotationBrowserBase() {
+  return androidClient || window.mygo?.call ? "" : location.origin + location.pathname;
+}
+
+function annotationLink(id, base) {
+  return base ? base + "#annotation=" + id : `libreshelf://annotation/${id}`;
+}
+
 function annotationLinkID(link) {
   const native = "libreshelf://annotation/";
   if (link.startsWith(native)) {
@@ -3971,8 +3979,7 @@ function annotationLinkID(link) {
 
 async function copyAnnotationLink(id) {
   if (!annotationLinkPattern.test(id)) return;
-  const link = androidClient || window.mygo?.call ? `libreshelf://annotation/${id}`
-    : location.origin + location.pathname + "#annotation=" + id;
+  const link = annotationLink(id, annotationBrowserBase());
   try {
     await navigator.clipboard.writeText(link);
     toast(tr("Ссылка на запись скопирована", "Annotation link copied"));
@@ -3983,6 +3990,54 @@ async function copyAnnotationLink(id) {
     const input = document.getElementById("annotation-link-copy");
     input?.focus();
     input?.select();
+  }
+}
+
+async function annotationQuoteText(id, base) {
+  const query = new URLSearchParams({ format: "markdown" });
+  if (base) query.set("annotation_base", base);
+  const response = await rawAPI(`/api/v1/annotations/${id}?${query}`);
+  const mediaType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (mediaType === "text/markdown") return response.text();
+  // Старый сервер возвращает JSON даже при запросе Markdown.
+  const note = mediaType === "application/json" ? await response.json() : null;
+  if (note?.id !== id || !annotationLinkPattern.test(note.book_id) || !note.position?.quote)
+    throw new Error(tr("Не удалось получить текст цитаты", "Could not load the quote"));
+  const book = await api(`/books/${note.book_id}`, { reauthenticate: false }).catch(() => null);
+  const chapter = (note.position.chapter || 0) + 1;
+  const page = note.position.page || (book?.format === "pdf" ? chapter : 0);
+  const place = page ? `${tr("Страница", "Page")} ${page}` : `${tr("Глава", "Chapter")} ${chapter}`;
+  const source = [bookAuthors(book), book?.metadata?.title || note.book_title, place].filter(Boolean).join(" · ");
+  return [note.position.quote, note.text, source, annotationLink(id, base)].filter(Boolean).join("\n\n");
+}
+
+async function copyAnnotationQuote(id) {
+  if (!annotationLinkPattern.test(id)) return;
+  const profile = discoveryAccount();
+  const quote = annotationQuoteText(id, annotationBrowserBase()).then((text) => {
+    if (profile !== discoveryAccount()) throw new DOMException("", "AbortError");
+    return text;
+  });
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": quote.then((text) => new Blob([text], { type: "text/plain" })) })]);
+    } else {
+      await navigator.clipboard?.writeText(await quote);
+      if (!navigator.clipboard) throw new Error();
+    }
+    if (profile === discoveryAccount()) toast(tr("Цитата с источником скопирована", "Quote and source copied"));
+  } catch {
+    if (profile !== discoveryAccount()) {
+      await quote.catch(() => {});
+      return;
+    }
+    const text = await quote;
+    showModal(tr("Цитата с источником", "Quote and source"), null,
+      field(tr("Скопируйте цитату", "Copy this quote"), `<textarea readonly id="annotation-quote-copy" rows="9">${esc(text)}</textarea>`),
+      null, undefined);
+    const area = document.getElementById("annotation-quote-copy");
+    area.focus();
+    area.select();
   }
 }
 
@@ -4021,7 +4076,7 @@ function takeAnnotationLink() {
 }
 
 function annotationHTML(a, compact = false) {
-  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
+  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
 function notesHTML() {
   return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(S.annotations.length)}</span></div>${S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
@@ -8494,6 +8549,8 @@ async function action(name, el, event) {
       );
     case "copy-annotation-link":
       return copyAnnotationLink(id);
+    case "copy-annotation-quote":
+      return copyAnnotationQuote(id);
     case "open-annotation-link":
       return annotationLinkForm();
     case "goto-annotation": {
@@ -8545,6 +8602,8 @@ async function action(name, el, event) {
     case "export-notes-json": {
       const query = annotationFilters();
       query.set("format", name === "export-notes-md" ? "markdown" : "json");
+      const base = annotationBrowserBase();
+      if (name === "export-notes-md" && base) query.set("annotation_base", base);
       if (androidClient) return api("/android/notes-export?" + query, { method: "POST" });
       return download("/annotations/export?" + query);
     }

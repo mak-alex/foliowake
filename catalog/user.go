@@ -48,12 +48,12 @@ func NormalizeAnnotationTags(input []string) ([]string, error) {
 	return tags, nil
 }
 
-const annotationColumns = `a.id,a.book_id,b.title,a.kind,a.title,a.text,a.color,a.tags,a.position,a.created_at,a.updated_at`
+const annotationColumns = `a.id,a.book_id,b.title,b.author_text,b.format,a.kind,a.title,a.text,a.color,a.tags,a.position,a.created_at,a.updated_at`
 
 func scanAnnotation(row scanner) (Annotation, error) {
 	var a Annotation
 	var tags, position string
-	err := row.Scan(&a.ID, &a.BookID, &a.BookTitle, &a.Kind, &a.Title, &a.Text, &a.Color, &tags, &position, &a.CreatedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.BookID, &a.BookTitle, &a.BookAuthor, &a.BookFormat, &a.Kind, &a.Title, &a.Text, &a.Color, &tags, &position, &a.CreatedAt, &a.UpdatedAt)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &a.Tags)
 	}
@@ -225,6 +225,8 @@ func (s *Store) AddAnnotation(ctx context.Context, id string, a Annotation) (Ann
 	}
 	a.BookID = id
 	a.BookTitle = r.Metadata.Title
+	a.BookAuthor = strings.Join(r.Metadata.Authors, ", ")
+	a.BookFormat = r.Format
 	a.CreatedAt = time.Now().UnixMilli()
 	a.UpdatedAt = a.CreatedAt
 	if a.Color == "" {

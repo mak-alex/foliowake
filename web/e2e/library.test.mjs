@@ -1267,52 +1267,159 @@ test("browser-09 Резервная копия восстанавливает з
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
 });
 
-test("browser-annotation-links Ссылки на записи открывают главу EPUB и физическую страницу PDF", { timeout: 50000 }, async (t) => {
-  const { page } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
+test("browser-android-legacy-quote Android копирует цитату с источником со старого сервера", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const record = {
+    id: "2".repeat(32), format: "pdf", metadata: { title: "Атлас маяков", authors: ["Анна Лесная"] },
+  };
+  const note = {
+    id: "1".repeat(32), book_id: record.id, book_title: record.metadata.title, kind: "highlight",
+    title: "Старая запись", text: "Комментарий к цитате", position: { quote: "Погас последний маяк", chapter: 5 },
+  };
+  let legacy = true;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 0 } });
+    if (pathname === "/api/v1/annotations") return route.fulfill({ json: { items: [note] } });
+    if (pathname === `/api/v1/annotations/${note.id}`) {
+      assert.equal(searchParams.get("format"), "markdown");
+      return route.fulfill(legacy ? { json: note } : { contentType: "text/html", body: "<p>Войдите в систему</p>" });
+    }
+    if (pathname === `/api/v1/books/${record.id}`) return route.fulfill({ json: record });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByRole("button", { name: "Копировать цитату с источником", exact: true }).tap();
+  await page.getByText("Цитата с источником скопирована", { exact: true }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(!copied.startsWith("{"), copied);
+  for (const part of [note.position.quote, note.text, "Анна Лесная · Атлас маяков · Страница 6", "libreshelf://annotation/" + note.id]) {
+    assert.ok(copied.includes(part), copied);
+  }
+  legacy = false;
+  await page.getByRole("button", { name: "Копировать цитату с источником", exact: true }).tap();
+  await page.getByText("Не удалось получить текст цитаты", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), copied);
+});
+
+function citationPDF(title, author) {
+  const metadata = (value) => "<FEFF" + Buffer.from(value, "utf16le").swap16().toString("hex") + ">";
+  const stream = (body) => `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
+  const sheet = (contents) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 7 0 R >> >> /Contents ${contents} 0 R >>`;
+  const cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /TestCyrillic def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n4 beginbfchar\n<41> <041C>\n<42> <0430>\n<43> <044F>\n<44> <043A>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+    sheet(4), stream("BT /F1 14 Tf 40 340 Td (1) Tj ET"),
+    sheet(6), stream("BT /F1 14 Tf 40 340 Td (ABCD) Tj ET"),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 68 /Widths [720 550 600 540] /Encoding << /Differences [65 /afii10030 /afii10065 /afii10097 /afii10076] >> /ToUnicode 8 0 R >>",
+    stream(cmap), `<< /Title ${metadata(title)} /Author ${metadata(author)} >>`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((value, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${value}\nendobj\n`;
+    return String(offset).padStart(10, "0") + " 00000 n \n";
+  });
+  return pdf + `xref\n0 10\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 10 /Root 1 0 R /Info 9 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
+test("browser-annotation-links Цитаты EPUB и PDF сохраняют источник и ссылку на исходный фрагмент", { timeout: 50000 }, async (t) => {
+  const { page, temp } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   const origin = new URL(page.url()).origin;
+  const pdfTitle = "Атлас маяков", pdfAuthor = "Анна Лесная";
+  const pdfPath = join(temp, pdfTitle + ".pdf");
+  await writeFile(pdfPath, citationPDF(pdfTitle, pdfAuthor));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(pdfPath);
   const notes = page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true });
   const headers = { "X-LibreShelf-Client": "web" };
-  async function makeNote(bookTitle, kind, title, position) {
+  async function makeQuote(bookTitle, title, pdf = false) {
     const card = await findBook(page, bookTitle);
     const bookID = await card.getAttribute("data-book");
     const route = `${origin}/api/v1/books/${bookID}`;
     const sessionResponse = await page.request.post(route + "/open", { headers, data: {} });
     assert.ok(sessionResponse.ok(), await sessionResponse.text());
     const session = await sessionResponse.json();
+    const reader = `${origin}/api/v1/reader/${session.id}`;
+    let position;
+    if (pdf) {
+      const layer = await (await page.request.get(reader + "/pages/2/text")).json();
+      const word = layer.words.find((item) => item.text === "Маяк");
+      assert.ok(word, "Кириллический текст PDF извлечён");
+      position = { chapter: layer.chapter, block: word.block, offset: word.offset, quote: word.text };
+    } else {
+      const { blocks } = await (await page.request.get(reader + "/chapters/1")).json();
+      const block = blocks.findIndex((item) => /^\p{Script=Cyrillic}/u.test(item.text) && item.text.length > 24);
+      assert.ok(block >= 0, "Кириллический фрагмент EPUB найден");
+      position = { chapter: 1, block, quote: blocks[block].text.split(/\s+/).slice(0, 3).join(" ") };
+    }
     const saved = await page.request.post(route + "/annotations", {
-      headers, data: { title, kind, text: "Личный текст записи", position: { ...position, content_id: session.content_id } },
+      headers, data: { title, kind: "highlight", text: "Личный текст записи", position: { ...position, content_id: session.content_id } },
     });
     assert.ok(saved.ok(), await saved.text());
     const { id } = await saved.json();
-    await page.request.delete(`${origin}/api/v1/reader/${session.id}`, { headers });
-    return id;
+    await page.request.delete(reader, { headers });
+    return { id, quote: position.quote };
   }
-  const ids = [
-    await makeNote(fixture, "note", "Запись EPUB", { chapter: 1, fraction: 0.5 }),
-    await makeNote("The Geometry of Quiet", "bookmark", "Закладка PDF", { chapter: 1, page: 2, fraction: 0.5 }),
-  ];
-  for (const [i, title] of ["Запись EPUB", "Закладка PDF"].entries()) {
+  const titles = ["Запись EPUB", "Старая запись PDF", "Запись из текста PDF"];
+  const quotations = [await makeQuote(fixture, titles[0]), await makeQuote(pdfTitle, titles[1], true)];
+  await (await findBook(page, pdfTitle)).press("Enter");
+  await page.locator("#pdf-page-image[alt='Страница 1']").waitFor();
+  await page.getByRole("button", { name: "Текст", exact: true }).click();
+  await readText(page);
+  await page.locator(".reader-toolbar [data-action='reader-next']").first().click();
+  await page.frameLocator("#book-frame").getByText("Маяк", { exact: true }).dblclick();
+  await page.getByRole("toolbar", { name: "Действия с выделенным текстом" }).getByRole("button", { name: "Заметка", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Сохранить мысль" });
+  await editor.getByRole("textbox", { name: "Заголовок", exact: true }).fill(titles[2]);
+  await editor.getByRole("textbox", { name: "Заметка", exact: true }).fill("Личный текст записи");
+  const posted = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/annotations"));
+  await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const selected = await (await posted).json();
+  assert.equal(selected.position.page, 2);
+  assert.equal(selected.position.quote, "Маяк");
+  quotations.push({ id: selected.id, quote: selected.position.quote });
+  await editor.waitFor({ state: "hidden" });
+  await notes.click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Экспорт Markdown", exact: true }).click();
+  const markdown = await readFile(await (await download).path(), "utf8");
+  for (const [i, title] of titles.entries()) {
     await notes.click();
     const card = page.locator(".annotation").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    await card.getByRole("button", { name: "Копировать цитату с источником", exact: true }).click();
+    await page.getByText("Цитата с источником скопирована", { exact: true }).last().waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const { id, quote } = quotations[i];
+    assert.ok(copied.includes("> " + quote));
+    assert.ok(copied.includes("Личный текст записи"));
+    assert.ok(copied.includes(i === 0 ? `Ника Волна · ${fixture} · Глава 2` : `${pdfAuthor} · ${pdfTitle} · Страница 2`));
+    assert.ok(markdown.includes(copied));
+    const exportedLink = copied.match(/\(<(https?:\/\/[^>]+)>\)/)?.[1];
+    assert.equal(exportedLink, `${origin}/#annotation=${id}`);
     await card.getByRole("button", { name: "Копировать ссылку на запись", exact: true }).click();
     await page.getByText("Ссылка на запись скопирована", { exact: true }).last().waitFor();
     const link = await page.evaluate(() => navigator.clipboard.readText());
-    assert.equal(link, `${origin}/#annotation=${ids[i]}`);
+    assert.equal(link, exportedLink);
     await page.goto("about:blank");
-    await page.goto(link);
+    await page.goto(exportedLink);
     if (i === 0) {
       await readText(page);
       await page.getByText(/Глава 2 \/ \d+/).waitFor();
+      await page.frameLocator("#book-frame").locator("mark").getByText(quote, { exact: true }).waitFor();
     } else {
       await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
       assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+      await page.locator(".pdf-word.pdf-search-hit").getByText(quote, { exact: true }).waitFor();
     }
   }
   await notes.click();
   await page.getByRole("button", { name: "Открыть ссылку", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Ссылка", exact: true }).fill(`libreshelf://annotation/${ids[0]}`);
+  await dialog.getByRole("textbox", { name: "Ссылка", exact: true }).fill(`libreshelf://annotation/${quotations[0].id}`);
   await dialog.getByRole("button", { name: "Открыть", exact: true }).click();
   await readText(page);
   await page.getByText(/Глава 2 \/ \d+/).waitFor();
