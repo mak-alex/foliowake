@@ -259,7 +259,14 @@ func (a *App) enrichBookMetadata(ctx context.Context, id string, localArchives b
 
 func (a *App) storeDocumentMetadata(ctx context.Context, r catalog.Record, doc *book.Document) error {
 	preferFile := a.preferFileMetadata(r)
-	metadata := mergeMetadata(r.Metadata, doc.Metadata, preferFile)
+	base := r.Metadata
+	if r.MetadataSource == catalog.MetadataOriginINPX && doc.Metadata.Title != "" {
+		member := filepath.Base(r.Location.Member)
+		if base.Title == strings.TrimSuffix(member, filepath.Ext(member)) {
+			base.Title = ""
+		}
+	}
+	metadata := mergeMetadata(base, doc.Metadata, preferFile)
 	if metadata.Language == "" || metadata.Language == "und" {
 		metadata.Language = detectLanguage(doc)
 	}
@@ -454,6 +461,9 @@ func (a *App) SearchSource(ctx context.Context, id, query, mode string) (source.
 }
 
 func (a *App) preferFileMetadata(r catalog.Record) bool {
+	if r.MetadataSource == catalog.MetadataOriginINPX {
+		return false
+	}
 	if r.MetadataState != "basic" && r.MetadataState != "failed" {
 		filename := filepath.Base(r.Location.Path)
 		if !pdfMetadataIncomplete(r) || r.Location.Path == "" || r.Metadata.Title != strings.TrimSuffix(filename, filepath.Ext(filename)) {
