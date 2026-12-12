@@ -32,7 +32,7 @@ import (
 )
 
 // Version является версией прикладного протокола и поставки.
-const Version = "0.3.1"
+const Version = "0.3.2"
 
 // Options задаёт размещение данных без зависимости от CLI или оконной среды.
 type Options struct {
