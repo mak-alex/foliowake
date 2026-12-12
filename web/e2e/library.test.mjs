@@ -535,12 +535,19 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
     const id = await (await findBook(page, fixture)).getAttribute("data-book");
     const requested = Promise.withResolvers(), release = Promise.withResolvers();
-    let pending = 1;
+    let pending = 1, online = false;
+    let delayedStatus;
     if (mobile) {
       const android = "http://reader.test.mygo.localhost";
       await page.route(android + "/**", async (route) => {
         const { pathname, search } = new URL(route.request().url());
-        if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, pending } });
+        if (pathname === "/android/status") {
+          if (online && delayedStatus) {
+            delayedStatus.started.resolve();
+            await delayedStatus.release.promise;
+          }
+          return route.fulfill({ json: { online, connected: true, pending } });
+        }
         if (pathname === "/android/update") return route.fulfill({ status: 204 });
         const headers = route.request().headers();
         delete headers.origin;
@@ -554,6 +561,54 @@ for (const mobile of [false, true]) {
       return route.fallback();
     });
     const nav = page.getByRole("navigation", { name: "Основные разделы" });
+    const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+    const header = page.locator(".topbar");
+    const iconPositions = () => page.evaluate(() => {
+      const element = document.querySelector(".topbar");
+      const icons = [...element.querySelectorAll("button:not(.notification-button)")].filter((button) => button.getClientRects().length);
+      return {
+        width: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        icons: icons.map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      };
+    });
+    if (mobile) {
+      await header.waitFor();
+      const offline = await iconPositions();
+      assert.equal(offline.scrollWidth, offline.width);
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      const status = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      delayedStatus = status;
+      online = true;
+      const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      try {
+        await refresh();
+        await status.started.promise;
+        assert.deepEqual(await iconPositions(), offline, "До ответа сервера шапка сохраняет координаты");
+      } finally {
+        delayedStatus = null;
+        status.release.resolve();
+      }
+      await bell.waitFor();
+      assert.deepEqual(await iconPositions(), offline, "После появления колокольчика иконки остаются на месте");
+      await openSettings(page);
+      await page.waitForURL(/#settings$/);
+      const settings = await iconPositions();
+      assert.deepEqual(settings, offline);
+      online = false;
+      await refresh();
+      await bell.waitFor({ state: "hidden" });
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      assert.deepEqual(await iconPositions(), settings, "В настройках пропажа колокольчика не сдвигает иконки");
+      online = true;
+      await refresh();
+      await bell.waitFor();
+      await nav.getByRole("button", { name: "Библиотека", exact: true }).tap();
+      assert.deepEqual(await iconPositions(), offline);
+    } else await bell.waitFor();
     const readings = {};
     t.after(() => t.diagnostic(JSON.stringify(readings)));
     const measure = async (phase) => {

@@ -613,6 +613,9 @@ small,
   min-width: 138px;
   justify-content: flex-end;
 }
+.notification-placeholder {
+  visibility: hidden;
+}
 .notification-button {
   position: relative;
 }

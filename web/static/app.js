@@ -4369,7 +4369,7 @@ const activityLabel = () => tr("Фоновые задачи", "Background tasks"
 function activityBell() {
   const reader = activityNarrationReader();
   const download = offlineVoiceActivity();
-  if (!serverVisible() && !reader && !download) return "";
+  if (!serverVisible() && !reader && !download) return '<span class="icon-btn notification-placeholder" aria-hidden="true"></span>';
   const narration = download || (reader ? narrationStatus(reader) : null);
   const busy = backgroundJobsActive() || narration?.busy;
   return ib("activity-bell", activityLabel(), "bell", `notification-button ${S.view === "jobs" ? "active" : ""}`, 'aria-describedby="bell-activity"')
