@@ -28,6 +28,7 @@ private const val maxBooks = 200
 private const val maxEntries = 10_000
 private const val maxDepth = 24
 private const val maxBookBytes = 128L * 1024 * 1024
+private const val maxZIPBytes = maxBookBytes + 1024
 private const val maxStagedBytes = 512L * 1024 * 1024
 private const val stagePrefix = "libreshelf-book-import-"
 private val folderFormats = setOf("fb2", "epub", "mobi", "azw3", "kf8", "cbr", "cbz", "zip")
@@ -352,7 +353,8 @@ private fun stageBooks(resolver: ContentResolver, job: ImportJob, candidates: Li
     val buffer = ByteArray(64 * 1024)
     for ((index, candidate) in candidates.withIndex()) {
         job.signal.throwIfCanceled()
-        val limit = minOf(remaining, maxBookBytes)
+        val maxBytes = if (candidate.name.endsWith(".zip", ignoreCase = true)) maxZIPBytes else maxBookBytes
+        val limit = minOf(remaining, maxBytes)
         if (limit == 0L || candidate.size > limit) {
             books.limited = true
             books.skipped++

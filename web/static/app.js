@@ -2410,15 +2410,15 @@ async function copyMobileServerValue(id) {
     field.select();
   }
 }
-async function shareAndroidBook(id) {
-  const response = await withRequestTimeout(8500, (signal) => fetch("/android/share", {
+async function shareAndroidBook(id, archive = false) {
+  const response = await withRequestTimeout(archive ? 48000 : 8500, (signal) => fetch("/android/share", {
     method: "POST", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
-    body: JSON.stringify({ kind: "book-file", id }),
+    body: JSON.stringify({ kind: archive ? "book-zip" : "book-file", id }),
   }));
   if (response.ok) return;
   const error = await response.json();
-  if (error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
+  if (!archive && error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
   throw new Error(error.error);
 }
 async function showAndroidShare(kind, id) {
@@ -6937,6 +6937,8 @@ function bookMenu(id, anchor) {
       },
       { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note"), attrs: attr },
       ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
+      ...(androidClient && (b.downloaded || b.device_book) && ["fb2", "epub", "mobi", "azw3", "cbr", "cbz"].includes(b.format)
+        ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP"), attrs: attr }] : []),
       { separator: true },
       ...["unread", "reading", "planned", "finished"].map((status) => ({
         action: "set-book-status",
@@ -7956,6 +7958,8 @@ async function action(name, el, event) {
       return showAndroidShare("apk");
     case "android-share-book":
       return shareAndroidBook(id);
+    case "android-share-book-zip":
+      return shareAndroidBook(id, true);
     case "set-theme":
       setDraft("appearance.theme", el.dataset.theme);
       return renderSettingsPreview();

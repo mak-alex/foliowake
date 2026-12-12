@@ -180,19 +180,19 @@ func TestAndroidShareLocalBookFileWithoutServer(t *testing.T) {
 		return nil
 	}
 	rec := httptest.NewRecorder()
-	session.shareBookFile(t.Context(), rec, localID, shareFile)
+	session.shareBookFile(t.Context(), rec, localID, false, shareFile)
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("Локальная книга до синхронизации: %d, %s", rec.Code, rec.Body)
 	}
 	item.RemoteID = remoteID
 	session.local.books[localID] = item
 	rec = httptest.NewRecorder()
-	session.shareBookFile(t.Context(), rec, remoteID, shareFile)
+	session.shareBookFile(t.Context(), rec, remoteID, false, shareFile)
 	if rec.Code != http.StatusNoContent || handedOff != 2 {
 		t.Fatalf("Сохранённый оригинал по серверному идентификатору: %d (%d вызовов)", rec.Code, handedOff)
 	}
 	rec = httptest.NewRecorder()
-	session.shareBookFile(t.Context(), rec, absentID, shareFile)
+	session.shareBookFile(t.Context(), rec, absentID, false, shareFile)
 	if rec.Code != http.StatusNotFound || handedOff != 2 {
 		t.Fatalf("Несохранённая книга не должна открывать меню: %d (%d вызовов)", rec.Code, handedOff)
 	}
@@ -203,6 +203,9 @@ func TestAndroidShareLocalBookFileWithoutServer(t *testing.T) {
 	}{
 		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + absentID + "\"}", "", http.StatusNotFound},
 		{http.MethodGet, "?kind=book-file&id=" + localID, "", "", "", http.StatusBadRequest},
+		{http.MethodPost, "", "android", "{\"kind\":\"book-zip\",\"id\":\"" + absentID + "\"}", "", http.StatusNotFound},
+		{http.MethodGet, "?kind=book-zip&id=" + localID, "", "", "", http.StatusBadRequest},
+		{http.MethodPost, "", "web", "{\"kind\":\"book-zip\",\"id\":\"" + localID + "\"}", "", http.StatusBadRequest},
 		{http.MethodPost, "", "web", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\"}", "", http.StatusBadRequest},
 		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\",\"path\":\"/private\"}", "", http.StatusBadRequest},
 		{http.MethodPost, "", "android", "{\"kind\":\"book-file\",\"id\":\"" + localID + "\"}", "https://outside.invalid", http.StatusForbidden},
