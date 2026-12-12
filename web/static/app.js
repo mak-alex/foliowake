@@ -2344,6 +2344,17 @@ async function copyMobileServerValue(id) {
     field.select();
   }
 }
+async function shareAndroidBook(id) {
+  const response = await withRequestTimeout(8500, (signal) => fetch("/android/share", {
+    method: "POST", cache: "no-store", signal,
+    headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
+    body: JSON.stringify({ kind: "book-file", id }),
+  }));
+  if (response.ok) return;
+  const error = await response.json();
+  if (error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
+  throw new Error(error.error);
+}
 async function showAndroidShare(kind, id) {
   if (!androidClient || kind !== "app" && !S.android?.online) return;
   const request = id ? { kind, id } : { kind };
@@ -6765,7 +6776,7 @@ function bookMenu(id, anchor) {
         attrs: attr,
       },
       { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note"), attrs: attr },
-      ...(androidClient && S.android?.online ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
+      ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
       { separator: true },
       ...["unread", "reading", "planned", "finished"].map((status) => ({
         action: "set-book-status",
@@ -7780,7 +7791,7 @@ async function action(name, el, event) {
     case "android-share-apk-only":
       return showAndroidShare("apk");
     case "android-share-book":
-      return showAndroidShare("book", id);
+      return shareAndroidBook(id);
     case "set-theme":
       setDraft("appearance.theme", el.dataset.theme);
       return renderSettingsPreview();

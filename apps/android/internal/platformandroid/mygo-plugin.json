@@ -5,7 +5,10 @@
       "sources": ["android/*.kt"],
       "class": "LibreShelfPlatformPlugin",
       "permissions": ["REQUEST_INSTALL_PACKAGES"],
-      "application": ["<provider android:name=\"dev.mygo.LibreShelfUpdateProvider\" android:authorities=\"${applicationId}.update\" android:exported=\"false\" android:grantUriPermissions=\"true\" />"]
+      "application": [
+        "<provider android:name=\"dev.mygo.LibreShelfUpdateProvider\" android:authorities=\"${applicationId}.update\" android:exported=\"false\" android:grantUriPermissions=\"true\" />",
+        "<provider android:name=\"dev.mygo.LibreShelfBookShareProvider\" android:authorities=\"${applicationId}.book-share\" android:exported=\"false\" android:grantUriPermissions=\"true\" />"
+      ]
     }
   }
 }
