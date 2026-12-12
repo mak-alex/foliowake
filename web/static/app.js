@@ -477,12 +477,13 @@ function scheduleImageObservation() {
     }
   });
 }
+function tracksCover(book) {
+  return S.config.indexing?.extract_visible_covers &&
+    (book?.cover_source === "embedded" && book.metadata_state !== "failed" ||
+      S.lanReader && book?.format !== "txt" && needsCoverRefresh(book));
+}
 function protectedImage(path, book = null) {
-  const tracked = !!(
-    S.config.indexing?.extract_visible_covers &&
-    book?.cover_source === "embedded" &&
-    book.metadata_state !== "failed"
-  );
+  const tracked = tracksCover(book);
   if (!authToken && !tracked) return path;
   const existing = imageCache.get(path);
   if (existing) {
@@ -539,10 +540,11 @@ function fetchImageRecord(record) {
     return {
       blob: await response.blob(),
       state: response.headers.get("X-LibreShelf-Cover-State") || "",
+      metadataState: response.headers.get("X-LibreShelf-Metadata-State") || "",
     };
   };
   return (record.book ? withRequestTimeout(10000, read) : read())
-    .then(async ({ blob, state }) => {
+    .then(async ({ blob, state, metadataState }) => {
       if (imageCache.get(record.path) !== record) return;
       const url = URL.createObjectURL(blob);
       // Декодирование до замены сохраняет прежнюю обложку при медленном или повреждённом ответе.
@@ -565,8 +567,9 @@ function fetchImageRecord(record) {
       record.url = url;
       imageSources.set(record.url, record);
       record.state = state;
+      record.metadataState = metadataState;
       record.error = "";
-      if (state === "fallback" && record.tracked) {
+      if ((state === "fallback" || metadataState === "basic") && record.tracked) {
         record.deadline ||= Date.now() + 30000;
         record.nextRetry =
           Date.now() +
@@ -608,7 +611,7 @@ function refreshEvictedCovers() {
     const record = imageRecord(image);
     if (
       !record?.tracked ||
-      record.state !== "fallback" ||
+      (record.state !== "fallback" && record.metadataState !== "basic") ||
       record.pending ||
       record.attempts >= 6 ||
       now > record.deadline ||
@@ -616,11 +619,7 @@ function refreshEvictedCovers() {
       !visibleElement(image, image.closest(".catalog-scroll,.inspector,.page,.modal-body"))
     )
       continue;
-    if (
-      record.book?.cover_source !== "embedded" ||
-      record.book?.metadata_state === "failed"
-    )
-      continue;
+    if (!tracksCover(record.book)) continue;
     requests.add(record);
   }
   for (const record of requests) loadImageRecord(record);
@@ -1317,7 +1316,6 @@ function sidebarFacetStatus() {
 }
 function sidebar() {
   const online = serverVisible();
-  const total = online && S.facets.offline === true ? S.stats.books : S.facets.total ?? S.stats.books;
   const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
   const personalSections = S.lanReader ? "" : navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading) +
     (androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", deviceTotal) : "") +
@@ -1329,7 +1327,7 @@ function sidebar() {
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", total)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1738,6 +1736,58 @@ let emptyCatalogFilter = "";
 let catalogPageKey = "";
 const catalogConnection = () => JSON.stringify([S.android?.online, S.android?.connected, S.android?.auth_mode]);
 const catalogScope = (filter) => JSON.stringify([filter, catalogConnection(), authToken]);
+let overallCatalogCount, overallCountRequest;
+
+function catalogCountQuery(filters) {
+  const params = new URLSearchParams(queryString(filters, false));
+  params.sort();
+  return params.toString();
+}
+
+function overallCatalogQuery() {
+  const filters = { ...S.filter };
+  if (["reading", "planned", "finished"].includes(S.librarySection) && filters.status === S.librarySection) delete filters.status;
+  if (S.librarySection === "favorites") delete filters.favorite;
+  return catalogCountQuery(filters);
+}
+
+const overallCountScope = (query) => JSON.stringify([catalogScope(query), bookStateVersion]);
+
+function allBooksCount() {
+  const query = overallCatalogQuery();
+  if (query === catalogCountQuery(S.filter) && catalogPageKey === catalogScope(queryString(S.filter)))
+    return visibleCatalogPage().total;
+  const scope = overallCountScope(query);
+  return overallCatalogCount?.scope === scope ? overallCatalogCount.total : undefined;
+}
+
+async function refreshAllBooksCount() {
+  const query = overallCatalogQuery();
+  if (query === catalogCountQuery(S.filter)) {
+    // Общий каталог уже запрашивает итог по этим условиям вместе со страницей.
+    controllers.get("all-books-count")?.abort();
+    overallCountRequest = undefined;
+    return;
+  }
+  const scope = overallCountScope(query);
+  if (overallCountRequest === scope) return;
+  overallCountRequest = scope;
+  const signal = abort("all-books-count");
+  const params = new URLSearchParams(query);
+  params.set("limit", "1");
+  try {
+    const result = await api("/books?" + params, { signal, activity: "background" });
+    if (!signal.aborted && scope === overallCountScope(overallCatalogQuery()) && Number.isInteger(result?.total)) {
+      overallCatalogCount = { scope, total: result.total };
+      updateOverviewView();
+    }
+  } catch {
+    // При сбое сохраняется последнее подтверждённое значение для тех же условий.
+  } finally {
+    if (!signal.aborted) overallCountRequest = undefined;
+  }
+}
+
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
   if (androidClient && selectFacetScope()) fire(refreshFacets());
   if (background && catalogRequests) {
@@ -1756,6 +1806,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   S.loading = !background || !S.books.length;
   S.error = "";
   if (S.view === "library" && !background) render({ keepCatalog });
+  if (S.sidebar) fire(refreshAllBooksCount());
   const filter = queryString(S.filter);
   const connection = catalogConnection();
   const stateVersion = bookStateVersion;
@@ -1773,6 +1824,8 @@ async function loadBooks({ reset = false, background = false, interactive = fals
     catalogPageKey = catalogScope(filter);
     S.books = result.items || [];
     S.total = result.total || 0;
+    const query = catalogCountQuery(S.filter);
+    if (query === overallCatalogQuery()) overallCatalogCount = { scope: overallCountScope(query), total: S.total };
     catalogDirty = false;
     S.loading = false;
     if (S.selected) {
@@ -3096,15 +3149,19 @@ async function refreshVisibleCovers() {
     Date.now() - lastCoverRefresh < 2000
   )
     return;
+  const ready = S.lanReader ? new Set([...imageCache.values()]
+    .filter((cover) => cover.book && cover.metadataState && cover.metadataState !== "basic")
+    .map((cover) => cover.book.id)) : null;
+  const needsRefresh = (book) => needsCoverRefresh(book) && (!ready || ready.has(book.id));
   const books = new Map(S.books.map((book) => [book.id, book]));
   const viewport = document.getElementById("catalog-scroll");
   const visible = [...document.querySelectorAll("[data-book]")].some(
     (element) =>
-      needsCoverRefresh(books.get(element.dataset.book)) &&
+      needsRefresh(books.get(element.dataset.book)) &&
       visibleElement(element, viewport),
   );
   const inspectorID =
-    needsCoverRefresh(S.selected) &&
+    needsRefresh(S.selected) &&
     visibleElement(document.querySelector(".inspect-cover"))
       ? S.selected.id
       : "";
@@ -6652,6 +6709,7 @@ async function textEncodingForm(id) {
 function metadataOrigin(book) {
   const labels = {
     catalog: tr("Из каталога", "From catalog"),
+    inpx: tr("Из индекса INPX", "From the INPX index"),
     embedded: tr("Из файла книги", "From book file"),
     manual: tr("Ваши исправления", "Your corrections"),
     template: tr("Обложка по шаблону", "Template cover"),
@@ -7511,7 +7569,10 @@ async function action(name, el, event) {
         document.querySelector(".sidebar").outerHTML = sidebar();
       }
       setSidebar(!S.sidebar);
-      if (S.sidebar && S.facets.total == null) fire(refreshOverview());
+      if (S.sidebar) {
+        fire(refreshAllBooksCount());
+        if (S.facets.total == null) fire(refreshOverview());
+      }
       return;
     case "retry-facets":
       return refreshFacets();
@@ -9157,7 +9218,7 @@ async function bootstrap() {
     S.error = e.message;
     app.innerHTML = `<main class="boot">${noData("warning", tr("Не удалось подключиться к Foliowake", "Could not connect to Foliowake"), e.message, btn("retry", tr("Повторить", "Retry"), "refresh", "primary"))}</main>`;
   } finally {
-    if (!S.lanReader) pollTimer = setTimeout(pollJobs, 2000);
+    pollTimer = setTimeout(pollJobs, 2000);
   }
 }
 async function pollAndroidStatus() {

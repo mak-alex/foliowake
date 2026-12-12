@@ -453,16 +453,18 @@ func (h *handler) cover(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	writeCover(w, data, mime)
+	writeCover(w, data, mime, false)
 }
 
-func writeCover(w http.ResponseWriter, data []byte, mime string) {
+func writeCover(w http.ResponseWriter, data []byte, mime string, detailsPending bool) {
 	w.Header().Set("Content-Type", mime)
 	if mime == "image/svg+xml" {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-LibreShelf-Cover-State", "fallback")
 	} else {
-		w.Header().Set("Cache-Control", "private, max-age=30")
+		if !detailsPending {
+			w.Header().Set("Cache-Control", "private, max-age=30")
+		}
 		w.Header().Set("X-LibreShelf-Cover-State", "ready")
 	}
 	_, _ = w.Write(data)

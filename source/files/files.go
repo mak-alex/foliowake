@@ -192,6 +192,11 @@ func (p *Provider) Scan(ctx context.Context, def source.Definition, yield func(s
 	return walk(root, 0)
 }
 
+// ZIPMemberKey сохраняет идентичность записи при перемещении корня источника.
+func ZIPMemberKey(relativeArchive, member string) string {
+	return "zip:" + relativeArchive + "\x00" + member
+}
+
 func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel string, extensions map[string]bool, yield func(source.Entry) error) error {
 	zr, err := zip.OpenReader(filename)
 	if err != nil {
@@ -228,7 +233,7 @@ func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel string, 
 			return source.ErrLimitExceeded
 		}
 		entry := source.Entry{
-			Key: "zip:" + rel + "\x00" + name, SourceID: sourceID,
+			Key: ZIPMemberKey(rel, name), SourceID: sourceID,
 			Location: source.Locator{Archive: filename, Member: name}, Format: ext,
 			Size: int64(f.UncompressedSize64), Modified: f.Modified.Unix(), CRC32: f.CRC32,
 			Metadata:     book.Metadata{Title: strings.TrimSuffix(path.Base(name), path.Ext(name))},
