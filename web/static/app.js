@@ -955,6 +955,7 @@ function showReleaseCheck() {
       try {
         const release = await api("/updates/check", { method: "POST", signal: request.signal, reauthenticate: false });
         if (!form.isConnected) return;
+        if (S.automaticReleaseCheck && release.current === S.releaseVersion) desktopRelease = release.newer ? release : null;
         form.querySelector("#release-installed").textContent = release.current;
         status.textContent = releaseLabel(release);
         details.innerHTML = releaseDetails(release);

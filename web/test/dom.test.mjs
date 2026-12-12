@@ -42,7 +42,7 @@ test("каталог, фильтры, чтение, настройки, заме
     }
     return windowSetTimeout(fn, delay, ...args);
   };
-  let desktopUpdates = false, releaseOffline = false, networkOnline = true;
+  let desktopUpdates = false, releaseOffline = false, networkOnline = true, latestRelease = "0.3.5";
   Object.defineProperty(w.navigator, "onLine", { get: () => networkOnline });
   const config = defaultConfig();
   config.library.view = "grid";
@@ -141,8 +141,8 @@ test("каталог, фильтры, чтение, настройки, заме
     } else if (route === "/updates/check") {
       if (releaseOffline) throw new TypeError("offline");
       value = {
-        current: "0.3.4", latest: "0.3.5", newer: true, notes: "Улучшения читалки",
-        release_url: "https://github.com/mak-alex/foliowake/releases/tag/v0.3.5",
+        current: "0.3.4", latest: latestRelease, newer: true, notes: "Улучшения читалки",
+        release_url: "https://github.com/mak-alex/foliowake/releases/tag/v" + latestRelease,
       };
     } else if (route === "/settings/schema")
       value = {
@@ -353,11 +353,16 @@ test("каталог, фильтры, чтение, настройки, заме
     await releaseTimers.get(86400000)();
     assert.equal(releaseRequests(), 3);
     assert.equal(w.document.querySelector("#toasts .toast"), null, "тот же выпуск повторно не показывается");
+    latestRelease = "0.3.6";
     const releaseForm = w.document.querySelector("#modal-form");
     releaseForm.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
-    await until(() => /Улучшения читалки/.test(w.document.querySelector("#release-details")?.textContent));
+    await until(() => /0\.3\.6/.test(w.document.querySelector("#release-details")?.textContent));
     assert.equal(releaseRequests(), 4);
     assert.equal(calls.filter(({ route }) => route === "/updates/check").at(-1).query.has("background"), false);
+    click(w.document.querySelector('[data-action="modal-close"]'));
+    await w.__test.action("release-check", w.document.body);
+    assert.match(w.document.querySelector("#release-details").textContent, /0\.3\.6/);
+    assert.equal(releaseRequests(), 4);
     click(w.document.querySelector('[data-action="modal-close"]'));
     w.setTimeout = windowSetTimeout;
     assert.equal(
