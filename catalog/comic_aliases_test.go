@@ -17,8 +17,8 @@ func TestComicAliasesScopeSearchAndDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	const series, variant = "Тихий порт", "Sky Harbor"
-	rules := map[string][]book.ComicSeriesAlias{"comics": {{Variant: variant, Series: series}}}
+	const series, variant, literal = "Тихий порт", "Sky Harbor", "North Vol 2"
+	rules := map[string][]book.ComicSeriesAlias{"comics": {{Variant: variant, Series: series}, {Variant: literal, Series: series}}}
 	store.SetComicSeriesAliasRules(func() map[string][]book.ComicSeriesAlias { return rules })
 	entries := []source.Entry{
 		{Key: "a", SourceID: "comics", Format: "cbz", Metadata: book.Metadata{Title: "Атлас", Series: series, SeriesVolume: "2", SeriesNumber: "002"}},
@@ -27,6 +27,7 @@ func TestComicAliasesScopeSearchAndDirectory(t *testing.T) {
 		{Key: "d", SourceID: "comics", Format: "fb2", Metadata: book.Metadata{Title: "Гид Sky Harbor"}},
 		{Key: "e", SourceID: "comics", Format: "fb2", Metadata: book.Metadata{Title: "Далёкая книга", Series: series, SeriesIndex: 2}},
 		{Key: "f", SourceID: "other", Format: "cbz", Metadata: book.Metadata{Title: "Ещё один атлас", Series: series, SeriesVolume: "2", SeriesNumber: "2"}},
+		{Key: "g", SourceID: "comics", Format: "cbz", Metadata: book.Metadata{Title: "Другая серия", Series: "Тихий+порт", SeriesVolume: "4", SeriesNumber: "2"}},
 	}
 	if err := store.UpsertBatch(ctx, entries, 1); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,8 @@ func TestComicAliasesScopeSearchAndDirectory(t *testing.T) {
 		{"нормализованный вариант и FTS без дубля", Query{Q: "SKY — HARBOR"}, 4, []string{"Атлас", "Буй", "Ветер Sky Harbor", "Гид Sky Harbor"}},
 		{"вторая страница", Query{Q: variant, Limit: 2, Offset: 2}, 4, []string{"Ветер Sky Harbor", "Гид Sky Harbor"}},
 		{"точный номер в томе", Query{Q: "Sky Harbor Vol 02 #2"}, 1, []string{"Атлас"}},
+		{"номер с буквальным вариантом названия", Query{Q: literal + " #2"}, 2, []string{"Атлас", "Буй"}},
+		{"буквальный вариант с отдельно указанным томом", Query{Q: literal + " Vol 3 #2"}, 1, []string{"Буй"}},
 		{"номер в двух томах", Query{Q: "Sky Harbor №002"}, 2, []string{"Атлас", "Буй"}},
 		{"основное название вне связи", Query{Q: series + " Vol 2 #2"}, 2, []string{"Атлас", "Ещё один атлас"}},
 		{"другой источник", Query{Q: variant, SourceID: "other"}, 0, nil},
@@ -83,13 +86,13 @@ func TestComicAliasesScopeSearchAndDirectory(t *testing.T) {
 			t.Fatalf("неверная группа серии: %+v", item)
 		}
 	}
-	for _, entry := range []source.Entry{entries[0], entries[4], entries[5]} {
+	for _, entry := range []source.Entry{entries[0], entries[4], entries[5], entries[6]} {
 		record, err := store.Get(ctx, ID(entry.SourceID, entry.Key))
 		var expected []string
 		if entry.Key == "a" {
-			expected = []string{variant}
+			expected = []string{variant, literal}
 		}
-		if err != nil || !slices.Equal(record.SeriesAliases, expected) || record.Metadata.Series != series {
+		if err != nil || !slices.Equal(record.SeriesAliases, expected) || record.Metadata.Series != entry.Metadata.Series {
 			t.Fatalf("псевдонимы изменили карточку %+v: %+v, %v", entry, record, err)
 		}
 	}
@@ -104,9 +107,22 @@ func TestComicAliasSearchSeeksExpressionIndex(t *testing.T) {
 	defer store.Close()
 	rules := map[string][]book.ComicSeriesAlias{"comics": {{Variant: "Sky Harbor", Series: "Тихий порт"}}}
 	aliases := confirmedComicMatches(rules, "sky harbor")
-	for _, query := range []string{"Sky Harbor", "Sky Harbor #2"} {
+	for _, tc := range []struct {
+		query   string
+		literal bool
+	}{
+		{"Sky Harbor", false},
+		{"Sky Harbor #2", false},
+		{"Sky Harbor Vol 2 #2", false},
+		{"North Vol 2 #2", true},
+	} {
+		query := tc.query
 		t.Run(query, func(t *testing.T) {
-			where, args, err := scopedWhere(ctx, Query{Q: query, comicAliasMatches: aliases})
+			search := Query{Q: query, comicAliasMatches: aliases}
+			if tc.literal {
+				search.comicAliasMatches, search.comicLiteralAliasMatches = nil, aliases
+			}
+			where, args, err := scopedWhere(ctx, search)
 			if err != nil {
 				t.Fatal(err)
 			}

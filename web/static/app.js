@@ -3227,7 +3227,7 @@ function sourceForm(source = {}) {
     <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
     <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
     ${field(tr("Варианты названий серий комиксов", "Comic series aliases"), `<textarea name="comic_series_aliases" rows="3">${esc((source.comic_series_aliases || []).map((rule) => rule.variant + " => " + rule.series).join("\n"))}</textarea>`,
-      tr("По одному соответствию на строке: вариант => основное название. Для применения к именам файлов обновите источник.", "One pair per line: alias => canonical name. Rescan the source to apply rules to filenames."))}
+      tr("По одному соответствию на строке: вариант => точное название серии из каталога. Для применения к именам файлов обновите источник.", "One pair per line: alias => exact series name from the catalog. Rescan the source to apply rules to filenames."))}
   </div>`;
   showModal(
     source.id

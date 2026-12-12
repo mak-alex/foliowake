@@ -130,8 +130,8 @@ func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) 
 			if len(aliases) > 0 {
 				from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
 			}
-			clause, values := matchingBookRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, `series : (`+terms+`)`, aliases)
-			where += ` AND ` + clause
+			rows, values := appendComicAliasRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, []any{`series : (` + terms + `)`}, aliases, "")
+			where += ` AND b.rowid IN (` + rows + `)`
 			args = append(args, values...)
 		} else {
 			where += ` AND 0=1`

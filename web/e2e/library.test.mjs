@@ -1626,7 +1626,7 @@ for filename in sys.argv[1:]:
 
   await openSource();
   const aliases = dialog.getByRole("textbox", { name: /Варианты названий серий комиксов/ });
-  const variant = "Quiet Harbor";
+  const variant = "Quiet Harbor Vol 2";
   const rule = variant + " => Тихий порт";
   await aliases.fill(rule);
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();

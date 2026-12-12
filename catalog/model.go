@@ -73,7 +73,8 @@ type Query struct {
 	Limit          int
 	Offset         int
 
-	comicAliasMatches []comicAliasMatch
+	comicAliasMatches        []comicAliasMatch
+	comicLiteralAliasMatches []comicAliasMatch
 }
 
 // Facet представляет код и локализуемую подпись фильтра.

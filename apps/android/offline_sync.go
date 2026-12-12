@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"libreshelf/book"
+	"libreshelf/format"
 )
+
+const comicAliasBatchSize = 16
 
 type localPatch struct {
 	Position           *book.Position `json:"position,omitempty"`
@@ -100,8 +103,19 @@ func (s *readerSession) syncOffline() {
 	}
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
-	if err := s.probe(s.ctx); err != nil {
+	var comicIDs []string
+	refreshAliases := time.Now().After(s.nextAliasRefresh)
+	if refreshAliases {
+		comicIDs = l.comicAliasBatch(s.comicAliasCursor)
+	}
+	if err := s.probe(s.ctx, comicIDs...); err != nil {
 		return
+	}
+	if len(comicIDs) == comicAliasBatchSize {
+		s.comicAliasCursor = comicIDs[len(comicIDs)-1]
+	} else if refreshAliases {
+		s.comicAliasCursor = ""
+		s.nextAliasRefresh = time.Now().Add(time.Minute)
 	}
 	if s.offlineWrites.Load() {
 		for _, id := range s.pendingImports() {
@@ -129,6 +143,35 @@ func (s *readerSession) syncOffline() {
 		s.syncLocalNotes()
 		s.adoptShelves()
 		s.syncLocalShelves()
+	}
+}
+
+func (l *localLibrary) comicAliasBatch(after string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var ids []string
+	for _, b := range l.books {
+		if id := b.remoteID(); id > after && validBookID(id) && format.IsComic(b.Record.Format) &&
+			(!b.Record.DeviceBook || b.ImportTarget == l.profileKey) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	return ids[:min(len(ids), comicAliasBatchSize)]
+}
+
+func (l *localLibrary) refreshComicAliases(ids []string, aliases map[string][]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, b := range l.books {
+		remoteID := b.remoteID()
+		if b.Record.DeviceBook && b.ImportTarget != l.profileKey || !slices.Contains(ids, remoteID) ||
+			slices.Equal(b.Record.SeriesAliases, aliases[remoteID]) {
+			continue
+		}
+		b.Record.SeriesAliases = slices.Clone(aliases[remoteID])
+		_ = l.setLocked(id, b)
 	}
 }
 
@@ -232,7 +275,7 @@ func (s *readerSession) observeRemote(record localRecord) {
 		if !ok || b.remoteID() != record.ID {
 			continue
 		}
-		changed := !slices.Equal(b.Record.SeriesAliases, record.SeriesAliases)
+		changed := (!b.Record.DeviceBook || b.ImportTarget == l.profileKey) && !slices.Equal(b.Record.SeriesAliases, record.SeriesAliases)
 		if changed {
 			b.Record.SeriesAliases = slices.Clone(record.SeriesAliases)
 		}

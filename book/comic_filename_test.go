@@ -75,7 +75,10 @@ func TestComicFilenameAmbiguity(t *testing.T) {
 }
 
 func TestComicSeriesAliasesAreCompleteNames(t *testing.T) {
-	rules := []ComicSeriesAlias{{Variant: "Звёздная стража", Series: "Star Guard"}}
+	rules := []ComicSeriesAlias{
+		{Variant: "Звёздная стража", Series: "Star Guard"},
+		{Variant: "Orion Vol 2", Series: "Дальний берег"},
+	}
 	if err := ValidateComicSeriesAliases(rules); err != nil {
 		t.Fatal(err)
 	}
@@ -84,15 +87,19 @@ func TestComicSeriesAliasesAreCompleteNames(t *testing.T) {
 		name          string
 		folders       []string
 		series, issue string
+		volume        string
 	}{
-		{"Звёздная—стража Vol 2 002", nil, "Star Guard", "002"},
-		{"Star Guard 003", []string{"Звёздная стража"}, "Star Guard", "003"},
-		{"#0004", []string{"Звёздная стража"}, "Star Guard", "0004"},
-		{"Звёздная стража Deluxe #002", nil, "Звёздная стража Deluxe", "002"},
-		{"Звёздная стража 2024", nil, "", ""},
+		{"Звёздная—стража Vol 2 002", nil, "Star Guard", "002", "2"},
+		{"Star Guard 003", []string{"Звёздная стража"}, "Star Guard", "003", ""},
+		{"#0004", []string{"Звёздная стража"}, "Star Guard", "0004", ""},
+		{"Звёздная стража Deluxe #002", nil, "Звёздная стража Deluxe", "002", ""},
+		{"Звёздная стража 2024", nil, "", "", ""},
+		{"Orion Vol 2 007", nil, "Дальний берег", "007", ""},
+		{"Orion Vol 2 Vol 3 #7", nil, "Дальний берег", "7", "3"},
+		{"Orion Vol 2 #007", []string{"Vol 3", "Orion Vol 2"}, "Дальний берег", "007", "3"},
 	} {
 		m, issue := InspectComicFilename(tc.name, aliases, tc.folders...)
-		if issue != nil || m.Series != tc.series || m.SeriesNumber != tc.issue {
+		if issue != nil || m.Series != tc.series || m.SeriesNumber != tc.issue || m.SeriesVolume != tc.volume {
 			t.Fatalf("Имя %q: %+v, %+v", tc.name, m, issue)
 		}
 	}

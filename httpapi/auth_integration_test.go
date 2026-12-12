@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/service"
 	"libreshelf/source"
@@ -239,6 +240,29 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	NewMobile(app, owner).ServeHTTP(plainResponse, plain)
 	if plainResponse.Code != 403 || !strings.Contains(plainResponse.Body.String(), "upgrade_required") {
 		t.Fatalf("незащищённый вход не заблокирован: %d %s", plainResponse.Code, plainResponse.Body.String())
+	}
+
+	comicDef, err := app.SaveSource(source.Definition{ID: "comics", Kind: "files", Path: t.TempDir(),
+		ComicSeriesAliases: []book.ComicSeriesAlias{{Variant: "Night Coast", Series: "Берег"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := source.Entry{SourceID: comicDef.ID, Key: "private", Format: "cbz", Metadata: book.Metadata{Title: "Выпуск", Series: "Берег"}}
+	if err := app.Catalog.UpsertBatch(catalog.WithProfile(ctx, first.Profile.ID), []source.Entry{entry}, 1); err != nil {
+		t.Fatal(err)
+	}
+	comicID := catalog.ID(entry.SourceID, entry.Key)
+	checkAliases := "/health?comic_alias_book=" + comicID
+	request("GET", checkAliases, "", nil, http.StatusUnauthorized, nil)
+	for _, token := range []string{first.Token, second.Token, owner} {
+		var health struct {
+			Aliases map[string][]string `json:"comic_aliases"`
+		}
+		request("GET", checkAliases, token, nil, 200, &health)
+		aliases, present := health.Aliases[comicID]
+		if health.Aliases == nil || present != (token == first.Token) || present && (len(aliases) != 1 || aliases[0] != "Night Coast") {
+			t.Fatalf("проверка вариантов нарушила границу профиля: %+v", health.Aliases)
+		}
 	}
 
 	server.Close()

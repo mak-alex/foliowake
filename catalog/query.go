@@ -94,6 +94,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 			key = book.ComicSeriesNameKey(q.Q)
 		}
 		q.comicAliasMatches = confirmedComicMatches(aliasRules, key)
+		q.comicLiteralAliasMatches = confirmedComicMatches(aliasRules, issue.LiteralSeries)
 	}
 	where, args, err := scopedWhere(ctx, q)
 	if err != nil {
@@ -109,7 +110,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	from := recordFrom
 	stateRequired := (q.Status != "" && q.Status != "unread") || (q.Favorite != nil && *q.Favorite)
 	ftsScan := !issueSearch && !stateRequired && q.Series == "" && strings.TrimSpace(q.Q) != ""
-	aliasRows := len(q.comicAliasMatches) > 0 && !stateRequired
+	aliasRows := len(q.comicAliasMatches)+len(q.comicLiteralAliasMatches) > 0 && !stateRequired
 	switch {
 	case stateRequired:
 		from = ` FROM reading_states r CROSS JOIN books b ON b.id=r.book_id `
@@ -207,27 +208,37 @@ func buildWhere(q Query) (string, []any, error) {
 	if issue, ok := book.ParseComicIssueSearch(q.Q); ok {
 		parts = append(parts, comicFormats("b"), comicIssue("b")+`=?`)
 		args = append(args, issue.Issue)
-		if issue.Series != "" {
-			if len(q.comicAliasMatches) > 0 {
-				clause, values := matchingBookRows(`SELECT comic.rowid FROM books comic INDEXED BY books_comic_alias_lookup
-					WHERE comic.format IN ('cbr','cbz') AND comic_series_name(CAST(comic.series AS TEXT))=?`, issue.Series, q.comicAliasMatches)
-				parts, args = append(parts, clause), append(args, values...)
-			} else {
+		if len(q.comicAliasMatches)+len(q.comicLiteralAliasMatches) > 0 {
+			rows := `SELECT comic.rowid FROM books comic INDEXED BY books_comic_alias_lookup WHERE comic.format IN ('cbr','cbz')`
+			var values []any
+			if issue.Series != "" {
+				rows += ` AND comic_series_name(CAST(comic.series AS TEXT))=?`
+				values = append(values, issue.Series)
+			}
+			if issue.Volume != "" {
+				rows += ` AND json_extract(comic.metadata,'$.series_volume')=?`
+				values = append(values, issue.Volume)
+			}
+			rows, values = appendComicAliasRows(rows, values, q.comicAliasMatches, issue.Volume)
+			rows, values = appendComicAliasRows(rows, values, q.comicLiteralAliasMatches, "")
+			parts, args = append(parts, `b.rowid IN (`+rows+`)`), append(args, values...)
+		} else {
+			if issue.Series != "" {
 				parts = append(parts, `comic_series_name(CAST(b.series AS TEXT))=?`)
 				args = append(args, issue.Series)
 			}
-		}
-		if issue.Volume != "" {
-			parts = append(parts, `json_extract(b.metadata,'$.series_volume')=?`)
-			args = append(args, issue.Volume)
+			if issue.Volume != "" {
+				parts = append(parts, `json_extract(b.metadata,'$.series_volume')=?`)
+				args = append(args, issue.Volume)
+			}
 		}
 	} else if strings.TrimSpace(q.Q) != "" {
 		match := searchTerms(q.Q)
 		if match == "" {
 			parts = append(parts, "0=1")
 		} else {
-			clause, values := matchingBookRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, match, q.comicAliasMatches)
-			parts, args = append(parts, clause), append(args, values...)
+			rows, values := appendComicAliasRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, []any{match}, q.comicAliasMatches, "")
+			parts, args = append(parts, `b.rowid IN (`+rows+`)`), append(args, values...)
 		}
 	}
 	in := func(column string, values []string) {

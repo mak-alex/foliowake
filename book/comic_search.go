@@ -9,9 +9,10 @@ import (
 
 // ComicIssueSearch задаёт точный номер выпуска и, при наличии, серию и том.
 type ComicIssueSearch struct {
-	Issue  string
-	Series string
-	Volume string
+	Issue         string
+	Series        string
+	Volume        string
+	LiteralSeries string
 }
 
 // ParseComicIssueSearch распознаёт отдельный номер с # или № в конце запроса.
@@ -34,14 +35,24 @@ func ParseComicIssueSearch(query string) (ComicIssueSearch, bool) {
 	if issue == "" {
 		return ComicIssueSearch{}, false
 	}
-	series, volume := comicSeriesAndVolume(strings.TrimSpace(query[:index]))
-	return ComicIssueSearch{Issue: issue, Series: ComicSeriesNameKey(series), Volume: volume}, true
+	name := strings.TrimSpace(query[:index])
+	series, volume := comicSeriesAndVolume(name)
+	result := ComicIssueSearch{Issue: issue, Series: ComicSeriesNameKey(series), Volume: volume}
+	if volume != "" {
+		result.LiteralSeries = ComicSeriesNameKey(name)
+	}
+	return result, true
 }
 
 // Matches сопоставляет разобранный запрос с метаданными комикса.
 func (q ComicIssueSearch) Matches(m Metadata, aliases ...string) bool {
-	return ComicIssueKey(m.SeriesNumber, m.SeriesIndex) == q.Issue &&
-		(q.Series == "" || ComicSeriesNameKey(m.Series) == q.Series ||
-			slices.ContainsFunc(aliases, func(alias string) bool { return ComicSeriesNameKey(alias) == q.Series })) &&
-		(q.Volume == "" || m.SeriesVolume == q.Volume)
+	if ComicIssueKey(m.SeriesNumber, m.SeriesIndex) != q.Issue {
+		return false
+	}
+	hasAlias := func(key string) bool {
+		return slices.ContainsFunc(aliases, func(alias string) bool { return ComicSeriesNameKey(alias) == key })
+	}
+	return q.LiteralSeries != "" && hasAlias(q.LiteralSeries) ||
+		(q.Series == "" || ComicSeriesNameKey(m.Series) == q.Series || hasAlias(q.Series)) &&
+			(q.Volume == "" || m.SeriesVolume == q.Volume)
 }

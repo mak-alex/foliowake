@@ -245,6 +245,7 @@ func (a *App) Close() error {
 func (a *App) SaveSettings(c config.Config) error {
 	return a.Settings.Update(func(current *config.Config) error {
 		c.LANReaderSources = current.LANReaderSources
+		c.PreserveComicSeriesAliases(*current)
 		*current = c
 		return nil
 	})

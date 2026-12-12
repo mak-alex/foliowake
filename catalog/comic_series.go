@@ -62,7 +62,7 @@ func confirmedComicMatches(rules map[string][]book.ComicSeriesAlias, key string)
 	for sourceID, aliases := range rules {
 		for _, alias := range aliases {
 			if book.ComicSeriesNameKey(alias.Variant) == key {
-				matches = append(matches, comicAliasMatch{source: sourceID, series: book.ComicSeriesNameKey(alias.Series)})
+				matches = append(matches, comicAliasMatch{source: sourceID, series: alias.Series})
 				break
 			}
 		}
@@ -75,24 +75,31 @@ func attachComicAliases(record *Record, rules map[string][]book.ComicSeriesAlias
 	if len(aliases) == 0 || (record.Format != "cbz" && record.Format != "cbr") || record.Metadata.Series == "" {
 		return
 	}
-	key := book.ComicSeriesNameKey(record.Metadata.Series)
 	for _, alias := range aliases {
-		if book.ComicSeriesNameKey(alias.Series) == key {
+		if alias.Series == record.Metadata.Series {
 			record.SeriesAliases = append(record.SeriesAliases, alias.Variant)
 		}
 	}
 }
 
-// matchingBookRows расширяет выборку индексированными выпусками только при подтверждённом совпадении.
-func matchingBookRows(query, value string, aliases []comicAliasMatch) (string, []any) {
-	const aliasRows = ` UNION ALL SELECT comic.rowid FROM books comic INDEXED BY books_comic_alias_lookup
-		WHERE comic.format IN ('cbr','cbz') AND comic_series_name(CAST(comic.series AS TEXT))=? AND comic.source_id=?`
-	args := make([]any, 1, 1+len(aliases)*2)
-	args[0] = value
-	for _, alias := range aliases {
-		args = append(args, alias.series, alias.source)
+// appendComicAliasRows добавляет индексированные выпуски только при подтверждённом совпадении.
+func appendComicAliasRows(query string, args []any, aliases []comicAliasMatch, volume string) (string, []any) {
+	if len(aliases) == 0 {
+		return query, args
 	}
-	return `b.rowid IN (` + query + strings.Repeat(aliasRows, len(aliases)) + `)`, args
+	aliasRow := `SELECT comic.rowid FROM books comic INDEXED BY books_comic_alias_lookup
+		WHERE comic.format IN ('cbr','cbz') AND comic_series_name(CAST(comic.series AS TEXT))=? AND comic.source_id=? AND comic.series=?`
+	if volume != "" {
+		aliasRow += ` AND json_extract(comic.metadata,'$.series_volume')=?`
+	}
+	for _, alias := range aliases {
+		args = append(args, book.ComicSeriesNameKey(alias.series), alias.source, alias.series)
+		if volume != "" {
+			args = append(args, volume)
+		}
+	}
+	// Вложенная выборка сохраняет независимый предел UNION для каждого ключа.
+	return query + ` UNION ALL SELECT * FROM (` + aliasRow + strings.Repeat(` UNION ALL `+aliasRow, len(aliases)-1) + `)`, args
 }
 
 func comicGroup(alias string) string {

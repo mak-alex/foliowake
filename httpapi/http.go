@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,9 +56,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool, checkR
 			mux.HandleFunc(web.AndroidDeviceInvitationPath+suffix, deviceInvitationPage)
 		}
 	}
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"version": service.Version, "ready": true, "offline_writes": true})
-	})
+	mux.HandleFunc("GET /api/v1/health", h.health)
 	mux.HandleFunc("GET /api/v1/books", h.books)
 	mux.HandleFunc("GET /api/v1/reading/continue", h.books)
 	mux.HandleFunc("GET /api/v1/discovery", h.discovery)
@@ -421,6 +420,38 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 	value, err := h.app.Catalog.Get(r.Context(), r.PathValue("id"))
 	result(w, value, err)
 }
+
+func (h *handler) health(w http.ResponseWriter, r *http.Request) {
+	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true}
+	ids := r.URL.Query()["comic_alias_book"]
+	if len(ids) > 0 && len(ids) <= 16 {
+		aliases := make(map[string][]string, len(ids))
+		for _, id := range ids {
+			if len(id) != 32 {
+				respond(w, value)
+				return
+			}
+			if _, err := hex.DecodeString(id); err != nil {
+				respond(w, value)
+				return
+			}
+			record, err := h.app.Catalog.Get(r.Context(), id)
+			if catalog.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				respond(w, value)
+				return
+			}
+			if record.Format == "cbz" || record.Format == "cbr" {
+				aliases[id] = record.SeriesAliases
+			}
+		}
+		value["comic_aliases"] = aliases
+	}
+	respond(w, value)
+}
+
 func (h *handler) state(w http.ResponseWriter, r *http.Request) {
 	var patch catalog.StatePatch
 	if err := decode(w, r, &patch); err != nil {
@@ -950,6 +981,7 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	err := h.app.Settings.Update(func(current *config.Config) error {
 		value.DefaultOPDSDisabled = current.DefaultOPDSDisabled
 		value.LANReaderSources = current.LANReaderSources
+		value.PreserveComicSeriesAliases(*current)
 		*current = value
 		return nil
 	})

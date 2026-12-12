@@ -318,6 +318,22 @@ func (s *Store) Snapshot() Config {
 	return c
 }
 
+// PreserveComicSeriesAliases сохраняет правила при записи настройками старого клиента.
+func (c *Config) PreserveComicSeriesAliases(previous Config) {
+	c.Sources = slices.Clone(c.Sources)
+	for i, def := range c.Sources {
+		if def.Kind != "files" || def.ComicSeriesAliases != nil {
+			continue
+		}
+		for _, old := range previous.Sources {
+			if old.ID == def.ID && old.Kind == def.Kind {
+				c.Sources[i].ComicSeriesAliases = old.ComicSeriesAliases
+				break
+			}
+		}
+	}
+}
+
 // ComicSeriesAliasRules копирует только подтверждённые соответствия файловых источников.
 func (s *Store) ComicSeriesAliasRules() map[string][]book.ComicSeriesAlias {
 	s.mu.RLock()

@@ -265,6 +265,14 @@ func TestConfirmedComicAliasRescanPreservesIdentitiesAndPreferredMetadata(t *tes
 	}
 	verifyScan(app.ScanSource(def.ID))
 	firstID := catalog.ID(def.ID, "file:Звёздная стража 002.cbz")
+	if _, err := app.OpenBook(ctx, firstID); err != nil {
+		t.Fatal(err)
+	}
+	firstBefore, err := app.Catalog.Get(ctx, firstID)
+	if err != nil || firstBefore.MetadataSource != "embedded" || firstBefore.MetadataState != "enriched" ||
+		firstBefore.Metadata.Series != "" || firstBefore.Metadata.SeriesNumber != "" {
+		t.Fatalf("обложка из файла без сведений о серии: %+v, %v", firstBefore, err)
+	}
 	if _, err := app.Catalog.PatchState(ctx, firstID, catalog.StatePatch{Position: &book.Position{Page: 1, Fraction: 0.4}}); err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +292,14 @@ func TestConfirmedComicAliasRescanPreservesIdentitiesAndPreferredMetadata(t *tes
 	if saved, err := app.SaveSource(def); err != nil || len(saved.ComicSeriesAliases) != 1 {
 		t.Fatalf("повторная регистрация источника потеряла подтверждённый вариант: %+v, %v", saved, err)
 	}
+	settings := app.Config()
+	settings.Sources[0].ComicSeriesAliases = nil
+	if err := app.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := app.FindSource(def.ID); err != nil || len(saved.ComicSeriesAliases) != 1 {
+		t.Fatalf("общие настройки потеряли подтверждённый вариант: %+v, %v", saved, err)
+	}
 	moved := filepath.Join(dir, "renamed")
 	if err := os.Rename(root, moved); err != nil {
 		t.Fatal(err)
@@ -299,7 +315,8 @@ func TestConfirmedComicAliasRescanPreservesIdentitiesAndPreferredMetadata(t *tes
 	}
 	first := result.Items[0]
 	if first.ID != firstID || first.Metadata.Series != "Star Guard" || first.Metadata.SeriesNumber != "002" || first.State.Position.Fraction != 0.4 ||
-		first.Location.Path != filepath.Join(moved, "Звёздная стража 002.cbz") || len(first.SeriesAliases) != 1 {
+		first.Location.Path != filepath.Join(moved, "Звёздная стража 002.cbz") || len(first.SeriesAliases) != 1 ||
+		first.MetadataSource != firstBefore.MetadataSource || first.CoverSource != firstBefore.CoverSource {
 		t.Fatalf("изменены идентификатор или прогресс выпуска: %+v", first)
 	}
 	for id, want := range map[string]string{manualID: "Моя серия", embeddedID: "Другая подсерия"} {

@@ -46,6 +46,29 @@ func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, out any) 
 	}
 }
 
+func TestOwnerSettingsPreserveOmittedComicAliases(t *testing.T) {
+	app := newApp(t, t.TempDir())
+	api := httpapi.New(app)
+	def, err := app.SaveSource(source.Definition{ID: "comics", Kind: "files", Path: t.TempDir(),
+		ComicSeriesAliases: []book.ComicSeriesAlias{{Variant: "Night Coast", Series: "Берег"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := app.Config()
+	settings.Sources[0].ComicSeriesAliases = nil
+	decodeResponse(t, apiRequest(t, api, http.MethodPut, "/api/v1/settings", settings), &settings)
+	if len(settings.Sources[0].ComicSeriesAliases) != 1 {
+		t.Fatalf("старый клиент стёр подтверждённый вариант: %+v", settings.Sources)
+	}
+	var clear map[string]any
+	decodeResponse(t, apiRequest(t, api, http.MethodGet, "/api/v1/settings", nil), &clear)
+	clear["sources"].([]any)[0].(map[string]any)["comic_series_aliases"] = []any{}
+	decodeResponse(t, apiRequest(t, api, http.MethodPut, "/api/v1/settings", clear), &settings)
+	if source, err := app.FindSource(def.ID); err != nil || len(source.ComicSeriesAliases) != 0 {
+		t.Fatalf("явная очистка варианта не применилась: %+v, %v", source, err)
+	}
+}
+
 func TestStalePositionSavePreservesLatestState(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "Позиция.txt")

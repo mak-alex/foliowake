@@ -58,6 +58,8 @@ type readerSession struct {
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
 	offlineAuthFailed  atomic.Bool
+	comicAliasCursor   string
+	nextAliasRefresh   time.Time
 	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
@@ -90,7 +92,7 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 	return s
 }
 
-func (s *readerSession) probe(ctx context.Context) (err error) {
+func (s *readerSession) probe(ctx context.Context, comicIDs ...string) (err error) {
 	authFailed := false
 	defer func() {
 		s.offlineAuthFailed.Store(authFailed)
@@ -98,7 +100,13 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
+	query := ""
+	var limit int64 = 4096
+	if len(comicIDs) > 0 {
+		query = url.Values{"comic_alias_book": comicIDs}.Encode()
+		limit = 1 << 20
+	}
+	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", query, nil)
 	if err != nil {
 		authFailed = errors.Is(err, errLANReaderOnly)
 		return err
@@ -117,11 +125,15 @@ func (s *readerSession) probe(ctx context.Context) (err error) {
 		return errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
 	case http.StatusOK:
 		var health struct {
-			Version       string `json:"version"`
-			Ready         bool   `json:"ready"`
-			OfflineWrites bool   `json:"offline_writes"`
+			Version       string              `json:"version"`
+			Ready         bool                `json:"ready"`
+			OfflineWrites bool                `json:"offline_writes"`
+			ComicAliases  map[string][]string `json:"comic_aliases"`
 		}
-		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&health) == nil && health.Ready && health.Version != "" {
+		if json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&health) == nil && health.Ready && health.Version != "" {
+			if len(comicIDs) > 0 && health.ComicAliases != nil {
+				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
+			}
 			s.offlineWrites.Store(health.OfflineWrites)
 			return nil
 		}
