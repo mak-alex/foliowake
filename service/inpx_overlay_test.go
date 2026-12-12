@@ -1,0 +1,185 @@
+package service
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"libreshelf/book"
+	"libreshelf/catalog"
+	"libreshelf/source"
+)
+
+func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
+	ctx := t.Context()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	root := t.TempDir()
+	nested := filepath.Join(root, "collection")
+	alternate := filepath.Join(root, "alternate")
+	const fb2 = `<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns:xlink="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>Название в файле</book-title><lang>ru</lang>
+<annotation><p>Аннотация из книги.</p></annotation><coverpage><image xlink:href="#cover.gif"/></coverpage>
+</title-info></description><body><section><p>Текст книги.</p></section></body>
+<binary id="cover.gif" content-type="image/gif">R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7</binary>
+</FictionBook>`
+	writeOverlayZIP(t, filepath.Join(nested, "volume.zip"), map[string]string{"4242.fb2": fb2, "4243.fb2": fb2})
+	writeOverlayZIP(t, filepath.Join(alternate, "volume.zip"), map[string]string{"4242.fb2": fb2})
+	def, err := app.SaveSource(source.Definition{Kind: "files", Name: "Test books", Path: root, Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		job, err := app.ScanSource(def.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done, err := app.Jobs.Wait(ctx, job.ID)
+		if err != nil || done.State != "completed" {
+			t.Fatalf("scan: %+v %v", done, err)
+		}
+	}
+	scan()
+	get := func(dir, member string) catalog.Record {
+		t.Helper()
+		id := catalog.ID(def.ID, "zip:"+dir+"/volume.zip\x00"+member)
+		record, err := app.Catalog.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	initial := get("collection", "4242.fb2")
+	manual := get("collection", "4243.fb2")
+	if initial.Metadata.Title != "4242" || initial.Metadata.Language != "und" {
+		t.Fatalf("unexpected initial placeholder: %+v", initial.Metadata)
+	}
+	if err := app.Catalog.SetMetadata(ctx, manual.ID, book.Metadata{Title: "Ручное исправление"}, true); err != nil {
+		t.Fatal(err)
+	}
+	profile := catalog.WithProfile(ctx, "reader")
+	position := book.Position{Fraction: 0.5}
+	if _, err := app.Catalog.PatchState(profile, initial.ID, catalog.StatePatch{Position: &position}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Catalog.AddAnnotation(profile, initial.ID, catalog.Annotation{Kind: "note", Text: "Сохранить"}); err != nil {
+		t.Fatal(err)
+	}
+	shelf, err := app.Catalog.SaveCollection(profile, catalog.Collection{Name: "Работа"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Catalog.AddToCollection(profile, shelf.ID, []string{initial.ID}); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(nested, "books.inpx")
+	writeIndex := func(title string) {
+		const fields = "AUTHOR;GENRE;TITLE;SERIES;SERNO;FILE;LIBID;DEL;EXT;LANG"
+		row := func(name, number, deleted string) string {
+			return strings.Join([]string{"Лесная,Ирина:", "sf:", name, "Пример", "3", number, number, deleted, "fb2", "ru"}, "\x04") + "\x04\n"
+		}
+		writeOverlayZIP(t, index, map[string]string{
+			"structure.info": fields,
+			"volume.inp":     row(title, "4242", "0") + row("Чужое исправление", "4243", "0") + row("Удалённая запись", "4242", "1"),
+			"unmatched.inp":  row("Другая книга", "4242", "0"),
+		})
+	}
+	const title = "Настоящее название из индекса"
+	writeIndex(title)
+	checkOverlay := func(dry bool, changed int) {
+		t.Helper()
+		got, err := app.OverlayINPX(ctx, def.ID, index, "", dry)
+		if err != nil || got != (INPXOverlayResult{Scanned: 4, Matched: 2, Changed: changed, DryRun: dry}) {
+			t.Fatalf("overlay: %+v %v", got, err)
+		}
+	}
+	checkOverlay(true, 1)
+	if record := get("collection", "4242.fb2"); record.Metadata.Title != initial.Metadata.Title {
+		t.Fatalf("dry-run edited a record: %+v", record.Metadata)
+	}
+	checkOverlay(false, 1)
+	checkOverlay(false, 0)
+	scan()
+	record := get("collection", "4242.fb2")
+	if record.ID != initial.ID || record.Location != initial.Location || record.MetadataState != "basic" ||
+		record.MetadataSource != catalog.MetadataOriginINPX || record.Metadata.Title != title || record.Metadata.Language != "ru" ||
+		strings.Join(record.Metadata.Authors, ",") != "Лесная Ирина" || strings.Join(record.Metadata.Genres, ",") != "sf" ||
+		record.Metadata.Series != "Пример" || record.Metadata.SeriesIndex != 3 {
+		t.Fatalf("INPX metadata did not survive rescan: %+v", record)
+	}
+	if record := get("collection", "4243.fb2"); record.Metadata.Title != "Ручное исправление" || record.MetadataState != "manual" {
+		t.Fatalf("manual record was changed: %+v", record)
+	}
+	if record := get("alternate", "4242.fb2"); record.Metadata.Title != "4242" {
+		t.Fatalf("different physical archive was edited: %+v", record)
+	}
+	page, err := app.Catalog.Search(profile, catalog.Query{Q: title, SourceID: def.ID})
+	if err != nil || page.Total != 1 || page.Items[0].ID != initial.ID || page.Items[0].State.Position.Fraction != position.Fraction {
+		t.Fatalf("search or reading state: %+v %v", page, err)
+	}
+	notes, err := app.Catalog.Annotations(profile, initial.ID, "note", "")
+	if err != nil || len(notes) != 1 || notes[0].Text != "Сохранить" {
+		t.Fatalf("notes: %+v %v", notes, err)
+	}
+	members, err := app.Catalog.CollectionMembers(profile)
+	if err != nil || strings.Join(members[shelf.ID], ",") != initial.ID {
+		t.Fatalf("collection: %+v %v", members, err)
+	}
+	job, err := app.EnrichArchives(def.ID, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := app.Jobs.Wait(ctx, job.ID)
+	if err != nil || done.State != "completed" {
+		t.Fatalf("embedding: %+v %v", done, err)
+	}
+	const updatedTitle = "Уточнённое название из индекса"
+	writeIndex(updatedTitle)
+	checkOverlay(false, 1)
+	updated := get("collection", "4242.fb2")
+	if updated.Metadata.Title != updatedTitle || updated.Metadata.Description != "Аннотация из книги." ||
+		updated.CoverSource != "embedded" || updated.CoverPath == "" || updated.MetadataState != "enriched" {
+		t.Fatalf("index update lost embedded fields: %+v", updated)
+	}
+	if _, err := os.Stat(updated.CoverPath); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := app.OverlayINPX(cancelled, def.ID, index, "", false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation: %v", err)
+	}
+}
+
+func writeOverlayZIP(t *testing.T, filename string, members map[string]string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	archive := zip.NewWriter(file)
+	for name, value := range members {
+		member, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := member.Write([]byte(value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

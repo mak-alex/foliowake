@@ -454,6 +454,9 @@ func (a *App) SearchSource(ctx context.Context, id, query, mode string) (source.
 }
 
 func (a *App) preferFileMetadata(r catalog.Record) bool {
+	if r.MetadataSource == catalog.MetadataOriginINPX {
+		return false
+	}
 	if r.MetadataState != "basic" && r.MetadataState != "failed" {
 		filename := filepath.Base(r.Location.Path)
 		if !pdfMetadataIncomplete(r) || r.Location.Path == "" || r.Metadata.Title != strings.TrimSuffix(filename, filepath.Ext(filename)) {
