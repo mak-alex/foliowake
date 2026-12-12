@@ -16,7 +16,7 @@ func TestCBZNaturalOrderWithComicInfo(t *testing.T) {
 	one, two, ten := pngPage(t, 1), pngPage(t, 2), pngPage(t, 10)
 	archive := zipArchive(t, []page{
 		{"pages/10.png", ten}, {"pages/2.png", two}, {"pages/1.png", one},
-		{"ComicInfo.xml", []byte(`<ComicInfo><Title>Тишина</Title><Series>Космос</Series><Number>2.5</Number>
+		{"ComicInfo.xml", []byte(`<ComicInfo><Title>Тишина</Title><Series>Космос</Series><Volume>2024</Volume><Number>2.5</Number>
 <Writer>Автор, Художник</Writer><Penciller>Художник</Penciller><Summary>Путешествие.</Summary>
 <Pages><Page Image="oops" Type="FrontCover"/><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>`)},
 	})
@@ -31,7 +31,7 @@ func TestCBZNaturalOrderWithComicInfo(t *testing.T) {
 	}
 	m := doc.Metadata
 	if doc.Format != "cbz" || doc.Pages != 3 || m.Title != "Тишина" || m.Series != "Космос" || m.SeriesIndex != 2.5 ||
-		m.SeriesNumber != "2.5" || m.Description != "Путешествие." || !slices.Equal(m.Authors, []string{"Автор", "Художник"}) {
+		m.SeriesVolume != "2024" || m.SeriesNumber != "2.5" || m.Description != "Путешествие." || !slices.Equal(m.Authors, []string{"Автор", "Художник"}) {
 		t.Fatalf("неверные данные ComicInfo.xml: %+v", m)
 	}
 	if cover := doc.Resources[m.CoverID]; !bytes.Equal(cover.Data, two) {

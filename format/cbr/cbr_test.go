@@ -58,6 +58,29 @@ func TestCBRContainersRenderInNaturalOrder(t *testing.T) {
 	}
 }
 
+func TestCBRParsesVolumeIndependentlyOfIssue(t *testing.T) {
+	picture := pngPage(t, 1)
+	for _, test := range []struct{ volumeXML, expected string }{
+		{"<Volume> +00 </Volume>", "0"},
+		{"<Volume>02</Volume>", "2"},
+		{"<Volume>-1</Volume>", ""},
+		{"<Volume>2147483648</Volume>", ""},
+		{"<Volume>Том</Volume>", ""},
+		{"", ""},
+	} {
+		t.Run(test.volumeXML, func(t *testing.T) {
+			filename := comicFile(t, rar4Archive([]page{{"1.png", picture}, {
+				"ComicInfo.xml", []byte(`<ComicInfo><Series>Космос</Series><Number>0A</Number>` + test.volumeXML + `</ComicInfo>`),
+			}}))
+			metadata, err := cbr.New(format.Options{}).Inspect(t.Context(), filename)
+			if err != nil || metadata.Series != "Космос" || metadata.SeriesNumber != "0A" ||
+				metadata.SeriesVolume != test.expected || metadata.SeriesIndex != 0 {
+				t.Fatalf("неверные сведения о томе и выпуске: %+v, ошибка %v", metadata, err)
+			}
+		})
+	}
+}
+
 func TestCBRRejectsTraversalAndLimitsResources(t *testing.T) {
 	picture := pngPage(t, 12)
 	for _, example := range []struct {
