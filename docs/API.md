@@ -85,6 +85,7 @@ Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_
 - При частичной постановке в очередь `POST /imports` возвращает HTTP 202 и `pending_scans:[{source_id,error,retry_url}]`. Источники из ответа уже сохранены. Каждый незапущенный обход можно повторить по его `retry_url`.
 
 - `GET /sources`: `{items:Source[]}`.
+- `GET /profile/inpx/{kind}`: скачать последний индекс собственных загрузок. `kind` принимает `books` или `comics`. Пока начальная сборка ещё не завершена, ответ HTTP 404. Доступен только активному личному профилю.
 - `POST /sources`: Source → Source. ID назначается сервером, если отсутствует.
 - `POST /sources/preview`: Source → ограниченная выборка с `definition`, `inpx_candidates`, `sampled`, `limited`, `archives_present`, `archives_missing`, `checked`, `matched`, `conflicts`, `can_save`, `warnings`. При указанном `id` проверяется перепривязка существующего локального источника.
 - `POST /sources/{id}/rebind`: `{path,archive_root}` → `{source,job}`. Перемещение сохраняет идентификаторы книг. Если расположение сохранено, а обход пока нельзя запустить, HTTP 202 содержит `scan_error` и `retry_url`.

@@ -7,7 +7,7 @@ var mobilePatterns = [...]string{
 	"GET /api/v1/auth/profile", "POST /api/v1/auth/logout", "POST /api/v1/auth/totp/setup",
 	"POST /api/v1/auth/totp/enable", "POST /api/v1/auth/totp/disable",
 	"GET /api/v1/auth/devices", "POST /api/v1/auth/devices/{id}/revoke",
-	"POST /api/v1/imports/books",
+	"POST /api/v1/imports/books", "GET /api/v1/profile/inpx/{kind}",
 	"GET /api/v1/health", "GET /api/v1/books", "GET /api/v1/authors", "GET /api/v1/series",
 	"GET /api/v1/reading/continue", "GET /api/v1/discovery", "GET /api/v1/series/order",
 	"GET /api/v1/facets", "GET /api/v1/stats", "GET /api/v1/sources", "GET /api/v1/jobs",

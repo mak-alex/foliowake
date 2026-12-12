@@ -47,6 +47,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	h := &handler{app: app, auth: auth, mobile: mobile}
 	mux := http.NewServeMux()
 	h.registerAuth(mux)
+	mux.HandleFunc("GET /api/v1/profile/inpx/{kind}", h.downloadProfileINPX)
 	if mobile {
 		for _, suffix := range []string{"", ".css", ".js"} {
 			mux.HandleFunc(web.AndroidDeviceInvitationPath+suffix, deviceInvitationPage)

@@ -22,6 +22,29 @@ func (s *Store) INPXRevisions(ctx context.Context, sourceID string) (INPXRevisio
 	return result, err
 }
 
+// INPXProfilePage перечисляет активные профили с импортом, включая записи до учёта ревизий.
+func (s *Store) INPXProfilePage(ctx context.Context, sourcePrefix, after string, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM member_profiles p
+		LEFT JOIN member_devices d ON d.profile_id=p.id
+		WHERE p.id>? AND (d.profile_id IS NULL OR d.revoked_at=0)
+		AND (EXISTS(SELECT 1 FROM inpx_export_revisions r WHERE r.account_id=p.id AND r.source_id=?||p.id)
+			OR EXISTS(SELECT 1 FROM books b WHERE b.source_id=?||p.id AND b.account_id=p.id))
+		ORDER BY p.id LIMIT ?`, after, sourcePrefix, sourcePrefix, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 var inpxScopeChanged = `old.account_id IS NOT new.account_id OR old.source_id IS NOT new.source_id OR ` + inpxComicRow("old") + `<>` + inpxComicRow("new")
 
 // Триггеры фиксируют поколение вместе с записью книги, включая восстановление и импорт.

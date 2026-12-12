@@ -23,10 +23,10 @@ type INPXExportResult struct {
 
 // ExportINPX публикует обновляемый индекс обычных книг или комиксов из видимых профилю записей.
 func ExportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, output, sourceID string) (INPXExportResult, error) {
-	return exportINPX(ctx, library, archiveRoot, kind, output, sourceID, nil)
+	return exportINPX(ctx, library.EnumerateINPX, archiveRoot, kind, output, sourceID, nil)
 }
 
-func exportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, output, sourceID string, checkpoint func() error) (INPXExportResult, error) {
+func exportINPX(ctx context.Context, enumerate func(context.Context, string, bool, func(source.Entry) error) error, archiveRoot, kind, output, sourceID string, checkpoint func() error) (INPXExportResult, error) {
 	var result INPXExportResult
 	name := "Foliowake Books"
 	switch kind {
@@ -84,7 +84,7 @@ func exportINPX(ctx context.Context, library *catalog.Store, archiveRoot, kind, 
 	defer os.Remove(file.Name())
 	count := 0
 	err = inpx.Write(ctx, file, root, name, func(yield func(source.Entry) error) error {
-		return library.EnumerateINPX(ctx, sourceID, kind == "comics", func(entry source.Entry) error {
+		return enumerate(ctx, sourceID, kind == "comics", func(entry source.Entry) error {
 			if checkpoint != nil && count%128 == 0 {
 				if err := checkpoint(); err != nil {
 					return err

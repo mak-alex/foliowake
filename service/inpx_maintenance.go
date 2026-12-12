@@ -30,9 +30,9 @@ func (a *App) maintainINPX() {
 	ctx := catalog.WithProfile(a.ctx, "")
 	ticker := time.NewTicker(inpxCheckInterval)
 	defer ticker.Stop()
-	lastFailure := ""
+	lastFailure, profileCursor := "", ""
 	for ctx.Err() == nil {
-		if err := a.refreshINPX(ctx); err != nil && ctx.Err() == nil {
+		if err := errors.Join(a.refreshINPX(ctx), a.refreshProfileINPX(ctx, &profileCursor)); err != nil && ctx.Err() == nil {
 			if err.Error() != lastFailure {
 				lastFailure = err.Error()
 				log.Print(err)
@@ -70,6 +70,71 @@ func (a *App) refreshINPX(ctx context.Context) error {
 	return failures
 }
 
+func (a *App) refreshProfileINPX(ctx context.Context, cursor *string) error {
+	if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
+		return nil
+	}
+	const batchSize = 8
+	ids, err := a.Catalog.INPXProfilePage(ctx, managedSourceID+"-", *cursor, batchSize)
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, id := range ids {
+		if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
+			return failures
+		}
+		*cursor = id
+		if !catalog.ValidProfileID(id) {
+			continue
+		}
+		profile := catalog.WithProfile(ctx, id)
+		def := source.Definition{ID: managedSource(profile), Path: memberManagedDirectory(a.DataDir, id)}
+		if err := a.refreshSourceINPX(profile, def); err != nil && !errors.Is(err, errINPXForeground) {
+			failures = errors.Join(failures, err)
+		}
+	}
+	if len(ids) < batchSize {
+		*cursor = ""
+	}
+	return failures
+}
+
+func inpxIndexKey(ctx context.Context, sourceID string) string {
+	if profile := catalog.ProfileID(ctx); profile != "" {
+		return source.StableKey("profile", profile)
+	}
+	return source.StableKey(sourceID)
+}
+
+// OpenProfileINPX открывает последний опубликованный индекс текущего личного профиля.
+func (a *App) OpenProfileINPX(ctx context.Context, kind string) (*os.File, error) {
+	if !catalog.ValidProfileID(catalog.ProfileID(ctx)) {
+		return nil, os.ErrPermission
+	}
+	if kind != "books" && kind != "comics" {
+		return nil, os.ErrNotExist
+	}
+	root, err := os.OpenRoot(a.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir := filepath.Join("indices", inpxIndexKey(ctx, managedSource(ctx)))
+	for _, name := range []string{"indices", dir} {
+		info, err := root.Lstat(name)
+		if err != nil || !info.IsDir() {
+			return nil, os.ErrNotExist
+		}
+	}
+	name := filepath.Join(dir, kind+".inpx")
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	return root.Open(name)
+}
+
 func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) error {
 	revisions, err := a.Catalog.INPXRevisions(ctx, def.ID)
 	if err != nil {
@@ -80,7 +145,7 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 		return err
 	}
 	indexRoot := filepath.Join(a.DataDir, "indices")
-	dir := filepath.Join(indexRoot, source.StableKey(def.ID))
+	dir := filepath.Join(indexRoot, inpxIndexKey(ctx, def.ID))
 	for _, folder := range []string{indexRoot, dir} {
 		if err := os.Mkdir(folder, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
@@ -99,6 +164,10 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 		}
 		return ctx.Err()
 	}
+	enumerate := a.Catalog.EnumerateINPX
+	if catalog.ProfileID(ctx) != "" {
+		enumerate = a.Catalog.EnumeratePrivateINPX
+	}
 	var failures error
 	for _, item := range []struct {
 		kind     string
@@ -112,7 +181,7 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 		if err := checkpoint(); err != nil {
 			return err
 		}
-		if _, err := exportINPX(ctx, a.Catalog, root, item.kind, output, def.ID, checkpoint); err != nil {
+		if _, err := exportINPX(ctx, enumerate, root, item.kind, output, def.ID, checkpoint); err != nil {
 			if _, statErr := os.Stat(root); statErr != nil || errors.Is(err, errINPXForeground) {
 				return failures
 			}
