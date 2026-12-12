@@ -128,6 +128,11 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			s.listLocal(w, r, false)
 			return true
 		}
+	case "/api/v1/facets":
+		if r.URL.Query().Get("device") == "true" {
+			s.localFacets(w)
+			return true
+		}
 	}
 	if id == "" {
 		return false
