@@ -1,0 +1,183 @@
+package dev.mygo
+
+import android.accounts.AccountManager
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.provider.Settings
+import org.json.JSONObject
+import org.json.JSONArray
+import java.io.File
+import java.io.FileNotFoundException
+import java.net.Inet4Address
+
+private const val APK_TYPE = "application/vnd.android.package-archive"
+
+@Suppress("DEPRECATION")
+class LibreShelfPlatformPlugin : MyGoPlugin {
+    private val signatureFlags: Int
+        get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+    private fun version(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+
+    private fun signers(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+
+    override fun call(method: String, args: JSONObject, reply: PluginReply) {
+        val context = PluginHost.context
+        when (method) {
+            "version" -> reply.success(version(context.packageManager.getPackageInfo(context.packageName, 0)))
+            "noBackupPath" -> reply.success(context.noBackupFilesDir.absolutePath)
+            // В ряде прошивок ONYX BOOX декодер Opus сообщает о воспроизведении, не выдавая звук.
+            "useCompatibleAudio" -> reply.success(
+                "onyx".equals(Build.MANUFACTURER, ignoreCase = true) ||
+                    "boox".equals(Build.MANUFACTURER, ignoreCase = true) ||
+                    "onyx".equals(Build.BRAND, ignoreCase = true) ||
+                    "boox".equals(Build.BRAND, ignoreCase = true)
+            )
+            "lanPrefixes" -> try {
+                val manager = context.getSystemService(ConnectivityManager::class.java) ?: return reply.success(JSONArray())
+                val prefixes = JSONArray()
+                manager.allNetworks.asSequence().flatMap { network ->
+                    val capabilities = manager.getNetworkCapabilities(network)
+                    if (capabilities == null || !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) ||
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        emptySequence()
+                    } else {
+                        manager.getLinkProperties(network)?.linkAddresses.orEmpty().asSequence()
+                    }
+                }.filter { it.address is Inet4Address }.take(16).forEach { prefix ->
+                    prefixes.put("${prefix.address.hostAddress}/${prefix.prefixLength}")
+                }
+                reply.success(prefixes)
+            } catch (_: SecurityException) {
+                reply.success(JSONArray())
+            }
+            "email" -> try {
+                val intent = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+                PluginHost.startForResult(intent) { result, data ->
+                    val name = if (result == Activity.RESULT_OK) data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) else null
+                    reply.success(name?.takeIf { it.contains('@') } ?: "")
+                }
+            } catch (_: Exception) {
+                reply.failure(PluginFailure("AccountChooser", "Почту можно ввести вручную"))
+            }
+            "shareURL", "shareDeviceInvitation" -> {
+                val activity = PluginHost.activity ?: return reply.failure(PluginFailure("Share", "Откройте LibreShelf, чтобы поделиться ссылкой"))
+                val address = args.optString("url")
+                val uri = Uri.parse(address)
+                val publicLink = address.length <= 240 && (uri.scheme == "http" || uri.scheme == "https") &&
+                    uri.host != null && uri.userInfo == null && uri.encodedFragment == null &&
+                    (uri.encodedPath == "/downloads/libreshelf.apk" && uri.encodedQuery == null ||
+                        uri.encodedPath == "/" && uri.encodedQuery?.matches(Regex("book=[0-9a-f]{32}")) == true)
+                val text = if (method == "shareDeviceInvitation") {
+                    val apk = args.optString("apk")
+                    val download = Uri.parse(apk)
+                    val webPage = uri.scheme == "http" && uri.host != null && uri.userInfo == null &&
+                        uri.encodedPath == "/connect/device" && uri.encodedQuery == null && uri.encodedFragment != null
+                    val payload = if (webPage) Uri.parse("libreshelf://device?${uri.encodedFragment}") else uri
+                    val invitation = address.length <= 320 && payload.scheme == "libreshelf" && payload.encodedAuthority == "device" &&
+                        payload.encodedPath.isNullOrEmpty() && payload.encodedFragment == null && payload.queryParameterNames == setOf("invite", "pin", "server")
+                    val installer = apk.length <= 240 && (download.scheme == "http" || download.scheme == "https") &&
+                        download.host != null && download.userInfo == null && download.encodedPath == "/downloads/libreshelf.apk" &&
+                        download.encodedQuery == null && download.encodedFragment == null
+                    if (!invitation || apk.isNotEmpty() && !installer) return reply.failure(PluginFailure("Share", "Приглашение имеет неверный формат"))
+                    val install = if (apk.isEmpty()) "" else "Скачать LibreShelf для Android\n$apk\n\n"
+                    if (webPage) {
+                        val server = Uri.parse(payload.getQueryParameter("server").orEmpty())
+                        if (server.scheme != "https" || server.host != uri.host || server.userInfo != null) {
+                            return reply.failure(PluginFailure("Share", "Адрес приглашения не совпадает с домашним сервером"))
+                        }
+                        "Приглашение LibreShelf для одного устройства. Откройте ссылку в той же сети Wi-Fi.\n$address"
+                    } else {
+                        "${install}Приглашение LibreShelf для одного устройства. После установки откройте ссылку или вставьте её в поле «Адрес сервера или ссылка». Для подключения нужна та же сеть Wi-Fi.\n$address"
+                    }
+                } else {
+                    if (!publicLink) return reply.failure(PluginFailure("Share", "Ссылка LibreShelf имеет неверный формат"))
+                    address
+                }
+                activity.runOnUiThread {
+                    try {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                        activity.startActivity(Intent.createChooser(send, "Поделиться ссылкой"))
+                        reply.success(null)
+                    } catch (_: Exception) {
+                        reply.failure(PluginFailure("Share", "Не удалось открыть меню Android"))
+                    }
+                }
+            }
+            "install" -> {
+                val activity = PluginHost.activity
+                if (activity == null) {
+                    reply.failure(PluginFailure("Install", "Откройте LibreShelf для установки обновления"))
+                    return
+                }
+                Thread {
+                    try {
+                        val apk = File(args.getString("path")).canonicalFile
+                        val privateRoot = File(context.applicationInfo.dataDir).canonicalPath + File.separator
+                        require(apk.path.startsWith(privateRoot) && apk.name == "verified-update.apk" && apk.isFile)
+                        val manager = context.packageManager
+                        val installed = manager.getPackageInfo(context.packageName, signatureFlags)
+                        val incoming = manager.getPackageArchiveInfo(apk.path, signatureFlags) ?: error("Установщик повреждён")
+                        check(incoming.packageName == installed.packageName && version(incoming) > version(installed)) { "Не найдена более новая сборка LibreShelf" }
+                        val trusted = signers(installed)?.toSet().orEmpty()
+                        check(trusted.isNotEmpty() && trusted == signers(incoming)?.toSet()) { "Подпись обновления отличается от подписи приложения" }
+                        activity.runOnUiThread {
+                            try {
+                                if (!manager.canRequestPackageInstalls()) {
+                                    activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+                                    reply.failure(PluginFailure("Permission", "Разрешите установку для LibreShelf, затем снова выберите обновление"))
+                                    return@runOnUiThread
+                                }
+                                LibreShelfUpdateProvider.apk = apk
+                                val uri = Uri.parse("content://${context.packageName}.update/libreshelf.apk")
+                                activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_TYPE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                reply.success(null)
+                            } catch (error: Exception) {
+                                reply.failure(PluginFailure("Install", error.message ?: "Установщик Android недоступен"))
+                            }
+                        }
+                    } catch (error: Exception) {
+                        reply.failure(PluginFailure("Install", error.message ?: "Не удалось проверить обновление"))
+                    }
+                }.start()
+            }
+            else -> reply.failure(PluginFailure("NoMethod", "Неизвестная операция Android"))
+        }
+    }
+}
+
+class LibreShelfUpdateProvider : ContentProvider() {
+    companion object { @Volatile internal var apk: File? = null }
+
+    override fun onCreate() = true
+    override fun getType(uri: Uri) = APK_TYPE
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (uri.path != "/libreshelf.apk" || mode != "r") throw FileNotFoundException()
+        return ParcelFileDescriptor.open(apk ?: throw FileNotFoundException(), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
+        val file = apk ?: return null
+        if (uri.path != "/libreshelf.apk") return null
+        val columns = (projection?.toList() ?: listOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+            .filter { it == OpenableColumns.DISPLAY_NAME || it == OpenableColumns.SIZE }
+        return MatrixCursor(columns.toTypedArray()).apply {
+            addRow(columns.map { if (it == OpenableColumns.SIZE) file.length() else "LibreShelf.apk" })
+        }
+    }
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
+}

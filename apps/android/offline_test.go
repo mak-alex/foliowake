@@ -1,0 +1,208 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"libreshelf/book"
+)
+
+func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
+	const id = "aabbccdd11223344556677889900aaaa"
+	const file = `<?xml version="1.0"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Offline book</book-title><lang>ru</lang></title-info></description><body><section><title><p>First</p></title><p>Opening.</p></section><section><title><p>Second</p></title><p>Offline passage.</p></section></body></FictionBook>`
+	var lock sync.Mutex
+	reachable := true
+	var remote book.Position
+	var writes int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		defer lock.Unlock()
+		if !reachable {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		record := map[string]any{"id": id, "format": "fb2", "metadata": map[string]any{"title": "Offline book"}, "availability": "present", "state": map[string]any{"status": "reading", "position": remote}}
+		switch r.URL.Path {
+		case "/api/v1/health":
+			json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true})
+		case "/api/v1/reading/continue":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{record}})
+		case "/api/v1/books/" + id:
+			json.NewEncoder(w).Encode(record)
+		case "/api/v1/books/" + id + "/download":
+			io.WriteString(w, file)
+		case "/api/v1/books/" + id + "/state":
+			var patch struct {
+				Base book.Position `json:"position_base"`
+				Next book.Position `json:"position"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.Base != remote {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			remote = patch.Next
+			writes++
+			record["state"] = map[string]any{"status": "reading", "position": remote}
+			json.NewEncoder(w).Encode(record)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := pairing{origin: origin, token: strings.Repeat("a", 32)}
+	data := t.TempDir()
+	open := func(p pairing) *readerSession {
+		t.Helper()
+		s, err := newOfflineSession(t.Context(), p, server.Client(), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		return s
+	}
+	request := func(s *readerSession, method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, s.androidOrigin()+path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d, body: %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	s := open(pairing{})
+	request(s, http.MethodGet, "/api/v1/settings", "", 200)
+	request(s, http.MethodGet, "/api/v1/books", "", 200)
+	s.close()
+	s = open(pair)
+	if err = s.probe(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	first := request(s, http.MethodPost, "/api/v1/books/"+id+"/open", `{}`, 200)
+	var reading struct {
+		ID      string        `json:"id"`
+		Content string        `json:"content_id"`
+		Pos     book.Position `json:"position"`
+	}
+	if err = json.Unmarshal(first.Body.Bytes(), &reading); err != nil || reading.ID == "" || reading.Content == "" {
+		t.Fatalf("reading: %s (%v)", first.Body.String(), err)
+	}
+	lock.Lock()
+	reachable = false
+	lock.Unlock()
+	chapter := request(s, http.MethodGet, "/api/v1/reader/"+reading.ID+"/chapters/1", "", 200)
+	if !strings.Contains(chapter.Body.String(), "Offline passage.") {
+		t.Fatal(chapter.Body.String())
+	}
+	position := book.Position{Chapter: 1, Fraction: .5, ContentID: reading.Content}
+	body, _ := json.Marshal(map[string]book.Position{"position": position, "position_base": {}})
+	request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", string(body), 200)
+	s.close()
+	s = open(pair)
+	local := request(s, http.MethodGet, "/api/v1/books?status=reading", "", 200)
+	if !strings.Contains(local.Body.String(), id) {
+		t.Fatal(local.Body.String())
+	}
+	second := request(s, http.MethodPost, "/api/v1/books/"+id+"/open", `{}`, 200)
+	if err = json.Unmarshal(second.Body.Bytes(), &reading); err != nil || reading.Pos.Chapter != 1 {
+		t.Fatalf("position: %s (%v)", second.Body.String(), err)
+	}
+	lock.Lock()
+	reachable = true
+	lock.Unlock()
+	s.syncOffline()
+	lock.Lock()
+	if remote != position || writes != 1 {
+		lock.Unlock()
+		t.Fatalf("remote: %+v, writes: %d", remote, writes)
+	}
+	reachable = false
+	lock.Unlock()
+	another := position
+	another.Offset = 7
+	body, _ = json.Marshal(map[string]book.Position{"position": another, "position_base": position})
+	request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", string(body), 200)
+	otherDevice := position
+	otherDevice.Offset = 11
+	lock.Lock()
+	remote, reachable = otherDevice, true
+	lock.Unlock()
+	s.syncOffline()
+	if conflicts := request(s, http.MethodGet, "/android/conflicts", "", 200).Body.String(); !strings.Contains(conflicts, id) || !strings.Contains(conflicts, `"offset":11`) || !strings.Contains(conflicts, `"offset":7`) {
+		t.Fatalf("обе позиции должны сохраняться: %s", conflicts)
+	}
+	lock.Lock()
+	if remote != otherDevice || writes != 1 {
+		lock.Unlock()
+		t.Fatal("Автоматическая синхронизация перезаписала более новую позицию")
+	}
+	lock.Unlock()
+	request(s, http.MethodPost, "/android/conflicts/"+id, `{"keep":"local"}`, 200)
+	s.syncOffline()
+	lock.Lock()
+	confirmed, confirmedWrites := remote, writes
+	reachable = false
+	lock.Unlock()
+	if confirmed != another || confirmedWrites != 2 {
+		t.Fatalf("не подтверждён выбор позиции: %+v, запись %d", confirmed, confirmedWrites)
+	}
+	request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", `{"status":"unread","status_base":"finished"}`, http.StatusConflict)
+	removed := request(s, http.MethodPatch, "/api/v1/books/"+id+"/state", `{"status":"unread","status_base":"reading"}`, http.StatusOK)
+	var cached localRecord
+	if err := json.Unmarshal(removed.Body.Bytes(), &cached); err != nil || cached.State.Status != "unread" || cached.State.Position != another {
+		t.Fatalf("снятие статуса изменило сохранённую позицию: %+v (%v)", cached.State, err)
+	}
+}
+
+func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "temporary-file")
+	if err := os.WriteFile(file, []byte("Первая страница\n\nФрагмент автономной книги."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newOfflineSession(t.Context(), pairing{}, nil, filepath.Join(dir, "profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	id, err := s.importLocal(t.Context(), file, "Книга.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	s.close()
+	origin, err := url.Parse("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired, err := newOfflineSession(t.Context(), pairing{origin: origin}, lanClient(), filepath.Join(dir, "profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer paired.close()
+	for _, path := range []string{"/api/v1/books?device=true", "/api/v1/books/" + id + "/excerpt"} {
+		w := httptest.NewRecorder()
+		paired.ServeHTTP(w, httptest.NewRequest(http.MethodGet, paired.androidOrigin()+path, nil))
+		want := id
+		if strings.HasSuffix(path, "/excerpt") {
+			want = "Фрагмент автономной книги."
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}

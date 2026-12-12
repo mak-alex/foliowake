@@ -1,0 +1,9 @@
+{
+  "mobile": {
+    "id": "libreshelfPdf",
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "LibreShelfPdfPlugin"
+    }
+  }
+}

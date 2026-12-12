@@ -1,0 +1,45 @@
+body {
+  font: 1rem/1.5 system-ui, sans-serif;
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+main {
+  box-sizing: border-box;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 2rem max(1rem, 5vw);
+}
+
+h1 {
+  font-size: 1.65rem;
+  line-height: 1.2;
+}
+
+a {
+  display: block;
+  padding: .65rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+  margin-block: .75rem;
+  text-align: center;
+  text-decoration: none;
+  font-weight: 600;
+  color: inherit;
+}
+
+a.primary {
+  color: #fff;
+  background: #23614d;
+  border-color: #23614d;
+}
+
+a:focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: 3px;
+}
+
+[hidden] {
+  display: none;
+}

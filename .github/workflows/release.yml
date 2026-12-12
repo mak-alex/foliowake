@@ -1,0 +1,172 @@
+name: Build release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify release version
+        id: version
+        shell: bash
+        run: |
+          version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' service/app.go)"
+          android_version="$(jq -er '.version' apps/android/mygo.json)"
+          notes_version="$(awk '/^## / {print $2; exit}' CHANGELOG.md)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$android_version" != "$version" || "$notes_version" != "$version" ]]; then
+            printf '%s\n' 'Версии Go, Android и верхнего раздела CHANGELOG.md должны совпадать.' >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            printf 'Для этой версии ожидается тег v%s.\n' "$version" >&2
+            exit 1
+          fi
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  checks:
+    uses: ./.github/workflows/release-check.yml
+
+  desktop:
+    needs: metadata
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            apps/desktop/go.sum
+      - name: Build desktop packages and verify checksums
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          if ! brew list --versions llvm@22 >/dev/null; then brew install llvm@22; fi
+          export PATH="$(brew --prefix llvm@22)/bin:$PATH"
+          command -v llvm-rc llvm-cvtres
+          bash scripts/build-releases.sh "$RUNNER_TEMP/foliowake-desktop"
+          cd "$RUNNER_TEMP/foliowake-desktop"
+          shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: foliowake-desktop
+          path: ${{ runner.temp }}/foliowake-desktop/
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    needs: metadata
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version: ${{ needs.metadata.outputs.version }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  release:
+    needs: [metadata, checks, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: foliowake-desktop
+          path: ${{ runner.temp }}/desktop
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: foliowake-android
+          path: ${{ runner.temp }}/android
+      - name: Verify and assemble release assets
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/release"
+          mkdir "$release"
+          (cd "$RUNNER_TEMP/desktop" && sha256sum --strict -c SHA256SUMS)
+          for target in darwin-arm64 linux-386 linux-amd64 linux-arm64 linux-armv7 windows-386 windows-amd64 windows-arm64; do
+            archive="$RUNNER_TEMP/desktop/foliowake-$RELEASE_VERSION-$target.zip"
+            unzip -tq "$archive"
+            cp "$archive" "$release/"
+          done
+
+          apk="$RUNNER_TEMP/android/foliowake-$RELEASE_VERSION-android.apk"
+          python3 - "$RELEASE_VERSION" "$apk" <<'PY'
+          from hashlib import file_digest
+          from json import loads
+          from pathlib import Path
+          from sys import argv
+
+          version, filename = argv[1:]
+          apk = Path(filename)
+          manifest = loads(Path(filename + '.json').read_text(encoding='utf-8'))
+          with apk.open('rb') as stream:
+              sha256 = file_digest(stream, 'sha256').hexdigest()
+          if manifest['version'] != version or manifest['size'] != apk.stat().st_size or manifest['sha256'] != sha256:
+              raise SystemExit('Метаданные обновления Android не соответствуют APK.')
+          PY
+          cp "$apk" "$apk.json" "$release/"
+          (
+            cd "$release"
+            sha256sum -- *.zip *.apk *.apk.json > SHA256SUMS
+            sha256sum --strict -c SHA256SUMS
+          )
+          awk -v version="$RELEASE_VERSION" '
+            $0 == "## " version { section = 1; next }
+            section && /^## / { exit }
+            section { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: foliowake-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Create GitHub release draft
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              printf '%s\n' 'Выпуск уже опубликован.' >&2
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/"* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/release/"* \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Foliowake $RELEASE_VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi

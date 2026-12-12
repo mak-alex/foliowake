@@ -1,0 +1,122 @@
+name: Android APK
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Версия Android без префикса v
+        required: true
+        type: string
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Для выпуска Android требуется секрет $name. Для обновления нужен прежний ключ подписи."
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Android version
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ['RELEASE_VERSION']
+          if not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', version):
+              raise SystemExit('Укажите версию Android в формате X.Y.Z')
+          if json.loads(Path('apps/android/mygo.json').read_text())['version'] != version:
+              raise SystemExit('Версия в apps/android/mygo.json не совпадает с версией выпуска')
+          PY
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            apps/android/go.sum
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '22'
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build Android APK with ARM64 Phonon
+        env:
+          RUSTUP_TOOLCHAIN: '1.99.1'
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          phonon=$(sh scripts/build-phonon-android.sh "$RUNNER_TEMP/phonon-android")
+          make android ANDROID_MYGO_FLAGS= ANDROID_PHONON_ARCHIVE="$phonon" ANDROID_APK="$RUNNER_TEMP/build/foliowake.apk"
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p "$RUNNER_TEMP/foliowake-android-release"
+          apk="$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
+          keystore=$(mktemp "$RUNNER_TEMP/foliowake-signing.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset ANDROID_KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/build/foliowake.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          python3 scripts/android-update-manifest.py apps/android/mygo.json "$apk" > "$apk.json"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/foliowake-badging.txt"
+          python3 - "$apk.json" "$RUNNER_TEMP/foliowake-badging.txt" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          meta = json.loads(Path(sys.argv[1]).read_text())
+          badging = Path(sys.argv[2]).read_text()
+          expected = f"package: name='org.libreshelf.android' versionCode='{meta['version_code']}' versionName='{meta['version']}'"
+          if not badging.startswith(expected) or 'application-debuggable' in badging:
+              raise SystemExit('Неверная версия, идентификатор или режим Android-сборки')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: foliowake-android
+          path: ${{ runner.temp }}/foliowake-android-release/
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.24)
+project(libreshelf_gigaedge LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(MODULES tts CACHE STRING "" FORCE)
+set(USE_VITS_BACKEND ON CACHE BOOL "" FORCE)
+set(USE_PRE_SYNTHESIZED_BACKEND OFF CACHE BOOL "" FORCE)
+set(ONNXRUNTIME_ENABLED ON CACHE BOOL "" FORCE)
+set(TFLITE_ENABLED OFF CACHE BOOL "" FORCE)
+set(ARCHIVE_SUPPORT OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory("${GIGA_EDGE_SDK}" sdk)
+
+add_executable(libreshelf-gigaedge worker.cpp)
+target_link_libraries(libreshelf-gigaedge PRIVATE giga_edge_runtime)
+set_target_properties(libreshelf-gigaedge PROPERTIES INSTALL_RPATH "@loader_path")
+install(TARGETS libreshelf-gigaedge RUNTIME DESTINATION . COMPONENT LibreShelfGigaEdge)

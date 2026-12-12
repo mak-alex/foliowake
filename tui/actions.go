@@ -1,0 +1,1134 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/gdamore/tcell/v2"
+	"libreshelf/catalog"
+	"libreshelf/metadata"
+	"libreshelf/service"
+	"libreshelf/source"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (m *model) key(e *tcell.EventKey) {
+	if m.quitting {
+		return
+	}
+	if m.paste != nil {
+		m.capturePaste(e)
+		return
+	}
+	if e.Key() == tcell.KeyCtrlQ || e.Key() == tcell.KeyCtrlC {
+		m.quit()
+		return
+	}
+	if e.Key() == tcell.KeyF1 {
+		m.help()
+		return
+	}
+	if m.dialog != nil {
+		m.dialogKey(e)
+		return
+	}
+	if e.Key() >= tcell.KeyF2 && e.Key() <= tcell.KeyF8 {
+		m.show(view(e.Key() - tcell.KeyF2))
+		return
+	}
+	if e.Key() == tcell.KeyF9 {
+		m.backupMenu()
+		return
+	}
+	if e.Key() == tcell.KeyCtrlF && m.view == libraryView {
+		m.openTextSearch("")
+		return
+	}
+	if m.view == libraryView && e.Key() == tcell.KeyRune && e.Modifiers()&tcell.ModAlt != 0 {
+		switch e.Rune() {
+		case 'a', 'A':
+			m.browseBibliography(false, "", 0)
+			return
+		case 's', 'S':
+			m.browseBibliography(true, "", 0)
+			return
+		}
+	}
+	if e.Key() == tcell.KeyCtrlK {
+		m.commandPalette()
+		return
+	}
+	if e.Key() == tcell.KeyRune && e.Modifiers()&tcell.ModAlt != 0 && e.Rune() >= '1' && e.Rune() <= '7' {
+		m.show(view(e.Rune() - '1'))
+		return
+	}
+	if m.searchEditing {
+		switch e.Key() {
+		case tcell.KeyEnter:
+			m.searchEditing = false
+			m.searchDue = time.Time{}
+			switch m.view {
+			case libraryView:
+				m.searchNotice = true
+				m.refreshLibrary()
+			case notesView:
+				m.refreshNotes()
+			case readerView:
+				m.searchBook()
+			}
+		case tcell.KeyEsc:
+			m.searchEditing = false
+		case tcell.KeyTab, tcell.KeyBacktab:
+			m.searchEditing = false
+		default:
+			if m.search.key(e, false) {
+				m.searchChanged()
+			}
+		}
+		m.dirty = true
+		return
+	}
+	if e.Key() == tcell.KeyCtrlS {
+		if m.view == settingsView {
+			m.saveSettings()
+		} else if m.view == readerView {
+			m.savePosition()
+			m.toast("Сохраняем позицию…", false)
+		}
+		return
+	}
+	if e.Key() == tcell.KeyEsc {
+		if m.inspector {
+			m.inspector = false
+			m.focus = 0
+		} else if m.view == sourcesView && m.feed != nil {
+			m.feedBack()
+		} else if m.view == readerView {
+			m.savePosition()
+			m.show(libraryView)
+		} else {
+			m.show(libraryView)
+		}
+		m.dirty = true
+		return
+	}
+	if e.Key() == tcell.KeyTab || e.Key() == tcell.KeyBacktab {
+		step := 1
+		if e.Key() == tcell.KeyBacktab {
+			step = 2
+		}
+		switch m.view {
+		case settingsView:
+			m.settingsFocus = !m.settingsFocus
+		case libraryView:
+			m.focus = (m.focus + step) % 3
+		case readerView:
+			width, _ := m.screen.Size()
+			if width >= splitReaderWidth {
+				m.focus = (m.focus + step) % 3
+			} else {
+				m.focus = 0
+				m.toast("t — оглавление · B — закладки и заметки", false)
+			}
+		}
+		m.dirty = true
+		return
+	}
+	if m.view == settingsView {
+		m.settingsKey(e)
+		return
+	}
+	if m.view == readerView {
+		m.readerKey(e)
+		return
+	}
+	switch e.Key() {
+	case tcell.KeyUp:
+		m.move(-1)
+	case tcell.KeyDown:
+		m.move(1)
+	case tcell.KeyHome:
+		m.selection[m.view] = 0
+		m.dirty = true
+	case tcell.KeyEnd:
+		m.selection[m.view] = m.rowCount() - 1
+		m.clampSelection(m.view, m.rowCount())
+		m.dirty = true
+	case tcell.KeyPgUp:
+		if m.view == libraryView && m.query.Offset > 0 {
+			m.query.Offset -= m.cfg.Library.PageSize
+			if m.query.Offset < 0 {
+				m.query.Offset = 0
+			}
+			m.selection[libraryView] = 0
+			m.refreshLibrary()
+		} else {
+			m.move(-10)
+		}
+	case tcell.KeyPgDn:
+		if m.view == libraryView && int64(m.query.Offset+m.cfg.Library.PageSize) < m.page.Total {
+			m.query.Offset += m.cfg.Library.PageSize
+			m.selection[libraryView] = 0
+			m.refreshLibrary()
+		} else {
+			m.move(10)
+		}
+	case tcell.KeyEnter:
+		m.activate()
+	case tcell.KeyRune:
+		m.runeKey(e.Rune())
+	}
+}
+func (m *model) move(delta int) {
+	if m.view == libraryView && m.focus == 1 {
+		m.sidebar += delta
+		if m.sidebar < 0 {
+			m.sidebar = 0
+		}
+		if m.sidebar > 6 {
+			m.sidebar = 6
+		}
+	} else if m.view == libraryView && m.focus == 2 {
+		m.detailOffset += delta
+		if m.detailOffset < 0 {
+			m.detailOffset = 0
+		}
+	} else {
+		m.selection[m.view] += delta
+		m.clampSelection(m.view, m.rowCount())
+	}
+	m.dirty = true
+}
+func (m *model) rowCount() int {
+	switch m.view {
+	case libraryView:
+		return len(m.page.Items)
+	case notesView:
+		return len(m.notes)
+	case collectionsView:
+		return len(m.collections)
+	case sourcesView:
+		if m.feed != nil {
+			return len(m.feed.Entries) + len(m.feed.Links)
+		}
+		return len(m.sources)
+	case jobsView:
+		return len(m.jobList)
+	}
+	return 0
+}
+func (m *model) activate() {
+	index := m.selection[m.view]
+	switch m.view {
+	case libraryView:
+		if m.focus == 1 {
+			m.quickFilter(m.sidebar)
+			m.focus = 0
+			return
+		}
+		if (m.pending["library"] && !m.libraryBackground) || !m.searchDue.IsZero() {
+			m.toast("Дождитесь результатов поиска", false)
+			return
+		}
+		if record, ok := m.selectedBook(); ok {
+			m.openBook(record.ID, nil, "")
+		}
+	case notesView:
+		if index < len(m.notes) {
+			m.openAnnotation(m.notes[index])
+		}
+	case collectionsView:
+		if index >= len(m.collections) {
+			return
+		}
+		c := m.collections[index]
+		if len(m.addBooksToCollection) > 0 {
+			m.addToChosenCollection(c)
+			return
+		}
+		query := catalog.Query{Limit: m.cfg.Library.PageSize, Sort: "title", IncludeDeleted: m.cfg.Library.ShowDeleted}
+		if strings.TrimSpace(c.Query) != "" {
+			var err error
+			query, err = collectionQuery(c.Query, m.cfg.Library.PageSize)
+			if err != nil {
+				m.failure(err)
+				return
+			}
+		} else {
+			query.CollectionID = c.ID
+		}
+		query.Offset = 0
+		m.query = query
+		m.explicitQuery = true
+		m.allLanguages = len(query.Languages) == 0
+		m.show(libraryView)
+	case sourcesView:
+		if m.feed != nil {
+			m.activateFeed(index)
+			return
+		}
+		if index < len(m.sources) {
+			s := m.sources[index]
+			if s.Kind == "opds" {
+				m.browse(s.ID, "", false)
+			} else {
+				m.scanSource(s.ID)
+			}
+		}
+	}
+}
+func (m *model) runeKey(r rune) {
+	switch r {
+	case '/':
+		if m.view == sourcesView && m.feed != nil {
+			m.searchOPDS()
+		} else if m.view == libraryView || m.view == notesView {
+			m.beginSearch()
+		}
+		return
+	case '?':
+		m.help()
+		return
+	}
+	index := m.selection[m.view]
+	switch m.view {
+	case libraryView:
+		record, ok := m.selectedBook()
+		switch r {
+		case 'f':
+			m.filterForm()
+		case 'g':
+			m.facetPicker("genres")
+		case 'l':
+			m.facetPicker("languages")
+		case 'o':
+			m.facetPicker("formats")
+		case 'u':
+			m.facetPicker("sources")
+		case 'c':
+			m.collectionForm(&catalog.Collection{Name: "Новая подборка", Query: m.effectiveQuery().Values().Encode()})
+		case 'R':
+			if ok && m.query.CollectionID != "" {
+				collectionID := m.query.CollectionID
+				m.mutate(func(ctx context.Context) (any, error) {
+					return nil, m.app.Catalog.RemoveFromCollection(ctx, collectionID, record.ID)
+				}, func(m *model, _ any, e error) {
+					if e != nil {
+						m.failure(e)
+						return
+					}
+					m.toast("Книга убрана с полки; исходник сохранён", false)
+					m.refreshLibrary()
+				})
+			}
+		case 'i':
+			m.inspector = !m.inspector
+			m.focus = 2
+			m.dirty = true
+		case 'r':
+			m.refreshLibrary()
+		case '[':
+			if m.query.Offset > 0 {
+				m.query.Offset -= m.cfg.Library.PageSize
+				if m.query.Offset < 0 {
+					m.query.Offset = 0
+				}
+				m.refreshLibrary()
+			}
+		case ']':
+			if int64(m.query.Offset+m.cfg.Library.PageSize) < m.page.Total {
+				m.query.Offset += m.cfg.Library.PageSize
+				m.refreshLibrary()
+			}
+		case ' ':
+			if ok {
+				favorite := !record.State.Favorite
+				m.mutate(func(ctx context.Context) (any, error) {
+					return m.app.Catalog.PatchState(ctx, record.ID, catalog.StatePatch{Favorite: &favorite})
+				}, func(m *model, _ any, e error) {
+					if e != nil {
+						m.failure(e)
+						return
+					}
+					m.refreshLibrary()
+				})
+			}
+		case 's':
+			if ok {
+				var list []choice
+				for _, value := range []string{"unread", "reading", "planned", "finished"} {
+					status := value
+					list = append(list, choice{label: statusName(status), action: func() {
+						m.mutate(func(ctx context.Context) (any, error) {
+							return m.app.Catalog.PatchState(ctx, record.ID, catalog.StatePatch{Status: &status})
+						}, func(m *model, _ any, e error) {
+							if e != nil {
+								m.failure(e)
+								return
+							}
+							m.refreshLibrary()
+						})
+					}})
+				}
+				m.choices("Статус чтения", "Статус независим от избранного и полок", list)
+			}
+		case 'a':
+			if ok {
+				m.chooseCollection([]string{record.ID})
+			}
+		case 'm':
+			if ok {
+				m.markBook(record.ID)
+			}
+		case 'A':
+			m.markPage()
+		case 'U':
+			m.marked = make(map[string]bool)
+			m.toast("Выбор книг снят", false)
+		case 'B':
+			m.bulkMenu()
+		case 'v':
+			if ok {
+				m.ratingForm(record)
+			}
+		case 'X':
+			if ok {
+				m.exportBookForm(record.ID, record)
+			}
+		case 'e':
+			if ok {
+				m.metadataForm(record)
+			}
+		case 'H':
+			if ok {
+				m.showMetadataHistory(record.ID, 0)
+			}
+		case 'K':
+			if ok {
+				m.showTextEncoding(record.ID)
+			}
+		case 'E':
+			if ok {
+				m.mutate(func(context.Context) (any, error) { return m.app.EnrichBook(record.ID) }, func(m *model, _ any, e error) {
+					if e != nil {
+						m.failure(e)
+						return
+					}
+					m.toast("Извлечение встроенных сведений поставлено в очередь", false)
+					m.refreshJobs()
+				})
+			}
+		case 'M':
+			if ok {
+				m.remoteMetadata(record)
+			}
+		case 'x':
+			m.exportNotesForm()
+		}
+	case notesView:
+		switch r {
+		case 'r':
+			m.refreshNotes()
+		case 'n':
+			m.noteEditor(nil)
+		case 'e':
+			if index < len(m.notes) {
+				a := m.notes[index]
+				m.noteEditor(&a)
+			}
+		case 't':
+			if index < len(m.notes) {
+				m.editAnnotationTags(m.notes[index])
+			}
+		case 'g':
+			m.filterAnnotationTag()
+		case 'b':
+			if m.noteKind == "bookmark" {
+				m.noteKind = ""
+			} else {
+				m.noteKind = "bookmark"
+			}
+			m.refreshNotes()
+		case 'd':
+			if index < len(m.notes) {
+				id := m.notes[index].ID
+				m.confirm("Удалить заметку?", "Книга и другие заметки сохраняются.", func() {
+					m.mutate(func(ctx context.Context) (any, error) { return nil, m.app.Catalog.DeleteAnnotation(ctx, id) }, func(m *model, _ any, e error) {
+						if e != nil {
+							m.failure(e)
+							return
+						}
+						m.toast("Заметка удалена", false)
+						m.refreshNotes()
+						m.refreshBookAnnotations()
+					})
+				})
+			}
+		case 'x':
+			m.exportNotesForm()
+		}
+	case collectionsView:
+		switch r {
+		case 'n':
+			m.collectionForm(nil)
+		case 'e':
+			if index < len(m.collections) {
+				c := m.collections[index]
+				m.collectionForm(&c)
+			}
+		case 'r':
+			m.refreshCollections()
+		case 'd':
+			if index < len(m.collections) {
+				id := m.collections[index].ID
+				m.confirm("Удалить коллекцию?", "Исходные книги и читательские данные сохраняются.", func() {
+					m.mutate(func(ctx context.Context) (any, error) { return nil, m.app.Catalog.DeleteCollection(ctx, id) }, func(m *model, _ any, e error) {
+						if e != nil {
+							m.failure(e)
+							return
+						}
+						m.refreshCollections()
+					})
+				})
+			}
+		case 'c':
+			m.addBooksToCollection = nil
+			m.toast("Выбор книги для коллекции отменён", false)
+		}
+	case sourcesView:
+		if m.feed != nil {
+			switch r {
+			case 'a':
+				m.acquireSelected()
+			case ']':
+				if m.feed.Next != "" {
+					m.browse(m.feedSource, m.feed.Next, true)
+				}
+			case 'r':
+				m.browse(m.feedSource, m.feed.URL, false)
+			}
+			return
+		}
+		switch r {
+		case 'n':
+			m.sourceForm(nil)
+		case 'e':
+			if index < len(m.sources) {
+				s := m.sources[index]
+				m.sourceForm(&s)
+			}
+		case 's':
+			if index < len(m.sources) {
+				m.scanSource(m.sources[index].ID)
+			}
+		case 'T':
+			if index < len(m.sources) && m.sources[index].Enabled && m.sources[index].Kind != "opds" {
+				m.startTextIndex(m.sources[index].ID)
+			}
+		case 'P':
+			if index < len(m.sources) {
+				m.rebindSourceForm(m.sources[index])
+			}
+		case 'r':
+			m.refreshSources()
+		case 'd':
+			if index < len(m.sources) {
+				id := m.sources[index].ID
+				m.confirm("Отключить источник?", "Определение будет удалено. Каталог, книги и прогресс сохранятся.", func() {
+					m.mutate(func(context.Context) (any, error) { return nil, m.app.DeleteSource(id) }, func(m *model, _ any, e error) {
+						if e != nil {
+							m.failure(e)
+							return
+						}
+						m.refreshSources()
+					})
+				})
+			}
+		}
+	case jobsView:
+		if index >= len(m.jobList) {
+			return
+		}
+		id := m.jobList[index].ID
+		action := ""
+		switch r {
+		case 'p':
+			action = "pause"
+		case 'r':
+			action = "resume"
+		case 'c':
+			action = "cancel"
+		}
+		if action != "" {
+			m.mutate(func(context.Context) (any, error) { return nil, m.app.Jobs.Control(id, action) }, func(m *model, _ any, e error) {
+				if e != nil {
+					m.failure(e)
+					return
+				}
+				m.refreshJobs()
+			})
+		}
+	}
+}
+func (m *model) readerKey(e *tcell.EventKey) {
+	width, height := m.screen.Size()
+	m.fitReaderFocus(width)
+	if m.focus == 1 && (e.Key() == tcell.KeyUp || e.Key() == tcell.KeyDown || e.Key() == tcell.KeyEnter) {
+		if e.Key() == tcell.KeyUp && m.sidebar > 0 {
+			m.sidebar--
+		}
+		if e.Key() == tcell.KeyDown && m.sidebar+1 < len(m.session.TOC) {
+			m.sidebar++
+		}
+		if e.Key() == tcell.KeyEnter && m.sidebar < len(m.session.TOC) {
+			entry := m.session.TOC[m.sidebar]
+			block := 0
+			for i, b := range m.document.Chapters[entry.Chapter].Blocks {
+				if b.ID == entry.Anchor || (b.Kind == "heading" && b.Text == entry.Title) {
+					block = i
+					break
+				}
+			}
+			m.jump(entry.Chapter, block, 0)
+			m.focus = 0
+		}
+		m.dirty = true
+		return
+	}
+	if m.focus == 2 && (e.Key() == tcell.KeyUp || e.Key() == tcell.KeyDown || e.Key() == tcell.KeyEnter) {
+		index := m.selection[readerView]
+		if e.Key() == tcell.KeyUp && index > 0 {
+			index--
+		}
+		if e.Key() == tcell.KeyDown && index+1 < len(m.bookmarks) {
+			index++
+		}
+		m.selection[readerView] = index
+		if e.Key() == tcell.KeyEnter && index < len(m.bookmarks) {
+			m.openAnnotation(m.bookmarks[index])
+		}
+		m.dirty = true
+		return
+	}
+	page := height - 11
+	if page < 1 {
+		page = 1
+	}
+	switch e.Key() {
+	case tcell.KeyUp:
+		m.scrollReader(-1)
+	case tcell.KeyDown:
+		m.scrollReader(1)
+	case tcell.KeyPgUp:
+		m.scrollReader(-page)
+	case tcell.KeyPgDn:
+		m.scrollReader(page)
+	case tcell.KeyHome:
+		m.line = 0
+		m.markPosition()
+	case tcell.KeyEnd:
+		if len(m.lines) > 0 {
+			m.line = len(m.lines) - 1
+			m.markPosition()
+		}
+	case tcell.KeyRune:
+		switch e.Rune() {
+		case '/':
+			m.beginSearch()
+		case 'j':
+			m.scrollReader(1)
+		case 'k':
+			m.scrollReader(-1)
+		case ' ':
+			m.scrollReader(page)
+		case ',':
+			m.changeChapter(-1)
+		case '.':
+			m.changeChapter(1)
+		case 't':
+			m.toc()
+		case 'b':
+			m.addBookmark()
+		case 'B':
+			m.bookAnnotations()
+		case 'R':
+			m.reanchorAnnotation()
+		case 'G':
+			m.showPDFHandoff()
+		case 'K':
+			if m.session.BookID != "" {
+				m.showTextEncoding(m.session.BookID)
+			}
+		case 'n':
+			m.noteEditor(nil)
+		case 'N':
+			m.nextInSeries()
+		case 'h':
+			m.highlightForm()
+		case 'X':
+			if m.session.BookID != "" {
+				m.exportBookForm(m.session.BookID, catalog.Record{Metadata: m.session.Metadata, Format: m.session.Format})
+			}
+		case 'f':
+			m.nextHit(1)
+		case 'F':
+			m.nextHit(-1)
+		case '?':
+			m.help()
+		}
+	}
+}
+func (m *model) mouse(e *tcell.EventMouse) {
+	x, y := e.Position()
+	buttons := e.Buttons()
+	if buttons&tcell.WheelUp != 0 {
+		if m.view == readerView {
+			m.scrollReader(-3)
+		} else {
+			m.move(-3)
+		}
+		return
+	}
+	if buttons&tcell.WheelDown != 0 {
+		if m.view == readerView {
+			m.scrollReader(3)
+		} else {
+			m.move(3)
+		}
+		return
+	}
+	if buttons&tcell.Button1 == 0 || m.dialog != nil {
+		return
+	}
+	if y == 3 && (m.view == libraryView || m.view == notesView || m.view == readerView) {
+		m.beginSearch()
+		return
+	}
+	if y == 1 {
+		offset := 1
+		for i, label := range tabNames {
+			length := displayWidth(label) + 2
+			if x >= offset && x < offset+length {
+				m.show(view(i))
+				return
+			}
+			offset += length
+		}
+	}
+	if m.view == libraryView {
+		nav, main, _ := m.libraryRects()
+		if x < nav.x+nav.w && y >= 7 && y < 14 {
+			m.sidebar = y - 7
+			m.focus = 1
+			m.quickFilter(m.sidebar)
+			return
+		}
+		if x >= main.x && x < main.x+main.w && y >= 7 {
+			start := listStart(m.selection[libraryView], (main.h-3)/m.rowStride())
+			index := start + (y-7)/m.rowStride()
+			if index < len(m.page.Items) {
+				m.selection[libraryView] = index
+				m.focus = 0
+				m.dirty = true
+			}
+		}
+	}
+}
+
+func (m *model) filterForm() {
+	favorite := ""
+	if m.query.Favorite != nil {
+		favorite = strconv.FormatBool(*m.query.Favorite)
+	}
+	indexDeleted := ""
+	if m.query.IndexDeleted != nil {
+		indexDeleted = strconv.FormatBool(*m.query.IndexDeleted)
+	}
+	languages := strings.Join(m.query.Languages, ",")
+	if m.allLanguages {
+		languages = "*"
+	}
+	fields := []field{textField("q", "Поиск", m.query.Q, "Название, автор, серия, аннотация"), textField("languages", "Языки", languages, "Коды через запятую; * — все; пусто — предпочтения"), textField("formats", "Форматы", strings.Join(m.query.Formats, ","), "fb2,epub,pdf,txt"), textField("genres", "Жанры", strings.Join(m.query.Genres, ","), "Исходные коды жанров через запятую"), choiceField("status", "Статус", m.query.Status, "", "unread", "reading", "planned", "finished"), choiceField("favorite", "Избранное", favorite, "", "true", "false"), choiceField("availability", "Доступность", m.query.Availability, "", "present", "missing", "offline", "unknown", "remote", "error"), choiceField("deleted", "Показывать удалённые INPX", strconv.FormatBool(m.query.IncludeDeleted), "false", "true"), choiceField("index_deleted", "Пометка удаления INPX", indexDeleted, "", "true", "false"), textField("source", "Источник", m.query.SourceID, "ID источника; пусто — все"), textField("collection", "Коллекция", m.query.CollectionID, "ID полки; пусто — все"), choiceField("sort", "Сортировка", m.query.Sort, "title", "author", "recent", "progress", "added", "series")}
+	fields = append(fields, textField("author", "Точное имя автора", m.query.Author, "Пусто — все авторы"), textField("series", "Точное название серии", m.query.Series, "Пусто — все серии"))
+	m.openForm("Комбинированные фильтры", fields, func(values map[string]string) error {
+		q := catalog.Query{Q: values["q"], Languages: comma(values["languages"]), Formats: comma(values["formats"]), Genres: comma(values["genres"]), Status: values["status"], Availability: values["availability"], IncludeDeleted: values["deleted"] == "true", SourceID: values["source"], CollectionID: values["collection"], Sort: values["sort"], Limit: m.cfg.Library.PageSize}
+		q.Author, q.Series = strings.TrimSpace(values["author"]), strings.TrimSpace(values["series"])
+		if q.Series == m.query.Series && q.Series != "" {
+			q.SeriesAuthor, q.SeriesLanguage = m.query.SeriesAuthor, m.query.SeriesLanguage
+		}
+		if values["favorite"] != "" {
+			v, err := strconv.ParseBool(values["favorite"])
+			if err != nil {
+				return err
+			}
+			q.Favorite = &v
+		}
+		if values["index_deleted"] != "" {
+			v, err := strconv.ParseBool(values["index_deleted"])
+			if err != nil {
+				return err
+			}
+			q.IndexDeleted = &v
+			q.IncludeDeleted = true
+		}
+		m.allLanguages = strings.TrimSpace(values["languages"]) == "*"
+		if m.allLanguages {
+			q.Languages = nil
+		}
+		m.query = q
+		m.explicitQuery = false
+		m.selection[libraryView] = 0
+		m.dialog = nil
+		m.show(libraryView)
+		return nil
+	})
+}
+func (m *model) metadataForm(record catalog.Record) {
+	meta := record.Metadata
+	fields := []field{textField("title", "Название", meta.Title, "Название произведения"), textField("authors", "Авторы", strings.Join(meta.Authors, ","), "Имена через запятую"), textField("language", "Язык", meta.Language, "Код языка, например ru или en"), textField("genres", "Жанры", strings.Join(meta.Genres, ","), "Исходные коды через запятую"), textField("series", "Серия", meta.Series, "Название цикла"), textField("number", "Номер в серии", strconv.FormatFloat(meta.SeriesIndex, 'f', -1, 64), "Допускается дробный номер"), textField("description", "Аннотация", meta.Description, "Enter открывает многострочный редактор"), textField("publisher", "Издатель", meta.Publisher, ""), textField("year", "Год", meta.Year, ""), textField("isbn", "ISBN", meta.ISBN, "")}
+	fields[6].multiline = true
+	m.openForm("Метаданные · ручная правка", fields, func(v map[string]string) error {
+		if strings.TrimSpace(v["title"]) == "" {
+			return errors.New("название не может быть пустым")
+		}
+		number, e := strconv.ParseFloat(v["number"], 64)
+		if e != nil {
+			return errors.New("номер в серии должен быть числом")
+		}
+		meta.Title = v["title"]
+		meta.Authors = comma(v["authors"])
+		meta.Language = v["language"]
+		meta.Genres = comma(v["genres"])
+		meta.Series = v["series"]
+		meta.SeriesIndex = number
+		meta.Description = v["description"]
+		meta.Publisher = v["publisher"]
+		meta.Year = v["year"]
+		meta.ISBN = v["isbn"]
+		dlg := m.dialog
+		m.mutate(func(ctx context.Context) (any, error) {
+			return nil, m.app.Catalog.SetMetadata(ctx, record.ID, meta, true)
+		}, func(m *model, _ any, e error) {
+			if e != nil {
+				m.failure(e)
+				return
+			}
+			if m.dialog == dlg {
+				m.dialog = nil
+			}
+			m.toast("Ручные сведения сохранены", false)
+			m.refreshLibrary()
+		})
+		return nil
+	})
+}
+func (m *model) collectionForm(existing *catalog.Collection) {
+	value := catalog.Collection{}
+	if existing != nil {
+		value = *existing
+	}
+	fields := []field{textField("name", "Название", value.Name, ""), textField("description", "Описание", value.Description, "Enter — многострочный редактор"), textField("query", "Умный запрос", value.Query, `Параметры, обычный текст или JSON {"Rules":{…}}; пусто — обычная полка`)}
+	fields[1].multiline = true
+	fields[2].multiline = true
+	m.openForm("Коллекция", fields, func(v map[string]string) error {
+		value.Name = v["name"]
+		value.Description = v["description"]
+		value.Query = strings.TrimSpace(v["query"])
+		if value.Query != "" {
+			query, e := collectionQuery(value.Query, m.cfg.Library.PageSize)
+			if e != nil {
+				return e
+			}
+			value.Query = query.Values().Encode()
+		}
+		dlg := m.dialog
+		m.mutate(func(ctx context.Context) (any, error) { return m.app.Catalog.SaveCollection(ctx, value) }, func(m *model, _ any, e error) {
+			if e != nil {
+				m.failure(e)
+				return
+			}
+			if m.dialog == dlg {
+				m.dialog = nil
+			}
+			m.toast("Коллекция сохранена", false)
+			m.refreshCollections()
+		})
+		return nil
+	})
+	form := m.dialog
+	form.onPreview = func() error { return m.previewCollection(form, &form.fields[2].value) }
+}
+func (m *model) sourceForm(existing *source.Definition) {
+	value := source.Definition{Kind: "auto", Enabled: true, Recursive: true}
+	if existing != nil {
+		value = *existing
+	}
+	kind := choiceField("kind", "Тип", value.Kind, "auto", "files", "inpx", "opds")
+	path := textField("path", "Локальный путь", value.Path, "Папка, ZIP или INPX")
+	archive := textField("archive_root", "Папка ZIP", value.ArchiveRoot, "Для INPX; пусто — рядом с INPX")
+	if existing != nil {
+		kind.readonly = true
+		if value.Kind != "opds" {
+			path.readonly, archive.readonly = true, true
+			path.help, archive.help = "P в разделе источников — перепривязка", "P в разделе источников — перепривязка"
+		}
+	}
+	fields := []field{kind, textField("name", "Название", value.Name, "Понятное имя источника"), path, archive, textField("url", "URL OPDS", value.URL, "Только для сетевого источника"), choiceField("enabled", "Включён", strconv.FormatBool(value.Enabled), "true", "false"), choiceField("recursive", "Подкаталоги", strconv.FormatBool(value.Recursive), "true", "false"), choiceField("deleted", "Удалённые INPX", strconv.FormatBool(value.IncludeDeleted), "false", "true"), textField("pages", "Предел OPDS-страниц", strconv.Itoa(value.MaxPages), "0 — предел по умолчанию; до 1000"), textField("extensions", "Форматы", strings.Join(value.Extensions, ","), "Пусто — все поддерживаемые; fb2,epub,pdf,txt")}
+	m.openForm("Источник коллекции", fields, func(v map[string]string) error {
+		pages, e := strconv.Atoi(v["pages"])
+		if e != nil {
+			return e
+		}
+		value.Kind = v["kind"]
+		value.Name = v["name"]
+		value.Path = v["path"]
+		value.ArchiveRoot = v["archive_root"]
+		value.URL = v["url"]
+		value.Enabled = v["enabled"] == "true"
+		value.Recursive = v["recursive"] == "true"
+		value.IncludeDeleted = v["deleted"] == "true"
+		value.MaxPages = pages
+		value.Extensions = comma(v["extensions"])
+		if value.Kind == "opds" && strings.TrimSpace(value.URL) == "" {
+			return errors.New("укажите URL OPDS")
+		}
+		if value.Kind != "opds" && strings.TrimSpace(value.Path) == "" && (value.Kind != "auto" || strings.TrimSpace(value.URL) == "") {
+			return errors.New("укажите путь источника")
+		}
+		if existing == nil {
+			m.previewSourceChange(value, m.dialog, "")
+		} else {
+			m.saveSourceForm(value, m.dialog)
+		}
+		return nil
+	})
+}
+func (m *model) scanSource(id string) {
+	m.mutate(func(context.Context) (any, error) { return m.app.ScanSource(id) }, func(m *model, _ any, e error) {
+		if e != nil {
+			m.failure(e)
+			return
+		}
+		m.toast("Индексация поставлена в очередь · F7 задачи", false)
+		m.refreshJobs()
+		m.refreshSources()
+	})
+}
+func (m *model) browse(sourceID, address string, history bool) {
+	previous := ""
+	if m.feed != nil {
+		previous = m.feed.URL
+	}
+	m.enqueue("opds", func(ctx context.Context) (any, error) { return m.app.BrowseSource(ctx, sourceID, address) }, func(m *model, v any, e error) {
+		if e != nil {
+			m.failure(e)
+			return
+		}
+		feed := v.(source.Feed)
+		if history && previous != "" {
+			m.feedHistory = append(m.feedHistory, previous)
+		}
+		m.feed = &feed
+		m.feedSource = sourceID
+		m.view = sourcesView
+		m.selection[sourcesView] = 0
+		m.toast("OPDS: Enter раздел · a добавить книгу", false)
+	})
+}
+func (m *model) feedBack() {
+	if len(m.feedHistory) > 0 {
+		last := len(m.feedHistory) - 1
+		address := m.feedHistory[last]
+		m.feedHistory = m.feedHistory[:last]
+		m.browse(m.feedSource, address, false)
+	} else {
+		m.feed = nil
+		m.selection[sourcesView] = 0
+		m.dirty = true
+	}
+}
+func (m *model) activateFeed(index int) {
+	if m.feed == nil {
+		return
+	}
+	if index < len(m.feed.Entries) {
+		m.acquireSelected()
+		return
+	}
+	index -= len(m.feed.Entries)
+	if index >= 0 && index < len(m.feed.Links) {
+		link := m.feed.Links[index]
+		if link.Rel == "search" {
+			m.searchOPDS()
+		} else {
+			m.browse(m.feedSource, link.URL, true)
+		}
+	}
+}
+func (m *model) acquireSelected() {
+	if m.feed == nil {
+		return
+	}
+	index := m.selection[sourcesView]
+	if index >= len(m.feed.Entries) {
+		return
+	}
+	entry := m.feed.Entries[index]
+	sourceID := m.feedSource
+	if entry.Location.URL == "" {
+		m.toast("В записи нет поддерживаемого файла книги", true)
+		return
+	}
+	m.mutate(func(ctx context.Context) (any, error) { return m.app.Acquire(ctx, sourceID, entry) }, func(m *model, value any, e error) {
+		if e != nil {
+			m.failure(e)
+			return
+		}
+		m.previewImportedBook(value.(service.ImportedBook))
+	})
+}
+func (m *model) searchOPDS() {
+	if m.feed == nil {
+		return
+	}
+	sourceID := m.feedSource
+	m.openForm("Поиск в OPDS", []field{textField("q", "Запрос", "", "Поиск используется только по явному запросу")}, func(v map[string]string) error {
+		query := strings.TrimSpace(v["q"])
+		if query == "" {
+			return errors.New("введите запрос")
+		}
+		dlg := m.dialog
+		m.enqueue("opds", func(ctx context.Context) (any, error) {
+			return m.app.SearchSource(ctx, sourceID, query, "")
+		}, func(m *model, v any, e error) {
+			if e != nil {
+				m.failure(e)
+				return
+			}
+			feed := v.(source.Feed)
+			if m.feed != nil {
+				m.feedHistory = append(m.feedHistory, m.feed.URL)
+			}
+			m.feed = &feed
+			m.selection[sourcesView] = 0
+			if m.dialog == dlg {
+				m.dialog = nil
+			}
+			m.toast("Результаты OPDS загружены", false)
+		})
+		return nil
+	})
+}
+func (m *model) exportNotesForm() {
+	defaultPath := filepath.Join(m.app.DataDir, "exports", "notes-"+time.Now().Format("20060102-150405")+".md")
+	fields := []field{textField("path", "Файл", defaultPath, ".md — Markdown; .json — данные с позициями"), choiceField("scope", "Область", "all", "all", "current")}
+	m.openForm("Экспорт заметок и закладок", fields, func(v map[string]string) error {
+		filename := strings.TrimSpace(v["path"])
+		if filename == "" {
+			return errors.New("укажите имя файла")
+		}
+		bookID := ""
+		if v["scope"] == "current" {
+			bookID = m.session.BookID
+			if bookID == "" {
+				return errors.New("сначала откройте книгу")
+			}
+		}
+		dlg := m.dialog
+		m.mutate(func(ctx context.Context) (any, error) {
+			annotations, e := m.app.Catalog.Annotations(ctx, bookID, "", "")
+			if e != nil {
+				return nil, e
+			}
+			var data []byte
+			if strings.EqualFold(filepath.Ext(filename), ".json") {
+				data, e = json.MarshalIndent(annotations, "", "  ")
+			} else {
+				var b strings.Builder
+				b.WriteString("# LibreShelf — заметки\n\n")
+				for _, a := range annotations {
+					fmt.Fprintf(&b, "## %s — %s\n\n%s\n\n%s\n\nГлава %d, блок %d, позиция %.1f%%.\n\n", a.BookTitle, a.Title, a.Position.Quote, a.Text, a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
+					if len(a.Tags) > 0 {
+						fmt.Fprintf(&b, "Теги: %s\n\n", strings.Join(a.Tags, ", "))
+					}
+				}
+				data = []byte(b.String())
+			}
+			if e != nil {
+				return nil, e
+			}
+			if e = ctx.Err(); e != nil {
+				return nil, e
+			}
+			if e = os.MkdirAll(filepath.Dir(filename), 0700); e != nil {
+				return nil, e
+			}
+			file, e := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if e != nil {
+				return nil, e
+			}
+			_, e = file.Write(data)
+			if e == nil {
+				e = file.Sync()
+			}
+			closeErr := file.Close()
+			if e != nil {
+				os.Remove(filename)
+				return nil, e
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			return len(annotations), nil
+		}, func(m *model, v any, e error) {
+			if e != nil {
+				m.failure(e)
+				return
+			}
+			if m.dialog == dlg {
+				m.dialog = nil
+			}
+			m.toast(fmt.Sprintf("Экспортировано %d записей: %s", v.(int), filename), false)
+		})
+		return nil
+	})
+}
+func (m *model) remoteMetadata(record catalog.Record) {
+	m.enqueue("metadata-candidates", func(ctx context.Context) (any, error) { return m.app.MetadataCandidates(ctx, record.ID) }, func(m *model, v any, e error) {
+		if e != nil {
+			m.failure(e)
+			return
+		}
+		candidates := v.([]metadata.Candidate)
+		var items []choice
+		for _, c := range candidates {
+			candidate := c
+			items = append(items, choice{label: fmt.Sprintf("%s · %s · %.2f", c.Metadata.Title, c.Provider, c.Confidence), detail: strings.Join(c.Metadata.Authors, ", ") + "\n" + c.SourceURL + "\n" + strings.Join(c.Reasons, "; ") + "\n" + c.Metadata.Description, action: func() {
+				m.openForm("Применить внешние сведения", []field{textField("fields", "Поля", "description,cover", "title,authors,language,genres,series,description,cover")}, func(v map[string]string) error {
+					fields := comma(v["fields"])
+					dlg := m.dialog
+					m.mutate(func(ctx context.Context) (any, error) {
+						return m.app.ApplyMetadata(ctx, record.ID, candidate.ID, fields)
+					}, func(m *model, _ any, e error) {
+						if e != nil {
+							m.failure(e)
+							return
+						}
+						if m.dialog == dlg {
+							m.dialog = nil
+						}
+						m.toast("Выбранные сведения применены", false)
+						m.refreshLibrary()
+					})
+					return nil
+				})
+			}})
+		}
+		m.choices("Предложения метаданных", "Источник и основания доступны перед применением; оценка не является вероятностью", items)
+	})
+}

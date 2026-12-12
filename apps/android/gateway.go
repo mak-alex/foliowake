@@ -1,0 +1,333 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+	"libreshelf/web"
+)
+
+const (
+	maxRequestBody = 2 << 20
+)
+
+func lanClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			MaxIdleConnsPerHost:   6,
+			MaxConnsPerHost:       12,
+			IdleConnTimeout:       30 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+		Timeout:       90 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+type readerSession struct {
+	pair               pairing
+	host               string
+	client             *http.Client
+	ctx                context.Context
+	close              context.CancelFunc
+	mux                *http.ServeMux
+	local              *localLibrary
+	opdsHome           *http.Client
+	opdsDownload       chan struct{}
+	online             atomic.Bool
+	serverFound        atomic.Bool
+	discoveredAPK      atomic.Pointer[url.URL]
+	apkProgress        atomic.Pointer[androidUpdateProgress]
+	offlineWrites      atomic.Bool
+	compatibilityAudio bool
+	narrationMu        sync.Mutex
+	playback           *nativePlayback
+	preparation        *nativePreparation
+}
+
+func newReaderSession(parent context.Context, pair pairing, client *http.Client) *readerSession {
+	ctx, cancel := context.WithCancel(parent)
+	// Свой источник хранилища не смешивает черновики разных серверов.
+	sClient := pairingClient(client, pair)
+	s := &readerSession{pair: pair, host: "reader-" + strings.ToLower(rand.Text()), client: sClient, ctx: ctx, close: func() {
+		cancel()
+		if pair.pin != "" {
+			sClient.CloseIdleConnections()
+		}
+	}, mux: http.NewServeMux()}
+	for _, pattern := range web.MobileAPIPatterns() {
+		s.mux.HandleFunc(pattern, s.forward)
+	}
+	s.mux.HandleFunc("GET /android/update-progress", s.updateProgressStatus)
+	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		offlineError(w, http.StatusNotFound, "route_unavailable", "Эта функция недоступна в Android-версии LibreShelf")
+	})
+	s.mux.Handle("/", web.Handler())
+	return s
+}
+
+func (s *readerSession) probe(ctx context.Context) (err error) {
+	defer func() { s.online.Store(err == nil) }()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", "", nil)
+	if err != nil {
+		return err
+	}
+	response, err := s.client.Do(req)
+	if err != nil {
+		return errors.New("Сервер недоступен. Проверьте адрес и подключение к той же сети")
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusUnauthorized:
+		return errors.New("Сеанс доступа недействителен. Войдите снова в настройках сервера")
+	case http.StatusForbidden:
+		return errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
+	case http.StatusOK:
+		var health struct {
+			Version       string `json:"version"`
+			Ready         bool   `json:"ready"`
+			OfflineWrites bool   `json:"offline_writes"`
+		}
+		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&health) == nil && health.Ready && health.Version != "" {
+			s.offlineWrites.Store(health.OfflineWrites)
+			return nil
+		}
+	}
+	return errors.New("По указанному адресу не отвечает мобильный сервер LibreShelf")
+}
+
+func (s *readerSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// MyGo передаёт имена заголовков WebView в исходном регистре.
+	headers := make(http.Header, len(r.Header))
+	for name, values := range r.Header {
+		key := http.CanonicalHeaderKey(name)
+		headers[key] = append(headers[key], values...)
+	}
+	r.Header = headers
+	if !s.localRequest(r) || s.ctx.Err() != nil {
+		http.Error(w, "Доступ запрещён", http.StatusForbidden)
+		return
+	}
+	if r.URL.RawPath != "" || path.Clean(r.URL.Path) != r.URL.Path {
+		http.NotFound(w, r)
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *readerSession) newRequest(ctx context.Context, method, requestPath, rawQuery string, body io.Reader) (*http.Request, error) {
+	if s.pair.origin == nil {
+		return nil, errors.New("сервер не подключён")
+	}
+	target := *s.pair.origin
+	target.Path, target.RawQuery = requestPath, rawQuery
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.pair.token)
+	return req, nil
+}
+
+func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if s.local != nil {
+		switch r.Pattern {
+		case "GET /api/v1/narration/voices":
+			if !s.online.Load() {
+				offlineJSON(w, 200, map[string]any{"voices": []any{}})
+				return
+			}
+		case "POST /api/v1/reader/{session}/narration":
+			s.forwardNarration(w, r)
+			return
+		}
+	}
+	if s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+		return
+	}
+	if r.ContentLength > maxRequestBody {
+		http.Error(w, "Слишком большой запрос", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var body io.Reader
+	if r.Body != nil && r.Body != http.NoBody {
+		body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") {
+		bounded, finish := context.WithTimeout(ctx, 5*time.Second)
+		defer finish()
+		ctx = bounded
+	}
+	req, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, body)
+	if err != nil {
+		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
+		return
+	}
+	req.ContentLength = r.ContentLength
+	for _, name := range []string{"Accept", "Content-Type", "Range", "If-Range", "X-LibreShelf-Activity"} {
+		for _, value := range r.Header.Values(name) {
+			req.Header.Add(name, value)
+		}
+	}
+	req.Header.Set("X-LibreShelf-Client", "android")
+	discovery := r.Pattern == "GET /api/v1/discovery"
+	response, err := s.client.Do(req)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			if discovery {
+				offlineError(w, http.StatusGatewayTimeout, "discovery_timeout", "Сервер не успел подготовить подборку")
+			} else {
+				offlineError(w, http.StatusGatewayTimeout, "server_timeout", "Сервер не успел обработать запрос. Попробуйте ещё раз")
+			}
+			return
+		}
+		if s.local != nil && ctx.Err() != context.Canceled {
+			s.online.Store(false)
+			if s.serveOffline(w, r) {
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":"Связь с сервером потеряна","code":"server_unavailable"}`)
+		return
+	}
+	defer response.Body.Close()
+	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
+		s.online.Store(false)
+		if s.serveOffline(w, r) {
+			return
+		}
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"Сеанс доступа истёк. Вернитесь к подключению и введите актуальный токен","code":"session_expired"}`)
+		return
+	}
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		http.Error(w, "Сервер вернул перенаправление", http.StatusBadGateway)
+		return
+	}
+	for _, name := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Content-Disposition", "X-LibreShelf-Access", "X-LibreShelf-Cover-State"} {
+		for _, value := range response.Header.Values(name) {
+			w.Header().Add(name, value)
+		}
+	}
+	if s.local != nil && response.StatusCode == http.StatusOK && (r.Pattern == "GET /api/v1/books/{id}" || r.Pattern == "GET /api/v1/books/{id}/annotations" || r.Pattern == "GET /api/v1/sources") {
+		if data, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20)); readErr == nil {
+			if r.Pattern == "GET /api/v1/books/{id}/annotations" && r.URL.RawQuery == "" {
+				s.cacheBookNotes(r.PathValue("id"), data)
+			} else if r.Pattern == "GET /api/v1/books/{id}" {
+				var record localRecord
+				if json.Unmarshal(data, &record) == nil && record.ID == r.PathValue("id") {
+					s.observeRemote(record)
+				}
+			} else if r.Pattern == "GET /api/v1/sources" {
+				s.local.cacheOPDSCatalogs(data)
+			}
+			w.Header().Del("Content-Length")
+			w.WriteHeader(response.StatusCode)
+			_, _ = io.Copy(w, io.MultiReader(bytes.NewReader(data), response.Body))
+			return
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(w, response.Body)
+}
+
+func (s *readerSession) appOrigin() string { return "mygo://" + s.host }
+
+func (s *readerSession) androidOrigin() string { return "https://" + s.host + ".mygo.localhost" }
+
+func (s *readerSession) localRequest(r *http.Request) bool {
+	origin := r.URL.Scheme + "://" + r.URL.Host
+	if r.URL.User != nil || origin != s.appOrigin() && origin != s.androidOrigin() {
+		return false
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) > 1 || len(origins) == 1 && origins[0] != s.appOrigin() && origins[0] != s.androidOrigin() {
+		return false
+	}
+	for _, site := range r.Header.Values("Sec-Fetch-Site") {
+		if site == "cross-site" {
+			return false
+		}
+	}
+	return true
+}
+
+type gateway struct {
+	mu      sync.RWMutex
+	session *readerSession
+	page    *mygo.Page
+}
+
+func (g *gateway) attach(page *mygo.Page, session *readerSession) {
+	g.mu.Lock()
+	previous := g.session
+	g.page, g.session = page, session
+	g.mu.Unlock()
+	if previous != nil && previous != session {
+		go previous.close()
+	}
+}
+
+func (g *gateway) detach(page *mygo.Page) {
+	g.mu.Lock()
+	var detached *readerSession
+	if g.page == page {
+		detached = g.session
+		g.page, g.session = nil, nil
+	}
+	g.mu.Unlock()
+	if detached != nil {
+		go detached.close()
+	}
+}
+
+func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	caller := mygo.CallerPage(r.Context())
+	g.mu.RLock()
+	page, session := g.page, g.session
+	g.mu.RUnlock()
+	if caller == nil || page != caller || session == nil {
+		http.Error(w, "Доступ запрещён", http.StatusForbidden)
+		return
+	}
+	session.ServeHTTP(w, r)
+}
+
+func (s *readerSession) readerNavigation(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	origin := u.Scheme + "://" + u.Host
+	return raw == "about:blank" || u.User == nil && u.Path == "/" &&
+		(origin == s.appOrigin() || origin == s.androidOrigin())
+}

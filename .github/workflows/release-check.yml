@@ -1,0 +1,71 @@
+name: Release checks
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: Linux amd64
+          - runner: macos-15
+            platform: macOS arm64
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            apps/desktop/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils libgtk-3-0t64 libwebkit2gtk-4.1-0 \
+            xvfb xauth dbus-x11 at-spi2-core python3-pyatspi
+          npm --prefix web ci
+          npm --prefix web exec -- playwright install-deps chromium
+      - name: Install macOS PDF backend
+        if: runner.os == 'macOS'
+        run: brew install poppler
+      - name: Run the release gate
+        run: make release-check REPORTS="$RUNNER_TEMP/libreshelf-coverage"
+      - name: Summarize coverage
+        if: always()
+        run: |
+          reports="$RUNNER_TEMP/libreshelf-coverage"
+          if [ -s "$reports/core.txt" ] && [ -s "$reports/desktop.txt" ] && [ -s "$reports/web.lcov" ]; then
+            {
+              echo '### Coverage'
+              tail -n 1 "$reports/core.txt" | sed 's/^/- Go core /'
+              tail -n 1 "$reports/desktop.txt" | sed 's/^/- Go desktop /'
+              awk -F: '/^LF:/ { lines += $2 } /^LH:/ { hits += $2 } END { printf "- JavaScript LCOV %d/%d lines\n", hits, lines }' "$reports/web.lcov"
+              if [ -s "$reports/browser.json" ]; then
+                node -e 'const files = require(process.argv[1]); for (const [name, file] of Object.entries(files)) console.log("- Chromium " + name + " " + file.covered + "/" + file.total + " functions");' "$reports/browser.json"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

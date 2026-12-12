@@ -1,0 +1,566 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"libreshelf-android/internal/pdfandroid"
+	"libreshelf/book"
+	"libreshelf/config"
+	"libreshelf/reader"
+	"libreshelf/source"
+)
+
+func offlineJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func offlineError(w http.ResponseWriter, status int, code, message string) {
+	offlineJSON(w, status, map[string]string{"code": code, "error": message})
+}
+
+func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
+	l := s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var downloaded, pending, conflicts int
+	var opdsAvailable bool
+	for _, catalog := range l.opds {
+		opdsAvailable = opdsAvailable || catalog.URL != ""
+	}
+	for _, b := range l.books {
+		if l.localPath(b) != "" {
+			downloaded++
+		}
+		if b.Pending || b.ImportName != "" && b.RemoteID == "" {
+			pending++
+		}
+		if b.Conflict {
+			conflicts++
+		}
+		for _, note := range b.NoteChanges {
+			pending++
+			if note.Conflict {
+				conflicts++
+			}
+		}
+	}
+	for id := range l.shelves {
+		if item, ok := l.shelf(id); ok {
+			if item.pending() {
+				pending++
+			}
+			if item.Conflict {
+				conflicts++
+			}
+		}
+	}
+	mode := ""
+	if s.pair.origin != nil {
+		mode = "token"
+		if s.pair.accountID != "" {
+			mode = "account"
+		}
+		if s.pair.device {
+			mode = "device"
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "downloaded": downloaded, "pending": pending, "conflicts": conflicts, "opds_available": opdsAvailable})
+}
+
+func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
+	l := s.local
+	if l == nil {
+		return false
+	}
+	path, id := r.URL.Path, r.PathValue("id")
+	if s.deviceShelves(w, r) {
+		return true
+	}
+	if id := r.PathValue("session"); id != "" {
+		if _, err := l.reader.Get(id); err == nil || !s.online.Load() {
+			s.readLocal(w, r)
+			return true
+		}
+		return false
+	}
+	switch path {
+	case "/api/v1/settings/schema":
+		offlineJSON(w, 200, map[string]any{"groups": config.Schema()})
+		return true
+	case "/api/v1/settings":
+		w.Header().Set("X-LibreShelf-Access", "reader")
+		if r.Method == http.MethodPut {
+			var value config.Config
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+			if d.Decode(&value) != nil {
+				offlineError(w, 400, "invalid_request", "Некорректные настройки устройства")
+				return true
+			}
+			settings := config.Default()
+			settings.Appearance, settings.Reader, settings.Library = value.Appearance, value.Reader, value.Library
+			if err := l.preferences.Replace(settings); err != nil {
+				offlineError(w, 400, "invalid_request", err.Error())
+				return true
+			}
+		}
+		offlineJSON(w, 200, l.preferences.Snapshot())
+		return true
+	case "/api/v1/books":
+		shelfID := r.URL.Query().Get("collection_id")
+		l.mu.Lock()
+		shelf, cached := l.shelf(shelfID)
+		l.mu.Unlock()
+		if r.URL.Query().Get("device") == "true" || cached && shelf.pending() {
+			s.listLocal(w, r, false)
+			return true
+		}
+	}
+	if id == "" {
+		return false
+	}
+	if path == "/api/v1/books/"+id+"/open" {
+		return s.openLocal(w, r, id)
+	}
+	if s.deviceNotes(w, r) {
+		return true
+	}
+	b, saved := l.get(id)
+	if path == "/api/v1/books/"+id+"/state" && saved {
+		body := http.MaxBytesReader(w, r.Body, maxRequestBody)
+		var p localPatch
+		if err := json.NewDecoder(body).Decode(&p); err != nil {
+			offlineError(w, 400, "invalid_request", "Некорректное изменение состояния")
+			return true
+		}
+		s.patchLocal(w, id, p)
+		return true
+	}
+	if saved && (b.Record.DeviceBook || b.Pending) && path == "/api/v1/books/"+id {
+		offlineJSON(w, 200, b.Record)
+		return true
+	}
+	if saved && b.Record.DeviceBook {
+		return s.serveOffline(w, r)
+	}
+	return false
+}
+
+func (s *readerSession) serveOffline(w http.ResponseWriter, r *http.Request) bool {
+	l := s.local
+	if l == nil {
+		return false
+	}
+	if s.deviceShelves(w, r) {
+		return true
+	}
+	path, id := r.URL.Path, r.PathValue("id")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		switch path {
+		case "/api/v1/health":
+			offlineJSON(w, 200, map[string]any{"version": "local", "ready": true})
+			return true
+		case "/api/v1/books", "/api/v1/reading/continue":
+			s.listLocal(w, r, path == "/api/v1/reading/continue")
+			return true
+		case "/api/v1/stats":
+			items := l.localBooks(url.Values{}, false)
+			stats := map[string]int{"books": len(items), "reading": 0, "finished": 0, "favorites": 0, "notes": 0, "collections": 0, "sources": 0, "missing": 0, "unverified": 0, "deleted": 0}
+			for _, item := range items {
+				if item.State.Status == "reading" || item.State.Status == "finished" {
+					stats[item.State.Status]++
+				}
+				if item.State.Favorite {
+					stats["favorites"]++
+				}
+			}
+			l.mu.Lock()
+			for _, item := range l.books {
+				stats["notes"] += len(localAnnotations(item))
+			}
+			for id := range l.shelves {
+				if shelf, ok := l.shelf(id); ok && !shelf.Deleted {
+					stats["collections"]++
+				}
+			}
+			l.mu.Unlock()
+			offlineJSON(w, 200, stats)
+			return true
+		case "/api/v1/facets":
+			s.localFacets(w)
+			return true
+		case "/api/v1/annotations", "/api/v1/annotations/export":
+			s.listLocalNotes(w, r, "")
+			return true
+		case "/api/v1/authors", "/api/v1/series":
+			s.localDirectory(w, r, path == "/api/v1/series")
+			return true
+		case "/api/v1/series/order":
+			s.localSeriesOrder(w, r)
+			return true
+		case "/api/v1/sources":
+			offlineJSON(w, 200, map[string]any{"items": l.offlineOPDSSources(), "offline": true})
+			return true
+		case "/api/v1/jobs":
+			offlineJSON(w, 200, emptyOfflinePage())
+			return true
+		case "/api/v1/text-index", "/api/v1/text-search":
+			offlineJSON(w, 200, emptyOfflinePage())
+			return true
+		}
+		if id != "" {
+			item, ok := l.get(id)
+			prefix := "/api/v1/books/" + id
+			if !ok {
+				offlineError(w, 404, "not_found", "Книга ещё не сохранена на устройстве")
+				return true
+			}
+			switch path {
+			case prefix:
+				offlineJSON(w, 200, item.Record)
+				return true
+			case prefix + "/cover":
+				s.serveLocalCover(w, r, item)
+				return true
+			case prefix + "/download":
+				if path := l.localPath(item); path != "" {
+					w.Header().Set("Content-Type", "application/octet-stream")
+					http.ServeFile(w, r, path)
+				} else {
+					http.NotFound(w, r)
+				}
+				return true
+			case prefix + "/annotations":
+				s.listLocalNotes(w, r, id)
+				return true
+			case prefix + "/series/next":
+				offlineJSON(w, 200, map[string]*localRecord{"next": l.nextLocalSeries(item.Record)})
+				return true
+			case prefix + "/copies":
+				offlineJSON(w, 200, emptyOfflinePage())
+				return true
+			case prefix + "/excerpt":
+				var excerpt string
+				if path := l.localPath(item); path != "" {
+					_ = l.reader.InspectWithTextEncoding(r.Context(), source.Locator{Path: path}, item.Record.Format, item.Record.TextEncoding, func(doc *book.Document) error {
+						var err error
+						excerpt, err = reader.Excerpt(r.Context(), doc, 800)
+						return err
+					})
+				}
+				offlineJSON(w, 200, map[string]string{"text": excerpt})
+				return true
+			}
+		}
+	}
+	offlineError(w, 503, "offline", "Это действие доступно после подключения к серверу")
+	return true
+}
+
+func emptyOfflinePage() map[string]any {
+	return map[string]any{"items": []any{}, "total": 0, "limit": 1, "offset": 0}
+}
+
+func (s *readerSession) listLocal(w http.ResponseWriter, r *http.Request, continued bool) {
+	query := r.URL.Query()
+	items := s.local.localBooks(query, continued)
+	limit, offset := boundedInt(query.Get("limit"), 60, 1, 200), boundedInt(query.Get("offset"), 0, 0, 1_000_000)
+	start, end := min(offset, len(items)), min(offset+limit, len(items))
+	offlineJSON(w, 200, map[string]any{"items": items[start:end], "total": len(items), "limit": limit, "offset": offset})
+}
+
+func boundedInt(value string, fallback, low, high int) int {
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return min(max(n, low), high)
+}
+
+func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	items := []localRecord{}
+	var shelf shelfSnapshot
+	var rule *localRule
+	if id := query.Get("collection_id"); id != "" {
+		var ok bool
+		shelf, ok = l.shelf(id)
+		if !ok || shelf.Deleted {
+			return items
+		}
+		if shelf.Collection.Query != "" {
+			conditions, err := url.ParseQuery(strings.TrimPrefix(shelf.Collection.Query, "?"))
+			if err != nil {
+				return items
+			}
+			for key, value := range query {
+				conditions[key] = value
+			}
+			query = conditions
+		}
+	}
+	if raw := query.Get("rules"); raw != "" {
+		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &rule) != nil || rule == nil {
+			return items
+		}
+	}
+	words := strings.Fields(strings.ToLower(query.Get("q")))
+	entryMatches := func(key, value string) bool { return len(query[key]) == 0 || slices.Contains(query[key], value) }
+	aliases := map[string]struct{}{}
+	for _, item := range l.books {
+		if item.RemoteID != "" && l.localPath(item) != "" {
+			aliases[item.RemoteID] = struct{}{}
+		}
+	}
+	for _, b := range l.books {
+		r := b.Record
+		if rule != nil && !rule.matches(b, 1) || r.IndexDeleted && query.Get("include_deleted") != "true" {
+			continue
+		}
+		if shelf.Collection.ID != "" && shelf.Collection.Query == "" && !shelf.includesBook(b) {
+			continue
+		}
+		if _, duplicate := aliases[r.ID]; duplicate {
+			continue
+		}
+		if l.localPath(b) == "" || continued && r.State.Status != "reading" ||
+			!entryMatches("language", r.Metadata.Language) || !entryMatches("format", r.Format) || !entryMatches("status", r.State.Status) ||
+			!entryMatches("series", r.Metadata.Series) || !entryMatches("series_language", r.Metadata.Language) ||
+			!entryMatches("series_author", leadLocalAuthor(r.Metadata)) ||
+			!entryMatches("source_id", r.SourceID) || !entryMatches("favorite", strconv.FormatBool(r.State.Favorite)) {
+			continue
+		}
+		if len(query["author"]) > 0 && !slices.ContainsFunc(r.Metadata.Authors, func(author string) bool { return entryMatches("author", author) }) {
+			continue
+		}
+		if len(query["genre"]) > 0 && !slices.ContainsFunc(r.Metadata.Genres, func(genre string) bool { return slices.Contains(query["genre"], genre) }) {
+			continue
+		}
+		value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
+		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
+			continue
+		}
+		items = append(items, r)
+	}
+	sortOrder := query.Get("sort")
+	slices.SortStableFunc(items, func(a, b localRecord) int {
+		if !continued && sortOrder == "series" {
+			if query.Get("series") != "" {
+				return compareLocalVolume(a, b)
+			}
+			return compareLocalSeries(a, b)
+		}
+		if continued || sortOrder == "progress" {
+			if a.State.UpdatedAt > b.State.UpdatedAt {
+				return -1
+			}
+			if a.State.UpdatedAt < b.State.UpdatedAt {
+				return 1
+			}
+		}
+		if sortOrder == "author" {
+			if result := strings.Compare(strings.ToLower(strings.Join(a.Metadata.Authors, " ")), strings.ToLower(strings.Join(b.Metadata.Authors, " "))); result != 0 {
+				return result
+			}
+		}
+		if (sortOrder == "" || sortOrder == "added") && a.AddedAt != b.AddedAt {
+			if a.AddedAt > b.AddedAt {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Metadata.Title), strings.ToLower(b.Metadata.Title))
+	})
+	return items
+}
+
+func (s *readerSession) localFacets(w http.ResponseWriter) {
+	type facet struct {
+		Value string `json:"value"`
+		Label string `json:"label"`
+		Count int    `json:"count"`
+	}
+	counts := map[string]map[string]int{"languages": {}, "formats": {}, "genres": {}, "statuses": {}, "sources": {}}
+	items := s.local.localBooks(url.Values{}, false)
+	for _, record := range items {
+		counts["languages"][record.Metadata.Language]++
+		counts["formats"][record.Format]++
+		counts["statuses"][record.State.Status]++
+		for _, genre := range record.Metadata.Genres {
+			counts["genres"][genre]++
+		}
+	}
+	out := map[string]any{"total": len(items)}
+	for name, values := range counts {
+		facets := []facet{}
+		for value, count := range values {
+			if value != "" {
+				facets = append(facets, facet{value, value, count})
+			}
+		}
+		out[name] = facets
+	}
+	offlineJSON(w, 200, out)
+}
+
+func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) bool {
+	b, err := s.obtainBook(r.Context(), id, nil)
+	if err != nil {
+		if s.online.Load() && validBookID(id) {
+			return false
+		}
+		offlineError(w, 503, "offline_book", err.Error())
+		return true
+	}
+	l := s.local
+	opened, err := l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
+	if err != nil {
+		if s.online.Load() && !b.Record.DeviceBook {
+			return false
+		}
+		offlineError(w, 400, "invalid_book", err.Error())
+		return true
+	}
+	doc := opened.Document
+	l.mu.Lock()
+	b = l.books[id]
+	if b.Record.State.Status == "unread" || b.Record.State.Status == "" {
+		b.Record.State.Status = "reading"
+		b.Record.State.UpdatedAt = time.Now().UnixMilli()
+		b.Pending = !b.Record.DeviceBook || b.ImportName != ""
+		err = l.setLocked(id, b)
+	}
+	l.mu.Unlock()
+	if err != nil {
+		l.reader.CloseSession(opened.ID)
+		offlineError(w, 500, "storage", "Не удалось записать состояние чтения")
+		return true
+	}
+	s.wakeOffline()
+	position, _ := reader.Restore(doc, b.Record.State.Position)
+	toc := doc.TOC
+	capabilities := doc.Capabilities
+	nativePDF, pdf := opened.Handler.(*pdfandroid.Handler)
+	localText := pdf && nativePDF.SupportsLocalText(r.Context())
+	capabilities.Text = capabilities.Text || localText
+	if doc.Capabilities.Text && !doc.Capabilities.FixedLayout || s.pair.origin != nil && doc.Format == "pdf" && !b.Record.DeviceBook {
+		l.rememberRemoteReader(opened.ID, id, doc.ContentID)
+	}
+	if doc.Format == "pdf" && !b.Record.DeviceBook {
+		if upstream := s.remoteReader(r.Context(), opened.ID); upstream.ID != "" && upstream.Capabilities.Text {
+			capabilities.Text = true
+			if len(upstream.TOC) > 0 {
+				toc = upstream.TOC
+				capabilities.TOC = true
+			}
+		}
+	}
+	if toc == nil {
+		toc = []book.TOCEntry{}
+	}
+	offlineJSON(w, 200, map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
+		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText})
+	return true
+}
+
+func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
+	l := s.local
+	id := r.PathValue("session")
+	if r.Method == http.MethodDelete {
+		s.stopNativeReader(id)
+		l.reader.CloseSession(id)
+		s.closeRemoteReader(r.Context(), id)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	opened, err := l.reader.Get(id)
+	if err != nil {
+		offlineError(w, 404, "not_found", err.Error())
+		return
+	}
+	path := r.URL.Path
+	nativePDF, pdf := opened.Handler.(*pdfandroid.Handler)
+	wantsText := r.PathValue("index") != "" || strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/text")
+	localText := wantsText && pdf && nativePDF.SupportsLocalText(r.Context())
+	if !localText && opened.Document.Format == "pdf" && (r.PathValue("index") != "" || strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/text")) && s.readRemotePDF(w, r, id) {
+		return
+	}
+	switch {
+	case r.PathValue("index") != "":
+		index, err := strconv.Atoi(r.PathValue("index"))
+		if err == nil && index >= 0 && index < len(opened.Document.Chapters) {
+			if localText {
+				page, err := nativePDF.ExtractPageText(r.Context(), opened.Path, index+1)
+				if err != nil {
+					offlineError(w, 422, "pdf_text", err.Error())
+					return
+				}
+				offlineJSON(w, 200, pdfTextChapter(page))
+				return
+			}
+			offlineJSON(w, 200, opened.Document.Chapters[index])
+			return
+		}
+	case r.PathValue("resource") != "":
+		if item, ok := opened.Document.Resources[r.PathValue("resource")]; ok {
+			w.Header().Set("Content-Type", item.MIME)
+			_, _ = w.Write(item.Data)
+			return
+		}
+	case r.PathValue("page") != "":
+		page, err := strconv.Atoi(r.PathValue("page"))
+		if err != nil || page < 1 || page > opened.Document.Pages {
+			break
+		}
+		if strings.HasSuffix(path, "/text") {
+			value, err := l.reader.PageText(r.Context(), id, page)
+			if err == nil {
+				offlineJSON(w, 200, value)
+				return
+			}
+			break
+		}
+		data, mime, err := l.reader.RenderPage(r.Context(), id, page, boundedInt(r.URL.Query().Get("dpi"), 120, 36, 240))
+		if err == nil {
+			w.Header().Set("Content-Type", mime)
+			_, _ = w.Write(data)
+			return
+		}
+	case strings.HasSuffix(path, "/search"):
+		limit := boundedInt(r.URL.Query().Get("limit"), 100, 1, 100)
+		if localText {
+			items, total, err := searchLocalPDF(r.Context(), nativePDF, opened.Path, opened.Document.Pages, r.URL.Query().Get("q"), limit)
+			if err != nil {
+				offlineError(w, 422, "pdf_text", err.Error())
+				return
+			}
+			offlineJSON(w, 200, map[string]any{"items": items, "total": total})
+			return
+		}
+		items, total, err := reader.Search(r.Context(), opened.Document, r.URL.Query().Get("q"), limit)
+		if err == nil {
+			offlineJSON(w, 200, map[string]any{"items": items, "total": total})
+			return
+		}
+	case strings.HasSuffix(path, "/locate"):
+		var pos book.Position
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&pos) == nil {
+			location, err := reader.LocateAnnotation(r.Context(), opened.Document, pos)
+			if err == nil {
+				offlineJSON(w, 200, location)
+				return
+			}
+		}
+	}
+	offlineError(w, 404, "not_found", "Ресурс книги недоступен")
+}

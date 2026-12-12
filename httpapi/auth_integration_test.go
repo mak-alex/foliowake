@@ -1,0 +1,274 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"libreshelf/catalog"
+	"libreshelf/service"
+	"libreshelf/source"
+)
+
+func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	app, err := service.New(ctx, service.Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Close() }()
+	shared, err := app.ImportBook(ctx, "Общая.txt", strings.NewReader("Первое предложение общей книги. Второе предложение."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "owner-test-token-at-least-24-characters"
+	server := httptest.NewTLSServer(NewMobile(app, owner))
+	defer func() { server.Close() }()
+	client := server.Client()
+
+	request := func(method, path, token string, input any, status int, out any) *http.Response {
+		t.Helper()
+		var body io.Reader
+		var content string
+		switch value := input.(type) {
+		case nil:
+		case uploadedBook:
+			body, content = uploadBook(t, value)
+		default:
+			data, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, content = bytes.NewReader(data), "application/json"
+		}
+		req, err := http.NewRequestWithContext(ctx, method, server.URL+"/api/v1"+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		req.Header.Set("X-LibreShelf-Client", "test")
+		req.Header.Set("Content-Type", content)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("%s %s: HTTP %d, ожидалось %d: %s (%v)", method, path, resp.StatusCode, status, data, err)
+		}
+		if out != nil {
+			if err := json.Unmarshal(data, out); err != nil {
+				t.Fatalf("%s %s: %v (%s)", method, path, err, data)
+			}
+		}
+		return resp
+	}
+
+	const password = "Достаточно-сложный-пароль"
+	register := func(nickname string) catalog.ProfileSession {
+		t.Helper()
+		var invite catalog.ProfileInvite
+		request("POST", "/auth/invites", owner, nil, 200, &invite)
+		input := map[string]string{"invite": invite.Invite, "nickname": nickname, "email": nickname + "@example.test", "password": password}
+		var session catalog.ProfileSession
+		request("POST", "/auth/register", "", input, 200, &session)
+		request("POST", "/auth/register", "", input, 400, nil)
+		return session
+	}
+
+	first := register("ReaderOne")
+	second := register("ReaderTwo")
+	id := "/books/" + shared.ID
+	request("POST", "/auth/invites", first.Token, nil, 403, nil)
+	request("POST", "/maintenance/enrich", first.Token, nil, 403, nil)
+	request("PATCH", id+"/state", owner, map[string]any{"status": "finished"}, 200, nil)
+	request("PATCH", id+"/state", first.Token, map[string]any{"status": "reading", "favorite": true}, 200, nil)
+	request("PATCH", id+"/state", first.Token, map[string]any{"favorite": false, "state_updated_at_base": 0}, 409, nil)
+	for _, want := range []struct{ token, status string }{{owner, "finished"}, {first.Token, "reading"}, {second.Token, "unread"}} {
+		var rec catalog.Record
+		request("GET", id, want.token, nil, 200, &rec)
+		if rec.State.Status != want.status {
+			t.Fatalf("статус %q, ожидался %q", rec.State.Status, want.status)
+		}
+	}
+	var note catalog.Annotation
+	request("POST", id+"/annotations", first.Token, map[string]string{"kind": "note", "text": "Моя личная заметка."}, 200, &note)
+	request("PATCH", "/annotations/"+note.ID, second.Token, map[string]string{"text": "Чужая правка"}, 404, nil)
+	request("PATCH", "/annotations/"+note.ID, first.Token, map[string]any{"text": "Устаревшая правка", "updated_at_base": 0}, 409, nil)
+	var secondNotes struct{ Items []catalog.Annotation }
+	request("GET", "/annotations", second.Token, nil, 200, &secondNotes)
+	if len(secondNotes.Items) != 0 {
+		t.Fatal("чужая заметка попала в профиль")
+	}
+	var shelf catalog.Collection
+	request("POST", "/collections", first.Token, map[string]string{"name": "Личная полка"}, 200, &shelf)
+	request("POST", "/collections/"+shelf.ID+"/books", first.Token, map[string]any{"book_ids": []string{shared.ID}}, 200, nil)
+	var books catalog.Page[catalog.Record]
+	request("GET", "/books?collection_id="+shelf.ID, second.Token, nil, 200, &books)
+	if books.Total != 0 {
+		t.Fatal("чужая полка доступна по идентификатору")
+	}
+
+	const secretBook = "СекретнаяКнига"
+	var imported struct {
+		Items    []service.ImportedBook
+		Problems []string
+	}
+	request("POST", "/imports/books", first.Token, uploadedBook{secretBook + ".txt", "Уникальный текст личного файла для проверки приватной загрузки."}, 200, &imported)
+	if len(imported.Items) != 1 || len(imported.Problems) != 0 {
+		t.Fatalf("частная книга не добавлена: %+v", imported)
+	}
+	importedBook := imported.Items[0]
+	if !strings.HasPrefix(importedBook.Location.Archive, filepath.Join(dir, "imports", "members", first.Profile.ID)+string(filepath.Separator)) {
+		t.Fatalf("неверный личный архив: %s", importedBook.Location.Archive)
+	}
+	privateID := "/books/" + importedBook.ID
+	request("GET", privateID, first.Token, nil, 200, nil)
+	request("GET", privateID, second.Token, nil, 404, nil)
+	request("GET", privateID, owner, nil, 404, nil)
+	request("GET", "/books?q="+secretBook, second.Token, nil, 200, &books)
+	if books.Total != 0 {
+		t.Fatal("чужая книга появилась в поиске")
+	}
+	const pageQuery = "/books?sort=title&limit=1&offset=1"
+	request("GET", pageQuery, first.Token, nil, 200, &books)
+	var preview struct {
+		Items []catalog.Record `json:"items"`
+		Total *int64           `json:"total"`
+	}
+	request("GET", pageQuery+"&count=false", first.Token, nil, 200, &preview)
+	if books.Total != 2 || len(books.Items) != 1 || preview.Total != nil || len(preview.Items) != 1 || preview.Items[0].ID != books.Items[0].ID {
+		t.Fatalf("предпросмотр выдачи расходится со страницей: %v, %v", books, preview)
+	}
+	request("GET", pageQuery+"&count=false", second.Token, nil, 200, &preview)
+	if len(preview.Items) != 0 {
+		t.Fatal("чужая книга появилась в предпросмотре выдачи")
+	}
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: filepath.Join(dir, "imports"),
+		Name: "Обход родительской папки", Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := app.Jobs.Wait(ctx, scan.ID); err != nil || result.State != "completed" {
+		t.Fatalf("не завершился рекурсивный обход: %+v, %v", result, err)
+	}
+	request("GET", "/books?q="+secretBook, second.Token, nil, 200, &books)
+	if books.Total != 0 {
+		t.Fatal("общий обход раскрывает файлы из личных архивов")
+	}
+	var opened service.ReadingSession
+	request("POST", privateID+"/open", first.Token, nil, 200, &opened)
+	chapter := fmt.Sprintf("/reader/%s/chapters/0", opened.ID)
+	request("GET", chapter, first.Token, nil, 200, nil)
+	request("GET", chapter, second.Token, nil, 400, nil)
+	request("POST", "/reader/"+opened.ID+"/narration", second.Token, narrationRange{End: 12}, 404, nil)
+	request("POST", "/reader/"+opened.ID+"/narration", first.Token, map[string]any{"end": 12, "text": "Произвольный ввод"}, 400, nil)
+	request("DELETE", "/reader/"+opened.ID, second.Token, nil, 200, nil)
+	request("GET", chapter, first.Token, nil, 200, nil)
+
+	var setup catalog.TOTPSetup
+	request("POST", "/auth/totp/setup", first.Token, map[string]string{"password": password}, 200, &setup)
+	if !strings.HasPrefix(setup.URI, "otpauth://totp/") {
+		t.Fatalf("неверный URI настройки: %s", setup.URI)
+	}
+	step := time.Now().Unix() / 30
+	request("POST", "/auth/totp/enable", first.Token, map[string]string{"code": profileTestTOTP(t, setup.Secret, step)}, 200, nil)
+	body := map[string]any{"login": strings.ToLower(first.Profile.Email), "password": password}
+	var challenge struct{ Code string }
+	request("POST", "/auth/login", "", body, 401, &challenge)
+	if challenge.Code != "totp_required" {
+		t.Fatalf("нет запроса второго фактора: %q", challenge.Code)
+	}
+	body["code"] = profileTestTOTP(t, setup.Secret, step+1)
+	var authenticated catalog.ProfileSession
+	request("POST", "/auth/login", "", body, 200, &authenticated)
+	request("POST", "/auth/login", "", body, 401, nil)
+	if authenticated.Profile.ID != first.Profile.ID || !authenticated.Profile.TwoFactor {
+		t.Fatalf("неверная подтверждённая учётная запись: %+v", authenticated.Profile)
+	}
+
+	login := map[string]any{"login": second.Profile.Nickname, "password": password, "cookie": true}
+	response := request("POST", "/auth/login", "", login, 200, &authenticated)
+	cookies := response.Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || authenticated.Token != "" {
+		t.Fatal("веб-сеанс не защищён флагами cookie или раскрывает токен")
+	}
+
+	plain := httptest.NewRequest("POST", "http://192.168.1.20:7410/api/v1/auth/login", strings.NewReader("{}"))
+	plain.RemoteAddr = "192.168.1.21:60000"
+	plain.Header.Set("X-LibreShelf-Client", "test")
+	plainResponse := httptest.NewRecorder()
+	NewMobile(app, owner).ServeHTTP(plainResponse, plain)
+	if plainResponse.Code != 403 || !strings.Contains(plainResponse.Body.String(), "upgrade_required") {
+		t.Fatalf("незащищённый вход не заблокирован: %d %s", plainResponse.Code, plainResponse.Body.String())
+	}
+
+	server.Close()
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	app, err = service.New(ctx, service.Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server = httptest.NewTLSServer(NewMobile(app, owner))
+	client = server.Client()
+	request("GET", "/auth/profile", first.Token, nil, 200, nil)
+	request("GET", privateID, first.Token, nil, 200, nil)
+	request("POST", "/auth/logout", first.Token, nil, 200, nil)
+	request("GET", "/auth/profile", first.Token, nil, 401, nil)
+}
+
+type uploadedBook struct{ name, text string }
+
+func uploadBook(t *testing.T, book uploadedBook) (io.Reader, string) {
+	t.Helper()
+	b := new(bytes.Buffer)
+	writer := multipart.NewWriter(b)
+	part, err := writer.CreateFormFile("files", book.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, book.text); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b, writer.FormDataContentType()
+}
+
+func profileTestTOTP(t *testing.T, secret string, step int64) string {
+	t.Helper()
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counter [8]byte
+	binary.BigEndian.PutUint64(counter[:], uint64(step))
+	mac := hmac.New(sha1.New, key)
+	mac.Write(counter[:])
+	code := mac.Sum(nil)
+	offset := code[len(code)-1] & 15
+	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(code[offset:])&0x7fffffff)%1000000)
+}

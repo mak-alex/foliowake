@@ -1,0 +1,367 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"libreshelf/book"
+)
+
+type localAnnotation struct {
+	ID        string        `json:"id"`
+	BookID    string        `json:"book_id"`
+	BookTitle string        `json:"book_title"`
+	Kind      string        `json:"kind"`
+	Title     string        `json:"title"`
+	Text      string        `json:"text"`
+	Color     string        `json:"color"`
+	Tags      []string      `json:"tags,omitempty"`
+	Position  book.Position `json:"position"`
+	CreatedAt int64         `json:"created_at"`
+	UpdatedAt int64         `json:"updated_at"`
+}
+
+type localNoteChange struct {
+	Base     int64            `json:"base"`
+	Revision int64            `json:"revision"`
+	Delete   bool             `json:"delete,omitempty"`
+	Conflict bool             `json:"conflict,omitempty"`
+	Server   *localAnnotation `json:"server,omitempty"`
+}
+
+type annotationPage struct {
+	Items []localAnnotation `json:"items"`
+}
+
+func localAnnotations(b localBook) []localAnnotation {
+	var page annotationPage
+	_ = json.Unmarshal(b.Notes, &page)
+	return page.Items
+}
+
+func annotationIndex(items []localAnnotation, id string) int {
+	return slices.IndexFunc(items, func(item localAnnotation) bool { return item.ID == id })
+}
+
+func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool {
+	path, id := r.URL.Path, r.PathValue("id")
+	if id == "" {
+		return false
+	}
+	if path == "/api/v1/books/"+id+"/annotations" {
+		item, cached := s.local.get(id)
+		if !cached {
+			return false
+		}
+		if r.Method == http.MethodPost {
+			return s.changeLocalNote(w, r, id, "")
+		}
+		if item.Record.DeviceBook || len(item.NoteChanges) != 0 || !s.online.Load() {
+			s.listLocalNotes(w, r, id)
+			return true
+		}
+		return false
+	}
+	if strings.HasPrefix(path, "/api/v1/annotations/") {
+		return s.changeLocalNote(w, r, "", id)
+	}
+	return false
+}
+
+func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, id string) {
+	l := s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	query := r.URL.Query()
+	if id == "" {
+		id = query.Get("book_id")
+	}
+	kind, term, tag := query.Get("kind"), strings.ToLower(query.Get("q")), query.Get("tag")
+	items := []localAnnotation{}
+	for key, b := range l.books {
+		if id != "" && id != key {
+			continue
+		}
+		for _, note := range localAnnotations(b) {
+			if (kind == "" || note.Kind == kind) && (tag == "" || slices.ContainsFunc(note.Tags, func(value string) bool { return strings.EqualFold(tag, value) })) &&
+				strings.Contains(strings.ToLower(note.Title+" "+note.Text+" "+note.BookTitle+" "+strings.Join(note.Tags, " ")), term) {
+				items = append(items, note)
+			}
+		}
+	}
+	slices.SortFunc(items, func(a, b localAnnotation) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
+	if r.URL.Path == "/api/v1/annotations/export" {
+		if query.Get("format") == "json" {
+			w.Header().Set("Content-Disposition", `attachment; filename="libreshelf-notes.json"`)
+			offlineJSON(w, 200, items)
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="libreshelf-notes.md"`)
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = io.WriteString(w, "# Заметки LibreShelf\n\n")
+		for _, note := range items {
+			_, _ = fmt.Fprintf(w, "## %s — %s\n\n%s\n\n%s\n\n", note.BookTitle, note.Title, note.Position.Quote, note.Text)
+		}
+		return
+	}
+	offlineJSON(w, 200, annotationPage{Items: items})
+}
+
+func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, bookID, noteID string) bool {
+	l := s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var item localBook
+	var index = -1
+	var items []localAnnotation
+	if bookID != "" {
+		item = l.books[bookID]
+		items = localAnnotations(item)
+	} else {
+		for id, saved := range l.books {
+			notes := localAnnotations(saved)
+			if at := annotationIndex(notes, noteID); at >= 0 {
+				bookID, item, items, index = id, saved, notes, at
+				break
+			}
+		}
+	}
+	if bookID == "" || item.Record.ID == "" {
+		return false
+	}
+	if len(items) >= 10000 && index == -1 {
+		offlineError(w, 400, "invalid_request", "Достигнут предел количества заметок книги")
+		return true
+	}
+	now := time.Now().UnixMilli()
+	var original localAnnotation
+	if index >= 0 {
+		original = items[index]
+	} else {
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			offlineError(w, 500, "storage", "Не удалось создать идентификатор заметки")
+			return true
+		}
+		noteID = hex.EncodeToString(random[:])
+	}
+	change, pending := item.NoteChanges[noteID]
+	if !pending {
+		change.Base = original.UpdatedAt
+	}
+	change.Revision = max(max(change.Revision, original.UpdatedAt)+1, now)
+	change.Delete = r.Method == http.MethodDelete
+	note := original
+	if change.Delete {
+		items = slices.Delete(items, index, index+1)
+	} else {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+		var err error
+		if strings.HasSuffix(r.URL.Path, "/position") {
+			err = decoder.Decode(&note.Position)
+		} else {
+			err = decoder.Decode(&note)
+		}
+		if err != nil || !validateLocalNote(&note) {
+			offlineError(w, 400, "invalid_request", "Некорректные сведения заметки")
+			return true
+		}
+		note.ID, note.BookID, note.BookTitle = noteID, bookID, item.Record.Metadata.Title
+		note.CreatedAt, note.UpdatedAt = original.CreatedAt, change.Revision
+		if index < 0 {
+			note.CreatedAt = now
+			items = append(items, note)
+		} else {
+			items[index] = note
+		}
+	}
+	if !item.Record.DeviceBook || item.ImportName != "" {
+		item.NoteChanges = maps.Clone(item.NoteChanges)
+		if item.NoteChanges == nil {
+			item.NoteChanges = map[string]localNoteChange{}
+		}
+		item.NoteChanges[noteID] = change
+	}
+	item.Notes, _ = json.Marshal(annotationPage{Items: items})
+	if len(item.Notes) > 8<<20 {
+		offlineError(w, 400, "invalid_request", "Достигнут предел размера заметок книги")
+		return true
+	}
+	if err := l.setLocked(bookID, item); err != nil {
+		offlineError(w, 500, "storage", "Не удалось записать заметку на устройстве")
+		return true
+	}
+	s.wakeOffline()
+	if change.Delete || strings.HasSuffix(r.URL.Path, "/position") {
+		offlineJSON(w, 200, map[string]bool{"ok": true})
+	} else {
+		offlineJSON(w, 200, note)
+	}
+	return true
+}
+
+func validateLocalNote(note *localAnnotation) bool {
+	if !slices.Contains([]string{"bookmark", "note", "highlight"}, note.Kind) || len(note.Title) > 4096 || len(note.Text) > 1<<20 || len(note.Tags) > 16 || len(note.Color) > 64 {
+		return false
+	}
+	p := note.Position
+	if p.Chapter < 0 || p.Block < 0 || p.Offset < 0 || p.Page < 0 || p.Fraction < 0 || p.Fraction > 1 || len(p.Quote) > 8192 {
+		return false
+	}
+	tags := make([]string, 0, len(note.Tags))
+	for _, value := range note.Tags {
+		value = strings.TrimSpace(value)
+		if len([]rune(value)) > 48 || strings.ContainsRune(value, ',') || strings.ContainsFunc(value, unicode.IsControl) {
+			return false
+		}
+		if value != "" && !slices.ContainsFunc(tags, func(tag string) bool { return strings.EqualFold(tag, value) }) {
+			tags = append(tags, value)
+		}
+	}
+	note.Tags = tags
+	if note.Color == "" {
+		note.Color = "blue"
+	}
+	return true
+}
+
+func (s *readerSession) syncLocalNotes() {
+	type pair struct{ book, note string }
+	l := s.local
+	l.mu.Lock()
+	var dirty []pair
+	for id, b := range l.books {
+		if b.remoteID() == "" {
+			continue
+		}
+		for noteID, change := range b.NoteChanges {
+			if !change.Conflict && len(dirty) < 50 {
+				dirty = append(dirty, pair{id, noteID})
+			}
+		}
+	}
+	l.mu.Unlock()
+	for _, entry := range dirty {
+		if s.ctx.Err() != nil || !s.online.Load() {
+			return
+		}
+		s.syncLocalNote(entry.book, entry.note)
+	}
+}
+
+func (s *readerSession) syncLocalNote(id, noteID string) {
+	l := s.local
+	b, exists := l.get(id)
+	change, pending := b.NoteChanges[noteID]
+	if !exists || !pending || change.Conflict {
+		return
+	}
+	remoteID := b.remoteID()
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	items := localAnnotations(b)
+	index := annotationIndex(items, noteID)
+	method, path, query := http.MethodPatch, "/api/v1/annotations/"+noteID, ""
+	var body io.Reader
+	if change.Delete {
+		method = http.MethodDelete
+		if change.Base != 0 {
+			query = "updated_at_base=" + strconv.FormatInt(change.Base, 10)
+		}
+	} else {
+		if index < 0 {
+			return
+		}
+		if change.Base == 0 {
+			method, path = http.MethodPost, "/api/v1/books/"+remoteID+"/annotations"
+		}
+		note := items[index]
+		note.BookID = remoteID
+		encoded, _ := json.Marshal(struct {
+			localAnnotation
+			Base int64 `json:"updated_at_base,omitempty"`
+		}{note, change.Base})
+		body = bytes.NewReader(encoded)
+	}
+	response, err := s.upstream(ctx, method, path, query, body)
+	if err != nil {
+		return
+	}
+	defer response.Body.Close()
+	code := response.StatusCode
+	var remote *localAnnotation
+	if code == http.StatusConflict || code == http.StatusNotFound && !change.Delete {
+		var page annotationPage
+		if s.fetchJSON(ctx, "/api/v1/books/"+remoteID+"/annotations", "", &page) != nil {
+			return
+		}
+		if at := annotationIndex(page.Items, noteID); at >= 0 {
+			remote = &page.Items[at]
+		}
+		if change.Delete && remote == nil || !change.Delete && remote != nil && sameLocalNote(items[index], *remote) {
+			code = http.StatusOK
+		} else {
+			code = http.StatusConflict
+		}
+	} else if !change.Delete && code == http.StatusOK {
+		remote = &localAnnotation{}
+		if json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(remote) != nil || remote.ID != noteID || remote.BookID != remoteID {
+			return
+		}
+		if change.Base == 0 && !sameLocalNote(items[index], *remote) {
+			code = http.StatusConflict
+		}
+	}
+	if code != http.StatusOK && code != http.StatusNoContent && code != http.StatusConflict && !(code == http.StatusNotFound && change.Delete) {
+		return
+	}
+	if remote != nil {
+		remote.BookID = id
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	current := l.books[id]
+	next, pending := current.NoteChanges[noteID]
+	if !pending || next.Base != change.Base || next.Conflict {
+		return
+	}
+	current.NoteChanges = maps.Clone(current.NoteChanges)
+	if code == http.StatusConflict {
+		next.Conflict, next.Server = true, remote
+		current.NoteChanges[noteID] = next
+	} else if next.Revision != change.Revision {
+		if remote != nil {
+			next.Base = remote.UpdatedAt
+		} else {
+			next.Base = 0
+		}
+		current.NoteChanges[noteID] = next
+	} else {
+		delete(current.NoteChanges, noteID)
+		if remote != nil && !change.Delete {
+			items = localAnnotations(current)
+			if at := annotationIndex(items, noteID); at >= 0 {
+				items[at] = *remote
+				current.Notes, _ = json.Marshal(annotationPage{Items: items})
+			}
+		}
+	}
+	_ = l.setLocked(id, current)
+}
+
+func sameLocalNote(a, b localAnnotation) bool {
+	return a.Kind == b.Kind && a.Title == b.Title && a.Text == b.Text && a.Color == b.Color && a.Position == b.Position && slices.Equal(a.Tags, b.Tags)
+}

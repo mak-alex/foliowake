@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"libreshelf/book"
+	"libreshelf/source"
+)
+
+func (s *readerSession) prefetchReading() bool {
+	var page struct {
+		Items []localRecord `json:"items"`
+	}
+	if err := s.fetchJSON(s.ctx, "/api/v1/reading/continue", "limit="+strconv.Itoa(offlineReadAhead), &page); err != nil {
+		return true
+	}
+	for _, record := range page.Items {
+		if err := s.ctx.Err(); err != nil {
+			return true
+		}
+		if record.Location.URL != "" || localBookName(record.ID, record.Format) == "" {
+			continue
+		}
+		if saved, ok := s.local.get(record.ID); ok && s.local.localPath(saved) != "" {
+			s.observeRemote(record)
+			if len(saved.Notes) == 0 {
+				s.saveBookCover(s.ctx, record.ID)
+				s.saveBookNotes(s.ctx, record.ID)
+			}
+			continue
+		}
+		if _, err := s.obtainBook(s.ctx, record.ID, &record); err == nil {
+			s.saveBookCover(s.ctx, record.ID)
+			s.saveBookNotes(s.ctx, record.ID)
+			return false
+		}
+	}
+	return true
+}
+
+func (s *readerSession) obtainBook(ctx context.Context, id string, record *localRecord) (localBook, error) {
+	if !validBookID(id) {
+		return localBook{}, errors.New("некорректный идентификатор книги")
+	}
+	l := s.local
+	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
+		return saved, nil
+	}
+	if s.pair.origin == nil {
+		return localBook{}, errors.New("книга ещё не сохранена на устройстве")
+	}
+	select {
+	case l.downloadSlot <- struct{}{}:
+		defer func() { <-l.downloadSlot }()
+	case <-ctx.Done():
+		return localBook{}, ctx.Err()
+	}
+	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
+		return saved, nil
+	}
+	var downloaded localRecord
+	if record == nil {
+		if err := s.fetchJSON(ctx, "/api/v1/books/"+id, "", &downloaded); err != nil {
+			return localBook{}, errors.New("книга ещё не сохранена на устройстве")
+		}
+	} else {
+		downloaded = *record
+	}
+	name := localBookName(id, downloaded.Format)
+	if id != downloaded.ID || name == "" || downloaded.Location.URL != "" {
+		return localBook{}, errors.New("сервер не предоставил файл книги")
+	}
+	if _, err := l.formats.ForFormat(downloaded.Format); err != nil {
+		return localBook{}, err
+	}
+	limit := l.freeSpace()
+	if limit <= 0 || downloaded.Size > limit {
+		return localBook{}, errors.New("закончился объём, выделенный для книг на устройстве")
+	}
+	result, err := s.upstream(ctx, http.MethodGet, "/api/v1/books/"+id+"/download", "", nil)
+	if err != nil {
+		return localBook{}, err
+	}
+	defer result.Body.Close()
+	if result.StatusCode != http.StatusOK || result.ContentLength > limit {
+		return localBook{}, errors.New("сервер не предоставил файл книги или превышен лимит размера")
+	}
+	n, err := atomicOfflineFile(l.dir, name, result.Body, limit)
+	if err != nil {
+		return localBook{}, err
+	}
+	downloaded.Location.Path, downloaded.Location.Archive = "", ""
+	downloaded.Location.Member, downloaded.Location.URL = "", ""
+	downloaded.Availability, downloaded.Downloaded, downloaded.DeviceBook = "present", true, false
+	b := localBook{Record: downloaded, Bytes: n, Remote: downloaded.State}
+	l.mu.Lock()
+	if previous, ok := l.books[id]; ok && previous.Pending {
+		b.Record.State = previous.Record.State
+		b.Remote, b.Pending, b.Conflict = previous.Remote, previous.Pending, previous.Conflict
+	}
+	err = l.setLocked(id, b)
+	l.mu.Unlock()
+	if err != nil {
+		_ = os.Remove(filepath.Join(l.dir, name))
+		return localBook{}, err
+	}
+	return b, nil
+}
+
+func (s *readerSession) saveBookCover(ctx context.Context, id string) {
+	if saved, ok := s.local.get(id); !ok || saved.CoverMIME != "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	r, err := s.upstream(ctx, http.MethodGet, "/api/v1/books/"+id+"/cover", "", nil)
+	if err != nil {
+		return
+	}
+	defer r.Body.Close()
+	mime := r.Header.Get("Content-Type")
+	switch mime {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+	default:
+		return
+	}
+	if r.StatusCode != http.StatusOK {
+		return
+	}
+	l := s.local
+	if _, err = atomicOfflineFile(l.dir, localBookName(id, "cover"), r.Body, offlineCoverBytes); err != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.books[id]; ok {
+		b.CoverMIME = mime
+		_ = l.setLocked(id, b)
+	}
+}
+
+func (l *localLibrary) freeSpace() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	free := int64(offlineDiskBytes)
+	for _, b := range l.deviceBooks {
+		free -= b.Bytes
+	}
+	for _, b := range l.books {
+		if !b.Record.DeviceBook {
+			free -= b.Bytes
+		}
+	}
+	return min(free, offlineBookBytes)
+}
+
+func (s *readerSession) importLocal(ctx context.Context, path, name string) (string, error) {
+	id, _, err := s.importLocalBook(ctx, path, name, book.Metadata{})
+	return id, err
+}
+
+func (s *readerSession) importLocalBook(ctx context.Context, path, name string, opds book.Metadata) (string, bool, error) {
+	if s.local == nil {
+		return "", false, errors.New("локальная библиотека недоступна")
+	}
+	if name == "" {
+		name = filepath.Base(path)
+	}
+	l := s.local
+	handler, err := l.formats.ForPath(name)
+	if err != nil {
+		return "", false, err
+	}
+	input, err := os.Open(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer input.Close()
+	info, err := input.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > offlineBookBytes {
+		return "", false, errors.New("файл отсутствует, пуст или превышает ограничение размера")
+	}
+	select {
+	case l.downloadSlot <- struct{}{}:
+		defer func() { <-l.downloadSlot }()
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, "libreshelf-device\x00")
+	var contents io.Writer = digest
+	var unlinkedDigest hash.Hash
+	if s.pair.origin != nil {
+		_, _ = io.WriteString(digest, l.profileKey+"\x00")
+		unlinkedDigest = sha256.New()
+		_, _ = io.WriteString(unlinkedDigest, "libreshelf-device\x00")
+		contents = io.MultiWriter(digest, unlinkedDigest)
+	}
+	if _, err = io.Copy(contents, source.LimitReadCloser(ctx, input, offlineBookBytes)); err != nil {
+		return "", false, err
+	}
+	id := hex.EncodeToString(digest.Sum(nil)[:16])
+	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
+		return id, true, nil
+	}
+	if unlinkedDigest != nil {
+		unlinkedID := hex.EncodeToString(unlinkedDigest.Sum(nil)[:16])
+		if saved, ok := l.get(unlinkedID); ok && l.localPath(saved) != "" {
+			return unlinkedID, true, nil
+		}
+	}
+	if _, err = input.Seek(0, io.SeekStart); err != nil {
+		return "", false, err
+	}
+	if info.Size() > l.freeSpace() {
+		return "", false, errors.New("закончился объём, выделенный для книг на устройстве")
+	}
+	var metadata book.Metadata
+	var cover book.Resource
+	inspector, inspectCover := handler.(coverInspector)
+	if inspectCover {
+		metadata, cover, err = inspector.InspectWithCover(ctx, path, offlineCoverBytes)
+		cover = checkedOfflineCover(cover)
+		metadata.CoverID = cover.ID
+	} else {
+		metadata, err = handler.Inspect(ctx, path)
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("не удалось прочитать книгу: %w", err)
+	}
+	if err = ctx.Err(); err != nil {
+		return "", false, err
+	}
+	n := localBookName(id, handler.ID())
+	bytes, err := atomicOfflineFile(l.deviceDir, n, input, l.freeSpace())
+	if err != nil {
+		return "", false, err
+	}
+	if opds.Title != "" && handler.ID() == "txt" {
+		metadata.Title = opds.Title
+	}
+	if metadata.Title == "" {
+		metadata.Title = name
+		if opds.Title != "" {
+			metadata.Title = opds.Title
+		}
+	}
+	if len(metadata.Authors) == 0 {
+		metadata.Authors = opds.Authors
+	}
+	if metadata.Description == "" {
+		metadata.Description = opds.Description
+	}
+	b := localBook{Bytes: bytes, ImportName: filepath.Base(name), Remote: recordState{Status: "unread"}, Record: localRecord{ID: id, Format: handler.ID(), Metadata: metadata, Availability: "present", Downloaded: true, DeviceBook: true,
+		Size: bytes, AddedAt: time.Now().UnixMilli(), State: recordState{Status: "unread"}}}
+	if s.pair.origin != nil {
+		b.ImportTarget = l.profileKey
+	}
+	if inspectCover {
+		l.storeOfflineCover(&b, cover)
+	}
+	l.mu.Lock()
+	err = l.setLocked(id, b)
+	l.mu.Unlock()
+	if err != nil {
+		_ = os.Remove(filepath.Join(l.deviceDir, n))
+		if b.CoverMIME != "" {
+			_ = os.Remove(filepath.Join(l.deviceDir, localBookName(id, "cover")))
+		}
+		return "", false, err
+	}
+	s.wakeOffline()
+	return id, false, nil
+}
+
+func (s *readerSession) saveBookNotes(ctx context.Context, id string) {
+	var notes json.RawMessage
+	if err := s.fetchJSON(ctx, "/api/v1/books/"+id+"/annotations", "", &notes); err != nil {
+		return
+	}
+	s.cacheBookNotes(id, notes)
+}
+
+func (s *readerSession) cacheBookNotes(id string, notes []byte) {
+	var page annotationPage
+	if err := json.Unmarshal(notes, &page); err != nil {
+		return
+	}
+	l := s.local
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for key, b := range l.books {
+		if b.remoteID() != id || len(b.NoteChanges) != 0 {
+			continue
+		}
+		for index := range page.Items {
+			page.Items[index].BookID = key
+		}
+		b.Notes, _ = json.Marshal(page)
+		_ = l.setLocked(key, b)
+	}
+}

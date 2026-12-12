@@ -1,0 +1,222 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"libreshelf/book"
+)
+
+func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
+	const remoteID = "01020304050607080900112233445566"
+	const contents = "Книга без подключения.\n\nВы нашли продолжение."
+	state := recordState{Status: "unread"}
+	var lock sync.Mutex
+	var online bool
+	var uploads int
+	var shelf localCollection
+	var member string
+	var note localAnnotation
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		defer lock.Unlock()
+		if !online {
+			w.WriteHeader(503)
+			return
+		}
+		record := localRecord{ID: remoteID, State: state, Format: "txt"}
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true})
+		case "/api/v1/imports/books":
+			if r.Header.Get("Authorization") != "Bearer first-profile-token" {
+				t.Error("книга отправлена другому читателю")
+				w.WriteHeader(403)
+				return
+			}
+			form, err := r.MultipartReader()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			part, err := form.NextPart()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			data, err := io.ReadAll(part)
+			if err != nil || part.FormName() != "files" || part.FileName() != "Книга.txt" || string(data) != contents {
+				t.Errorf("оригинал: %s, %s, %v", part.FileName(), data, err)
+			}
+			uploads++
+			if uploads == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []localRecord{record}})
+		case "/api/v1/books/" + remoteID + "/state":
+			var p localPatch
+			if json.NewDecoder(r.Body).Decode(&p) != nil || p.Position == nil || p.Base == nil || *p.Base != state.Position || p.Status == nil || *p.Status != "reading" || p.StateUpdatedAtBase == nil || *p.StateUpdatedAtBase != state.UpdatedAt {
+				t.Errorf("сервер должен получить позицию и статус с проверкой исходного состояния: %+v", p)
+				w.WriteHeader(409)
+				return
+			}
+			state.Position, state.Status, state.UpdatedAt = *p.Position, *p.Status, 1
+			record.State = state
+			_ = json.NewEncoder(w).Encode(record)
+		case "/api/v1/books/" + remoteID + "/annotations":
+			if r.Method == http.MethodPost {
+				if err := json.NewDecoder(r.Body).Decode(&note); err != nil || !validBookID(note.ID) || note.BookID != remoteID {
+					t.Errorf("заметка отправлена без своей книги: %+v (%v)", note, err)
+					w.WriteHeader(400)
+					return
+				}
+				note.UpdatedAt = 3
+				_ = json.NewEncoder(w).Encode(note)
+				return
+			}
+			items := []localAnnotation{}
+			if note.ID != "" {
+				items = append(items, note)
+			}
+			_ = json.NewEncoder(w).Encode(annotationPage{Items: items})
+		case "/api/v1/collections":
+			if r.Method == http.MethodPost {
+				var payload struct {
+					localCollection
+					Absent bool `json:"expected_absent"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !payload.Absent || !validBookID(payload.ID) {
+					t.Errorf("полка отправлена без проверки идентификатора: %+v (%v)", payload, err)
+					w.WriteHeader(400)
+					return
+				}
+				if shelf.ID != "" {
+					w.WriteHeader(409)
+					return
+				}
+				shelf = payload.localCollection
+				_ = json.NewEncoder(w).Encode(shelf)
+				return
+			}
+			items := []localCollection{}
+			if shelf.ID != "" {
+				items = append(items, shelf)
+			}
+			_ = json.NewEncoder(w).Encode(shelfPage{Items: items})
+		case "/api/v1/collections/members":
+			items := map[string][]string{}
+			if member != "" {
+				items[shelf.ID] = []string{member}
+			}
+			_ = json.NewEncoder(w).Encode(items)
+		default:
+			if shelf.ID != "" && r.URL.Path == "/api/v1/collections/"+shelf.ID+"/books" {
+				var payload struct {
+					IDs []string `json:"book_ids"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload.IDs) != 1 || payload.IDs[0] != remoteID {
+					t.Errorf("в полке неправильный идентификатор книги: %+v (%v)", payload, err)
+					w.WriteHeader(400)
+					return
+				}
+				member = remoteID
+				_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(p pairing) *readerSession {
+		t.Helper()
+		session, err := newOfflineSession(t.Context(), p, server.Client(), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(session.close)
+		return session
+	}
+	request := func(s *readerSession, method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(method, s.androidOrigin()+path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s %s: %d, %s", method, path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	local := open(pairing{})
+	path := filepath.Join(t.TempDir(), "temporary")
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := local.importLocal(t.Context(), path, "Книга.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	position := book.Position{Block: 1, Fraction: .5, ContentID: "document"}
+	p, _ := json.Marshal(map[string]any{"position": position, "status": "reading"})
+	request(local, "PATCH", "/api/v1/books/"+id+"/state", string(p), 200)
+	noteResponse := request(local, "POST", "/api/v1/books/"+id+"/annotations", `{"kind":"note","text":"С телефона"}`, 200)
+	var localNote localAnnotation
+	if err := json.Unmarshal(noteResponse.Body.Bytes(), &localNote); err != nil || !validBookID(localNote.ID) {
+		t.Fatalf("заметка: %s (%v)", noteResponse.Body, err)
+	}
+	request(local, "PATCH", "/api/v1/annotations/"+localNote.ID, `{"text":"С телефона после правки"}`, 200)
+	shelfResponse := request(local, "POST", "/api/v1/collections", `{"name":"Офлайн-полка"}`, 200)
+	var localShelf localCollection
+	if err := json.Unmarshal(shelfResponse.Body.Bytes(), &localShelf); err != nil || !validBookID(localShelf.ID) {
+		t.Fatalf("полка: %s (%v)", shelfResponse.Body, err)
+	}
+	request(local, "POST", "/api/v1/collections/"+localShelf.ID+"/books", `{"book_ids":["`+id+`"]}`, 200)
+	if w := request(local, "GET", "/api/v1/books?collection_id="+localShelf.ID, "", 200); !strings.Contains(w.Body.String(), id) {
+		t.Fatal(w.Body.String())
+	}
+	local.close()
+	first := pairing{origin: origin, token: "first-profile-token", accountID: "first-profile"}
+	profile := open(first)
+	lock.Lock()
+	online = true
+	lock.Unlock()
+	profile.syncOffline()
+	profile.close()
+	profile = open(first)
+	profile.syncOffline()
+	profile.syncOffline()
+	lock.Lock()
+	if uploads != 2 || state.Position != position || state.Status != "reading" {
+		lock.Unlock()
+		t.Fatalf("синхронизация оригинала: %d, %+v", uploads, state)
+	}
+	if note.ID != localNote.ID || note.Text != "С телефона после правки" || shelf.ID != localShelf.ID || member != remoteID {
+		lock.Unlock()
+		t.Fatalf("синхронизация персональных данных: %+v, %+v, %s", note, shelf, member)
+	}
+	online = false
+	lock.Unlock()
+	if w := request(profile, "GET", "/api/v1/books?device=true", "", 200); !strings.Contains(w.Body.String(), id) {
+		t.Fatal(w.Body.String())
+	}
+	profile.close()
+	other := open(pairing{origin: origin, token: "second-profile-token", accountID: "second-profile"})
+	if w := request(other, "GET", "/api/v1/books?device=true", "", 200); strings.Contains(w.Body.String(), id) {
+		t.Fatal("оригинал виден в другом профиле")
+	}
+	if w := request(other, "GET", "/api/v1/collections", "", 200); strings.Contains(w.Body.String(), localShelf.ID) {
+		t.Fatal("личная полка видна в другом профиле")
+	}
+}

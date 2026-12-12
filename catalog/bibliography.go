@@ -1,0 +1,186 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+)
+
+const bibliographySchema = `
+CREATE TABLE IF NOT EXISTS bibliography_authors(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS book_author_memberships(
+ book_id TEXT NOT NULL REFERENCES books(id),author_id INTEGER NOT NULL REFERENCES bibliography_authors(id),
+ PRIMARY KEY(book_id,author_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS book_author_lookup ON book_author_memberships(author_id,book_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS bibliography_authors_fts USING fts5(name,content='bibliography_authors',content_rowid='id',tokenize='unicode61 remove_diacritics 2',prefix='2 3');
+CREATE TRIGGER IF NOT EXISTS bibliography_authors_ai AFTER INSERT ON bibliography_authors BEGIN
+ INSERT INTO bibliography_authors_fts(rowid,name) VALUES(new.id,new.name);
+END;
+CREATE TRIGGER IF NOT EXISTS books_authors_ai AFTER INSERT ON books BEGIN
+ INSERT OR IGNORE INTO bibliography_authors(name) SELECT value FROM json_each(new.metadata,'$.authors') WHERE trim(value)<>'';
+ INSERT OR IGNORE INTO book_author_memberships(book_id,author_id)
+ SELECT new.id,a.id FROM json_each(new.metadata,'$.authors') j JOIN bibliography_authors a ON a.name=j.value;
+END;
+CREATE TRIGGER IF NOT EXISTS books_authors_au AFTER UPDATE OF metadata ON books
+WHEN json_extract(old.metadata,'$.authors') IS NOT json_extract(new.metadata,'$.authors') BEGIN
+ DELETE FROM book_author_memberships WHERE book_id=old.id;
+ INSERT OR IGNORE INTO bibliography_authors(name) SELECT value FROM json_each(new.metadata,'$.authors') WHERE trim(value)<>'';
+ INSERT OR IGNORE INTO book_author_memberships(book_id,author_id)
+ SELECT new.id,a.id FROM json_each(new.metadata,'$.authors') j JOIN bibliography_authors a ON a.name=j.value;
+END;
+CREATE INDEX IF NOT EXISTS books_series_lookup ON books(series,language,COALESCE(json_extract(metadata,'$.authors[0]'),'') ) WHERE series<>'';
+`
+
+func ensureBibliography(ctx context.Context, db *sql.DB) error {
+	var ready bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM catalog_meta WHERE key='bibliography-v1')`).Scan(&ready); err != nil || ready {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO bibliography_authors(name)
+		SELECT DISTINCT j.value FROM books b,json_each(b.metadata,'$.authors') j WHERE trim(j.value)<>'';
+		INSERT OR IGNORE INTO book_author_memberships(book_id,author_id)
+		SELECT b.id,a.id FROM books b,json_each(b.metadata,'$.authors') j JOIN bibliography_authors a ON a.name=j.value;
+		INSERT INTO catalog_meta(key,value) VALUES('bibliography-v1','1');`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AuthorEntry показывает точное библиографическое имя и число подходящих книг.
+type AuthorEntry struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+}
+
+// SeriesEntry различает одноимённые серии по основному автору и языку книги.
+type SeriesEntry struct {
+	Name     string `json:"name"`
+	Author   string `json:"author"`
+	Language string `json:"language"`
+	Count    int64  `json:"count"`
+}
+
+func leadAuthor(alias string) string {
+	return `COALESCE(json_extract(` + alias + `.metadata,'$.authors[0]'),'')`
+}
+
+func seriesVolumeNumber(alias string) string {
+	return `max(0,COALESCE(json_extract(` + alias + `.metadata,'$.series_index'),0))`
+}
+
+func seriesPosition(alias string) string {
+	number := seriesVolumeNumber(alias)
+	return number + `=0,` + number + `,` + alias + `.title_norm,` + alias + `.id`
+}
+
+// Authors выполняет поиск по именам авторов и ограничивает выдачу страницей.
+func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error) {
+	name := q.Q
+	q.Q = ""
+	where, args, err := scopedWhere(ctx, q)
+	if err != nil {
+		return Page[AuthorEntry]{}, err
+	}
+	if strings.TrimSpace(name) != "" {
+		if terms := searchTerms(name); terms != "" {
+			where += ` AND a.id IN (SELECT rowid FROM bibliography_authors_fts WHERE bibliography_authors_fts MATCH ?)`
+			args = append(args, terms)
+		} else {
+			where += ` AND 0=1`
+		}
+	}
+	// Обход начинается с подходящих имён, поскольку обратный порядок проверяет каждое имя для каждой книги.
+	grouped := `SELECT a.name,count(*) FROM bibliography_authors a
+		CROSS JOIN book_author_memberships m ON m.author_id=a.id CROSS JOIN books b ON b.id=m.book_id
+		` + readingJoin + where + ` GROUP BY a.name`
+	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (AuthorEntry, error) {
+		var item AuthorEntry
+		err := rows.Scan(&item.Name, &item.Count)
+		return item, err
+	})
+}
+
+// Series возвращает страницы реально обнаруженных серий с сохранением языка и основного автора.
+func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) {
+	name := q.Q
+	q.Q = ""
+	where, args, err := scopedWhere(ctx, q)
+	if err != nil {
+		return Page[SeriesEntry]{}, err
+	}
+	if strings.TrimSpace(name) != "" {
+		if terms := searchTerms(name); terms != "" {
+			where += ` AND b.rowid IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
+			args = append(args, `series : (`+terms+`)`)
+		} else {
+			where += ` AND 0=1`
+		}
+	}
+	grouped := `SELECT b.series AS name,` + leadAuthor("b") + ` AS author,b.language,count(*)` + recordFrom + where +
+		` AND b.series<>'' GROUP BY b.series,author,b.language`
+	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (SeriesEntry, error) {
+		var item SeriesEntry
+		err := rows.Scan(&item.Name, &item.Author, &item.Language, &item.Count)
+		return item, err
+	})
+}
+
+func bibliographyPage[T any](ctx context.Context, db *sql.DB, q Query, grouped, order string, args []any, item func(*sql.Rows) (T, error)) (Page[T], error) {
+	if q.Limit <= 0 {
+		q.Limit = 60
+	}
+	out := Page[T]{Items: []T{}, Limit: min(q.Limit, 200), Offset: max(0, q.Offset)}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+grouped+`)`, args...).Scan(&out.Total); err != nil || out.Total <= int64(out.Offset) {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, grouped+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, out.Limit, out.Offset)...)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		value, err := item(rows)
+		if err != nil {
+			return out, err
+		}
+		out.Items = append(out.Items, value)
+	}
+	return out, rows.Err()
+}
+
+// NextInSeries ищет следующий экземпляр в том же библиографическом ряду.
+func (s *Store) NextInSeries(ctx context.Context, id string) (*Record, error) {
+	origin, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if origin.Metadata.SeriesIndex <= 0 || origin.Metadata.Series == "" {
+		return nil, nil
+	}
+	order := seriesPosition("b")
+	query := `SELECT ` + recordColumns + recordFrom + `JOIN books origin ON origin.id=?
+		WHERE b.series<>'' AND b.series=origin.series AND b.language=origin.language AND ` + leadAuthor("b") + `=` + leadAuthor("origin") + `
+		AND ` + bookVisibility + ` AND b.index_deleted=0 AND b.index_present=1 AND b.availability IN ('present','unknown')
+		AND ` + seriesVolumeNumber("b") + `>?
+		ORDER BY ` + order + ` LIMIT 1`
+	value, err := scanRecord(s.db.QueryRowContext(ctx, query, ProfileID(ctx), id, ProfileID(ctx), origin.Metadata.SeriesIndex))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &value, nil
+}

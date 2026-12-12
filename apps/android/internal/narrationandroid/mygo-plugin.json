@@ -1,0 +1,12 @@
+{
+  "mobile": {
+    "id": "libreshelfNarration",
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "LibreShelfNarrationPlugin",
+      "permissions": ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "WAKE_LOCK"],
+      "dependencies": ["androidx.media3:media3-exoplayer:1.9.0", "androidx.media3:media3-session:1.9.0"],
+      "application": ["<service android:name=\"dev.mygo.LibreShelfNarrationService\" android:exported=\"false\" android:foregroundServiceType=\"mediaPlayback\" />"]
+    }
+  }
+}

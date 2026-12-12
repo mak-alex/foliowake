@@ -1,0 +1,10 @@
+{
+  "mobile": {
+    "id": "libreshelfBookImport",
+    "android": {
+      "permissions": ["MANAGE_EXTERNAL_STORAGE"],
+      "sources": ["android/*.kt"],
+      "class": "LibreShelfBookImportPlugin"
+    }
+  }
+}

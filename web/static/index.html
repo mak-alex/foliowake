@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru" data-theme="graphite">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#10151c" />
+    <title>Foliowake — личная библиотека</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/touch-icon.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/reader-font/face.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a href="#workspace" class="skip-link"
+      >Перейти к содержимому / Skip to content</a
+    >
+    <div id="app">
+      <main class="boot">
+        <img class="brand-symbol" src="/brand-icon.png" alt="" width="62" height="62" />
+        <h1>Foliowake</h1>
+        <p>Открываем вашу библиотеку…</p>
+        <span class="spinner" aria-label="Загрузка"></span>
+      </main>
+    </div>
+    <div id="layer"></div>
+    <div id="context-menu" class="context-menu" hidden></div>
+    <div
+      id="toasts"
+      class="toasts"
+      role="region"
+      aria-live="polite"
+      aria-label="Уведомления"
+    ></div>
+    <noscript
+      >Для графического интерфейса необходим JavaScript. Терминальная версия
+      доступна командой libreshelf tui.</noscript
+    >
+  </body>
+</html>

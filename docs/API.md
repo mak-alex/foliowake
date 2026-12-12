@@ -1,0 +1,123 @@
+# Контракт приложений LibreShelf 0.1
+
+Все маршруты имеют префикс `/api/v1`. JSON использует snake_case. Ошибка: `{ "error": "сообщение", "code": "код" }`. Пустые массивы возвращаются как `[]`. Приложение загружается с того же origin. Запись требует заголовок `X-LibreShelf-Client: web`; сервер проверяет Origin, Host и peer address. По умолчанию доступ ограничен loopback. При `server.allow_remote=true` каждый API-запрос требует `Authorization: Bearer TOKEN`, включая loopback; TLS настраивается внешним reverse proxy. Это токен одного владельца, а не многопользовательская модель. Все длительные обращения асинхронны для UI и отменяются AbortController.
+
+## Каталог
+
+- `GET /health`: `{version, ready}`.
+- `GET /books?q=&language=ru&language=en&format=epub&genre=sf_fantasy&status=reading&favorite=true&source_id=&collection_id=&include_deleted=false&availability=present&index_deleted=true&sort=added&limit=60&offset=0`: `{items: Book[], total, limit, offset}`. Сортировки: `added`, `title`, `author`, `progress`, `recent`, `series`. `index_deleted` задаёт отдельный фильтр INPX DEL и совместим с `availability`. Параметры `author` и `series` сопоставляются с точным библиографическим именем. `series_author` и `series_language` уточняют серию.
+  С `count=false` ответ содержит только `{items: Book[]}` и пропускает подсчёт общего числа совпадений.
+- `GET /discovery?lane=genres|series|next&seed=&limit=12&offset=0`: `{items,total,limit,offset}` по истории текущего профиля. `genres` и `series` возвращают `{book,genre,genre_label?}`, `next` возвращает `{book,books[]}` с упорядоченными следующими томами одной серии. `total` обозначает размер ограниченной подборки. Используйте одинаковый `seed` на её страницах. Поддерживаются повторяемый `language` и `availability`.
+- `GET /books/{id}`: Book.
+- `PATCH /books/{id}/state`: частичный `{favorite:bool,status:"unread|reading|planned|finished",status_base?,position:Position,position_base:Position,rating:0..5}`. Сервер сравнивает переданные `position_base` и `status_base` с текущим состоянием. Несовпадение возвращает HTTP 409 без применения запроса. Статус можно сохранять отдельно. Ответ Book.
+- `PATCH /books/{id}/metadata`: `{title,authors:[],language,genres:[],series,series_index,description,publisher,year,isbn}`. Ручные значения сохраняются при переиндексации. Ответ Book.
+- `GET /books/{id}/cover`: SVG либо фактическое изображение. Типографическая обложка доступна сразу, имеет `Cache-Control: no-store` и `X-LibreShelf-Cover-State: fallback`; готовое изображение — `ready`. Видимые локальные книги могут поступать в фоновую очередь извлечения.
+- `GET /books/{id}/metadata/candidates`: проверяемые предложения внешнего провайдера; требует `network.allow_remote_metadata`.
+- `GET /books/{id}/metadata/candidates/{candidate}/cover`: изображение выбранного кандидата.
+- `POST /books/{id}/metadata/apply`: `{candidate_id,fields:["description","cover"]}` → Book; явное принятие сохраняет ручной приоритет.
+- `GET /books/{id}/metadata/history?limit=24&offset=0`: страница последних ручных изменений с прежними и новыми значениями затронутых полей.
+- `POST /books/{id}/metadata/history/{revision}/undo`: отменяет указанное изменение и возвращает Book. HTTP 409 означает, что операция уже отменена или затронутое поле успело измениться.
+- `POST /books/{id}/enrich`: `{}` → Job; извлечение встроенных метаданных и обложки.
+- `GET /books/{id}/download`: исходный файл (скачивание только по явному действию).
+- `GET /facets`: `{languages:[{value,label,count}],genres:[...],formats:[...],sources:[...],statuses:[...],total}`.
+- `GET /stats`: `{books,reading,finished,favorites,notes,collections,sources,missing,unverified,deleted}`. `missing` и `unverified` считают записи со статусами `missing` и `unknown`. `deleted` отдельно считает пометки INPX DEL, в том числе записи с подтверждённым наличием файла.
+- `GET /authors?q=&limit=60&offset=0` и `GET /series?q=&limit=60&offset=0`: страницы `{name,count}` и `{name,author,language,count}` соответственно. `GET /books/{id}/series/next` возвращает `{next:Book|null}`.
+- `GET /series/order?series=&series_author=&series_language=&limit=36&offset=0` возвращает `{items,total,limit,offset,start,repeated_numbers}`. Указанный `series_author` ограничивает выборку основным автором, без него возвращаются все авторы серии. Книги без каталожного номера идут после пронумерованных, все записи с совпадающим номером остаются видимы. `start` содержит первый пронумерованный том с доступным или ещё не проверенным файлом либо `null`.
+
+Для адаптивного извлечения поиск по книгам или текстам и открытие книги и главы отмечают активность клиента. Заголовок `X-LibreShelf-Activity: catalog` отмечает явное действие в каталоге без поисковой строки. Клиент задаёт `X-LibreShelf-Activity: background` при фоновом обновлении выдачи. `GET /jobs` с `X-LibreShelf-Activity: reading` продлевает приоритет открытого ридера. Web отправляет этот заголовок только из видимого окна с фокусом.
+
+Параметр `rules` содержит закодированный в URL JSON. Пример дерева с `and`, `or`, `not`, `eq`, `match` и `range` по контракту каталога:
+
+```json
+{"op":"and","children":[{"op":"or","children":[{"op":"eq","field":"format","value":"fb2"},{"op":"eq","field":"format","value":"txt"}]},{"op":"not","children":[{"op":"eq","field":"favorite","value":true}]},{"op":"range","field":"year","min":1990}]}
+```
+
+Дерево ограничено 4 КиБ, 32 узлами и шестью уровнями. У `not` один дочерний узел. `match` ищет слова в названии, авторе, серии или описании. `range` принимает включительные целые границы для `year`, `rating` и `added_at` (миллисекунды Unix). Дерево применяется вместе с остальными фильтрами и сохраняется в `query` умной полки.
+
+Book: `{id,source_id,key,metadata:{title,authors,language,genres,series,series_index,description,publisher,year,isbn,cover_id},format,size,location:{path,archive,member,url},availability,index_deleted,index_present,metadata_state,metadata_source,cover_source,cover_path,cover_mime,added_at,updated_at,state:{favorite,status,rating,position,updated_at}}`.
+
+Для TXT и TEXT `text_encoding` возвращается при наличии индивидуальной настройки.
+
+Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block 0-based; PDF page 1-based; fraction 0..1. Offset измеряется в Unicode code points, а не UTF-16 code units или байтах.
+
+## Полнотекстовый индекс
+
+- `GET /text-index?source_id=`: `{eligible,indexed,no_text,unindexed}` для выбранного источника или всей локальной библиотеки.
+- `POST /text-index`: `{source_id?,book_ids?,limit?}` → фоновая задача. Возможны повтор после сбоя и обработка изменившегося документа.
+- `GET /text-search?q=&source_id=&limit=60&offset=0`: страница результатов `{book_id,title,excerpt,position}`. Выдача охватывает проиндексированные версии. Ответ о покрытии позволяет отличить частичную выдачу от отсутствия совпадений.
+
+## Ридер
+
+`GET /api/v1/narration/voices` возвращает объект `voices` со списком установленных голосов (`id`, `label`, `language`, `model`). `POST /api/v1/reader/{session}/narration` принимает `chapter`, `block`, `start`, `end` и `voice`, возвращает `audio/wav`. Смещения в текстовом блоке считаются в кодовых точках Unicode, начало включается в диапазон, конец исключается. Для запроса нужна собственная активная сессия чтения. Положение при прослушивании передаётся обычным `PATCH /api/v1/books/{id}/state`.
+
+- `POST /books/{id}/open`: `{}` → `{id,book_id,metadata,format,capabilities,chapter_count,toc:[{title,chapter,anchor,level}],pages,warnings,position}`. Долгое открытие не блокирует main thread UI. При смене книги предыдущий fetch отменяется.
+- `POST /reader/{session}/locate`: `Position` → `{status:"exact|reattached|unresolved",position:Position}`. Для новой версии позиция определяется по единственному точному совпадению цитаты внутри одного блока. При отсутствии однозначного совпадения возвращается исходная позиция. Запись заметки не изменяется.
+- `GET /reader/{session}/chapters/{index}`: `{id,title,html,blocks:[{id,kind,text}]}`. HTML санитарно обработан; `bookres://HASH` следует преобразовывать в `/api/v1/reader/{session}/resources/HASH`, `bookchapter://N#anchor` — в навигацию по главам. Нельзя выполнять HTML вне изолированного книжного контейнера с CSP.
+- `GET /reader/{session}/resources/{id}`: ресурс с корректным MIME.
+- `GET /reader/{session}/pages/{page}?dpi=120`: PNG настоящей страницы PDF.
+- `GET /reader/{session}/pages/{page}/text`: `{page,chapter,width,height,words:[{text,x_min,y_min,x_max,y_max,block?,offset?}],blocks?,reason?}`. Координаты выражены в пунктах от верхнего левого угла и относятся к ориентации PNG. `block` и `offset` присутствуют у слов с достоверной привязкой к каноническому тексту из `blocks`. Для скана или отказа извлечения `words` пуст, графическая страница доступна отдельно.
+- `GET /reader/{session}/search?q=...&limit=100`: `{items:[{chapter,block,offset,text}],total}`.
+- `DELETE /reader/{session}`: закрыть сессию.
+- `POST /books/{id}/text-encoding/preview`: `{encoding}` → `{encoding,resolved_encoding,sample,limited,content_id}`. Образец сохраняет пробелы и переносы.
+- `PUT /books/{id}/text-encoding`: `{encoding}` → Book. Допустимы `auto`, `utf-8`, `windows-1251`, `utf-16le`, `utf-16be` и пустая строка для наследования профиля. Настройка применяется при следующем открытии книги. Ответ `POST /books/{id}/open` для TXT включает `resolved_encoding`.
+- `GET /books/{id}/annotations`: `{items:Annotation[]}`.
+- `POST /books/{id}/annotations`: `{kind:"bookmark|note|highlight",title,text,color,position,tags:[]}` → Annotation.
+- `GET /annotations?q=&kind=&book_id=&tag=`: `{items:Annotation[]}`.
+- `PATCH /annotations/{id}`: изменённая Annotation.
+- `PATCH /annotations/{id}/position`: `Position` → `{ok:true}`. Ручная перепривязка меняет только положение и время последнего изменения.
+- `DELETE /annotations/{id}`.
+- `GET /annotations/export?format=markdown|json`: файл.
+
+Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_at,updated_at}`.
+
+## Коллекции
+
+- `GET /collections`: `{items:[{id,name,description,query,count,created_at}]}`. query — сохранённая строка фильтров URL для умной коллекции; пустая — обычная полка.
+- `POST /collections`: `{name,description,query}` → Collection.
+- `PATCH /collections/{id}`: `{name,description,query}`.
+- `DELETE /collections/{id}`.
+- `POST /collections/{id}/books`: `{book_ids:[]}`.
+- `DELETE /collections/{id}/books/{book_id}`.
+
+## Источники и задачи
+
+- `POST /imports`: multipart `files`; до 200 файлов, до `storage.max_book_mb` на файл, до 1 ГиБ на запрос. Файлы копируются в каталог приложения. Один INPX с ZIP создаёт INPX-источник; отдельные книги из той же загрузки — дополнительный файловый источник. Ответ `{source,job,sources:[],jobs:[]}`. Несколько INPX загружаются отдельно. Для большой исходной коллекции используйте подключение по пути: копирование через HTTP не требуется.
+- При частичной постановке в очередь `POST /imports` возвращает HTTP 202 и `pending_scans:[{source_id,error,retry_url}]`. Источники из ответа уже сохранены. Каждый незапущенный обход можно повторить по его `retry_url`.
+
+- `GET /sources`: `{items:Source[]}`.
+- `POST /sources`: Source → Source. ID назначается сервером, если отсутствует.
+- `POST /sources/preview`: Source → ограниченная выборка с `definition`, `inpx_candidates`, `sampled`, `limited`, `archives_present`, `archives_missing`, `checked`, `matched`, `conflicts`, `can_save`, `warnings`. При указанном `id` проверяется перепривязка существующего локального источника.
+- `POST /sources/{id}/rebind`: `{path,archive_root}` → `{source,job}`. Перемещение сохраняет идентификаторы книг. Если расположение сохранено, а обход пока нельзя запустить, HTTP 202 содержит `scan_error` и `retry_url`.
+- `PUT /sources/{id}`: Source → Source.
+- `DELETE /sources/{id}`: отключить источник и убрать из настроек; оригиналы и пользовательские данные не удалять.
+- `POST /sources/{id}/scan`: `{}` → Job.
+- `GET /sources/{id}/browse?url=`: OPDS Feed `{title,url,entries:[Entry],links:[{title,url,rel,type}],next,search}`.
+- `POST /sources/{id}/acquire`: Entry → Book; добавить выбранную книгу из каталога, загрузка только по open/download.
+- `GET /jobs`: `{items:Job[]}`.
+- `POST /jobs/{id}/cancel` и `/pause`, `/resume`.
+- `POST /maintenance/scan`: `{}` → `{items:Job[]}`.
+- `POST /maintenance/enrich`: `{limit:100}` → Job.
+
+Source: `{id,kind:"files|inpx|opds",name,path,archive_root,url,enabled,recursive,include_deleted,max_pages,extensions:[]}`.
+Job: `{id,kind,title,source_id,state:"queued|running|paused|completed|cancelled|failed",phase,processed,total,message,error,created_at,updated_at}`. Опрос не чаще 1 раза в секунду. Прогресс total=0 показывать неопределённым; не выдумывать проценты.
+
+## Резервная копия
+
+- `GET /backup`: JSON-файл версии 1 с контрольной суммой, настройками и личными данными профиля. Сетевой токен исключается; оригиналы книг остаются у источников.
+- `POST /backup/inspect`: multipart `backup` и необязательный абсолютный `target`. Возвращает состав копии или сводку совместимости с указанным профилем.
+- `POST /backup/restore`: multipart `backup`, абсолютный `target` и `mode=new|merge|replace`. Восстановление доступно через loopback. Слияние и замена требуют закрытого профиля и сохраняют его предыдущую копию для отката.
+
+## Настройки
+
+- `GET /settings`: Config.
+- `PUT /settings`: полный Config после валидации → сохранённый Config.
+- `GET /settings/schema`: `{groups:[{id,title,description,fields:[{path,label,type,description,options,min,max,restart}]}]}`.
+- `POST /demo`: `{}` → Job; создать небольшую библиотеку собственных демонстрационных документов.
+
+Полный начальный профиль находится в [config.example.json](../config.example.json). Каноническая схема генерируется `config.Schema()` из девяти групп: appearance, library, reader, indexing, storage, pdf, network, server, sources. Значения проходят одну и ту же проверку в файловой конфигурации, GUI и TUI. Неизвестные JSON-поля отклоняются. Применяемые при запуске параметры имеют `restart:true`.
+
+Форма настроек должна предоставлять все поля schema, включая редактирование массива языков, карты жанров и списка источников. Допустим редактор JSON для расширенных полей, с валидацией и сохранением через тот же endpoint. Интерфейс объясняет, какие изменения требуют перезапуска.
+
+## Требования интерфейса
+
+Графитовая палитра: фон #10151C, панели #171E28, поднятые #202A36, граница #324052, акцент #2F8CFF, текст #E7EDF5. Широкий desktop: слева навигация/фильтры, центр обложки, справа сведения книги. Верхняя навигация Библиотека / Чтение / Заметки / Коллекции / Статистика. Модальные формы, контекстные меню, toasts с отменой обратимого действия, keyboard/visible focus/ARIA. Чтение: сворачиваемое оглавление слева, спокойный текст по центру, закладки/заметки справа. Текст ридера не рендерится целиком при открытии — только глава. Состояния empty/loading/error/offline/missing поддерживаются явно. На малом окне панели становятся drawer. Списки ограничиваются серверной пагинацией; каталог не загружается целиком.

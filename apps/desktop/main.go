@@ -1,0 +1,177 @@
+// Command desktop запускает настоящую оболочку MyGo с общим прикладным ядром.
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/egoist/mygo"
+	"libreshelf/httpapi"
+	"libreshelf/service"
+	"libreshelf/web"
+)
+
+func main() {
+	dataDir := flag.String("data-dir", "", "Каталог пользовательских данных")
+	configPath := flag.String("config", "", "Путь к файлу настроек")
+	bookID := flag.String("book-id", "", "Идентификатор книги для открытия")
+	page := flag.Int("page", 0, "Физическая страница PDF, начиная с единицы")
+	mobileAddress := flag.String("mobile-listen", "0.0.0.0:7410", "Адрес доступа с телефона, пустое значение отключает автозапуск")
+	apk := flag.String("apk", "", "Путь к готовому APK для загрузки с телефона")
+	version := flag.Bool("version", false, "Показать версию")
+	flag.Parse()
+	if *version {
+		fmt.Println("Foliowake", service.Version, "· MyGo v0.7.4")
+		return
+	}
+	launch, err := readerLaunchQuery(*bookID, *page)
+	var mobile netip.AddrPort
+	if err == nil && *mobileAddress != "" {
+		mobile, err = netip.ParseAddrPort(*mobileAddress)
+	}
+	if err == nil {
+		err = run(*dataDir, *configPath, launch, mobile, *apk)
+	}
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+func readerLaunchQuery(bookID string, page int) (url.Values, error) {
+	if page < 0 || (page > 0 && bookID == "") {
+		return nil, errors.New("физическая страница PDF требует --book-id и положительный номер")
+	}
+	if bookID == "" {
+		return nil, nil
+	}
+	if _, err := hex.DecodeString(bookID); err != nil || len(bookID) != 32 {
+		return nil, errors.New("неверный идентификатор книги")
+	}
+	query := url.Values{"book": {strings.ToLower(bookID)}}
+	if page > 0 {
+		query.Set("page", strconv.Itoa(page))
+	}
+	return query, nil
+}
+
+// run ограничивает слушатель loopback-интерфейсом и закрывает ресурсы после оконного цикла.
+func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	app, err := service.New(ctx, service.Options{DataDir: dataDir, ConfigPath: configPath})
+	if err != nil {
+		return fmt.Errorf("открытие библиотеки: %w", err)
+	}
+	defer app.Close()
+	if apk == "" {
+		apk = filepath.Join(app.DataDir, "programs", "LibreShelf-android-debug.apk")
+	}
+	mobile := newMobileServer(ctx, app)
+	mobile.apk = apk
+	defer mobile.close()
+	if mobileAddress.IsValid() {
+		if _, err := mobile.Start(mobileAddress.Addr().String(), int(mobileAddress.Port())); err != nil {
+			mobile.lastError = err.Error()
+			log.Print(err)
+		}
+	}
+	mygo.BindAs("MobileServer", mobile)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("локальный транспорт: %w", err)
+	}
+	defer listener.Close()
+	origin := "http://" + listener.Addr().String()
+	startURL := origin + "/"
+	if len(launch) > 0 {
+		startURL += "?" + launch.Encode()
+	}
+	server := &http.Server{
+		Handler:           httpapi.WithAndroidAPK(httpapi.NewLoopback(app), apk),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	var shutdown sync.Once
+	stop := func() {
+		shutdown.Do(func() {
+			cancel()
+			deadline, done := context.WithTimeout(context.Background(), 5*time.Second)
+			defer done()
+			if err := server.Shutdown(deadline); err != nil {
+				_ = server.Close()
+			}
+		})
+	}
+	defer stop()
+	serverResult := make(chan error, 1)
+	go func() {
+		err := server.Serve(listener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serverResult <- err
+		if err != nil {
+			cancel()
+		}
+	}()
+	mygo.App.SetName("Foliowake")
+	mygo.App.SetVersion(service.Version)
+	mygo.App.SetPath(mygo.PathUserData, filepath.Join(app.DataDir, "desktop"))
+	mygo.App.SetPath(mygo.PathCache, filepath.Join(app.DataDir, "cache", "desktop"))
+	mygo.App.WhenReady(func() {
+		window := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Foliowake", URL: startURL, Width: 1550, Height: 980,
+			MinWidth: 420, MinHeight: 520, StateKey: "main",
+			Page: mygo.PageOptions{TrustedOrigins: []string{origin}, Autoplay: mygo.AutoplayAllow},
+		})
+		icon := web.AppIcon()
+		if runtime.GOOS == "darwin" {
+			_ = mygo.App.Dock.SetIcon(icon)
+		} else {
+			_ = window.SetIcon(icon)
+		}
+		// Внешняя ссылка открывается системным обработчиком, сохраняя локальное окно.
+		window.Page().OnWillNavigate(func(event *mygo.NavigateEvent) {
+			u, err := url.Parse(event.URL)
+			if err != nil {
+				event.PreventDefault()
+				return
+			}
+			if u.Scheme+"://"+u.Host != origin {
+				event.PreventDefault()
+				if event.UserInitiated && (u.Scheme == "http" || u.Scheme == "https") {
+					go func() { _ = mygo.Shell.OpenExternal(u.String()) }()
+				}
+			}
+		})
+		setupDesktopLauncher(ctx, app, window, mobile.BookURL)
+	})
+	go func() {
+		<-ctx.Done()
+		mygo.App.Quit()
+	}()
+	loopErr := mygo.App.Run()
+	stop()
+	serveErr := <-serverResult
+	return errors.Join(loopErr, serveErr)
+}

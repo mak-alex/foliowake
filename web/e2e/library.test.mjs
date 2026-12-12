@@ -1,0 +1,3584 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { chromium } from "playwright";
+
+const binary = process.env.LIBRESHELF_E2E_BINARY
+  ? resolve(process.env.LIBRESHELF_E2E_BINARY)
+  : fileURLToPath(new URL("../../bin/libreshelf", import.meta.url));
+const fixture = "Океан подо льдом";
+const runCLI = promisify(execFile);
+const coveragePath = process.env.LIBRESHELF_BROWSER_COVERAGE;
+const scriptCoverage = new Map();
+let browser;
+
+before(async () => {
+  browser = await chromium.launch({
+    executablePath: process.env.LIBRESHELF_CHROME_EXECUTABLE,
+    // Chromium использует системную локаль при выборе файлов с именами Unicode.
+    env: process.platform === "linux" ? { ...process.env, LC_ALL: "C.UTF-8" } : process.env,
+  });
+});
+
+test("browser-opds Навигация, OpenSearch и форматы OPDS доступны из каталога", { timeout: 30000 }, async (t) => {
+  const searchable = `<link rel="search" href="/description.xml" type="application/opensearchdescription+xml"/>`;
+  const pageFeed = (title, content) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${content}</feed>`;
+  const publication = (id, title) => `<entry><id>book:${id}</id><title>${title}</title><link rel="http://opds-spec.org/acquisition/open-access" type="application/fb2+zip" href="/b/${id}/fb2/opds"/><link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="/b/${id}/epub/opds"/></entry>`;
+  const catalog = createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    response.setHeader("Content-Type", "application/xml; charset=utf-8");
+    switch (url.pathname) {
+      case "/opds": return response.end(pageFeed("Тестовый каталог", `${searchable}<entry><title>Новинки</title><content>Книги за неделю</content><link href="/new" type="application/atom+xml"/></entry>`));
+      case "/description.xml": return response.end(`<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><Url type="application/atom+xml" template="/search?term={searchTerms}"/></OpenSearchDescription>`);
+      case "/search": return response.end(pageFeed("Результаты поиска", url.searchParams.get("term") === "Книги + автор" ? `<entry><title>Поиск книг</title><link href="/new" type="application/atom+xml"/></entry>` : ""));
+      case "/new": return response.end(pageFeed("Первая страница", `${publication("1", "Книга в Флибусте")}<link rel="next" href="/next"/>`));
+      case "/next": return response.end(pageFeed("Вторая страница", publication("2", "Книга на второй странице")));
+      default: response.writeHead(404).end();
+    }
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => new Promise((done) => catalog.close(done)));
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { kind: "opds", name: "Тестовый OPDS", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
+  });
+  assert.ok(response.ok(), await response.text());
+  await page.goto(new URL("/#library", page.url()).href);
+  await drawerToggle(page).tap();
+  await page.locator(".sidebar").getByRole("button", { name: "Тестовый OPDS", exact: true }).tap();
+  await page.waitForURL(/#opds$/);
+  await page.getByRole("button", { name: /Новинки/ }).waitFor();
+  assert.equal(await page.getByText("Каталог пуст.", { exact: true }).count(), 0);
+  await page.getByRole("searchbox", { name: "Поиск OPDS", exact: true }).fill("Книги + автор");
+  await page.getByRole("button", { name: "Найти", exact: true }).click();
+  await page.getByRole("button", { name: "Поиск книг", exact: true }).click();
+  await page.getByText("Книга в Флибусте", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Скачать FB2", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Скачать EPUB", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Следующая страница", exact: true }).click();
+  await page.getByText("Книга на второй странице", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Назад в каталоге", exact: true }).click();
+  await page.getByText("Книга в Флибусте", { exact: true }).waitFor();
+});
+
+test("browser-global-search-opds Общий поиск обращается к OPDS после пустой выдачи библиотеки", { timeout: 30000 }, async (t) => {
+  const query = "Маяк + остров";
+  const slowQuery = "Предыдущий запрос";
+  const title = "Маяк на острове";
+  const name = "Книжный OPDS";
+  const visits = [];
+  const catalog = createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    visits.push(url.pathname + url.search);
+    response.setHeader("Content-Type", "application/atom+xml; charset=utf-8");
+    if (url.pathname === "/opds") {
+      return response.end('<feed xmlns="http://www.w3.org/2005/Atom"><title>Тестовый каталог</title><link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/></feed>');
+    }
+    if (url.pathname === "/search" && url.searchParams.get("q") === query) {
+      return response.end(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Результаты</title><entry><id>urn:book:1</id><title>${title}</title><author><name>Автор OPDS</name></author><summary>Аннотация из каталога</summary><link rel="http://opds-spec.org/acquisition" href="/book.fb2" type="application/x-fictionbook+xml"/></entry></feed>`);
+    }
+    if (url.pathname === "/search" && url.searchParams.get("q") === slowQuery) {
+      catalog.emit("slow-search", response);
+      return;
+    }
+    if (url.pathname === "/book.fb2") {
+      response.setHeader("Content-Type", "application/x-fictionbook+xml; charset=utf-8");
+      return response.end(fb2Book(title, [["Текст книги из OPDS."]]));
+    }
+    response.writeHead(404).end();
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => new Promise((done) => catalog.close(done)));
+
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const fixtureURL = `http://127.0.0.1:${catalog.address().port}`;
+  for (const [sourceName, path, enabled] of [[name, "/opds", true], ["Отключённый OPDS", "/disabled", false], ["Недоступный OPDS", "/unavailable", true]]) {
+    const response = await page.request.post(`${origin}/api/v1/sources`, {
+      headers: { "X-LibreShelf-Client": "test" },
+      data: { kind: "opds", name: sourceName, url: fixtureURL + path, enabled },
+    });
+    assert.ok(response.ok(), await response.text());
+  }
+  const browses = [];
+  let localMissReceived = false;
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (url.pathname === "/api/v1/books" && url.searchParams.get("q") === query && response.ok()) localMissReceived = true;
+  });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (/^\/api\/v1\/sources\/[^/]+\/browse$/.test(url.pathname) && !url.pathname.includes("/flibusta-opds/") && url.searchParams.has("q")) {
+      browses.push([url.searchParams.get("q"), url.searchParams.get("mode"), localMissReceived]);
+    }
+  });
+  await page.goto(`${origin}/#library`);
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name, exact: true }).waitFor();
+  await drawerToggle(page).click();
+  await page.locator(".book-card").first().waitFor();
+  assert.deepEqual(visits, []);
+  const localResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("q") === fixture;
+  });
+  await findBook(page, fixture);
+  assert.ok((await (await localResponse).json()).total > 0);
+  assert.deepEqual(visits, []);
+
+  await catalogSearch(page).fill(query);
+  const results = page.getByRole("heading", { name: "Найдено в OPDS", exact: true });
+  await results.waitFor();
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  await page.locator(".library-opds").getByRole("heading", { name, exact: true }).waitFor();
+  await page.locator(".library-opds").getByText(/Не удалось проверить: Недоступный OPDS/).waitFor();
+  assert.equal(new URL(page.url()).hash, "#library");
+  const searches = visits.map((path) => new URL(path, fixtureURL)).filter((url) => url.pathname === "/search");
+  assert.deepEqual(searches.map((url) => url.searchParams.get("q")), [query]);
+  assert.ok(!visits.includes("/disabled"));
+  assert.deepEqual(browses, [[query, "books", true], [query, "books", true]]);
+
+  await page.getByRole("button", { name: "Скачать FB2", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
+  await preview.getByText(title, { exact: true }).waitFor();
+  assert.ok(visits.includes("/book.fb2"));
+  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
+
+  const [[slowResponse]] = await Promise.all([
+    once(catalog, "slow-search"),
+    catalogSearch(page).fill(slowQuery),
+  ]);
+  try {
+    await Promise.all([
+      page.waitForEvent("requestfailed", (request) => {
+        const url = new URL(request.url());
+        return url.pathname.endsWith("/browse") && url.searchParams.get("q") === slowQuery;
+      }),
+      findBook(page, fixture),
+    ]);
+    assert.equal(await page.locator(".library-opds").count(), 0);
+  } finally {
+    slowResponse.end();
+  }
+});
+
+after(async () => {
+  try {
+    if (coveragePath) {
+      const result = {};
+      for (const [file, { functions }] of scriptCoverage) {
+        const covered = [...functions.values()].filter(Boolean).length;
+        result[file] = { covered, total: functions.size };
+      }
+      assert.ok(result["app.js"]?.covered > 0, "Chromium исполнил встроенный app.js");
+      await writeFile(coveragePath, JSON.stringify(result, null, 2) + "\n");
+    }
+  } finally {
+    await browser?.close();
+  }
+});
+
+async function serve(dataDir) {
+  const server = spawn(binary, ["serve", "--data", dataDir, "--addr", "127.0.0.1:0"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const closed = once(server, "close");
+  const output = createInterface({ input: server.stdout });
+  const timeout = new AbortController();
+  try {
+    const origin = await Promise.race([
+      once(output, "line").then(([line]) => line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]),
+      closed.then(([code]) => { throw new Error(`Сервер завершился: ${code}`); }),
+      delay(10000, undefined, { signal: timeout.signal }).then(() => {
+        throw new Error("Сервер не сообщил адрес в течение 10 секунд");
+      }),
+    ]);
+    assert.ok(origin, "Сборка CLI должна сообщить адрес сервера");
+    const health = await fetch(`${origin}/api/v1/health`, { signal: AbortSignal.timeout(5000) });
+    assert.equal((await health.json()).ready, true);
+    return {
+      origin,
+      async stop() {
+        const deadline = setTimeout(() => server.kill("SIGKILL"), 12000);
+        server.kill("SIGTERM");
+        try {
+          assert.deepEqual(await closed, [0, null], "Сервер должен завершиться штатно");
+        } finally {
+          clearTimeout(deadline);
+          output.close();
+        }
+      },
+    };
+  } catch (error) {
+    server.kill("SIGKILL");
+    await closed.catch(() => {});
+    output.close();
+    throw error;
+  } finally {
+    timeout.abort();
+  }
+}
+
+async function openLibrary(t, { listDefault = false, ...options } = {}) {
+  const temp = await mkdtemp(join(tmpdir(), "libreshelf-browser-"));
+  const profile = join(temp, "profile");
+  let server;
+  let tracing = false;
+  let page;
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 1550, height: 980 }, ...options });
+  t.after(async () => {
+    try {
+      if (coveragePath && page) {
+        for (const entry of await page.coverage.stopJSCoverage()) {
+          if (!entry.url.startsWith("http://127.0.0.1:")) continue;
+          const file = new URL(entry.url).pathname.slice(1);
+          if (!["app.js", "core.js", "icons.js", "advanced-filter.js"].includes(file) || !entry.source) continue;
+          if (!scriptCoverage.has(file)) scriptCoverage.set(file, { length: entry.source.length, functions: new Map() });
+          const item = scriptCoverage.get(file);
+          assert.equal(item.length, entry.source.length, `Размер ${file} изменился во время прогона`);
+          for (const { ranges: [range] } of entry.functions) {
+            const key = `${range.startOffset}:${range.endOffset}`;
+            item.functions.set(key, item.functions.get(key) || range.count > 0);
+          }
+        }
+      }
+      if (tracing) {
+        const artifacts = resolve(process.env.LIBRESHELF_E2E_ARTIFACTS);
+        await mkdir(artifacts, { recursive: true });
+        await context.tracing.stop({ path: join(artifacts, `${t.name.split(" ")[0]}.zip`) });
+      }
+    } finally {
+      try {
+        try {
+          await Promise.all(context.pages().map((tab) => tab.unrouteAll({ behavior: "wait" })));
+          await context.close();
+        } finally {
+          if (server) await server.stop();
+        }
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    }
+    assert.deepEqual(errors, [], "В браузере не должно быть необработанных ошибок JavaScript");
+  });
+  if (process.env.LIBRESHELF_E2E_ARTIFACTS) {
+    await context.tracing.start({ screenshots: true, snapshots: true });
+    tracing = true;
+  }
+  page = await context.newPage();
+  if (!listDefault) await page.addInitScript(() => {
+    if (location.protocol.startsWith("http") && !localStorage.getItem("libreshelf.view"))
+      localStorage.setItem("libreshelf.view", "grid");
+  });
+  await page.route("**/api/v1/sources/flibusta-opds/browse?*", (route) => route.fulfill({ json: { entries: [], links: [] } }));
+  if (coveragePath) await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  async function start() {
+    server = await serve(profile);
+    await page.goto(server.origin);
+  }
+  async function whileStopped(action) {
+    await page.goto("about:blank");
+    const previous = server;
+    server = undefined;
+    await previous.stop();
+    const value = await action(profile);
+    await start();
+    return value;
+  }
+  await start();
+  return {
+    page, temp, whileStopped,
+    restart: () => whileStopped(async () => {}),
+  };
+}
+
+function catalogSearch(page) {
+  return page.getByRole("searchbox", { name: "Название, автор или серия" });
+}
+
+async function findBook(page, title) {
+  await catalogSearch(page).fill(title);
+  const book = page.locator(".book-card").filter({ has: page.getByText(title, { exact: true }) });
+  await book.waitFor({ state: "visible" });
+  return book;
+}
+
+test("browser-discovery Новая библиотека показывает подборки над списком и догружает их при прокрутке", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const list = page.locator(".book-list");
+  await list.locator("[data-book]").first().waitFor();
+  const origin = new URL(page.url()).origin;
+  const { items: [book] } = await (await page.request.get(origin + "/api/v1/books?limit=1")).json();
+  const track = page.locator('[data-discovery-lane="genres"] .discovery-track');
+  const offsets = [];
+  await page.route("**/api/v1/discovery?*", async (route) => {
+    const { searchParams } = new URL(route.request().url());
+    const lane = searchParams.get("lane");
+    const offset = Number(searchParams.get("offset"));
+    let items;
+    if (lane === "genres") {
+      offsets.push(offset);
+      items = Array.from({ length: offset ? 1 : 12 }, (_, index) => ({
+        genre_label: "Фантастика", book: { ...book, id: (offset + index + 1).toString(16).padStart(32, "0"), metadata: { ...book.metadata, title: `Рекомендация ${offset + index + 1}` } },
+      }));
+    } else {
+      const volume = { ...book, metadata: { ...book.metadata, series: "Испытательная серия", series_index: 2 } };
+      items = lane === "series" ? [{ book: volume, genre_label: "Фантастика" }] : [{ book: volume, books: [volume] }];
+    }
+    await route.fulfill({ json: { items, offset, limit: 12, total: lane === "genres" ? 13 : 1 } });
+  });
+  await page.reload();
+  await page.getByRole("heading", { name: "Следующая в серии", exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".library-discovery h2").allTextContents(), ["Новинки OPDS", "По жанру", "По серии", "Следующая в серии"]);
+  await page.locator(".discovery-series").getByRole("heading", { name: "Испытательная серия" }).waitFor();
+  await list.waitFor();
+  assert.ok(await list.evaluate((el) => !!(el.previousElementSibling.previousElementSibling.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  await track.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await track.getByText("Рекомендация 13", { exact: true }).waitFor();
+  assert.deepEqual(offsets, [0, 12]);
+  await catalogSearch(page).fill(fixture);
+  await page.locator(".library-discovery").waitFor({ state: "hidden" });
+  await list.getByText(fixture, { exact: true }).waitFor();
+});
+
+test("browser-discovery-opds Лента новых поступлений следует по ссылкам и повторно использует страницу", { timeout: 30000 }, async (t) => {
+  const requests = [];
+  const feed = (body) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>Проверочная лента</title>${body}</feed>`;
+  const publication = (id) => `<entry><id>book:${id}</id><title>Новинка ${id}</title><content>Описание книги.</content><link rel="http://opds-spec.org/acquisition/open-access" href="/book-${id}.txt" type="text/plain"/></entry>`;
+  const upstream = createServer((request, response) => {
+    requests.push(request.url);
+    response.setHeader("Content-Type", "application/atom+xml");
+    switch (request.url) {
+      case "/opds":
+        return response.end(feed('<entry><title>Новинки</title><link rel="http://opds-spec.org/sort/new" href="/new" type="application/atom+xml"/></entry>'));
+      case "/new":
+        return response.end(feed('<entry><title>Все новинки</title><link href="/new/0" type="application/atom+xml"/></entry>'));
+      case "/new/0":
+        return response.end(feed(Array.from({ length: 12 }, (_, index) => publication(index + 1)).join("") + '<link rel="next" href="/new/1"/>'));
+      case "/new/1":
+        return response.end(feed(publication(12) + publication(13)));
+      case "/book-13.txt":
+        response.setHeader("Content-Type", "text/plain");
+        return response.end("Первый абзац новой книги.\n\nВторой абзац новой книги.");
+      default:
+        return response.writeHead(404).end();
+    }
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => new Promise((done) => upstream.close(done)));
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { id: "test-releases", kind: "opds", name: "Лента для проверки", url: `http://127.0.0.1:${upstream.address().port}/opds`, enabled: true },
+  });
+  assert.ok(response.ok());
+  await page.reload();
+  const source = page.getByRole("combobox", { name: "Источник новинок OPDS" });
+  await source.selectOption("test-releases");
+  const track = page.locator('[data-discovery-lane="opds"] .discovery-track');
+  await track.getByText("Новинка 1", { exact: true }).waitFor();
+  await track.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await track.getByText("Новинка 13", { exact: true }).waitFor();
+  assert.equal(await track.getByText("Новинка 12", { exact: true }).count(), 1);
+  await source.selectOption("flibusta-opds");
+  await source.selectOption("test-releases");
+  await track.getByText("Новинка 1", { exact: true }).waitFor();
+  await track.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await track.getByText("Новинка 13", { exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "Книга в OPDS" });
+  await dialog.getByText("Описание книги.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Скачать TXT" }).tap();
+  await page.getByRole("dialog", { name: "Предпросмотр книги" }).waitFor();
+  assert.deepEqual(requests, ["/opds", "/new", "/new/0", "/new/1", "/book-13.txt"]);
+});
+
+async function readText(page) {
+  const text = page.frameLocator("#book-frame").locator("body");
+  await text.waitFor({ state: "visible" });
+  assert.ok((await text.innerText()).trim(), "Ридер отрисовал текст книги");
+  return text;
+}
+
+const drawerToggle = (page) => page.getByRole("button", { name: "Foliowake · Фильтры и навигация", exact: true });
+async function openSettings(page) {
+  await drawerToggle(page).click();
+  await page.locator("#catalog-sidebar").getByRole("button", { name: "Настройки", exact: true }).click();
+}
+
+test("browser-drawer Главная, шторка и быстрая смена темы в ридере", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const header = page.getByRole("navigation", { name: "Основные разделы" });
+  const drawer = page.locator("#catalog-sidebar");
+  const toggle = drawerToggle(page);
+  await header.getByRole("button", { name: "Главная", exact: true }).click();
+  await page.waitForURL(/#home$/);
+  assert.equal(await drawer.isVisible(), false);
+  await toggle.click();
+  await drawer.getByRole("button", { name: "Настройки", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await header.getByRole("button", { name: "Библиотека", exact: true }).click();
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").first().waitFor();
+  await header.getByRole("button", { name: "Главная", exact: true }).click();
+  await toggle.click();
+  await drawer.getByRole("button", { name: "Недавние", exact: true }).click();
+  await page.waitForURL(/#library$/);
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.setViewportSize({ width: 320, height: 660 });
+  const frame = page.locator("#book-frame");
+  await frame.evaluate((element) => { element.dataset.testTheme = "keep-frame"; });
+  await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
+  assert.equal(await frame.getAttribute("data-test-theme"), "keep-frame");
+  assert.equal(await frame.evaluate((element) => element.contentWindow.getComputedStyle(element.contentDocument.documentElement).colorScheme), "light");
+  assert.ok(await page.locator(".topbar").evaluate((element) => element.scrollWidth <= element.clientWidth));
+  await page.reload();
+  await readText(page);
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
+  await page.getByRole("button", { name: "Ночной режим · графит", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "graphite");
+  await openSettings(page);
+  await page.waitForURL(/#settings$/);
+  assert.equal(await drawer.isVisible(), false);
+});
+
+function fb2Book(title, chapters) {
+  const sections = chapters.map((texts) => `<section>${texts.map((text) => `<p>${text}</p>`).join("")}</section>`);
+  return `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>${title}</book-title><lang>ru</lang></title-info></description><body>${sections.join("")}</body></FictionBook>`;
+}
+
+test("browser-01 Двойной щелчок открывает книгу из результатов поиска", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const book = await findBook(page, fixture);
+  await book.getByText(fixture, { exact: true }).dblclick();
+  await readText(page);
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+  assert.equal(await catalogSearch(page).inputValue(), fixture);
+});
+
+test("browser-02 Четыре формата и закладка переживают перезапуск", { timeout: 60000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const back = page.getByRole("button", { name: "Вернуться в библиотеку" });
+  for (const title of ["Практика ясного кода", "Карта затерянных земель", fixture]) {
+    const book = await findBook(page, title);
+    await book.press("Enter");
+    await readText(page);
+    if (title === fixture) {
+      await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
+      await page.locator(".reader-aside .annotation").waitFor();
+      await page.locator(".reader-aside").getByRole("button", { name: "Заметки", exact: true }).click();
+      await page.getByRole("button", { name: "Новая заметка", exact: true }).click();
+      const note = page.getByRole("dialog");
+      await note.getByRole("textbox", { name: "Заметка" }).fill("Проверка заметки после перезапуска");
+      await note.getByRole("button", { name: "Сохранить", exact: true }).click();
+      await page.locator(".reader-aside").getByText("Проверка заметки после перезапуска").waitFor();
+    }
+    await back.click();
+  }
+  await (await findBook(page, "The Geometry of Quiet")).press("Enter");
+  await page.locator("#pdf-page-image").waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.querySelector("#pdf-page-image")?.naturalWidth > 0);
+  await page.locator(".reader-toolbar").getByRole("button", { name: "Следующая" }).click();
+  await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
+  await page.waitForFunction(() => document.querySelector("#pdf-page-image")?.naturalWidth > 0);
+  await back.click();
+  await restart();
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.locator(".reader-aside .annotation").waitFor();
+  await page.locator(".reader-aside").getByRole("button", { name: "Заметки", exact: true }).click();
+  await page.locator(".reader-aside").getByText("Проверка заметки после перезапуска").waitFor();
+});
+
+test("browser-03 Пользователь импортирует файл через диалог", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Текст для импорта";
+  const file = join(temp, `${title}.txt`);
+  await writeFile(file, `${title}\n\nСодержимое выбранного файла.`);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  await (await findBook(page, title)).press("Enter");
+  assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
+});
+
+test("browser-23 Импорт INPX и ZIP через диалог открывает книгу из архива", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const generator = fileURLToPath(new URL("../../tests/e2e/process/test_import_restart.py", import.meta.url));
+  await runCLI("python3", ["-c", "from pathlib import Path; from runpy import run_path; import sys; run_path(sys.argv[1])['make_index'](Path(sys.argv[2]), 1)", generator, temp]);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles([join(temp, "collection.inpx"), join(temp, "books.zip")]);
+  await (await findBook(page, "Книга 00000")).press("Enter");
+  assert.match(await (await readText(page)).innerText(), /Первая сохранённая книга/);
+});
+
+test("browser-04 История возвращает выдачу, выбор и фокус", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const book = await findBook(page, fixture);
+  const sort = page.getByRole("combobox", { name: "Сортировка" });
+  await sort.selectOption("title");
+  await page.evaluate(() => {
+    const deferred = { frame: null, resume: null };
+    window.deferredReaderRestore = deferred;
+    // Доставляем событие загрузки главы после отсоединения её iframe.
+    function holdRestore(event) {
+      const frame = event.target;
+      if (!(frame instanceof HTMLIFrameElement) || frame.id !== "book-frame" ||
+          !frame.contentDocument?.querySelector("meta[name=libreshelf-document]")) return;
+      document.removeEventListener("load", holdRestore, true);
+      deferred.frame = frame;
+      const onLoad = frame.onload;
+      frame.onload = (loadEvent) => {
+        frame.onload = onLoad;
+        deferred.resume = () => onLoad.call(frame, loadEvent);
+      };
+    }
+    document.addEventListener("load", holdRestore, true);
+  });
+  await book.press("Enter");
+  await readText(page);
+  await page.waitForFunction(() => !!window.deferredReaderRestore.resume);
+  await page.goBack();
+  await book.waitFor({ state: "visible" });
+  assert.equal(await catalogSearch(page).inputValue(), fixture);
+  assert.equal(await sort.inputValue(), "title");
+  assert.equal(await book.getAttribute("aria-current"), "true");
+  assert.equal(await book.evaluate((card) => card === document.activeElement), true);
+  assert.equal(await page.evaluate(() => {
+    const frame = window.deferredReaderRestore.frame;
+    return !frame.isConnected && frame.contentWindow === null;
+  }), true, "возврат в каталог отсоединяет прежний iframe");
+  await page.evaluate(() => window.deferredReaderRestore.resume());
+  await page.goForward();
+  await readText(page);
+});
+
+test("browser-05 Короткое сканирование обновляет открытую библиотеку", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Короткое сканирование";
+  const file = join(temp, `${title}.txt`);
+  await writeFile(file, `${title}\n\nФайл отдельного источника.`);
+  await page.route("**/api/v1/jobs", async (route) => {
+    // Первый ответ интерфейса приходит после завершения настоящей задачи.
+    const endpoint = route.request().url();
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const result = await (await fetch(endpoint, { signal: AbortSignal.timeout(2000) })).json();
+      if (result.items.some((job) => job.kind === "scan" && job.state === "completed")) break;
+      await delay(25);
+    }
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("[name=name]").fill("Временный источник");
+  await dialog.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await dialog.locator("[name=path]").fill(file);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByText(/Источник проверен/).waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+});
+
+test("browser-07 Смена темы сохраняет временный языковой фильтр", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").first().waitFor();
+  const filters = page.getByRole("button", { name: "Все фильтры" });
+  await filters.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('input[name="language"][value="en"]').check();
+  await dialog.getByRole("button", { name: "Применить фильтры" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await filters.evaluate((button) => button === document.activeElement), true);
+  await openSettings(page);
+  await page.getByRole("button", { name: "Сепия", exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
+  await page.getByText("Настройки сохранены", { exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  await filters.click();
+  assert.equal(await dialog.locator('input[name="language"][value="en"]').isChecked(), true);
+});
+
+test("browser-08 Отмена массового действия сохраняет избранное", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const first = page.locator(".book-card .book-title").nth(0);
+  const second = page.locator(".book-card .book-title").nth(1);
+  await first.click({ modifiers: ["Shift"] });
+  await second.click({ modifiers: ["Shift"] });
+  await page.locator(".filterbar").getByRole("button", { name: "В избранное", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  for (const selected of [0, 1]) {
+    const star = page.locator(".book-card").nth(selected).getByRole("button", { name: "Избранное", exact: true });
+    assert.equal(await star.getAttribute("aria-pressed"), "false");
+  }
+});
+
+test("browser-09 Резервная копия восстанавливает закладку в новом профиле", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
+  await page.locator(".reader-aside .annotation").waitFor();
+  await openSettings(page);
+  await page.getByRole("button", { name: "Данные и кеш", exact: true }).click();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Скачать резервную копию", exact: true }).click();
+  const file = join(temp, "backup.json");
+  await (await downloaded).saveAs(file);
+  await page.getByRole("button", { name: "Восстановить профиль", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('[name="backup"]').setInputFiles(file);
+  await dialog.getByText(/Заметок и закладок 1/).waitFor();
+  const restored = join(temp, "restored profile");
+  await dialog.getByRole("textbox", { name: "Абсолютный путь нового профиля" }).fill(restored);
+  await dialog.getByRole("button", { name: "Восстановить", exact: true }).click();
+  await page.getByText(/Профиль восстановлен/).waitFor();
+  const { stdout } = await runCLI(binary, ["export-notes", "--data", restored], { timeout: 10000 });
+  assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
+});
+
+test("browser-11 PDF показывает настоящий разворот", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, "The Geometry of Quiet")).press("Enter");
+  const viewport = page.locator("#pdf-viewport");
+  const first = viewport.getByRole("img", { name: "Страница 1", exact: true });
+  const second = viewport.getByRole("img", { name: "Страница 2", exact: true });
+  await first.waitFor();
+  await page.getByRole("button", { name: "Разворот", exact: true }).click();
+  await second.waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll("#pdf-viewport img")].every((image) => image.naturalWidth > 0));
+  assert.equal(await viewport.locator("img").count(), 2);
+  assert.ok((await first.boundingBox()).x < (await second.boundingBox()).x);
+  await page.getByRole("button", { name: "Разворот", exact: true }).click();
+  await second.waitFor({ state: "detached" });
+  await first.waitFor();
+});
+
+test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const book = await findBook(page, "The Geometry of Quiet");
+  const id = await book.getAttribute("data-book");
+  await book.press("Enter");
+  await page.getByRole("img", { name: "Страница 1", exact: true }).first().waitFor();
+  await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).fill("independent");
+  await page.locator(".reader-search-result").filter({ hasText: "independent" }).click();
+
+  const image = page.locator("#pdf-page-image");
+  const hit = page.locator(".pdf-word.pdf-search-hit").getByText("independent", { exact: true });
+  await hit.waitFor();
+  assert.equal(await image.getAttribute("alt"), "Страница 2");
+  const [sheet, word] = await Promise.all([image.boundingBox(), hit.boundingBox()]);
+  assert.ok(word.x >= sheet.x && word.y >= sheet.y);
+  assert.ok(word.x + word.width <= sheet.x + sheet.width && word.y + word.height <= sheet.y + sheet.height);
+  await hit.dblclick();
+  await page.getByRole("button", { name: "Выделить: yellow", exact: true }).click();
+  const highlight = page.locator(".pdf-word.pdf-highlight-yellow").getByText("independent", { exact: true });
+  await highlight.waitFor();
+  const response = await page.request.get(new URL(`/api/v1/books/${encodeURIComponent(id)}/annotations`, page.url()).href);
+  const { items } = await response.json();
+  const annotation = items.find((item) => item.kind === "highlight");
+  assert.equal(annotation.position.page, 2);
+  assert.equal(annotation.position.quote, "independent");
+  assert.ok(annotation.position.offset > 0);
+
+  await restart();
+  const link = new URL(page.url());
+  link.searchParams.set("book", id);
+  link.searchParams.set("page", "2");
+  await page.goto(link.href);
+  await highlight.waitFor();
+  await page.getByRole("button", { name: "Повернуть страницу", exact: true }).click();
+  await highlight.waitFor();
+  const [rotatedSheet, rotatedWord] = await Promise.all([image.boundingBox(), highlight.boundingBox()]);
+  assert.ok(rotatedWord.x >= rotatedSheet.x && rotatedWord.y >= rotatedSheet.y);
+  assert.ok(rotatedWord.x + rotatedWord.width <= rotatedSheet.x + rotatedSheet.width);
+});
+
+test("browser-12 Полнотекстовый поиск показывает покрытие и открывает фрагмент", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Поисковый образец";
+  const file = join(temp, `${title}.txt`);
+  await writeFile(file, `${title}\n\nНочью барсучий след остался у ручья.`);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  await findBook(page, title);
+  await page.getByRole("button", { name: "Поиск по текстам", exact: true }).click();
+  await page.getByRole("combobox", { name: "Источник", exact: true }).selectOption({ index: 1 });
+  await page.getByText(/Обработано 0 из 1/).waitFor();
+  await page.getByRole("button", { name: "Индексировать тексты", exact: true }).click();
+  await page.getByText(/Обработано 1 из 1/).waitFor();
+  const search = page.getByRole("searchbox", { name: "Текст всех книг" });
+  await search.fill("барсучий");
+  await search.press("Enter");
+  await page.getByText(/Ночью барсучий след/).waitFor();
+  await page.getByRole("button", { name: title, exact: true }).click();
+  assert.match(await (await readText(page)).innerText(), /барсучий след/);
+});
+
+test("browser-14 Имя автора и серия сохраняют точную выдачу и порядок", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const files = [];
+  for (const [title, surname, sequence] of [["Том первый", "Борева", 1], ["Том второй", "Борева", 2], ["Другой цикл", "Борисова", 1]]) {
+    const file = join(temp, `${title}.fb2`);
+    await writeFile(file, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><author><first-name>Мира</first-name><last-name>${surname}</last-name></author><book-title>${title}</book-title><lang>ru</lang><sequence name="Дальний свет" number="${sequence}"/></title-info></description><body><section><title><p>${title}</p></title><p>Текст проверочной книги.</p></section></body></FictionBook>`);
+    files.push(file);
+  }
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  for (const title of ["Том первый", "Том второй", "Другой цикл"]) {
+    await (await findBook(page, title)).press("Enter");
+    await readText(page);
+    await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).click();
+  }
+  await catalogSearch(page).clear();
+  await page.locator(".book-card").nth(2).waitFor();
+  const directory = page.getByRole("button", { name: "Авторы и серии", exact: true });
+  await drawerToggle(page).click();
+  await directory.click();
+  await page.getByRole("button", { name: "Мира Борева", exact: true }).click();
+  await page.locator(".book-card").getByText("Том первый", { exact: true }).waitFor();
+  assert.equal(await page.locator(".book-card").count(), 2);
+  await drawerToggle(page).click();
+  await directory.click();
+  await page.getByRole("button", { name: "Серии", exact: true }).click();
+  await page.locator(".directory-row").filter({ hasText: "Мира Борева" }).getByRole("button", { name: "Дальний свет", exact: true }).click();
+  await page.getByRole("heading", { name: "Дальний свет", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Открыть в библиотеке", exact: true }).click();
+  const cards = page.locator(".book-card .book-title");
+  await cards.first().waitFor();
+  assert.deepEqual(await cards.allTextContents(), ["Том первый", "Том второй"]);
+  await (await findBook(page, "Том второй")).click();
+  await page.getByRole("button", { name: "Все книги серии", exact: true }).click();
+  await cards.getByText("Том первый", { exact: true }).waitFor();
+  assert.equal(await catalogSearch(page).inputValue(), "");
+  assert.deepEqual(await cards.allTextContents(), ["Том первый", "Том второй"]);
+  await cards.first().click();
+  await page.getByRole("button", { name: "Следующая книга серии", exact: true }).click();
+  await page.locator(".reader-heading strong").getByText("Том второй", { exact: true }).waitFor();
+  await readText(page);
+});
+
+test("browser-series-order Рекомендация открывает всю серию, исправление номера обновляет порядок", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const series = "Янтарный архипелаг";
+  const readings = [
+    ["Моя прочитанная книга", "Север", 0],
+    ["Второй остров", "Запад", 2],
+    ["Первый остров", "Восток", 1],
+    ["Последний остров", "Запад", 0],
+  ];
+  const files = [];
+  for (const [title, author, number] of readings) {
+    const file = join(temp, `${title}.fb2`);
+    const sequence = author !== "Север" ? `<sequence name="${series}" number="${number}"/>` : "";
+    await writeFile(file, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf_fantasy</genre><author><last-name>${author}</last-name></author><book-title>${title}</book-title><lang>ru</lang>${sequence}</title-info></description><body><section><p>Проверочный текст ${title}.</p></section></body></FictionBook>`);
+    files.push(file);
+  }
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  await (await findBook(page, readings[0][0])).press("Enter");
+  await readText(page);
+  await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).click();
+  await catalogSearch(page).clear();
+  const recommendations = page.locator('[data-discovery-lane="series"]');
+  await recommendations.getByText(/По жанрам книг, которые вы читаете/).waitFor();
+  await recommendations.getByRole("button", { name: new RegExp(series) }).click();
+  await page.waitForURL(/#series-order\?/);
+  await page.getByRole("heading", { name: series, exact: true }).waitFor();
+  const rows = page.locator(".series-order-book");
+  await rows.nth(2).getByText("Номер не указан", { exact: true }).waitFor();
+  assert.deepEqual(await rows.locator("h3").allTextContents(), ["Первый остров", "Второй остров", "Последний остров"]);
+  await page.locator(".series-order-start").getByText("Первый остров", { exact: true }).waitFor();
+  await page.reload();
+  await rows.nth(2).getByRole("button", { name: "Изменить сведения о томе", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Сведения о книге" });
+  await details.getByRole("spinbutton", { name: "Номер в серии", exact: true }).fill("3");
+  await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
+});
+
+test("browser-15 Предпросмотр перепривязки сохраняет книгу и закладку", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const previous = join(temp, "первая папка");
+  const moved = join(temp, "новая папка");
+  const title = "Книжный переезд";
+  await mkdir(previous);
+  await writeFile(join(previous, `${title}.txt`), `${title}\n\nОригинал остаётся доступен по новому пути.`);
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('[name="name"]').fill("Мои книги");
+  await dialog.locator('[name="path"]').fill(previous);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByText(/Источник проверен/).waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  const book = await findBook(page, title);
+  const id = await book.getAttribute("data-book");
+  await book.press("Enter");
+  await readText(page);
+  await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
+  await page.locator(".reader-aside .annotation").waitFor();
+  await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).click();
+  await rename(previous, moved);
+  await drawerToggle(page).click();
+  await page.getByRole("button", { name: "Управление источниками", exact: true }).click();
+  await page.locator(".source-card").filter({ has: page.getByRole("heading", { name: "Мои книги", exact: true }) })
+    .getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  await dialog.locator('[name="path"]').fill(moved);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByText(/Совпало 1 из 1/).waitFor();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.locator(".source-card").getByText(moved, { exact: true }).waitFor();
+  await page.waitForFunction(async ({ id, moved }) => {
+    const record = await (await fetch(`/api/v1/books/${id}`)).json();
+    return record.id === id && record.location?.path.startsWith(moved);
+  }, { id, moved });
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  await (await findBook(page, title)).press("Enter");
+  await readText(page);
+  await page.locator(".reader-aside .annotation").waitFor();
+});
+
+test("browser-16 Стартовый экран и скрытие статистики переживают перезапуск", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").first().waitFor();
+  await openSettings(page);
+  await page.locator(".settings-nav").getByRole("button", { name: "Библиотека", exact: true }).click();
+  await page.getByRole("combobox", { name: "Стартовый экран", exact: true }).selectOption("home");
+  await page.getByRole("checkbox", { name: "Скрывать статистику", exact: true }).check();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
+  await page.getByText("Настройки сохранены", { exact: true }).waitFor();
+  await restart();
+  await page.getByRole("heading", { name: "Последние поступления", exact: true }).waitFor();
+  await page.locator(".home-books button").first().waitFor();
+  assert.equal(await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Статистика", exact: true }).count(), 0);
+});
+
+test("browser-home Загрузка новинок не задерживает остальные разделы главной", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").first().waitFor();
+  const requests = [];
+  page.on("request", (request) => requests.push(new URL(request.url())));
+  const recent = Promise.withResolvers();
+  await page.route(/\/api\/v1\/books\?/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("count") === "false") await recent.promise;
+    await route.continue();
+  });
+
+  try {
+    await page.goto(new URL("/?preview=home#home", page.url()).href);
+    await page.locator("#home-reading").getByText("Пока нет книг.", { exact: true }).waitFor();
+    await page.locator("#home-recent").getByRole("status").waitFor();
+    assert.ok(requests.some((url) => url.pathname === "/api/v1/books" && url.searchParams.get("count") === "false"));
+    for (const path of ["/api/v1/facets", "/api/v1/stats", "/api/v1/collections"]) {
+      assert.ok(!requests.some((url) => url.pathname === path), `Главная запрашивает ${path}`);
+    }
+  } finally {
+    recent.resolve();
+  }
+  await page.locator("#home-recent .home-books button").first().waitFor();
+});
+
+test("browser-17 Теги заметок сохраняются и фильтруют выдачу", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  await page.locator(".reader-aside").getByRole("button", { name: "Заметки", exact: true }).click();
+  await page.getByRole("button", { name: "Новая заметка", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Проверка личных тегов");
+  await dialog.getByRole("textbox", { name: "Теги", exact: true }).fill("Экспедиция, 中文");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.locator(".reader-aside").getByRole("button", { name: "Экспедиция", exact: true }).waitFor();
+  await restart();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  const tag = page.getByRole("textbox", { name: "Фильтр по тегу", exact: true });
+  await tag.fill("неизвестный тег");
+  await page.locator(".annotation").first().waitFor({ state: "detached" });
+  await tag.fill("ЭКСПЕДИЦИЯ");
+  await page.getByText("Проверка личных тегов", { exact: true }).waitFor();
+});
+
+test("browser-18 Сохранённое представление возвращает столбцы и оставляет запрос", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await findBook(page, fixture);
+  await page.getByRole("button", { name: "Список", exact: true }).click();
+  await page.getByRole("button", { name: "Столбцы таблицы", exact: true }).click();
+  const columns = page.getByRole("dialog");
+  await columns.getByRole("spinbutton", { name: "Порядок Формат", exact: true }).fill("1");
+  await columns.getByRole("spinbutton", { name: "Порядок Книга", exact: true }).fill("2");
+  await columns.getByRole("spinbutton", { name: "Ширина Формат", exact: true }).fill("145");
+  await columns.getByRole("button", { name: "Сохранить столбцы", exact: true }).click();
+  await columns.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".book-list th").first().textContent(), "Формат");
+  await page.getByRole("button", { name: "Представления", exact: true }).click();
+  const views = page.getByRole("dialog");
+  await views.getByRole("textbox", { name: "Название представления", exact: true }).fill("Мой список");
+  await views.getByRole("button", { name: "Сохранить представление", exact: true }).click();
+  await views.waitFor({ state: "hidden" });
+  await restart();
+  await catalogSearch(page).fill(fixture);
+  await page.getByRole("button", { name: "Обложки", exact: true }).click();
+  await page.getByRole("button", { name: "Представления", exact: true }).click();
+  await views.getByRole("button", { name: "Мой список", exact: true }).click();
+  await page.locator(".book-list").waitFor();
+  assert.equal(await page.locator(".book-list th").first().textContent(), "Формат");
+  assert.equal(await page.locator(".book-list col").first().evaluate((col) => col.style.width), "145px");
+  assert.equal(await catalogSearch(page).inputValue(), fixture);
+});
+
+test("browser-19 История метаданных показывает правку и восстанавливает название", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await (await findBook(page, fixture)).getByText(fixture, { exact: true }).click();
+  await page.getByRole("button", { name: "Изменить сведения", exact: true }).click();
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("textbox", { name: "Название", exact: true }).fill("Сохранённое исправление");
+  await modal.getByRole("button", { name: /Сохранить/ }).click();
+  await page.locator(".inspector h2").getByText("Сохранённое исправление", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "История метаданных", exact: true }).click();
+  await modal.getByRole("button", { name: "Отменить изменение", exact: true }).click();
+  await page.locator(".inspector h2").getByText(fixture, { exact: true }).waitFor();
+  await modal.getByText("Отменено", { exact: true }).waitFor();
+});
+
+test("browser-20 Сложный фильтр показывает предварительную выдачу и сохраняется в умной полке", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  await page.getByRole("button", { name: "Сложный фильтр", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Условие", exact: true }).first().selectOption("or");
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).first().selectOption("format");
+  await dialog.getByRole("textbox", { name: "Значение", exact: true }).first().fill("fb2");
+  await dialog.getByRole("button", { name: "Добавить условие", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).nth(1).selectOption("format");
+  await dialog.getByRole("textbox", { name: "Значение", exact: true }).nth(1).fill("txt");
+  await dialog.getByRole("button", { name: "Предпросмотр выдачи", exact: true }).click();
+  const preview = dialog.getByText(/Книг в выдаче: [1-9]/);
+  await preview.waitFor();
+  const count = (await preview.textContent()).split(": ").at(-1);
+  await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+  const formats = await page.locator(".book-card .pill").allTextContents();
+  assert.ok(formats.includes("FB2") && formats.includes("TXT"));
+  assert.ok(formats.every((format) => ["FB2", "TXT"].includes(format)), JSON.stringify(formats));
+  await page.getByRole("button", { name: "Сохранить условие как полку", exact: true }).click();
+  await dialog.locator('[name="name"]').fill("Только FB2 и TXT");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Сбросить", exact: true }).click();
+  await page.locator(".book-card .pill").getByText("EPUB", { exact: true }).first().waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).click();
+  await page.getByRole("button", { name: "Только FB2 и TXT", exact: true }).click();
+  await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+  assert.deepEqual((await page.locator(".book-card .pill").allTextContents()).sort(), formats.sort());
+});
+
+test("browser-21 Очередь метаданных показывает пропуски за пределами первой страницы", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const dir = join(temp, "missing-metadata");
+  await mkdir(dir);
+  await Promise.all(Array.from({ length: 63 }, (_, i) =>
+    writeFile(join(dir, `Книга ${String(i + 1).padStart(2, "0")}.txt`), "Обычный текст без библиографического описания."),
+  ));
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("[name=name]").fill("Книги без описания");
+  await dialog.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await dialog.locator("[name=path]").fill(dir);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByRole("status").getByText("Источник проверен").waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  await page.getByText("63 книг", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /Командная палитра/ }).click();
+  await page.getByRole("button", { name: "Обложки и описания", exact: true }).click();
+  await page.getByText("1–60 / 63", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Далее", exact: true }).click();
+  await page.getByText("61–63 / 63", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Извлечь из файла", exact: true }).count(), 3);
+  await page.getByRole("button", { name: "Назад", exact: true }).click();
+  await page.getByText("1–60 / 63", { exact: true }).waitFor();
+});
+
+test("browser-22 Кодировка TXT проверяется до сохранения и переживает перезапуск", { timeout: 45000 }, async (t) => {
+  const { page, temp, restart } = await openLibrary(t);
+  const title = "Текст без метки кодировки";
+  const text = "Пример технического текста\n    строка  с  пробелами";
+  const bytes = Buffer.from(text, "utf16le");
+  const path = join(temp, `${title}.txt`);
+  await writeFile(path, bytes);
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("[name=name]").fill("Текстовые документы");
+  await dialog.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await dialog.locator("[name=path]").fill(path);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByRole("status").getByText("Источник проверен").waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  const open = async () => {
+    await page.locator(".book-card").getByText(title, { exact: true }).dblclick();
+  };
+  await open();
+  await page.getByText("Не удалось открыть книгу", { exact: true }).waitFor();
+  const encodingButton = page.getByRole("button", { name: "Кодировка TXT", exact: true });
+  await encodingButton.click();
+  await dialog.getByRole("combobox", { name: "Кодировка", exact: true }).selectOption("utf-16le");
+  await dialog.getByRole("button", { name: "Предпросмотр текста", exact: true }).click();
+  await dialog.locator("pre").waitFor();
+  assert.equal(await dialog.locator("pre").textContent(), text);
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  await page.getByRole("button", { name: "Повторить", exact: true }).click();
+  await page.getByText("Не удалось открыть книгу", { exact: true }).waitFor();
+  await encodingButton.click();
+  await dialog.getByRole("combobox", { name: "Кодировка", exact: true }).selectOption("utf-16le");
+  await dialog.getByRole("button", { name: "Сохранить кодировку", exact: true }).click();
+  assert.match(await (await readText(page)).innerText(), /Пример технического текста/);
+  await restart();
+  await open();
+  assert.match(await (await readText(page)).innerText(), /Пример технического текста/);
+  assert.deepEqual(await readFile(path), bytes);
+});
+
+test("browser-06 Заметки после замены книги сохраняют привязки до подтверждения", { timeout: 45000 }, async (t) => {
+  const { page, temp, restart } = await openLibrary(t);
+  const title = "Замена редакции";
+  const unique = "Уникальный фрагмент новой главы";
+  const repeated = "Повторившийся фрагмент";
+  const path = join(temp, `${title}.fb2`);
+  await writeFile(path, fb2Book(title, [[unique, repeated], ["Старая глава", repeated]]));
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("[name=name]").fill("Источник для смены редакции");
+  await dialog.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await dialog.locator("[name=path]").fill(path);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByRole("status").getByText("Источник проверен").waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  const book = await findBook(page, title);
+  const bookID = encodeURIComponent(await book.getAttribute("data-book"));
+  async function request(method, path, body) {
+    const response = await page.request.fetch(new URL(`/api/v1${path}`, page.url()).href, {
+      method,
+      data: body,
+      headers: { "X-LibreShelf-Client": "browser-test" },
+    });
+    assert.ok(response.ok(), `${method} ${path}: ${response.status()} ${await response.text()}`);
+    return response.json();
+  }
+  const initial = await request("POST", `/books/${bookID}/open`, {});
+  const privateText = "Личный текст остаётся после смены редакции";
+  const existing = [];
+  for (const [label, quote, kind, chapter, block] of [
+    ["Однозначная заметка", unique, "note", 0, 0],
+    ["Неоднозначная заметка", repeated, "note", 0, 1],
+    ["Прежнее выделение", repeated, "highlight", 1, 1],
+  ]) {
+    existing.push(await request("POST", `/books/${bookID}/annotations`, {
+      kind, title: label, text: privateText,
+      position: { content_id: initial.content_id, chapter, block, quote },
+    }));
+  }
+  await writeFile(path, fb2Book(title, [["Новая первая глава"], [`中🙂 ${unique}`, repeated, repeated]]));
+  await restart();
+  const notes = page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true });
+  const noteCard = (label) => page.locator(".annotation").filter({ has: page.getByRole("heading", { name: label, exact: true }) });
+  await notes.click();
+  await noteCard("Однозначная заметка").getByRole("button", { name: "Глава 1", exact: true }).click();
+  const chapter = await readText(page);
+  assert.match(await chapter.innerText(), /中🙂 Уникальный фрагмент новой главы/);
+  assert.equal(await chapter.locator("mark").count(), 0, "Выделение старой версии не должно появляться поверх новой");
+  await notes.click();
+  await noteCard("Неоднозначная заметка").getByRole("button", { name: "Глава 1", exact: true }).click();
+  await page.getByText("Нужно проверить место", { exact: true }).waitFor();
+  assert.match(await (await readText(page)).innerText(), /中🙂 Уникальный фрагмент новой главы/);
+  const before = await request("GET", `/books/${bookID}/annotations`);
+  assert.deepEqual(before.items.find((a) => a.id === existing[1].id).position, existing[1].position);
+
+  await page.getByRole("button", { name: "Привязать к текущему месту", exact: true }).click();
+  await dialog.getByRole("button", { name: "Привязать", exact: true }).click();
+  await page.getByText("Место заметки обновлено", { exact: true }).waitFor();
+  const after = await request("GET", `/books/${bookID}/annotations`);
+  const manual = after.items.find((a) => a.id === existing[1].id);
+  assert.notEqual(manual.position.content_id, initial.content_id);
+  assert.equal(manual.position.chapter, 1);
+  assert.equal(manual.text, privateText);
+});
+
+test("browser-10 Прямая ссылка открывает физическую страницу скана", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(fileURLToPath(new URL("../../tests/testdata/scanned-two-pages.pdf", import.meta.url)));
+  const card = page.locator(".book-card").first();
+  await card.waitFor({ state: "visible" });
+  const url = new URL(page.url());
+  url.searchParams.set("book", await card.getAttribute("data-book"));
+  url.searchParams.set("page", "2");
+  await page.goto(url.href);
+  const image = page.locator("#pdf-page-image");
+  await image.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.querySelector("#pdf-page-image")?.naturalWidth > 0);
+  assert.equal(await image.getAttribute("alt"), "Страница 2");
+  assert.match(await image.getAttribute("src"), /\/pages\/2\?/);
+  assert.equal(await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).isDisabled(), true);
+  url.searchParams.set("page", "0");
+  await page.goto(url.href);
+  await page.getByText("Некорректная ссылка на книгу", { exact: true }).waitFor();
+  assert.equal(await page.locator("#pdf-page-image").count(), 0);
+});
+
+test("browser-13 Браузер и настоящий TUI продолжают работу с одним профилем", { timeout: 60000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t);
+  const title = "Межклиентская Передача";
+  const passage = "HANDOFF353";
+  const noteTitle = "ПроверкаПередачи";
+  const edited = "Заметка после редактирования в TUI";
+  const path = join(temp, `${title}.fb2`);
+  await writeFile(path, `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>${title}</book-title><lang>ru</lang></title-info></description><body><section><title><p>Первый раздел</p></title><p>Чтение начинается здесь.</p></section><section><title><p>Раздел передачи</p></title><p>${passage}</p></section></body></FictionBook>`);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  const card = await findBook(page, title);
+  const bookID = await card.getAttribute("data-book");
+  await card.press("Enter");
+  await page.locator(".reader-toc").getByRole("button", { name: "Раздел передачи", exact: true }).click();
+  const chapter = () => page.frameLocator("#book-frame").getByText(passage, { exact: true });
+  await chapter().waitFor();
+  await page.locator(".reader-aside").getByRole("button", { name: "Заметки", exact: true }).click();
+  await page.getByRole("button", { name: "Новая заметка", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Заголовок", exact: true }).fill(noteTitle);
+  await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Заметка из браузера");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.locator(".reader-aside").getByText(noteTitle, { exact: true }).waitFor();
+  await page.waitForFunction(async (id) => {
+    const response = await fetch(`/api/v1/books/${encodeURIComponent(id)}`);
+    return response.ok && (await response.json()).state.position.chapter === 1;
+  }, bookID, { polling: 100 });
+
+  const exported = await whileStopped(async (profile) => {
+    const path = fileURLToPath(new URL("../../tests/e2e/tui/handoff.py", import.meta.url));
+    const result = await runCLI("python3", ["-B", path, binary, profile, title, passage, noteTitle, edited, join(temp, "terminal-notes.json")], { timeout: 35000 });
+    return JSON.parse(result.stdout);
+  });
+  assert.equal(exported.book_id, bookID);
+  assert.equal(exported.position.chapter, 1);
+  assert.equal(exported.text, edited);
+
+  await (await findBook(page, title)).press("Enter");
+  await chapter().waitFor();
+  await page.locator(".reader-aside").getByRole("button", { name: "Заметки", exact: true }).click();
+  await page.locator(".reader-aside").getByText(edited, { exact: true }).waitFor();
+});
+
+test("browser-25 Колесо в ридере прокручивает текст и переходит только через край главы", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Переход колесом между главами";
+  const path = join(temp, `${title}.fb2`);
+  const markers = ["Начало короткой главы", "Вторая короткая глава", "Начало длинной главы", "Четвёртая глава"];
+  const firstEnd = "Последний абзац первой главы";
+  await writeFile(path, fb2Book(title, [
+    [markers[0], firstEnd],
+    [markers[1]],
+    [markers[2], ...Array.from({ length: 110 }, (_, index) => `Абзац ${index + 1}. Длинный раздел можно прокручивать колесом внутри окна чтения.`)],
+    [markers[3]],
+  ]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  await (await findBook(page, title)).press("Enter");
+
+  const iframe = page.locator("#book-frame");
+  const text = page.frameLocator("#book-frame");
+  const footer = page.locator(".reader-footer .position");
+  const waitChapter = async (number) => {
+    await page.waitForFunction((marker) => {
+      const doc = document.querySelector("#book-frame")?.contentDocument;
+      return !!doc && [...doc.querySelectorAll("[data-ls-block]")].some((block) => block.textContent === marker);
+    }, markers[number - 1]);
+    assert.match(await footer.innerText(), new RegExp(`Глава ${number} / 4`));
+  };
+  const wheel = async (delta) => {
+    const box = await iframe.boundingBox();
+    assert.ok(box, "iframe книги виден");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, delta);
+  };
+
+  await waitChapter(1);
+  assert.ok(await iframe.evaluate((frame) => {
+    const scroll = frame.contentDocument.scrollingElement;
+    return scroll.scrollHeight - scroll.clientHeight <= 1;
+  }), "первая глава помещается целиком");
+  await wheel(1800);
+  await waitChapter(2);
+  await wheel(-700);
+  await waitChapter(1);
+
+  await wheel(1800);
+  for (const delta of [930, 810, 690, 570, 450, 330]) await page.mouse.wheel(0, delta);
+  await waitChapter(2);
+  await iframe.evaluate((frame) => {
+    const doc = frame.contentDocument;
+    doc.documentElement.dataset.testWheels = "0";
+    doc.addEventListener("wheel", (event) => {
+      if (event.isTrusted && event.deltaY > 0) doc.documentElement.dataset.testWheels++;
+    }, { capture: true });
+  });
+  for (const delta of [240, 160, 100, 60]) await page.mouse.wheel(0, delta);
+  await page.waitForFunction(() => document.querySelector("#book-frame")?.contentDocument?.documentElement.dataset.testWheels === "4");
+  assert.match(await footer.innerText(), /Глава 2 \/ 4/, "инерция не перелистывает вторую главу");
+  await wheel(-700);
+  await waitChapter(1);
+  assert.ok(await text.getByText(firstEnd, { exact: true }).evaluate((paragraph) => {
+    const box = paragraph.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= paragraph.ownerDocument.documentElement.clientHeight;
+  }), "конец предыдущей короткой главы виден");
+
+  const next = page.locator(".reader-toolbar").getByRole("button", { name: "Следующая", exact: true });
+  await next.click();
+  await waitChapter(2);
+  await next.click();
+  await waitChapter(3);
+  await wheel(320);
+  await page.waitForFunction(() => {
+    const scroll = document.querySelector("#book-frame")?.contentDocument?.scrollingElement;
+    return scroll && scroll.scrollTop > 100 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 300;
+  });
+  assert.match(await footer.innerText(), /Глава 3 \/ 4/, "колесо внутри длинной главы прокручивает текст");
+
+  await next.click();
+  await waitChapter(4);
+  await wheel(-700);
+  await waitChapter(3);
+  await page.waitForFunction(() => {
+    const scroll = document.querySelector("#book-frame")?.contentDocument?.scrollingElement;
+    if (!scroll) return false;
+    const maximum = scroll.scrollHeight - scroll.clientHeight;
+    return maximum > 800 && Math.abs(maximum - scroll.scrollTop) <= 2;
+  });
+});
+
+test("browser-26 Состояние коллекции различает файлы, источники и метаданные", { timeout: 45000 }, async (t) => {
+  const { page, temp, restart } = await openLibrary(t);
+  const directory = join(temp, "health-source");
+  const title = "Книга проверки состояния";
+  await mkdir(directory);
+  await writeFile(join(directory, `${title}.txt`), `${title}\n\nФайл доступен при первой проверке.`);
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('[name="name"]').fill("Источник проверки");
+  await dialog.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await dialog.locator('[name="path"]').fill(directory);
+  await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await dialog.getByText(/Источник проверен/).waitFor();
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  const bookID = await (await findBook(page, title)).getAttribute("data-book");
+  await page.waitForFunction(async () => {
+    const result = await fetch("/api/v1/sources");
+    return result.ok && (await result.json()).items.some((source) => source.health === "online");
+  });
+
+  const health = page.getByRole("button", { name: "Состояние коллекции", exact: true });
+  const card = (status) => page.locator(`[data-action="health-filter"][data-value="${status}"]`);
+  const value = (status) => card(status).locator(".stat-value");
+  await drawerToggle(page).click();
+  await health.click();
+  await value("missing").filter({ hasText: /^0$/ }).waitFor();
+  assert.equal(await value("unverified").textContent(), "0");
+  await value("offline").filter({ hasText: /^0$/ }).waitFor();
+
+  await rename(directory, join(temp, "moved-health-source"));
+  await page.getByRole("button", { name: "Проверить источники", exact: true }).click();
+  await value("offline").filter({ hasText: /^1$/ }).waitFor();
+  assert.equal(await value("missing").textContent(), "0");
+  const response = await page.request.get(new URL(`/api/v1/books/${bookID}`, page.url()).href);
+  assert.ok(response.ok());
+  assert.equal((await response.json()).availability, "present");
+  await card("offline").click();
+  await page.locator(".source-card").getByText("Недоступен", { exact: true }).waitFor();
+
+  await restart();
+  await drawerToggle(page).click();
+  await health.click();
+  await card("offline").getByText("Ещё не проверено в этом запуске: 2", { exact: true }).waitFor();
+  assert.equal(await value("offline").textContent(), "0");
+  await page.getByRole("button", { name: "Показать книги с пропусками", exact: true }).click();
+  await page.getByRole("heading", { name: "Обложки и описания", exact: true }).waitFor();
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+});
+
+test("browser-27 Сигнал чтения прекращается при возврате из ридера", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Окно чтения";
+  const path = join(temp, `${title}.fb2`);
+  await writeFile(path, fb2Book(title, [["Чтение в окне с фокусом."]]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  const isJobPoll = (request) => new URL(request.url()).pathname === "/api/v1/jobs" && request.method() === "GET";
+  await (await findBook(page, title)).press("Enter");
+  await readText(page);
+  await page.waitForRequest((request) => isJobPoll(request) && request.headers()["x-libreshelf-activity"] === "reading");
+  await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).click();
+  await catalogSearch(page).waitFor();
+  const poll = await page.waitForRequest(isJobPoll);
+  assert.equal(poll.headers()["x-libreshelf-activity"], undefined);
+});
+
+test("browser-28 Последний переход по истории открывает нужную книгу при сохранении позиции", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const titles = ["Книга с сохранением", "Промежуточная книга", "Последняя книга истории"];
+  const marker = "Текст последней книги истории";
+  const files = [];
+  for (const [index, title] of titles.entries()) {
+    const file = join(temp, `${title}.fb2`);
+    const paragraphs = index === 0
+      ? Array.from({ length: 100 }, (_, i) => `Абзац ${i + 1}. Позиция сохраняется во время перехода.`)
+      : [index === 2 ? marker : "Текст промежуточной книги"];
+    await writeFile(file, fb2Book(title, [paragraphs]));
+    files.push(file);
+  }
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  const ids = [];
+  for (const title of titles) ids.push(await (await findBook(page, title)).getAttribute("data-book"));
+  const [current, intermediate, latest] = ids;
+  await (await findBook(page, titles[0])).press("Enter");
+  await readText(page);
+  await page.frameLocator("#book-frame").locator("[data-ls-block]").last().waitFor();
+
+  const saved = Promise.withResolvers();
+  const releaseSave = Promise.withResolvers();
+  await page.route(`**/api/v1/books/${current}/state`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      saved.resolve(route.request().postDataJSON());
+      await releaseSave.promise;
+    }
+    await route.continue();
+  });
+  try {
+    const box = await page.locator("#book-frame").boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 960);
+    await page.waitForFunction(() => document.querySelector("#book-frame")?.contentDocument?.scrollingElement?.scrollTop > 200);
+
+    // Две записи истории позволяют повторить переход до завершения одного реального PATCH.
+    await page.evaluate(([current, intermediate, latest]) => {
+      history.replaceState({ view: "reader", bookID: latest }, "", "#reader");
+      history.pushState({ view: "reader", bookID: intermediate }, "", "#reader");
+      history.pushState({ view: "reader", bookID: current }, "", "#reader");
+    }, ids);
+    await page.goBack();
+    await page.waitForFunction((id) => history.state?.bookID === id, intermediate);
+    assert.ok((await saved.promise).position.block > 0);
+    await page.goBack();
+    await page.waitForFunction((id) => history.state?.bookID === id, latest);
+  } finally {
+    releaseSave.resolve();
+  }
+
+  const text = page.frameLocator("#book-frame").getByText(marker, { exact: true });
+  const errors = page.locator(".toast.error .toast-text");
+  await Promise.race([text.waitFor(), errors.first().waitFor()]);
+  assert.deepEqual(await errors.allTextContents(), []);
+  await text.waitFor();
+});
+
+test("browser-30 Выход во время открытия закрывает полученную сессию", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Книга с задержанными сведениями";
+  const marker = "Текст книги после повторного открытия.";
+  const file = join(temp, `${title}.fb2`);
+  await writeFile(file, fb2Book(title, [[marker]]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  const book = await findBook(page, title);
+  const id = await book.getAttribute("data-book");
+  const releaseMetadata = Promise.withResolvers();
+  await page.route(`**/api/v1/books/${id}`, async (route) => {
+    await releaseMetadata.promise;
+    await route.continue();
+  }, { times: 1 });
+  const opened = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/books/${id}/open`);
+  try {
+    await book.press("Enter");
+    await page.getByRole("button", { name: "Отменить", exact: true }).waitFor();
+    const { id: session } = await (await opened).json();
+    const closed = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/reader/${session}` && response.request().method() === "DELETE");
+    await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+    await catalogSearch(page).waitFor();
+    releaseMetadata.resolve();
+    assert.ok((await closed).ok());
+  } finally {
+    releaseMetadata.resolve();
+  }
+  await book.press("Enter");
+  await page.frameLocator("#book-frame").getByText(marker, { exact: true }).waitFor();
+  assert.equal(await page.locator(".toast.error").count(), 0);
+});
+
+test("browser-29 Фрагмент доступен без аннотации и открытия ридера", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Книга без аннотации";
+  const file = join(temp, `${title}.fb2`);
+  await writeFile(file, fb2Book(title, [["Начало &lt;главы&gt; из локального файла."]]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  await (await findBook(page, title)).getByText(title, { exact: true }).click();
+  const inspector = page.getByRole("complementary", { name: "Сведения о книге" });
+  await inspector.getByRole("button", { name: "Показать фрагмент", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Фрагмент из книги" });
+  await dialog.getByText("Начало <главы> из локального файла.", { exact: true }).waitFor();
+  assert.equal(await page.locator("#book-frame").count(), 0);
+  await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await inspector.getByText("Обложка по шаблону", { exact: true }).waitFor();
+});
+
+test("browser-31 Главная и каталог помещаются в узкое окно", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const title = "Фолиант " + "ДлинноеНазваниеБезПробела".repeat(8);
+  const shelfName = "Закреплённая полка " + "ДлинноеИмяПолки".repeat(10);
+  const text = "Строка для проверки открытия с главной.";
+  const request = async (method, path, body) => {
+    const form = body instanceof FormData;
+    const response = await fetch(`${origin}/api/v1${path}`, {
+      method,
+      headers: { "X-LibreShelf-Client": "browser-31", ...(body && !form ? { "Content-Type": "application/json" } : {}) },
+      body: form || !body ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.ok(response.ok, `${method} ${path}: ${response.status}`);
+    return response.json();
+  };
+  const waitJob = async (job) => {
+    const deadline = Date.now() + 6000;
+    for (;;) {
+      const current = (await request("GET", "/jobs")).items.find((item) => item.id === job.id);
+      if (current.state === "completed") return;
+      assert.ok(Date.now() < deadline && ["queued", "running"].includes(current.state), "Подготовка книги должна завершиться");
+      await delay(35);
+    }
+  };
+  const upload = new FormData();
+  upload.append("files", new Blob([fb2Book(title, [[text]])]), "long-title.fb2");
+  await waitJob((await request("POST", "/imports", upload)).job);
+  const imported = (await request("GET", "/books?limit=1")).items[0];
+  await waitJob(await request("POST", `/books/${imported.id}/enrich`, {}));
+  const shelf = await request("POST", "/collections", { name: shelfName });
+  const settings = await request("GET", "/settings");
+  settings.library.start_screen = "home";
+  settings.library.pinned_shelves = [shelf.id];
+  await request("PUT", "/settings", settings);
+  await page.reload();
+
+  const widths = [320, 375, 390];
+  const book = page.locator(".home-books").getByRole("button", { name: title, exact: true }).first();
+  const pinned = page.locator(".home-books").getByRole("button", { name: shelfName, exact: true });
+  await book.waitFor();
+  await pinned.waitFor();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    const controls = await page.locator(".home-books > button").evaluateAll((buttons) => buttons.map((button) => {
+      const label = button.querySelector("span");
+      const { left, right } = button.getBoundingClientRect();
+      const panel = button.closest(".panel").getBoundingClientRect();
+      return { left, right, panelLeft: panel.left, panelRight: panel.right, scrollWidth: label.scrollWidth, labelWidth: label.clientWidth };
+    }));
+    for (const { left, right, panelLeft, panelRight, scrollWidth, labelWidth } of controls) {
+      assert.ok(left >= panelLeft && right <= Math.min(width, panelRight) + 1, `На ширине ${width}px кнопка должна оставаться внутри панели`);
+      assert.ok(scrollWidth <= labelWidth + 1, `На ширине ${width}px название должно быть видно целиком`);
+    }
+  }
+  await book.click();
+  await page.frameLocator("#book-frame").getByText(text, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+  await catalogSearch(page).waitFor();
+
+  const toolbar = page.locator(".catalog-toolbar");
+  const actions = toolbar.getByRole("button", { name: "Действия каталога", exact: true });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await actions.waitFor();
+    const layout = await page.waitForFunction((width) => {
+      const element = document.querySelector(".catalog-toolbar");
+      const searchWidth = element?.querySelector("#catalog-search")?.getBoundingClientRect().width;
+      if (innerWidth !== width || !(searchWidth > 180)) return false;
+      const outer = element.getBoundingClientRect();
+      const outside = [...element.querySelectorAll("button,select,input")].filter((control) => {
+        const rect = control.getBoundingClientRect();
+        return rect.width > 0 && (rect.left < outer.left - 1 || rect.right > outer.right + 1);
+      }).map((control) => control.getAttribute("aria-label") || control.outerHTML);
+      return { outside, searchWidth };
+    }, width, { timeout: 4000 });
+    const geometry = await layout.jsonValue();
+    assert.deepEqual(geometry.outside, [], `На ширине ${width}px действия каталога должны помещаться в панель`);
+    assert.ok(geometry.searchWidth > 180, `На ширине ${width}px поле должно вмещать поисковый запрос`);
+  }
+  await catalogSearch(page).fill("Фолиант");
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Список", exact: true }).click();
+  await page.locator(".book-list [data-book]").getByText(title, { exact: true }).waitFor();
+  await drawerToggle(page).click();
+  const drawer = page.locator(".sidebar.drawer-open");
+  await drawer.getByRole("button", { name: "Авторы и серии" }).waitFor();
+  await drawer.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page.setViewportSize({ width: 1550, height: 980 });
+  assert.equal(await catalogSearch(page).inputValue(), "Фолиант");
+  await page.locator(".book-list [data-book]").getByText(title, { exact: true }).waitFor();
+});
+
+test("browser-catalog-scale Масштаб каталога и обложки в списке доступны на узком экране", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
+  const title = "Фолиант " + "НеобычайноДлинноеНазваниеБезПробела".repeat(7);
+  const author = "ДлинноеИмяАвтораБезПробела".repeat(10);
+  const imported = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "catalog-size.fb2", mimeType: "application/xml",
+      buffer: Buffer.from(fb2Book(title, [["Текст проверочной книги."]])
+        .replace("<title-info>", `<title-info><author><first-name>${author}</first-name></author>`)) } },
+  });
+  assert.ok(imported.ok());
+  const card = await findBook(page, title);
+  const scale = page.getByRole("slider", { name: "Размер обложек" });
+  const toggle = page.getByRole("button", { name: "Размер обложек" });
+  const checkFit = (element) => element.evaluate((book) => {
+    const rect = book.getBoundingClientRect();
+    const children = [...book.querySelectorAll("img, .book-title, .list-title, button")];
+    return document.documentElement.scrollWidth === innerWidth &&
+      book.closest(".catalog-scroll").scrollWidth <= book.closest(".catalog-scroll").clientWidth &&
+      children.every((child) => {
+        const box = child.getBoundingClientRect();
+        return !box.width || (box.left >= rect.left - 1 && box.right <= rect.right + 1);
+      });
+  });
+  let previousWidths;
+  for (const width of [320, 390, 1550]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width < 600) await toggle.tap();
+    const widths = [];
+    for (const limit of [125, 230]) {
+      if (width < 600) {
+        const bounds = await scale.boundingBox();
+        await page.touchscreen.tap(limit === 125 ? bounds.x + 2 : bounds.x + bounds.width - 2, bounds.y + bounds.height / 2);
+      } else await scale.press(limit === 125 ? "Home" : "End");
+      assert.equal(await scale.inputValue(), String(limit));
+      widths.push((await card.boundingBox()).width);
+      assert.ok(await checkFit(card));
+    }
+    assert.ok(widths[1] > widths[0] && widths[1] <= width);
+    if (width < 600) {
+      await page.keyboard.press("Escape");
+      await scale.waitFor({ state: "hidden" });
+    } else previousWidths = widths;
+  }
+  await page.reload();
+  await card.waitFor();
+  assert.equal(await scale.inputValue(), "230");
+  assert.ok(Math.abs((await card.boundingBox()).width - previousWidths[1]) < 1);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.getByRole("button", { name: "Действия каталога" }).tap();
+  await page.getByRole("menuitem", { name: "Список", exact: true }).tap();
+  const row = page.locator(".book-list tr[data-book]");
+  const cover = row.locator(".list-cover");
+  await cover.waitFor();
+  await page.waitForFunction(() => document.querySelector(".list-cover")?.naturalWidth > 0);
+  const enlarged = await cover.boundingBox();
+  await toggle.tap();
+  await scale.press("Home");
+  assert.ok((await cover.boundingBox()).width < enlarged.width);
+  assert.equal(await row.locator(".list-title").getAttribute("title"), title);
+  assert.equal(await row.locator(".list-author").getAttribute("title"), author);
+  assert.ok(await checkFit(row));
+});
+
+test("browser-32 Узкое окно оставляет одну область ридера", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  await page.route("**/narration/voices", (route) => route.fulfill({
+    json: { voices: [{ id: "nano", language: "ru", model: "Kitten Nano", label: "Ольга" }] },
+  }));
+  const title = "Книга для узкого окна";
+  const file = join(temp, `${title}.fb2`);
+  await writeFile(file, fb2Book(title, [["Первый раздел в узком окне."], ["Второй раздел в узком окне."]])
+    .replace("<section><p>Первый", "<section><title><p>Начало</p></title><p>Первый")
+    .replace("<section><p>Второй", "<section><title><p>Продолжение</p></title><p>Второй"));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  const card = await findBook(page, title);
+  const bookID = await card.getAttribute("data-book");
+  await card.press("Enter");
+  await readText(page);
+  await page.getByLabel("Параметры озвучки", { exact: true }).waitFor();
+  await page.locator(".reader-toc:visible").waitFor();
+  await page.locator(".reader-aside:visible").waitFor();
+
+  const toc = page.getByRole("button", { name: "Оглавление", exact: true });
+  const notes = page.getByRole("button", { name: "Закладки и заметки", exact: true });
+  const regions = page.locator(".reader-toc:visible, .reader-aside:visible, .reading-surface:visible");
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.deepEqual(await regions.evaluateAll((elements) => elements.map((element) => element.classList[0])), ["reading-surface"]);
+    assert.ok(await page.locator(".reader-shell,.reader-toolbar,.reader-footer").evaluateAll((elements) =>
+      elements.every((element) => element.scrollWidth <= element.clientWidth)));
+    assert.equal(await page.locator(".topbar").isVisible(), true);
+    assert.equal(await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).isVisible(), false);
+    assert.ok(await page.locator(".reading-surface").evaluate((element) =>
+      element.getBoundingClientRect().top - document.querySelector(".topbar").offsetHeight <= 110));
+    assert.ok(await page.locator(".reader-heading button:visible, .reader-toolbar button:visible, .narration-options summary:visible").evaluateAll((elements) =>
+      elements.every((element) => element.getBoundingClientRect().height >= 44)));
+    assert.ok(await page.getByRole("button", { name: "Поставить закладку", exact: true }).isVisible());
+  }
+  await page.locator('.reader-toolbar [data-action="reader-toc"][aria-expanded="false"]').waitFor();
+  await toc.click();
+  assert.deepEqual(await regions.evaluateAll((elements) => elements.map((element) => element.classList[0])), ["reader-toc"]);
+  await notes.click();
+  assert.equal(await notes.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(await regions.evaluateAll((elements) => elements.map((element) => element.classList[0])), ["reader-aside"]);
+  await page.getByRole("button", { name: "Вернуться к тексту", exact: true }).click();
+  await readText(page);
+
+  await page.locator(".reader-footer").getByRole("button", { name: "Следующая", exact: true }).click();
+  await page.frameLocator("#book-frame").getByText("Второй раздел в узком окне.", { exact: true }).waitFor();
+  await page.waitForFunction(async (id) => {
+    const response = await fetch(`/api/v1/books/${encodeURIComponent(id)}`);
+    return response.ok && (await response.json()).state?.position?.chapter === 1;
+  }, bookID, { timeout: 3000, polling: 100 });
+
+  await toc.click();
+  await page.locator('.reader-toc [data-chapter="0"]').click();
+  await page.frameLocator("#book-frame").getByText("Первый раздел в узком окне.", { exact: true }).waitFor();
+  const searchBox = page.getByRole("searchbox", { name: "Поиск в книге", exact: true });
+  await page.getByRole("button", { name: "Открыть поиск в книге", exact: true }).click();
+  await searchBox.waitFor();
+  await searchBox.fill("Второй раздел");
+  await page.locator(".reader-search-result").filter({ hasText: "Второй раздел" }).click();
+  await page.frameLocator("#book-frame").getByText("Второй раздел в узком окне.", { exact: true }).waitFor();
+  assert.equal(await searchBox.isVisible(), false);
+
+  await page.setViewportSize({ width: 1550, height: 980 });
+  await page.locator(".reader-toc:visible").waitFor();
+  await page.locator(".reader-aside:visible").waitFor();
+});
+
+test("browser-33 Карточка сравнивает точные копии по содержимому", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Одно название для трёх файлов";
+  const directory = join(temp, "copies");
+  await mkdir(directory);
+  const files = ["a", "b", "c"].map((name) => join(directory, name + ".fb2"));
+  const fb2 = fb2Book(title, [["Первый текст"]]);
+  await Promise.all([writeFile(files[0], fb2), writeFile(files[1], fb2), writeFile(files[2], fb2.replace("Первый", "Другой"))]);
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const source = page.getByRole("dialog");
+  await source.locator('[name="name"]').fill("Источник точных копий");
+  await source.getByRole("combobox", { name: "Тип источника" }).selectOption("files");
+  await source.locator('[name="path"]').fill(directory);
+  await source.getByRole("button", { name: "Проверить источник", exact: true }).click();
+  await source.getByText(/Источник проверен/).waitFor();
+  await source.getByRole("button", { name: "Подключить", exact: true }).click();
+  await page.locator(".book-card").nth(2).waitFor();
+  const loaded = await page.request.get(new URL("/api/v1/books", page.url()).href);
+  const { items } = await loaded.json();
+  const [original, same, distinct] = files.map((path) => items.find((item) => item.location.path === path));
+  assert.ok(original && same && distinct);
+  await page.locator(`[data-book="${original.id}"] .book-title`).click();
+  const inspector = page.getByRole("complementary", { name: "Сведения о книге" });
+  await inspector.getByRole("button", { name: "Найти точные копии", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Точные копии" });
+  const other = dialog.getByRole("button", { name: "b.fb2", exact: true });
+  await other.waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "c.fb2", exact: true }).count(), 0);
+  await other.click();
+  await page.locator(`[data-book="${same.id}"][aria-current="true"]`).waitFor();
+});
+
+test("browser-34 Тема, типографика и позиция ридера при перевёрстке на другом экране", { timeout: 40000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Книга для перевёрстки";
+  const file = join(temp, `${title}.fb2`);
+  const paragraph = Array.from({ length: 420 }, (_, index) => `Метка ${index} · разные экраны и строки длинного абзаца.`).join(" ");
+  await writeFile(file, fb2Book(title, [[paragraph]]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  const card = await findBook(page, title);
+  const id = await card.getAttribute("data-book");
+  await openSettings(page);
+  await page.getByRole("button", { name: "Светлая", exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
+  await page.locator(".toast.success").getByText("Настройки сохранены", { exact: true }).waitFor();
+  const url = new URL("/?book=" + id, page.url()).href;
+  await page.goto(url);
+  await readText(page);
+  const frame = page.frameLocator("#book-frame");
+  assert.equal(await frame.locator("html").evaluate((el) => getComputedStyle(el).colorScheme), "light");
+
+  const typography = page.getByRole("button", { name: "Настройки чтения", exact: true });
+  const edit = async (settings) => {
+    await typography.click();
+    const form = page.getByRole("dialog");
+    if (settings.flow) await form.getByLabel("Режим чтения").selectOption(settings.flow);
+    if (settings.alignment) await form.getByLabel("Выравнивание текста").selectOption(settings.alignment);
+    if (settings.full) await form.getByLabel("На всю ширину").check();
+    await form.getByLabel("Межстрочный интервал").fill(settings.spacing);
+    await form.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await form.waitFor({ state: "hidden" });
+    await readText(page);
+  };
+  const pages = page.locator("#reader-screen-pages");
+  const totalPages = async () => {
+    await pages.filter({ hasText: /\d+\s*\/\s*\d+/ }).waitFor();
+    return Number((await pages.innerText()).match(/\d+\s*\/\s*(\d+)/)?.[1]);
+  };
+  await edit({ flow: "pages", alignment: "justify", full: true, spacing: "1" });
+  const less = await totalPages();
+  assert.ok(less > 2);
+  const p = frame.locator("p").first();
+  assert.deepEqual(await p.evaluate((el) => [getComputedStyle(el).textAlign, getComputedStyle(el).lineHeight]), ["justify", "22px"]);
+
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === "PATCH" && response.url().endsWith(`/books/${id}/state`) &&
+    response.request().postDataJSON()?.position?.offset > 0);
+  await page.locator(".reader-footer").getByRole("button", { name: "Следующая", exact: true }).click();
+  const savedResponse = await saved;
+  assert.ok(savedResponse.ok());
+  const { position } = (await savedResponse.json()).state;
+  assert.equal(position.block, 0);
+  assert.ok(position.quote.trim().length >= 20);
+
+  await edit({ alignment: "left", spacing: "2.5" });
+  const more = await totalPages();
+  assert.ok(more > less);
+  assert.deepEqual(await p.evaluate((el) => [getComputedStyle(el).textAlign, getComputedStyle(el).lineHeight]), ["left", "55px"]);
+  const positionOnScreen = (locator) => locator.evaluate((el, offset) => {
+    const range = el.ownerDocument.createRange();
+    range.setStart(el.firstChild, offset);
+    range.setEnd(el.firstChild, offset + 1);
+    const { left, right } = range.getBoundingClientRect();
+    return left >= 0 && right <= el.ownerDocument.documentElement.clientWidth;
+  }, position.offset);
+  assert.ok(await positionOnScreen(p));
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.waitForFunction((wideCount) => Number(document.getElementById("reader-screen-pages")?.textContent.split("/").at(-1)) > wideCount, more);
+  assert.ok(await totalPages() > more);
+  assert.ok(await positionOnScreen(p));
+
+  const phone = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
+  t.after(() => phone.close());
+  const mobile = await phone.newPage();
+  await mobile.goto(url);
+  await readText(mobile);
+  await mobile.locator("#reader-screen-pages").filter({ hasText: /\d+\s*\/\s*\d+/ }).waitFor();
+  assert.ok(await positionOnScreen(mobile.frameLocator("#book-frame").locator("p").first()));
+  const { state } = await (await mobile.request.get(new URL(`/api/v1/books/${id}`, url).href)).json();
+  assert.deepEqual([state.position.block, state.position.offset, state.position.quote], [position.block, position.offset, position.quote]);
+});
+
+test("browser-mobile-inspector Касание показывает карточку, чтение открывается отдельной кнопкой", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const card = await findBook(page, fixture);
+  assert.equal(await card.locator(".cover-hover").isVisible(), false);
+  assert.equal(await card.evaluate((element) => getComputedStyle(element).webkitTapHighlightColor), "rgba(0, 0, 0, 0)");
+  await card.locator(".cover-wrap img").tap();
+  const details = page.getByRole("complementary", { name: "Сведения о книге", exact: true });
+  await details.getByRole("heading", { name: fixture, exact: true }).waitFor();
+  assert.equal(await page.locator("#book-frame").count(), 0);
+  const library = page.getByRole("navigation").getByRole("button", { name: "Библиотека", exact: true });
+  await library.tap();
+  await details.waitFor({ state: "hidden" });
+  await card.locator(".cover-wrap img").tap();
+  await details.waitFor();
+  await page.goBack();
+  await details.waitFor({ state: "hidden" });
+  await card.locator(".cover-wrap img").tap();
+  await details.getByRole("button", { name: "Показать фрагмент", exact: true }).tap();
+  await page.getByRole("dialog", { name: "Фрагмент из книги", exact: true }).waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await details.getByRole("button", { name: "Начать чтение", exact: true }).tap();
+  await readText(page);
+  await page.goBack();
+  await page.waitForURL(/#library$|\/$/);
+  await details.waitFor({ state: "hidden" });
+  await card.waitFor();
+  await card.getByRole("button", { name: "Действия с книгой", exact: true }).tap();
+  const menu = page.getByRole("menu");
+  await menu.getByRole("menuitem", { name: "Сведения о книге", exact: true }).waitFor();
+  assert.equal(await menu.evaluate((element) => getComputedStyle(element).userSelect), "none");
+  assert.ok(await menu.evaluate((element) => element.getBoundingClientRect().bottom <= innerHeight));
+});
+
+test("browser-eink Электронные чернила убирают эффекты и сохраняют контраст книги", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const card = await findBook(page, fixture);
+  const bookID = await card.getAttribute("data-book");
+  await openSettings(page);
+  await page.getByRole("button", { name: /Электронные чернила/ }).tap();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).tap();
+  await page.getByText("Настройки сохранены", { exact: true }).waitFor();
+  await page.goBack();
+  await card.waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "eink");
+  assert.deepEqual(await card.locator(".cover-wrap img").evaluate((img) => {
+    const style = getComputedStyle(img);
+    return [style.filter, style.animationName, style.transitionProperty, style.boxShadow];
+  }), ["grayscale(1)", "none", "none", "none"]);
+  await page.goto(new URL("/?book=" + bookID, page.url()).href);
+  await readText(page);
+  const palette = await page.locator("#book-frame").evaluate((frame) => {
+    const style = frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement);
+    return [style.backgroundColor, style.color, style.colorScheme];
+  });
+  assert.deepEqual(palette, ["rgb(255, 255, 255)", "rgb(0, 0, 0)", "light"]);
+  await page.goBack();
+  await page.waitForURL(/#library$/);
+  await card.waitFor();
+});
+
+test("browser-mobile-pinch Два касания меняют размер текста и масштаб PDF", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const client = await page.context().newCDPSession(page);
+  const pinch = async (content, grow = true) => {
+    const point = await content.boundingBox();
+    const x = Math.floor(point.x + point.width / 2), y = Math.floor(point.y + point.height / 2);
+    const coordinates = (distance) => [{ x: x - distance, y, id: 1 }, { x: x + distance, y, id: 2 }];
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: coordinates(grow ? 33 : 75) });
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: coordinates(grow ? 52 : 54) });
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: coordinates(grow ? 70 : 40) });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await (await findBook(page, fixture)).press("Enter");
+  await readText(page);
+  const body = page.frameLocator("#book-frame").locator("body");
+  const font = () => body.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+  const initial = await font();
+  await pinch(page.locator("#book-frame"));
+  assert.ok(await font() > initial);
+  await pinch(page.locator("#book-frame"), false);
+  assert.ok(await font() < 48);
+  await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).tap();
+  await (await findBook(page, "The Geometry of Quiet")).press("Enter");
+  const viewport = page.locator("#pdf-viewport");
+  await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+  const sheet = page.locator(".pdf-sheet:has(#pdf-page-image)");
+  const width = (await sheet.boundingBox()).width;
+  await pinch(viewport);
+  assert.ok((await sheet.boundingBox()).width > width * 1.25);
+  assert.ok(await viewport.evaluate((element) => element.scrollLeft > 20 && element.scrollTop > 20));
+  assert.equal(await page.locator("#pdf-page").inputValue(), "1");
+});
+
+test("browser-mobile-reading PDF листается вертикально, а касание возвращает интерфейс", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const card = await findBook(page, "The Geometry of Quiet");
+  const id = await card.getAttribute("data-book");
+  await card.press("Enter");
+  const viewport = page.locator("#pdf-viewport");
+  const displayPage = page.locator("#pdf-page");
+  await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+  const tools = page.getByLabel("Инструменты чтения", { exact: true });
+  assert.equal(await tools.count(), 1);
+  await tools.tap();
+  await page.getByRole("button", { name: "Увеличить", exact: true }).tap();
+  assert.equal(await page.locator("#pdf-zoom-value").textContent(), "120%");
+  await page.getByRole("button", { name: "Уменьшить", exact: true }).tap();
+  assert.equal(await page.locator("#pdf-zoom-value").textContent(), "100%");
+  await tools.tap();
+  const client = await page.context().newCDPSession(page);
+  const swipe = async (direction) => {
+    const point = await viewport.boundingBox();
+    await client.send("Input.synthesizeScrollGesture", {
+      x: Math.floor(point.x + point.width / 2),
+      y: Math.floor(point.y + point.height * (direction > 0 ? 0.8 : 0.2)),
+      yDistance: -direction * Math.floor(point.height * 0.6),
+      speed: 350, preventFling: true, gestureSourceType: "touch",
+    });
+  };
+  const waitPage = (number) => page.waitForFunction((p) => document.getElementById("pdf-page")?.value === p, String(number));
+  const saved = page.waitForResponse((response) => response.ok() && response.url().endsWith(`/books/${id}/state`) &&
+    response.request().method() === "PATCH" && response.request().postDataJSON()?.position?.page === 2);
+  saved.catch(() => {});
+  await swipe(1);
+  await swipe(1);
+  await waitPage(2);
+  assert.equal(await displayPage.inputValue(), "2");
+  await saved;
+  await page.getByRole("button", { name: "Только книга", exact: true }).tap();
+  await page.locator(".reader-toolbar").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".reader-heading").isVisible(), false);
+  assert.equal(await page.locator(".reader-footer").isVisible(), false);
+  assert.equal(await page.locator(".topbar").isVisible(), false);
+  await viewport.tap();
+  await page.locator(".reader-toolbar").waitFor({ state: "visible" });
+  assert.equal(await displayPage.inputValue(), "2");
+  await swipe(-1);
+  await swipe(-1);
+  await waitPage(1);
+});
+
+test("browser-mobile-text-swipe Свайп перелистывает короткую главу, режим книги сохраняет это место", { timeout: 30000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const title = "Переход между главами касанием";
+  const path = join(temp, `${title}.fb2`);
+  const markers = ["Начало первой главы", "Начало второй главы"];
+  await writeFile(path, fb2Book(title, markers.map((marker) => [marker])));
+  await whileStopped((profile) => runCLI(binary, ["import", "--path", path, "--data", profile]));
+  await (await findBook(page, title)).press("Enter");
+  const content = page.frameLocator("#book-frame");
+  await content.getByText(markers[0], { exact: true }).waitFor();
+  const tools = page.getByLabel("Инструменты чтения", { exact: true });
+  assert.equal(await tools.count(), 1);
+  const toolbar = page.locator(".reader-toolbar");
+  assert.equal(await toolbar.locator("strong").textContent(), title);
+  assert.ok((await toolbar.boundingBox()).height <= 52);
+  const reading = page.locator('.topbar [data-view="reader"]');
+  assert.equal(await reading.evaluate((element) => getComputedStyle(element).borderRadius), "50%");
+  assert.equal(await page.getByRole("button", { name: "Настройки чтения", exact: true }).isVisible(), false);
+  const frame = await page.locator("#book-frame").elementHandle();
+  await tools.tap();
+  await page.getByRole("button", { name: "Настройки чтения", exact: true }).waitFor();
+  const bounds = await frame.boundingBox();
+  await page.touchscreen.tap(bounds.x + 12, bounds.y + bounds.height - 32);
+  await page.getByRole("button", { name: "Настройки чтения", exact: true }).waitFor({ state: "hidden" });
+  assert.ok(await frame.evaluate((element) => element === document.querySelector("#book-frame")));
+  const client = await page.context().newCDPSession(page);
+  const swipe = async (direction) => {
+    const frame = await page.locator("#book-frame").boundingBox();
+    const x = Math.floor(frame.x + frame.width / 2);
+    const y = Math.floor(frame.y + frame.height * (direction > 0 ? 0.8 : 0.2));
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 6; step++)
+      await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - direction * step * 15 }] });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await swipe(1);
+  await content.getByText(markers[1], { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Только книга", exact: true }).tap();
+  await page.locator(".reader-toolbar").waitFor({ state: "hidden" });
+  await swipe(-1);
+  await content.getByText(markers[0], { exact: true }).waitFor();
+  assert.equal(await page.locator(".reader-toolbar").isVisible(), false);
+  await content.locator("body").tap();
+  await page.locator(".reader-toolbar").waitFor();
+  await content.getByText(markers[0], { exact: true }).waitFor();
+});
+
+test("browser-mobile-apk Офлайн-старт и импорт ведут к библиотеке, сервер открывается из настроек", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  let downloaded = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/android/status")
+      return route.fulfill({ json: { online: false, connected: false, downloaded, pending: 0, conflicts: 0 } });
+    if (url.pathname === "/android/import-downloads") return route.fulfill({ status: 204 });
+    if (url.pathname.endsWith("/cover")) return route.fulfill({ status: 404 });
+    return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search }) });
+  });
+  await page.goto(android);
+  await page.getByText("На устройстве пока нет книг", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Выбрать файлы", exact: true }).getAttribute("href"), "/android/import");
+  assert.equal(await page.getByRole("link", { name: "Импортировать из загрузок", exact: true }).getAttribute("href"), "/android/import-downloads");
+  assert.equal(await page.getByRole("link", { name: "Найти книги в папке", exact: true }).getAttribute("href"), "/android/import-folder");
+  assert.equal(await page.locator('a[href="/android/connect"]').count(), 0);
+  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+  assert.equal(await page.getByRole("menuitem", { name: "Выбрать файлы", exact: true }).getAttribute("href"), "/android/import");
+  assert.equal(await page.getByRole("menuitem", { name: "Импортировать из загрузок", exact: true }).getAttribute("href"), "/android/import-downloads");
+  assert.equal(await page.getByRole("menuitem", { name: "Найти книги в папке", exact: true }).getAttribute("href"), "/android/import-folder");
+  assert.equal(await page.getByRole("menuitem", { name: "Найти во внутренней памяти", exact: true }).getAttribute("href"), "/android/import-storage");
+  await page.getByRole("menuitem", { name: "Импортировать из загрузок", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Импортировать из загрузок", exact: true }).waitFor({ state: "hidden" });
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
+  assert.equal(await page.getByRole("link", { name: "Подключить сервер", exact: true }).getAttribute("href"), "/android/connect");
+
+  await page.goto(backend);
+  assert.equal(await page.locator('a[href="/android/import-downloads"], a[href="/android/import-storage"]').count(), 0);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const id = await (await findBook(page, fixture)).getAttribute("data-book");
+  downloaded = 1;
+  await page.goto(`${android}/?details=${id}`);
+  await page.getByRole("complementary", { name: "Сведения о книге", exact: true }).getByRole("heading", { name: fixture, exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const image = document.querySelector(".inspector .inspect-cover");
+    return image?.src.startsWith("data:image/svg+xml,") && image.naturalWidth > 0;
+  });
+  assert.equal(await page.locator("#book-frame").count(), 0);
+});
+
+test("browser-mobile-apk-opds OPDS остаётся доступен без домашнего сервера и показывает сохранённую книгу", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const source = { id: "trusted-opds", name: "Книжный OPDS", kind: "opds", enabled: true, url: "https://catalog.example.test/opds" };
+  const folder = { id: "server-folder", name: "Папка на сервере", kind: "files", enabled: true };
+  const title = "Дом на солнечной стороне";
+  const publication = { metadata: { title, description: "Небольшая история.", authors: ["Автор каталога"] } };
+  const book = { ...publication, id: "0123456789abcdef0123456789abcdef", format: "fb2", availability: "present", cover_source: "embedded" };
+  const file = { format: "fb2", url: "https://catalog.example.test/books/home.fb2" };
+  const acquired = [];
+  let online = true;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") {
+      const saved = acquired.includes(false);
+      return route.fulfill({ json: { online, connected: true, opds_available: true, downloaded: Number(saved), pending: Number(saved) } });
+    }
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [source, folder] : [source] } });
+    if (pathname === `/api/v1/sources/${source.id}/browse`)
+      return route.fulfill({ json: { title: source.name, url: source.url, entries: [{ ...publication, links: [file] }] } });
+    if (pathname === `/api/v1/sources/${source.id}/acquire`) {
+      assert.equal(route.request().method(), "POST");
+      assert.equal(route.request().postDataJSON().location.url, file.url);
+      acquired.push(online);
+      return route.fulfill({ json: online ? { ...book, duplicate: true } : { ...book, device_book: true, downloaded: true } });
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+
+  const drawer = drawerToggle(page);
+  const sidebar = page.getByRole("complementary", { name: "Навигация и фильтры" });
+  await page.goto(android);
+  await drawer.tap();
+  await sidebar.getByRole("button", { name: folder.name, exact: true }).waitFor();
+  await sidebar.getByRole("button", { name: source.name, exact: true }).tap();
+  await page.waitForURL(/#opds$/);
+
+  const download = page.getByRole("button", { name: "Скачать FB2", exact: true });
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги" });
+  await download.tap();
+  await preview.getByText("Этот файл уже есть в библиотеке.", { exact: true }).waitFor();
+  await preview.getByRole("button", { name: "Отмена", exact: true }).tap();
+
+  online = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const back = page.getByRole("button", { name: "В библиотеку", exact: true });
+  await back.waitFor();
+  assert.equal(new URL(page.url()).hash, "#opds");
+  await download.tap();
+  await preview.getByText("Сохранено на устройстве. Книга синхронизируется при подключении к домашнему серверу.", { exact: true }).waitFor();
+  await preview.getByRole("heading", { name: title, exact: true }).waitFor();
+  await preview.getByRole("button", { name: "Читать", exact: true }).waitFor();
+  assert.deepEqual(acquired, [true, false]);
+
+  await preview.getByRole("button", { name: "Отмена", exact: true }).tap();
+  await back.tap();
+  await drawer.tap();
+  await sidebar.getByRole("button", { name: source.name, exact: true }).waitFor();
+	assert.equal(await sidebar.getByRole("button", { name: folder.name, exact: true }).isDisabled(), true);
+  assert.equal(await sidebar.getByRole("button", { name: "Управление источниками", exact: true }).count(), 0);
+  await page.goto(android);
+  await drawer.tap();
+  await sidebar.getByRole("button", { name: source.name, exact: true }).tap();
+  await page.waitForURL(/#opds$/);
+  await download.waitFor();
+});
+
+test("browser-discovery-opds Новинки появляются первыми в APK без подключения к домашнему серверу", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const source = { id: "flibusta-opds", name: "Flibusta OPDS", kind: "opds", enabled: true, url: "https://flibusta.is/opds" };
+  const independentReads = Promise.withResolvers();
+  let unavailable = true, remoteRecommendations = 0;
+  t.after(() => independentReads.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: false, online: false, opds_available: true, downloaded: 0 } });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [source] } });
+    if (pathname === "/api/v1/discovery") remoteRecommendations++;
+    if (pathname === "/android/discovery") {
+      await independentReads.promise;
+      return route.fulfill({ json: { items: [], total: 0 } }).catch(() => {});
+    }
+    if (pathname === `/api/v1/sources/${source.id}/browse`) {
+      if (unavailable) return route.fulfill({ status: 502, json: { error: "Каталог недоступен" } });
+      const news = `${source.url}/new/0`;
+      return route.fulfill({ json: searchParams.get("url") ? { url: news, entries: [
+        { key: "first", metadata: { title: "Новинка без домашнего сервера" } },
+      ] } : { url: source.url, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: news }] } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const shelf = page.locator('[data-discovery-lane="opds"]');
+  await shelf.getByText("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", { exact: true }).waitFor();
+  assert.equal(await page.locator(".library-discovery h2").first().innerText(), "Новинки OPDS");
+  const before = await shelf.evaluate((element) => element.offsetHeight);
+  unavailable = false;
+  await shelf.getByRole("button", { name: "Повторить", exact: true }).tap();
+  const publication = shelf.getByRole("button", { name: "Новинка без домашнего сервера", exact: true });
+  await publication.waitFor();
+  assert.equal(await publication.getAttribute("aria-disabled"), "false");
+  assert.equal(await shelf.evaluate((element) => element.offsetHeight), before);
+  assert.equal(remoteRecommendations, 0);
+  independentReads.resolve();
+});
+
+test("browser-discovery-bounded Android ограничивает карточки новинок и открывает весь список по частям", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const source = { id: "flibusta-opds", name: "Тестовый OPDS", kind: "opds", enabled: true, url: "https://flibusta.is/opds" };
+  const news = source.url + "/new";
+  const entries = Array.from({ length: 144 }, (_, i) => ({
+    key: `new-${i}`, metadata: { title: `Новинка №${i + 1}` },
+    links: [{ url: `https://flibusta.is/b/${i + 1}/fb2`, format: "fb2" }],
+  }));
+  let requests = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: false, online: false, opds_available: true, downloaded: 0 } });
+    if (pathname === "/android/discovery") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [source] } });
+    if (pathname === `/api/v1/sources/${source.id}/browse`) {
+      if (!searchParams.get("url")) return route.fulfill({ json: { url: source.url, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: news }] } });
+      assert.equal(searchParams.get("url"), news);
+      requests++;
+      return route.fulfill({ json: { url: news, entries } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const shelf = page.locator('[data-discovery-lane="opds"]');
+  await shelf.getByRole("button", { name: "Новинка №1", exact: true }).waitFor();
+  assert.equal(await shelf.locator(".discovery-card").count(), 60);
+  await shelf.getByRole("button", { name: "Открыть каталог новинок", exact: true }).tap();
+  await page.getByRole("heading", { name: "Новинка №60", exact: true }).waitFor();
+  assert.equal(await page.locator(".opds-entry").count(), 60);
+  await page.getByRole("button", { name: "Следующая страница", exact: true }).tap();
+  const next = page.locator(".opds-entry").filter({ has: page.getByRole("heading", { name: "Новинка №61", exact: true }) });
+  await next.waitFor();
+  assert.equal(await next.getByRole("button", { name: "Скачать FB2", exact: true }).getAttribute("data-index"), "60");
+  assert.equal(await page.locator(".opds-entry").count(), 60);
+  await page.getByRole("button", { name: "Следующая страница", exact: true }).tap();
+  await page.getByRole("heading", { name: "Новинка №144", exact: true }).waitFor();
+  assert.equal(await page.locator(".opds-entry").count(), 24);
+  assert.equal(requests, 2);
+});
+
+test("browser-covers-bounded Android ограничивает одновременную загрузку обложек в длинном списке", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const books = Array.from({ length: 60 }, (_, i) => ({
+    id: (i + 1).toString(16).padStart(32, "0"), format: "epub", availability: "present",
+    cover_source: "embedded", metadata_state: "enriched", metadata: { title: `Книга ${i + 1}` },
+  }));
+  const pending = Promise.withResolvers(), wave = Promise.withResolvers();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  let active = 0, peak = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: false, online: false, downloaded: books.length } });
+    if (pathname === "/android/discovery") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname === "/api/v1/books") return route.fulfill({ json: { items: books, total: books.length } });
+    const cover = /^\/api\/v1\/books\/([a-f0-9]+)(\/cover)?$/.exec(pathname);
+    if (cover?.[2]) {
+      peak = Math.max(peak, ++active);
+      if (active >= 4) wave.resolve();
+      try {
+        await pending.promise;
+        return await route.fulfill({ body: png, contentType: "image/png" });
+      } finally {
+        active--;
+      }
+    }
+    if (cover) return route.fulfill({ json: books.find((book) => book.id === cover[1]) });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const row = page.getByRole("row", { name: "Книга 1", exact: true });
+  await row.scrollIntoViewIfNeeded();
+  try {
+    await Promise.race([wave.promise, delay(3500).then(() => assert.fail("Недостаточно видимых книг для проверки"))]);
+    await delay(200);
+    assert.equal(peak, 4);
+  } finally {
+    pending.resolve();
+  }
+  await page.waitForFunction(() => {
+    const image = document.querySelector(".list-cover");
+    return image?.src.startsWith("blob:") && image.naturalWidth > 0;
+  });
+  await page.getByRole("row", { name: "Книга 40", exact: true }).scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const image = document.querySelector('tr[aria-label="Книга 40"] .list-cover');
+    return image?.src.startsWith("blob:") && image.naturalWidth > 0;
+  });
+});
+
+test("browser-discovery-android Ленты сохраняются при переподключении и обновлении каталога", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const source = { id: "cached-feed", name: "Сетевой каталог", kind: "opds", enabled: true, url: "https://catalog.example.test/opds" };
+  const book = { id: "0123456789abcdef0123456789abcdef", format: "fb2", metadata: { title: "Книга", authors: ["Автор"], language: "ru" },
+    availability: "present", metadata_state: "enriched", state: { status: "unread" } };
+  const idAt = (index) => (index + 1).toString(16).padStart(32, "0");
+  const seriesItem = (index, author) => ({ book: { ...book, id: idAt(index), metadata: { ...book.metadata, series: "Приключения", authors: [author], series_index: 1 } } });
+  const currentTitle = "Подборка текущего подключения", staleTitle = "Подборка старого подключения";
+  const delayed = Promise.withResolvers(), localDelayed = Promise.withResolvers(), newPairLocal = Promise.withResolvers();
+  let online = false, connected = true, opdsAvailable = true, downloaded = 0, genreRequests = 0, nextRequests = 0;
+  let delayNewPairLocal = false;
+  t.after(() => delayed.resolve());
+  t.after(() => localDelayed.resolve());
+  t.after(() => newPairLocal.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected, opds_available: opdsAvailable, downloaded } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/series/order") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname === "/android/discovery") {
+      if (searchParams.get("lane") === "series" && downloaded >= 2) {
+        return route.fulfill({ json: { items: [seriesItem(54, "Анна"), seriesItem(55, "Борис")], total: 2 } });
+      }
+      if (searchParams.get("lane") !== "genres" || downloaded < 2) return route.fulfill({ json: { items: [], total: 0 } });
+      await localDelayed.promise;
+      if (delayNewPairLocal) await newPairLocal.promise;
+      const items = [{ id: idAt(51), title: "Только на устройстве" }, { id: idAt(52), remote_id: idAt(3), title: "Локальный экземпляр" }].map(({ title, ...ids }) => ({
+        book: { ...book, ...ids, downloaded: true, metadata: { ...book.metadata, title } },
+      }));
+      return route.fulfill({ json: { items, total: items.length } });
+    }
+    if (pathname === "/api/v1/books") return route.fulfill({ json: { items: downloaded ? [{ ...book, metadata: { ...book.metadata, title: `Книга ${downloaded}${online ? "" : " офлайн"}` } }] : [], total: Number(downloaded > 0) } });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [
+      { ...source, url: "" }, { ...source, id: "extra-feed", name: "Другой каталог", url: "" },
+      { id: "home-files", name: "Домашние архивы", kind: "files", enabled: true },
+    ] : [source], offline: !online } });
+    if (pathname === `/api/v1/sources/${source.id}/browse`) {
+      const newBooks = `${source.url}/new`;
+      return route.fulfill({ json: searchParams.get("url") ? { url: newBooks, entries: [{ key: "new", metadata: { title: "Новинка OPDS" } }] }
+        : { url: source.url, links: [{ rel: "http://opds-spec.org/sort/new", url: newBooks }] } });
+    }
+    if (pathname === "/api/v1/discovery") {
+      if (searchParams.get("lane") === "next" && ++nextRequests === 1) return route.fulfill({ status: 500, json: { error: "Подборка недоступна" } });
+      if (searchParams.get("lane") === "series") return route.fulfill({ json: { items: [seriesItem(56, "Анна"), seriesItem(57, "Вера")], total: 2 } });
+      if (searchParams.get("lane") !== "genres") return route.fulfill({ json: { items: [], total: 0 } });
+      const first = ++genreRequests === 1;
+      if (first) await delayed.promise;
+      const items = Array.from({ length: 6 }, (_, index) => ({
+        book: { ...book, id: idAt(index), metadata: { ...book.metadata, title: index ? `Рекомендация ${index}` : first ? staleTitle : currentTitle } },
+      }));
+      return route.fulfill({ json: { items, total: items.length } }).catch(() => {});
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.addInitScript(() => { AbortSignal.any = AbortSignal.timeout = undefined; });
+  await page.clock.install();
+  await page.goto(android);
+  const opds = page.getByRole("button", { name: "Новинка OPDS", exact: true });
+  const genres = page.locator('[data-discovery-lane="genres"]');
+  const next = page.locator('[data-discovery-lane="next"]');
+  const lanes = page.locator(".library-discovery [data-discovery-lane]");
+  const opdsCard = await opds.elementHandle();
+  t.after(() => opdsCard.dispose());
+  await genres.getByText("На устройстве пока нет новых книг по вашим жанрам").waitFor();
+  assert.equal(await page.locator(".book-card").count(), 0);
+  const laneSizes = () => lanes.evaluateAll((items) => items.map((el) => el.offsetHeight));
+  const initialSizes = await laneSizes();
+  assert.equal(initialSizes.length, 4);
+  assert.equal(new Set(initialSizes).size, 1);
+  const initialLanes = await lanes.elementHandles();
+  t.after(() => Promise.all(initialLanes.map((el) => el.dispose())));
+  const refreshStatus = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  try {
+    const pendingRecommendation = page.waitForRequest((request) => /\/discovery\?lane=genres&/.test(request.url()));
+    online = true;
+    downloaded = 1;
+    await refreshStatus();
+    await pendingRecommendation;
+    await genres.getByText("Загружаем подборку…", { exact: true }).waitFor();
+    assert.deepEqual(await laneSizes(), initialSizes);
+    await page.getByRole("combobox", { name: "Источник новинок OPDS" }).waitFor();
+    await next.getByRole("button", { name: "Повторить", exact: true }).click();
+    await next.getByText("Пока нет доступных продолжений серий").waitFor();
+    assert.equal(await opdsCard.evaluate((el) => el.isConnected), true);
+    await drawerToggle(page).click();
+    const sidebar = page.locator("#catalog-sidebar");
+    const files = sidebar.getByRole("button", { name: "Домашние архивы", exact: true });
+    await files.waitFor();
+    assert.equal(await files.isEnabled(), true);
+    online = false;
+    await refreshStatus();
+    await page.locator(".book-card").getByText("Книга 1 офлайн", { exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Источник новинок OPDS" }).waitFor({ state: "hidden" });
+    await genres.getByText("На устройстве пока нет новых книг по вашим жанрам").waitFor();
+    await sidebar.getByText("Сервер недоступен", { exact: true }).waitFor();
+    assert.equal(await files.isVisible(), true);
+    assert.equal(await files.isDisabled(), true);
+    assert.equal(await sidebar.getByRole("button", { name: "Сетевой каталог", exact: true }).isEnabled(), true);
+    await sidebar.getByRole("button", { name: "Закрыть", exact: true }).click();
+    online = true;
+    await refreshStatus();
+    await genres.getByText(currentTitle, { exact: true }).waitFor();
+  } finally {
+    delayed.resolve();
+  }
+  const recommendation = await genres.getByText(currentTitle, { exact: true }).elementHandle();
+  t.after(() => recommendation.dispose());
+  const track = genres.locator(".discovery-track");
+  await track.evaluate((el) => { el.scrollLeft = 80; });
+  const anchorLeft = await recommendation.evaluate((el) => el.getBoundingClientRect().left);
+  const waitLocal = page.waitForRequest((r) => /\/android\/discovery\?lane=genres&/.test(r.url()));
+  downloaded = 2;
+  await refreshStatus();
+  await waitLocal;
+  await page.locator(".book-card").getByText("Книга 2", { exact: true }).waitFor();
+  localDelayed.resolve();
+  const localBooks = track.locator('[data-discovery-device="true"]');
+  await localBooks.first().waitFor();
+  assert.deepEqual(await track.locator(".discovery-card strong").allTextContents(), ["Только на устройстве", "Локальный экземпляр", currentTitle, "Рекомендация 1", "Рекомендация 2", "Рекомендация 4", "Рекомендация 5"]);
+  assert.equal(await recommendation.evaluate((el) => el.getBoundingClientRect().left), anchorLeft);
+  const preservedScroll = await track.evaluate((el) => el.scrollLeft);
+  assert.equal(await opdsCard.evaluate((el) => el.isConnected), true);
+  assert.equal(await recommendation.evaluate((el) => el.isConnected), true);
+  assert.equal(await page.getByText(staleTitle, { exact: true }).count(), 0);
+  opdsAvailable = false;
+  const genresState = async (enabled) => genres.locator(`button[data-discovery-device="false"][aria-disabled="${!enabled}"]`).first().waitFor();
+  const opdsState = async (enabled) => opds.and(page.locator(`[aria-disabled="${!enabled}"]`)).waitFor();
+  for (let cycle = 0; cycle < 3; cycle++) {
+    online = false;
+    await refreshStatus();
+    await genresState(false);
+    await opdsState(false);
+    assert.equal(await recommendation.evaluate((el) => el.isConnected), true);
+    assert.equal(await opdsCard.evaluate((el) => el.isConnected), true);
+    assert.equal(await track.evaluate((el) => el.scrollLeft), preservedScroll);
+    assert.equal(await localBooks.and(page.locator('[aria-disabled="true"]')).count(), 0);
+    if (cycle < 2) {
+      online = true;
+      await refreshStatus();
+      await genresState(true);
+      await opdsState(true);
+    }
+  }
+  assert.equal(genreRequests, 2);
+  await page.clock.fastForward(45_000);
+  await genresState(false);
+  await opdsState(false);
+  assert.equal(await recommendation.evaluate((el) => el.isConnected), true);
+  assert.equal(await opdsCard.evaluate((el) => el.isConnected), true);
+  assert.deepEqual(await laneSizes(), initialSizes);
+  online = true;
+  await refreshStatus();
+  await genresState(true);
+  connected = online = false;
+  await refreshStatus();
+  await genres.getByText(currentTitle, { exact: true }).waitFor({ state: "hidden" });
+  await opds.waitFor({ state: "hidden" });
+  await localBooks.first().waitFor();
+  assert.ok((await Promise.all(initialLanes.map((el) => el.evaluate((node) => node.isConnected)))).every(Boolean));
+  assert.deepEqual(await laneSizes(), initialSizes);
+  delayNewPairLocal = true;
+  const serverReady = page.waitForResponse((r) => /\/api\/v1\/discovery\?lane=genres&/.test(r.url()));
+  connected = online = true;
+  await refreshStatus();
+  await serverReady;
+  try {
+    await genres.getByText("Загружаем подборку…", { exact: true }).waitFor();
+    assert.equal(await track.locator(".discovery-card").count(), 0);
+  } finally {
+    newPairLocal.resolve();
+  }
+  await genresState(true);
+  assert.equal(await track.locator(".discovery-card strong").first().textContent(), "Только на устройстве");
+  const series = page.locator('[data-discovery-lane="series"] .discovery-card');
+  await series.filter({ hasText: "Борис" }).waitFor();
+  assert.deepEqual(await series.evaluateAll((cards) => cards.map((card) => [card.dataset.author, card.dataset.allAuthors])),
+    [["Анна", "false"], ["Борис", "false"], ["Вера", "true"]]);
+  const orderRequest = page.waitForRequest((r) => new URL(r.url()).pathname === "/android/series/order");
+  await series.filter({ hasText: "Борис" }).click();
+  assert.equal(new URL((await orderRequest).url()).searchParams.get("series_author"), "Борис");
+});
+
+test("browser-mobile-apk-nearby Найденный сервер предлагается только при первом подключении", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  let connected = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected, server_found: true, downloaded: 0 } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const prompt = page.locator("#connection-state").getByText("Foliowake найден в локальной сети", { exact: true });
+  await prompt.waitFor();
+  assert.equal(await page.locator("#connection-state").getByRole("link", { name: "Подключить", exact: true }).getAttribute("href"), "/android/connect");
+  connected = true;
+  await prompt.waitFor({ state: "hidden" });
+});
+
+test("browser-android-share Приложение и книга передаются обычной ссылкой и QR-кодом", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const title = "The Geometry of Quiet";
+  const card = await findBook(page, title);
+  const id = await card.getAttribute("data-book");
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const address = "http://192.168.20.46:7410";
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
+  let online = true;
+  const sent = [];
+  const fields = "invite=" + "A".repeat(43) + "&pin=" + "c".repeat(64) + "&server=https%3A%2F%2F192.168.20.46%3A7411";
+  const invitation = address + "/connect/device#" + fields;
+  const legacyInvitation = "libreshelf://device?" + fields;
+  let qrInvitation = invitation;
+  const installer = address + "/downloads/libreshelf.apk";
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (value) => { window.copiedDeviceInvitation = value; },
+    } });
+  });
+  await page.route(`${android}/**`, async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 1, auth_mode: "token", device_invites: true } });
+    if (url.pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (url.pathname === "/android/share") {
+      if (request.method() === "POST") {
+        assert.equal(request.headers()["x-libreshelf-client"], "android");
+        const payload = request.postDataJSON();
+        sent.push(payload);
+        if (payload.kind === "device" && !payload.invitation) return route.fulfill({ json: { url: qrInvitation, qr: png, apk: installer } });
+        return route.fulfill({ status: 204 });
+      }
+      const kind = url.searchParams.get("kind");
+      if (kind === "book") assert.equal(url.searchParams.get("id"), id);
+      return route.fulfill({ json: { url: address + (kind === "apk" ? "/downloads/libreshelf.apk" : `/?book=${id}`), qr: png } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search }) });
+  });
+  await page.goto(android);
+  const actions = page.getByRole("button", { name: "Действия каталога", exact: true });
+  await actions.tap();
+  await page.getByRole("menuitem", { name: "Поделиться приложением", exact: true }).tap();
+  const invite = page.getByRole("dialog", { name: "Приглашение устройства" });
+  assert.equal(await invite.getByRole("textbox", { name: "Ссылка-приглашение" }).inputValue({ timeout: 3500 }), invitation);
+  assert.equal(await invite.getByRole("textbox", { name: "Скачать APK" }).inputValue(), installer);
+  await invite.getByText(/Отсканируйте QR обычной камерой/).waitFor();
+  await invite.getByRole("button", { name: "Копировать приглашение" }).tap();
+  await page.waitForFunction((value) => window.copiedDeviceInvitation === value, invitation);
+  await invite.getByRole("button", { name: "Отправить APK и приглашение" }).tap();
+  await invite.waitFor({ state: "hidden" });
+  qrInvitation = legacyInvitation;
+  await actions.tap();
+  await page.getByRole("menuitem", { name: "Поделиться приложением", exact: true }).tap();
+  assert.equal(await invite.getByRole("textbox", { name: "Ссылка-приглашение" }).inputValue(), legacyInvitation);
+  await invite.getByText(/отсканируйте QR в настройках сервера/).waitFor();
+  await invite.getByRole("button", { name: "Поделиться только APK" }).tap();
+  const apk = page.getByRole("dialog", { name: "Поделиться приложением", exact: true });
+  await apk.getByRole("img", { name: "Скачивание APK Foliowake" }).waitFor();
+  assert.equal(await apk.getByRole("textbox").inputValue(), address + "/downloads/libreshelf.apk");
+  assert.equal(await apk.getByRole("img").getAttribute("src"), png);
+  await apk.getByRole("button", { name: "Отправить ссылку" }).tap();
+  await apk.waitFor({ state: "hidden" });
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
+  const book = page.getByRole("dialog", { name: "Поделиться книгой", exact: true });
+  assert.equal(await book.getByRole("textbox").inputValue(), address + `/?book=${id}`);
+  await book.getByRole("button", { name: "Отправить ссылку" }).tap();
+  await book.waitFor({ state: "hidden" });
+  assert.deepEqual(sent, [{ kind: "device" }, { kind: "device", invitation }, { kind: "device" }, { kind: "apk" }, { kind: "book", id }]);
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
+  const shareButton = page.getByRole("button", { name: "Поделиться приложением", exact: true });
+  await shareButton.waitFor();
+  online = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByText("Офлайн · сервер недоступен", { exact: true }).waitFor();
+  await shareButton.waitFor({ state: "hidden" });
+});
+
+test("browser-mobile-apk-pdf Режим книги управляет системными панелями, поиск учитывает доступность текста", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const book = await (await findBook(page, "The Geometry of Quiet")).getAttribute("data-book");
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  let online = false, local = false;
+  const bars = [];
+  await page.route(`${android}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/android/status")
+      return route.fulfill({ json: { online, connected: true, downloaded: 1, pending: 0, conflicts: 0 } });
+    if (url.pathname === "/android/immersive") {
+      assert.equal(route.request().method(), "POST");
+      assert.equal(route.request().headers()["x-libreshelf-client"], "android");
+      bars.push(route.request().postData());
+      return route.fulfill({ status: 204 });
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    const response = await route.fetch({ url: backend + url.pathname + url.search, headers });
+    if (url.pathname.endsWith("/open") && local)
+      return route.fulfill({ json: { ...await response.json(), local_text: true } });
+    return route.fulfill({ response });
+  });
+  await page.goto(`${android}/?book=${book}`);
+  await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+  assert.equal(await page.locator("#reader-search").count(), 0);
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  online = true;
+  await refresh();
+  const tools = page.getByLabel("Инструменты чтения", { exact: true });
+  await tools.tap();
+  await page.getByRole("button", { name: "Открыть поиск в книге", exact: true }).waitFor();
+  online = false;
+  await refresh();
+  await page.getByRole("button", { name: "Открыть поиск в книге", exact: true }).waitFor({ state: "detached" });
+  local = true;
+  await page.reload();
+  await tools.tap();
+  await page.getByRole("button", { name: "Открыть поиск в книге", exact: true }).waitFor();
+  const setting = page.waitForResponse(`${android}/android/immersive`);
+  await page.getByRole("button", { name: "Только книга", exact: true }).tap();
+  await setting;
+  assert.equal(bars.at(-1), "true");
+  const restore = page.waitForResponse(`${android}/android/immersive`);
+  await page.locator("#pdf-viewport").tap();
+  await restore;
+  assert.equal(bars.at(-1), "false");
+});
+
+test("browser-35 Импорт открывается при активном языковом фильтре", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const settingsURL = new URL("/api/v1/settings", page.url()).href;
+  const settings = await (await page.request.get(settingsURL)).json();
+  settings.library.languages = ["ru"];
+  settings.indexing.extract_visible_covers = false;
+  const saved = await page.request.put(settingsURL, { data: settings, headers: { "X-LibreShelf-Client": "web" } });
+  assert.ok(saved.ok());
+  await page.reload();
+
+  const title = "Imported with unknown language";
+  const file = join(temp, title + ".txt");
+  await writeFile(file, title + "\n\nA book outside the preferred language.");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  await page.getByRole("button", { name: "Показать импорт", exact: true }).click();
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+  assert.equal(await page.locator('.filterbar [data-key="language"]').count(), 0);
+  assert.ok(await page.locator('.filterbar [data-key="source_id"]').isVisible());
+  const preview = page.getByRole("region", { name: "Предпросмотр импорта", exact: true });
+  await preview.getByText("Книга добавлена в библиотеку.", { exact: true }).waitFor();
+  const coverChooser = page.waitForEvent("filechooser");
+  await preview.getByRole("button", { name: "Загрузить обложку", exact: true }).click();
+  await (await coverChooser).setFiles({ name: "cover.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64") });
+  await page.getByText("Обложка обновлена", { exact: true }).waitFor();
+  const duplicateChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await duplicateChooser).setFiles(file);
+  await preview.getByText("Этот файл уже есть в библиотеке.", { exact: true }).waitFor();
+  assert.equal(await page.locator(".book-card").count(), 1);
+  const after = await (await page.request.get(settingsURL)).json();
+  assert.deepEqual(after.library.languages, ["ru"]);
+});
+
+test("browser-36 Сетевой запрос можно уточнить без правки книги", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const settingsURL = new URL("/api/v1/settings", page.url()).href;
+  const settings = await (await page.request.get(settingsURL)).json();
+  settings.network.allow_remote_metadata = true;
+  assert.ok((await page.request.put(settingsURL, { data: settings, headers: { "X-LibreShelf-Client": "web" } })).ok());
+  await page.reload();
+
+  const title = "Книга для уточнения запроса";
+  const file = join(temp, title + ".fb2");
+  await writeFile(file, fb2Book(title, [["Один абзац локальной книги."]]));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  const card = await findBook(page, title);
+  const id = await card.getAttribute("data-book");
+  const calls = [];
+  await page.route((url) => url.pathname === `/api/v1/books/${id}/metadata/candidates`, (route) => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams);
+    calls.push(query);
+    return route.fulfill({ json: { items: query.isbn ? [{
+      id: "provider-work", provider: "Каталог проверки", confidence: 1, kind: "work",
+      metadata: { title: "Уточнённое произведение", description: "Аннотация самого произведения." },
+    }, {
+      id: "provider-collection", provider: "Каталог проверки", confidence: 1, exact_isbn: true, kind: "collection",
+      cover_url: "https://covers.example.invalid/book.jpg",
+      metadata: { title: "Уточнённое издание", isbn: query.isbn, description: "Описание сборника." },
+    }] : [] } });
+  });
+  await page.route(new RegExp(`/api/v1/books/${id}/metadata/candidates/[^/]+/cover$`), (route) =>
+    route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9GQAAAAASUVORK5CYII=", "base64") }));
+  await card.getByText(title, { exact: true }).click();
+  await page.getByRole("button", { name: "Найти обложку и описание", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Найти обложку и описание", exact: true });
+  await dialog.getByText("Подходящих изданий не найдено", { exact: true }).waitFor();
+  await dialog.getByLabel("Название для поиска").fill("Другое написание");
+  await dialog.getByLabel("ISBN для поиска").fill("978-5-4461-1655-3");
+  await dialog.getByRole("button", { name: "Искать", exact: true }).click();
+  await dialog.getByText("Уточнённое издание", { exact: true }).waitFor();
+  assert.deepEqual(calls, [{}, { title: "Другое написание", author: "", isbn: "978-5-4461-1655-3" }]);
+  const book = await (await page.request.get(new URL(`/api/v1/books/${id}`, page.url()).href)).json();
+  assert.equal(book.metadata.title, title);
+  assert.equal(book.metadata.isbn || "", "");
+
+  const collection = dialog.locator(".candidate-card").filter({ hasText: "Уточнённое издание" });
+  await collection.getByText("Обложка сборника", { exact: true }).waitFor();
+  await collection.getByRole("button", { name: "Сравнить и выбрать", exact: true }).click();
+  const comparison = page.getByRole("dialog", { name: "Какие сведения сохранить?", exact: true });
+  assert.equal(await comparison.getByRole("checkbox").count(), 1);
+  assert.equal(await comparison.getByRole("checkbox", { name: "Обложка", exact: true }).isChecked(), false);
+  await comparison.getByRole("button", { name: "К результатам", exact: true }).click();
+  const work = dialog.locator(".candidate-card").filter({ hasText: "Уточнённое произведение" });
+  await work.getByRole("button", { name: "Сравнить и выбрать", exact: true }).click();
+  assert.equal(await comparison.getByRole("checkbox").count(), 1);
+  assert.ok(await comparison.getByRole("checkbox", { name: "Описание", exact: true }).isChecked());
+});
+
+test("browser-37 Мобильные инструменты каталога занимают две строки, фильтр доступен касанием", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  const toolbar = page.locator(".catalog-toolbar");
+  const actions = toolbar.getByRole("button", { name: "Действия каталога", exact: true });
+  const filters = toolbar.getByRole("button", { name: "Все фильтры", exact: true });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 780 });
+    await actions.waitFor({ timeout: 2500 });
+    const geometry = await toolbar.evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      controls: [...element.querySelectorAll("button,select,input[type=search]")].map((control) => control.getBoundingClientRect().toJSON()).filter((box) => box.width > 0),
+    }));
+    assert.equal(new Set(geometry.controls.map(({ top }) => Math.round(top))).size, 2);
+    assert.ok(geometry.height <= 110, `На ширине ${width}px панель заняла ${geometry.height}px`);
+    assert.ok(geometry.controls.every(({ height, left, right }) => height >= 44 && left >= 0 && right <= width));
+  }
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  assert.equal(await actions.getAttribute("aria-expanded"), "true");
+  for (const name of ["Список", "Представления", "Поиск по текстам", "Сложный фильтр", "Импортировать файлы", "Обновить каталог"]) {
+    const item = menu.getByRole("menuitem", { name, exact: true });
+    assert.ok((await item.boundingBox()).height >= 44);
+  }
+  await page.keyboard.press("Escape");
+  assert.equal(await actions.getAttribute("aria-expanded"), "false");
+  assert.ok(await actions.evaluate((element) => document.activeElement === element));
+
+  await page.setViewportSize({ width: 320, height: 660 });
+  await filters.click();
+  let dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Сложный фильтр", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "Сложный фильтр", exact: true });
+  await dialog.getByRole("button", { name: "Добавить группу", exact: true }).click();
+  const bounds = await dialog.evaluate((element) => {
+    const outer = element.getBoundingClientRect();
+    return [...element.querySelectorAll("button,input,select")].map((control) => {
+      const box = control.getBoundingClientRect();
+      return { width: box.width, height: box.height, within: box.left >= outer.left && box.right <= outer.right };
+    });
+  });
+  assert.ok(bounds.every(({ width, height, within }) => width === 0 || (height >= 44 && within)));
+  for (const field of await dialog.getByRole("combobox", { name: "Поле", exact: true }).all()) await field.selectOption("format");
+  for (const value of await dialog.getByRole("textbox", { name: "Значение", exact: true }).all()) await value.fill("fb2");
+  await dialog.getByRole("button", { name: "Предпросмотр выдачи", exact: true }).click();
+  await dialog.getByRole("status").filter({ hasText: /Книг в выдаче: [1-9]/ }).waitFor();
+  await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const chips = page.locator(".filterbar");
+  await chips.getByRole("button", { name: "Сложное условие", exact: true }).waitFor();
+  assert.ok((await chips.boundingBox()).height <= 54);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+});
+
+test("browser-mobile-drawer Касание вне панели фильтров закрывает её без открытия книги", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status")
+      return route.fulfill({ json: { online: true, connected: true, downloaded: 0 } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const toggle = drawerToggle(page);
+  const sidebar = page.getByRole("complementary", { name: "Навигация и фильтры" });
+  for (const origin of [backend, android]) {
+    await page.goto(origin);
+    const card = page.locator(".book-card").nth(1);
+    await card.scrollIntoViewIfNeeded();
+    await toggle.tap();
+    await sidebar.waitFor();
+    await sidebar.locator("summary").filter({ hasText: "Жанры" }).tap();
+    assert.equal(await sidebar.isVisible(), true);
+    const book = await card.boundingBox();
+    assert.ok(book.y + 12 >= 0 && book.y + 12 < page.viewportSize().height);
+    assert.ok(book.x + book.width - 10 > (await sidebar.boundingBox()).width);
+    await page.touchscreen.tap(book.x + book.width - 10, book.y + 12);
+    await sidebar.waitFor({ state: "hidden" });
+    assert.equal(await page.locator(".inspector.drawer-open").count(), 0);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(await toggle.evaluate((element) => document.activeElement === element));
+  }
+});
+
+test("browser-ui-collections Полка и умная коллекция создаются без параметров URL", { timeout: 40000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции" }).click();
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: /Создать первую полку|Создать коллекцию/ }).last().click();
+  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Моя пустая полка");
+  assert.equal(await dialog.getByText("Предпросмотр выдачи", { exact: true }).isVisible(), false);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const empty = page.locator(".collection-card").filter({ hasText: "Моя пустая полка" });
+  await empty.getByText("0 книг", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Создать коллекцию", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Название", exact: true }).fill("Только формат FB2");
+  await dialog.getByRole("radio", { name: "Умная коллекция", exact: true }).check();
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).selectOption("format");
+  await dialog.getByRole("combobox", { name: "Значение", exact: true }).selectOption("fb2");
+  await dialog.getByRole("button", { name: "Предпросмотр выдачи", exact: true }).click();
+  await dialog.getByText(/Книг в выдаче: [1-9]/).waitFor();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.locator(".collection-card").filter({ hasText: "Только формат FB2" }).getByText("Умная подборка", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Только формат FB2", exact: true }).click();
+  await page.locator(".book-card .pill").getByText("FB2", { exact: true }).first().waitFor();
+  assert.ok((await page.locator(".book-card .pill").allTextContents()).every((format) => format === "FB2"));
+});
+
+test("browser-ui-library Меню сохраняет заметку, фильтр удерживает карточки до ответа", { timeout: 40000 }, async (t) => {
+  const { page } = await openLibrary(t, { reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  const card = page.locator(".book-card").filter({ hasText: fixture }).first();
+  const id = await card.getAttribute("data-book");
+  await card.click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Добавить заметку", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Мысль из карточки");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const response = await page.request.get(new URL(`/api/v1/books/${id}/annotations`, page.url()).href);
+  assert.ok((await response.json()).items.some((note) => note.text === "Мысль из карточки"));
+  assert.equal(await page.locator("#book-frame").count(), 0);
+  const original = await card.elementHandle();
+
+  let unblock;
+  const gate = new Promise((resolve) => { unblock = resolve; });
+  const delaySearch = async (route) => {
+    await gate;
+    await route.continue();
+  };
+  await page.route(/\/api\/v1\/books\?.*q=Fantazii/, delaySearch);
+  const pending = page.waitForRequest(/\/api\/v1\/books\?.*q=Fantazii/);
+  await catalogSearch(page).fill("Fantazii");
+  await pending;
+  try {
+    assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "true");
+    assert.ok(await card.isVisible());
+    assert.equal(await original.evaluate((element) => document.contains(element)), true);
+  } finally {
+    unblock();
+  }
+  await card.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#catalog-scroll").evaluate((node) => node.getAnimations({ subtree: true }).length), 0);
+});
+
+test("browser-ui-mobile На телефоне настройки помещаются, аппаратные сочетания остаются браузеру", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 320, height: 660 }, isMobile: true, hasTouch: true });
+  await openSettings(page);
+  const sections = page.getByRole("combobox", { name: "Разделы настроек", exact: true });
+  for (const id of ["appearance", "reader", "network", "advanced"]) {
+    await sections.selectOption(id);
+    assert.ok(await page.locator("#settings-page").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.getByRole("button", { name: "Сохранить настройки" }).isVisible());
+  }
+  assert.equal(await page.getByRole("button", { name: "Горячие клавиши", exact: true }).isVisible(), false);
+  const intercepted = await page.evaluate(() => {
+    const event = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true, bubbles: true });
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.equal(intercepted, false);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+});
+
+test("browser-ui-recommendations Читаю предлагает доступные непрочитанные книги того же автора", { timeout: 40000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  const anchor = page.locator(".book-card").filter({ hasText: "Карта затерянных земель" });
+  await anchor.click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Читаю", exact: true }).click();
+  await drawerToggle(page).click();
+  await page.locator('.sidebar [data-section="reading"]').click();
+  const recommendations = page.getByRole("region", { name: "Что почитать дальше", exact: true });
+  await recommendations.getByText("Тот же автор", { exact: true }).first().waitFor();
+  assert.equal(await recommendations.getByText("Карта затерянных земель", { exact: true }).count(), 0);
+  await recommendations.getByRole("button", { name: /Город между страницами/ }).click();
+  await readText(page);
+});
+
+test("browser-reading-list Отдельное удаление, сброс всей вкладки и отмена сохраняют данные книг", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await page.locator(".book-card").nth(4).waitFor();
+  const origin = new URL(page.url()).origin;
+  const request = (path) => origin + "/api/v1" + path;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const state = async (id) => (await (await page.request.get(request(`/books/${id}`))).json()).state;
+  const { items: [first, second, finished] } = await (await page.request.get(request("/books?limit=3"))).json();
+  const position = { content_id: "reading-list-test", chapter: 0, block: 3, offset: 2, fraction: .23, quote: "Проверочное место" };
+  for (const [book, status] of [[first, "reading"], [second, "reading"], [finished, "finished"]]) {
+    const response = await page.request.patch(request(`/books/${book.id}/state`), { headers, data: { status, position, favorite: true } });
+    assert.ok(response.ok());
+  }
+  const annotation = await page.request.post(request(`/books/${first.id}/annotations`), {
+    headers, data: { kind: "bookmark", title: "Сохранённая закладка", position },
+  });
+  assert.ok(annotation.ok(), await annotation.text());
+  await drawerToggle(page).click();
+  await page.locator('.sidebar [data-section="reading"]').click();
+  const firstCard = page.locator(`.book-card[data-book="${first.id}"]`);
+  await firstCard.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Убрать из «Читаю»", exact: true }).click();
+  await firstCard.waitFor({ state: "hidden" });
+  assert.equal((await state(first.id)).position.fraction, position.fraction);
+  await page.locator(".toast").filter({ hasText: "Убрано из «Читаю»" }).getByRole("button", { name: "Отменить", exact: true }).click();
+  await firstCard.waitFor();
+  await catalogSearch(page).fill(first.metadata.title);
+  await page.locator(`.book-card[data-book="${second.id}"]`).waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Очистить «Читаю»", exact: true }).click();
+  await page.getByRole("dialog", { name: "Очистить список «Читаю»?", exact: true })
+    .getByRole("button", { name: "Очистить список", exact: true }).click();
+  await page.getByText("Убрано из «Читаю»: 2", { exact: true }).waitFor();
+  for (const book of [first, second]) {
+    const current = await state(book.id);
+    assert.equal(current.status, "unread");
+    assert.equal(current.position.fraction, position.fraction);
+    assert.equal(current.favorite, true);
+  }
+  assert.equal((await state(finished.id)).status, "finished");
+  const notes = await (await page.request.get(request(`/books/${first.id}/annotations`))).json();
+  assert.equal(notes.items[0].title, "Сохранённая закладка");
+  const stale = await page.request.patch(request(`/books/${finished.id}/state`), {
+    headers, data: { status: "unread", status_base: "reading" },
+  });
+  assert.equal(stale.status(), 409);
+  await page.locator(".toast").filter({ hasText: "Убрано из «Читаю»: 2" }).getByRole("button", { name: "Отменить", exact: true }).click();
+  await page.getByText("Возвращено в «Читаю»: 2", { exact: true }).waitFor();
+  assert.equal((await state(first.id)).status, "reading");
+  assert.equal((await state(second.id)).status, "reading");
+});
+
+test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  await page.route(`${android}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/android/status")
+      return route.fulfill({ json: { online: true, connected: true, auth_mode: "token" } });
+    if (url.pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (url.pathname === "/api/v1/auth/profile") return route.fulfill({ status: 403 });
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search, headers }) });
+  });
+  await page.goto(android);
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("account");
+  await page.getByText("Сейчас открыт профиль владельца по токену.", { exact: true }).waitFor();
+  const signIn = page.getByRole("link", { name: "Войти или создать учётную запись", exact: true });
+  assert.equal(await signIn.getAttribute("href"), "/android/account");
+  assert.equal(await page.getByRole("button", { name: "Сохранить настройки", exact: true }).count(), 0);
+});
+
+test("browser-android-update Android показывает список изменений и передаёт установку системе", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const changes = ["Озвучка подсвечивает фразу в тексте.", "Главная страница открывается быстрее."];
+  let checks = 0, installs = 0, source = true;
+  let updateProgress = { stage: "error", attempt: 7, error: "Ошибка предыдущей попытки" };
+  await page.addInitScript(() => { Object.hasOwn = undefined; });
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: source, connected: source, update_source: source } });
+    if (pathname === "/android/update") {
+      checks++;
+      return source ? route.fulfill({ json: { version: "0.1.9", changes } }) : route.fulfill({ status: 503 });
+    }
+    if (pathname === "/android/update-progress") return route.fulfill({ json: updateProgress });
+    if (pathname === "/android/install-update") {
+      installs++;
+      return route.fulfill({ status: 204 });
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(android);
+  const prompt = page.getByRole("dialog", { name: "Обновление Foliowake 0.1.9", exact: true });
+  await prompt.waitFor();
+  assert.deepEqual(await prompt.getByRole("listitem").allTextContents(), changes);
+  await prompt.getByRole("button", { name: "Позже", exact: true }).tap();
+  await prompt.waitFor({ state: "hidden" });
+  assert.equal(await page.locator('a[href="/android/install-update"]').count(), 0);
+
+  await page.reload();
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("server");
+  const reopen = page.getByRole("button", { name: "Что нового", exact: true });
+  await reopen.waitFor();
+  assert.ok(checks >= 2);
+  assert.equal(await prompt.count(), 0);
+  await reopen.tap();
+  const install = prompt.getByRole("link", { name: "Обновить", exact: true });
+  assert.equal(await install.getAttribute("href"), "/android/install-update");
+  const [result] = await Promise.all([
+    page.waitForResponse((response) => response.url() === android + "/android/install-update"),
+    install.tap(),
+  ]);
+  assert.equal(result.status(), 204);
+  assert.equal(installs, 1);
+  const progress = prompt.getByRole("progressbar", { name: "Ход загрузки APK" });
+  await progress.waitFor();
+  assert.equal(await progress.getAttribute("aria-valuenow"), null);
+  await prompt.getByText("Проверяем обновление…", { exact: true }).waitFor();
+  assert.equal(await prompt.getByText("Ошибка предыдущей попытки", { exact: true }).count(), 0);
+  assert.equal(await install.getAttribute("aria-disabled"), "true");
+  await install.evaluate((el) => el.click());
+
+  const mib = 1024 * 1024;
+  updateProgress = { stage: "downloading", attempt: 8, received: mib, total: 4 * mib };
+  await prompt.getByText("25% · 1.0 MB / 4.0 MB", { exact: true }).waitFor();
+  assert.equal(await progress.getAttribute("aria-valuenow"), "25");
+  assert.equal(installs, 1);
+  source = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#android-server-settings").getByText("Работа на устройстве", { exact: true }).waitFor();
+  assert.equal(await prompt.isVisible(), true);
+  updateProgress = { stage: "error", attempt: 8, error: "Скачивание прервалось" };
+  await prompt.getByText("Скачивание прервалось", { exact: true }).waitFor();
+  await progress.waitFor({ state: "hidden" });
+
+  source = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await Promise.all([
+    page.waitForResponse((response) => response.url() === android + "/android/install-update"),
+    prompt.getByRole("link", { name: "Повторить", exact: true }).tap(),
+  ]);
+  await prompt.getByText("Проверяем обновление…", { exact: true }).waitFor();
+  assert.equal(await prompt.getByText("Скачивание прервалось", { exact: true }).count(), 0);
+  updateProgress = { stage: "verifying", attempt: 9, received: 4 * mib, total: 4 * mib };
+  await prompt.getByText("Проверяем скачанный файл…", { exact: true }).waitFor();
+  assert.equal(await progress.getAttribute("aria-valuenow"), "100");
+  updateProgress = { ...updateProgress, stage: "installing" };
+  await prompt.getByText("Открываем установщик Android…", { exact: true }).waitFor();
+  updateProgress = { ...updateProgress, stage: "handed_off" };
+  await prompt.getByText("APK передан Android. Подтвердите установку в системном окне.", { exact: true }).waitFor();
+  await progress.waitFor({ state: "hidden" });
+  assert.equal(await prompt.getByRole("link", { name: "Повторить", exact: true }).getAttribute("aria-disabled"), "false");
+  assert.equal(installs, 2);
+});
+
+test("browser-android-update-legacy Обновление находится после временной ошибки без входа и новых API WebView", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  await page.addInitScript(() => {
+    delete AbortSignal.timeout;
+    delete AbortSignal.any;
+  });
+  let found = true, checks = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected: false, server_found: found, update_source: found } });
+    if (pathname === "/android/update-progress") return route.fulfill({ json: { stage: "idle", attempt: 0, received: 0, total: 0 } });
+    if (pathname === "/android/update") {
+      checks++;
+      if (checks === 1) return route.fulfill({ status: 503, json: { error: "Временная ошибка" } });
+      return route.fulfill({ json: { version: "0.2.2", changes: ["Восстановлена проверка обновлений."] } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const prompt = page.getByRole("dialog", { name: "Обновление Foliowake 0.2.2", exact: true });
+  await prompt.waitFor({ timeout: 13000 });
+  assert.equal(checks, 2);
+  found = false;
+  await prompt.waitFor({ state: "hidden" });
+  found = true;
+  await prompt.waitFor();
+  await prompt.getByRole("button", { name: "Позже", exact: true }).tap();
+  await openSettings(page);
+  await page.getByRole("combobox", { name: "Разделы настроек" }).selectOption("server");
+  await page.getByRole("button", { name: "Что нового", exact: true }).tap();
+  await prompt.waitFor();
+});
+
+function narrationWave() {
+  const sampleRate = 8000;
+  const samples = sampleRate * 2;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  return wav;
+}
+
+async function openNarrationFixture(t, options) {
+  const { page } = await openLibrary(t, options);
+  const title = "Синхронизация озвучки";
+  const first = "Он увидел 🌧 над лесом.", second = "За окном шелестел дождь.";
+  const third = "Вода собралась в лужи.", fourth = "Утром дождь закончился.";
+  const response = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "narration.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book(title, [[`${first} ${second.replace("шелестел", "<emphasis>шелестел</emphasis>")}`, third], [fourth]])) } },
+  });
+  assert.ok(response.ok(), await response.text());
+  const voices = [
+    { id: "nano", language: "ru", model: "Kitten Nano", label: "Ольга" },
+    { id: "mini", language: "ru", model: "Kitten Mini", label: "Анастасия" },
+  ];
+  const requests = [];
+  await page.route("**/narration/voices", (route) => route.fulfill({ json: { voices } }));
+  await page.route("**/reader/*/narration", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: "audio/wav", body: narrationWave() });
+  });
+  const book = await findBook(page, title);
+  const id = await book.getAttribute("data-book");
+  await book.press("Enter");
+  await readText(page);
+  await page.locator(".narration-options:not([hidden])").waitFor({ state: "attached" });
+  return { page, id, first, second, third, fourth, requests };
+}
+
+async function expectNarrationHighlight(page, text) {
+  await page.waitForFunction((expected) => {
+    const frame = document.querySelector("#book-frame");
+    const highlight = frame?.contentWindow?.CSS?.highlights?.get("libreshelf-narration");
+    return highlight ? [...highlight].map((range) => range.toString()).join("") === expected : expected === null;
+  }, text);
+}
+
+test("browser-narration-activity Колокольчик показывает проверку голосов, подготовку фрагмента и паузу", { timeout: 25000 }, async (t) => {
+  let releaseVoices;
+  const voiceGate = new Promise((resolve) => { releaseVoices = resolve; });
+  let releaseAudio;
+  const audioGate = new Promise((resolve) => { releaseAudio = resolve; });
+  t.after(() => { releaseVoices(); releaseAudio(); });
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  const title = "Фоновая подготовка озвучки";
+  const phrase = "У окна лежала новая книга.";
+  const imported = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "narration-status.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book(title, [[phrase]])) } },
+  });
+  assert.ok(imported.ok());
+  const voices = [{ id: "nano", language: "ru", model: "Kitten Nano", label: "Ольга" }];
+  let checks = 0;
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { items: [] } }));
+  await page.route("**/narration/voices", async (route) => {
+    if (++checks === 1) {
+      await voiceGate;
+      return route.fulfill({ status: 503, json: { error: "Временная ошибка" } });
+    }
+    return route.fulfill({ json: { voices } });
+  });
+  await page.route("**/reader/*/narration", async (route) => {
+    await audioGate;
+    return route.fulfill({ status: 200, contentType: "audio/wav", body: narrationWave() });
+  });
+  await (await findBook(page, title)).press("Enter");
+  await readText(page);
+  const listen = page.getByRole("button", { name: "Слушать", exact: true });
+  const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+  const busy = bell.locator(".dot");
+  const dialog = page.getByRole("dialog", { name: "Фоновые задачи", exact: true });
+  const message = dialog.getByRole("status");
+  const close = dialog.getByRole("button", { name: "Готово", exact: true });
+  assert.ok(await listen.isVisible());
+  await busy.waitFor();
+  await bell.tap();
+  await message.getByText("Проверяем список голосов на сервере…").waitFor();
+  releaseVoices();
+  await message.getByText("Не удалось получить список голосов.").waitFor();
+  await busy.waitFor({ state: "hidden" });
+  await dialog.getByRole("button", { name: "Проверить голоса снова" }).tap();
+  await message.getByText("Озвучка готова к запуску.").waitFor();
+  await close.tap();
+  await listen.tap();
+  await busy.waitFor();
+  await bell.tap();
+  await message.getByText("Готовим фрагмент озвучки…").waitFor();
+  await close.tap();
+  await page.getByRole("button", { name: "Пауза", exact: true }).tap();
+  await bell.tap();
+  await message.getByText("Озвучка на паузе").waitFor();
+  await busy.waitFor({ state: "hidden" });
+  assert.match(page.url(), /#reader$/);
+  releaseAudio();
+  await close.tap();
+  await page.getByRole("button", { name: "Продолжить озвучку", exact: true }).tap();
+  await expectNarrationHighlight(page, phrase);
+});
+
+test("browser-narration Озвучка подсвечивает фразы, прокручивает текст и меняет главу в читалке", { timeout: 30000 }, async (t) => {
+  const { page, id, first, second, third, fourth, requests } = await openNarrationFixture(t);
+  const frame = page.locator("#book-frame");
+  const book = page.frameLocator("#book-frame");
+  await book.locator('[data-ls-block="1"]').evaluate((block) => { block.style.marginTop = "1600px"; });
+  const original = await frame.evaluateHandle((element) => {
+    const document = element.contentDocument;
+    const block = document.querySelector('[data-ls-block="0"]');
+    const rect = block.getBoundingClientRect();
+    return { element, document, block, html: block.innerHTML, width: rect.width, height: rect.height };
+  });
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" &&
+    response.url().endsWith(`/books/${id}/state`) && response.request().postDataJSON()?.position?.quote === second);
+  await page.getByRole("button", { name: "Слушать", exact: true }).click();
+  await expectNarrationHighlight(page, first);
+  await expectNarrationHighlight(page, second);
+  assert.ok(await frame.evaluate((element, initial) => {
+    const block = element.contentDocument.querySelector('[data-ls-block="0"]');
+    const rect = block.getBoundingClientRect();
+    return element === initial.element && element.contentDocument === initial.document && block === initial.block &&
+      block.innerHTML === initial.html && rect.height === initial.height && rect.width === initial.width &&
+      element.contentWindow.getSelection().isCollapsed;
+  }, original));
+  await page.getByRole("button", { name: "Пауза", exact: true }).click();
+  assert.ok((await saved).ok());
+  const options = page.getByLabel("Параметры озвучки", { exact: true });
+  await options.click();
+  await page.getByLabel("Скорость").waitFor();
+  const nextVoice = page.waitForRequest((request) => request.url().endsWith("/narration") && request.postDataJSON()?.voice === "mini");
+  await page.getByLabel("Модель и голос").selectOption("mini");
+  await page.getByRole("button", { name: "Продолжить озвучку", exact: true }).click();
+  assert.equal((await nextVoice).postDataJSON().start, [...first].length + 1);
+  await expectNarrationHighlight(page, second);
+  assert.equal(await page.getByLabel("Модель и голос").inputValue(), "mini");
+  assert.ok(requests.some((item) => item.voice === "nano" && item.start === 0));
+  await expectNarrationHighlight(page, third);
+  await page.waitForFunction(() => {
+    const frame = document.querySelector("#book-frame");
+    const block = frame?.contentDocument?.querySelector('[data-ls-block="1"]');
+    if (!block || !frame.contentWindow.scrollY) return false;
+    const { top, bottom } = block.getBoundingClientRect();
+    return top < frame.clientHeight && bottom > 0;
+  });
+  await expectNarrationHighlight(page, fourth);
+  assert.ok(await frame.evaluate((element, initial) => element === initial.element && element.contentDocument !== initial.document, original));
+  const stop = page.getByRole("button", { name: "Остановить озвучку", exact: true });
+  if (!await stop.isVisible()) await options.click();
+  await stop.click();
+  await expectNarrationHighlight(page, null);
+  await book.getByText(fourth, { exact: true }).waitFor();
+});
+
+test("browser-narration-position После паузы озвучка запускается с нового места чтения", { timeout: 25000 }, async (t) => {
+  const { page, first, third } = await openNarrationFixture(t);
+  const listen = page.getByRole("button", { name: "Слушать", exact: true });
+  const later = page.frameLocator("#book-frame").locator('[data-ls-block="1"]');
+  await later.evaluate((block) => {
+    block.style.marginTop = "1600px";
+    block.style.marginBottom = "800px";
+  });
+  await listen.click();
+  await expectNarrationHighlight(page, first);
+  await page.getByRole("button", { name: "Пауза", exact: true }).click();
+  await later.evaluate((block) => block.scrollIntoView());
+  await listen.click();
+  await expectNarrationHighlight(page, third);
+});
+
+test("browser-typography-axes Пробелы, ширина букв и контраст меняются при сохранении позиции озвучки", { timeout: 30000 }, async (t) => {
+  const { page, first } = await openNarrationFixture(t);
+  const book = page.frameLocator("#book-frame");
+  const typography = page.getByRole("button", { name: "Настройки чтения", exact: true });
+  const dialog = page.getByRole("dialog");
+  const stretch = dialog.locator('[name="word_stretch"]');
+  const save = async () => {
+    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await readText(page);
+  };
+  const metrics = () => book.locator('[data-ls-block="0"]').evaluate(async (el) => {
+    const doc = el.ownerDocument;
+    await doc.fonts.ready;
+    const range = doc.createRange();
+    range.setStart(el.firstChild, 0);
+    range.setEnd(el.firstChild, 2);
+    const css = doc.defaultView.getComputedStyle(el);
+    return {
+      loaded: [...doc.fonts].some((face) => face.family.includes("Roboto Flex") && face.status === "loaded"),
+      width: range.getBoundingClientRect().width,
+      weight: css.fontWeight,
+      spacing: parseFloat(css.wordSpacing),
+      kerning: css.fontKerning,
+      rendering: css.textRendering.toLowerCase(),
+      color: css.color,
+    };
+  });
+  await typography.click();
+  assert.equal(await stretch.isVisible(), false);
+  await dialog.getByLabel("Шрифт", { exact: true }).selectOption("Roboto Flex");
+  await dialog.getByLabel("Размер, px").fill("24");
+  await dialog.getByLabel("Режим чтения").selectOption("pages");
+  await dialog.getByLabel("Интервал между словами").selectOption("-4");
+  await dialog.getByLabel("Растяжка слов").selectOption("custom");
+  await stretch.fill("-20");
+  await dialog.getByLabel("Насыщенность шрифта").selectOption("-0.5");
+  await dialog.getByLabel("Хинтинг и отрисовка").selectOption("geometricPrecision");
+  await dialog.getByLabel("Кернинг").selectOption("none");
+  await dialog.getByLabel("Высокий контраст текста").check();
+  await save();
+  await page.locator("#reader-screen-pages").filter({ hasText: "1 / 1" }).waitFor();
+  const narrow = await metrics();
+  assert.deepEqual([narrow.loaded, narrow.weight, narrow.kerning, narrow.rendering, narrow.color],
+    [true, "350", "none", "geometricprecision", "rgb(255, 255, 255)"]);
+  assert.ok(narrow.spacing < 0);
+
+  await page.getByRole("button", { name: "Слушать", exact: true }).click();
+  await expectNarrationHighlight(page, first);
+  await page.getByRole("button", { name: "Пауза", exact: true }).click();
+  await typography.click();
+  assert.equal(await stretch.inputValue(), "-20");
+  await stretch.fill("20");
+  await dialog.getByLabel("Интервал между словами").selectOption("custom");
+  await dialog.getByLabel("Свой интервал, % от кегля").fill("12.5");
+  await dialog.getByLabel("Режим чтения").selectOption("scroll");
+  await save();
+  assert.equal(await page.locator("#reader-screen-pages").count(), 0);
+  const wide = await metrics();
+  assert.ok(wide.loaded && wide.width > narrow.width * 1.08);
+  assert.equal(wide.spacing, 3);
+  await expectNarrationHighlight(page, first);
+  await page.getByRole("button", { name: "Продолжить озвучку", exact: true }).click();
+  await expectNarrationHighlight(page, first);
+  const { reader } = await (await page.request.get(new URL("/api/v1/settings", page.url()).href)).json();
+  assert.deepEqual([reader.flow, reader.word_spacing, reader.word_stretch, reader.font_weight, reader.high_contrast], ["scroll", 12.5, 20, -.5, true]);
+});
+
+test("browser-narration-swipe На узком экране свайп листает текст, озвучку включает кнопка", { timeout: 25000 }, async (t) => {
+  const { page, fourth, requests } = await openNarrationFixture(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  const client = await page.context().newCDPSession(page);
+  const swipe = async (points) => {
+    const { x, y, width, height } = await page.locator("#book-frame").boundingBox();
+    for (const [index, [fx, fy]] of points.entries()) {
+      await client.send("Input.dispatchTouchEvent", {
+        type: index === 0 ? "touchStart" : "touchMove",
+        touchPoints: [{ x: Math.round(x + width * fx), y: Math.round(y + height * fy), id: 1 }],
+      });
+    }
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await swipe([[.50, .38], [.33, .38], [.12, .38]]);
+  await swipe([[.50, .65], [.50, .45], [.50, .23]]);
+  await page.frameLocator("#book-frame").getByText(fourth, { exact: true }).waitFor();
+  assert.deepEqual(requests, []);
+  await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+  await expectNarrationHighlight(page, fourth);
+});
+
+test("browser-narration-native Android со старым WebView запускает звук и восстанавливает место фонового плеера", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  await page.addInitScript(() => {
+    delete AbortSignal.timeout;
+    delete AbortSignal.any;
+  });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const title = "Озвучка при блокировке";
+  const imported = await page.request.post(backend + "/api/v1/imports/books", {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "background.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book(title, [["Мы остались дома."], ["Наутро показалось солнце."]])) } },
+  });
+  assert.ok(imported.ok());
+  const book = await findBook(page, title);
+  const id = await book.getAttribute("data-book");
+  const actions = [], saved = [];
+  let native, nativeReady = true, requestsForWAV = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true } });
+    if (pathname === "/android/narration") {
+      if (route.request().method() === "GET") {
+        assert.match(new URLSearchParams(search).get("session"), /^[A-Z2-7]{26}$/);
+        return route.fulfill({ json: { available: nativeReady, ...native } });
+      }
+      const data = route.request().postDataJSON();
+      actions.push(data.action);
+      if (data.action === "start") {
+        assert.equal(data.book_id, id);
+        assert.equal(data.position.chapter, 0);
+        native = { wanted: true, active: true, playing: true, position: data.position, phrase: "Мы остались дома." };
+      } else if (data.action === "stop") native = { ...native, active: false, wanted: false, playing: false };
+      return route.fulfill({ json: { available: true, ...native } });
+    }
+    if (pathname === "/api/v1/narration/voices") return route.fulfill({ json: { voices: [{ id: "slow", language: "ru", model: "Shtorm", label: "Диктор" }] } });
+    if (/\/reader\/[^/]+\/narration$/.test(pathname)) {
+      requestsForWAV++;
+      return route.fulfill({ contentType: "audio/wav", body: narrationWave() });
+    }
+    if (pathname.endsWith("/state") && route.request().method() === "PATCH") saved.push(route.request().postDataJSON());
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(`${android}/?book=${id}`);
+  await readText(page);
+  const frame = await page.locator("#book-frame").elementHandle();
+  await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+  await expectNarrationHighlight(page, "Мы остались дома.");
+  native = { ...native, position: { ...native.position, chapter: 1, block: 0, offset: 0, quote: "Наутро показалось солнце.", fraction: .5 }, phrase: "Наутро показалось солнце." };
+  await expectNarrationHighlight(page, native.phrase);
+  assert.ok(await frame.evaluate((element) => element === document.querySelector("#book-frame")));
+  await page.getByLabel("Инструменты чтения", { exact: true }).tap();
+  await page.getByLabel("Параметры озвучки", { exact: true }).tap();
+  await page.getByRole("button", { name: "Остановить озвучку", exact: true }).tap();
+  await expectNarrationHighlight(page, null);
+  await page.frameLocator("#book-frame").getByText(native.phrase, { exact: true }).waitFor();
+  assert.deepEqual(actions, ["start", "stop"]);
+  assert.ok(!saved.some(({ position }) => position.chapter === 1));
+  assert.equal(requestsForWAV, 0);
+  nativeReady = false;
+  await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+  await expectNarrationHighlight(page, native.phrase);
+  assert.ok(requestsForWAV > 0);
+  assert.deepEqual(actions, ["start", "stop"]);
+});
+
+test("browser-narration-offline Android сохраняет озвучку главы и продолжает с места чтения без сети", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const title = "Аудио без сети";
+  const later = "Дорога вела к берегу.";
+  const imported = await page.request.post(backend + "/api/v1/imports/books", {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "offline-narration.fb2", mimeType: "application/xml",
+      buffer: Buffer.from(fb2Book(title, [["Солнце уже взошло.", later], ["Началась следующая глава."]])) } },
+  });
+  assert.ok(imported.ok());
+  const id = await (await findBook(page, title)).getAttribute("data-book");
+  const cached = { id: "slow", language: "ru", model: "Shtorm Slow Q8", label: "Диктор" };
+  const other = { id: "fast", language: "ru", model: "Shtorm Fast Q8", label: "Чтец" };
+  let online = true, preparation, playback, hasCache = false, offlineRequests = 0;
+  const actions = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, searchParams, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online } });
+    if (pathname === "/android/narration") {
+      if (route.request().method() === "POST") {
+        const request = route.request().postDataJSON();
+        actions.push(request);
+        if (request.action === "prepare") {
+          assert.ok(online);
+          assert.deepEqual(request.voice_info, cached);
+          preparation = { chapter: request.position.chapter, voice: request.voice, state: "running", completed: 1, total: 2 };
+        } else if (request.action === "cancel_prepare") {
+          preparation = { ...preparation, state: "cancelled" };
+        } else if (request.action === "start") {
+          assert.equal(online, false);
+          assert.equal(request.position.chapter, 0);
+          assert.equal(request.position.block, 1);
+          assert.equal(request.voice, cached.id);
+          playback = { wanted: true, active: true, playing: true, position: request.position, phrase: later };
+        } else if (request.action === "stop") {
+          playback = undefined;
+        }
+      }
+      const chapter = Number(searchParams.get("chapter") || 0);
+      return route.fulfill({ json: {
+        available: online || hasCache && chapter === 0,
+        can_prepare: online,
+        voices: hasCache && chapter === 0 ? [cached] : [],
+        preparation: online ? preparation : undefined,
+        ...playback,
+      } });
+    }
+    if (pathname === "/api/v1/narration/voices") {
+      if (!online) offlineRequests++;
+      return route.fulfill({ json: { voices: [cached, other] } });
+    }
+    if (/\/reader\/[^/]+\/narration$/.test(pathname)) {
+      if (!online) offlineRequests++;
+      return route.abort();
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  const readerURL = `${android}/?book=${id}`;
+  await page.goto(readerURL);
+  await readText(page);
+  const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Фоновые задачи", exact: true });
+  await bell.tap();
+  await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).tap();
+  await dialog.getByRole("status").getByText(/Сохраняем озвучку главы.*1 \/ 2/).waitFor();
+  await bell.locator(".dot").waitFor();
+  await dialog.getByRole("button", { name: "Отменить сохранение озвучки", exact: true }).tap();
+  await dialog.getByRole("status").getByText("Сохранение озвучки отменено.").waitFor();
+  await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).tap();
+  await dialog.getByRole("status").getByText(/Сохраняем озвучку главы.*1 \/ 2/).waitFor();
+  preparation = { ...preparation, state: "done", completed: 2 };
+  hasCache = true;
+  await dialog.getByRole("status").getByText("Озвучка главы сохранена для прослушивания без сети.").waitFor();
+  await page.getByRole("button", { name: "Готово", exact: true }).tap();
+  online = false;
+  await page.goto(readerURL);
+  await readText(page);
+  await page.getByLabel("Инструменты чтения", { exact: true }).tap();
+  await page.getByLabel("Параметры озвучки", { exact: true }).tap();
+  assert.deepEqual(await page.getByLabel("Модель и голос").locator("option").allTextContents(), ["Shtorm Slow Q8 · Диктор"]);
+  await page.getByLabel("Инструменты чтения", { exact: true }).tap();
+  await page.frameLocator("#book-frame").getByText(later, { exact: true }).evaluate((block) => {
+    block.style.marginTop = "1400px";
+    block.style.marginBottom = "800px";
+    block.scrollIntoView();
+  });
+  await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+  await expectNarrationHighlight(page, later);
+  await page.locator(".reader-footer").getByRole("button", { name: "Следующая", exact: true }).tap();
+  await page.frameLocator("#book-frame").getByText("Началась следующая глава.", { exact: true }).waitFor();
+  await bell.tap();
+  await dialog.getByRole("status").getByText(/Для этой главы нет сохранённой озвучки/).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).count(), 0);
+  assert.deepEqual(actions.map((action) => action.action), ["prepare", "cancel_prepare", "prepare", "start", "stop"]);
+  assert.equal(offlineRequests, 0);
+});
+
+test("browser-narration-local-model Голос можно загрузить и запустить без подключения к библиотеке", { timeout: 30000 }, async (t) => {
+  const { page, id, first } = await openNarrationFixture(t, { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const fast = { id: "shtorm-fast-q8:default", model: "Shtorm Fast Q8", label: "Диктор", language: "ru", on_device: true };
+  let pack = "missing", playback, command;
+  await page.route(`${android}/**`, async (route) => {
+    const request = route.request(), { pathname, search } = new URL(request.url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected: false, downloaded: 1 } });
+    if (pathname === "/android/narration-model") {
+      if (request.method() === "POST") {
+        assert.deepEqual(request.postDataJSON(), { voice: fast.id });
+        pack = "downloading";
+      }
+      return route.fulfill({ json: { models: [
+        { voice: "shtorm-slow-q8:default", label: "Shtorm Slow Q8", state: "missing", bytes: 0, total: 238892632 },
+        { voice: fast.id, label: fast.model, state: pack, bytes: pack === "ready" ? 238892632 : pack === "downloading" ? 119446316 : 0, total: 238892632 },
+      ] } });
+    }
+    if (pathname === "/android/narration") {
+      if (request.method() === "POST") {
+        command = request.postDataJSON();
+        playback = { active: true, wanted: true, playing: true, on_device: true, position: command.position, phrase: first };
+      }
+      return route.fulfill({ json: { available: pack === "ready", can_prepare: false, voices: pack === "ready" ? [fast] : [], ...playback } });
+    }
+    const headers = request.headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(`${android}/?book=${id}`);
+  await readText(page);
+  const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+  await bell.tap();
+  const dialog = page.getByRole("dialog", { name: "Фоновые задачи" });
+  await dialog.getByRole("button", { name: "Скачать Shtorm Fast Q8", exact: true }).tap();
+  await dialog.getByRole("progressbar", { name: "Shtorm Fast Q8" }).waitFor();
+  pack = "ready";
+  await dialog.getByText("На устройстве", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Готово", exact: true }).tap();
+  await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+  await expectNarrationHighlight(page, first);
+  assert.equal(command.action, "start");
+  assert.equal(command.voice, fast.id);
+  assert.match(await bell.getAttribute("title"), /Озвучка на устройстве/);
+});
+
+test("browser-android-book-actions Android показывает рабочие действия в карточке книги", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  await page.locator(".book-card").first().waitFor();
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, downloaded: 0 } });
+    if (pathname === "/android/discovery") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname.includes("/metadata/")) return route.fulfill({ status: 404, body: "404 page not found" });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  await page.goto(android);
+  await page.locator(".book-card").first().tap();
+  const inspector = page.locator(".inspector.drawer-open");
+  await inspector.getByRole("button", { name: /^(Начать|Продолжить) чтение$/ }).waitFor();
+  assert.equal(await inspector.getByRole("button", { name: "История метаданных", exact: true }).count(), 0);
+  assert.equal(await inspector.getByRole("button", { name: "Найти обложку и описание", exact: true }).count(), 0);
+  assert.equal(await inspector.getByRole("button", { name: "Изменить сведения", exact: true }).count(), 0);
+  await inspector.getByRole("button", { name: "Действия с книгой", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Добавить заметку", exact: true }).waitFor();
+  assert.equal(await page.locator("#toasts .error").count(), 0);
+
+  await page.goto(android + "/?view=sources#sources");
+  await page.getByRole("heading", { name: "Всё начинается с источника", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Открыть каталог", exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "Обновить всё", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
+});

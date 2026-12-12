@@ -1,0 +1,4 @@
+*.pdf binary
+docs/UX.md whitespace=-blank-at-eol
+docs/third_party/** -text -whitespace
+web/static/reader-font/OFL.txt -text -whitespace

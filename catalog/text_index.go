@@ -1,0 +1,210 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"libreshelf/book"
+	"libreshelf/source"
+)
+
+const textSchema = `
+CREATE TABLE IF NOT EXISTS text_archive_versions(source_id TEXT NOT NULL,path TEXT NOT NULL,version TEXT NOT NULL,PRIMARY KEY(source_id,path)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS text_documents(
+ book_id TEXT PRIMARY KEY REFERENCES books(id),source_version TEXT NOT NULL,archive_version TEXT NOT NULL,content_id TEXT NOT NULL,state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS text_parts(
+ id INTEGER PRIMARY KEY,book_id TEXT NOT NULL REFERENCES text_documents(book_id) ON DELETE CASCADE,
+ chapter INTEGER NOT NULL,block INTEGER NOT NULL,page INTEGER NOT NULL,offset INTEGER NOT NULL,body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS text_parts_book ON text_parts(book_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS text_fts USING fts5(body,content='text_parts',content_rowid='id',tokenize='unicode61 remove_diacritics 2',prefix='2 3');
+CREATE TRIGGER IF NOT EXISTS text_parts_ai AFTER INSERT ON text_parts BEGIN
+ INSERT INTO text_fts(rowid,body) VALUES(new.id,new.body);
+END;
+CREATE TRIGGER IF NOT EXISTS text_parts_ad AFTER DELETE ON text_parts BEGIN
+ INSERT INTO text_fts(text_fts,rowid,body) VALUES('delete',old.id,old.body);
+END;
+`
+
+// TextCoverage описывает полноту индекса среди доступных публикаций поддерживаемых форматов.
+type TextCoverage struct {
+	Eligible  int `json:"eligible"`
+	Indexed   int `json:"indexed"`
+	NoText    int `json:"no_text"`
+	Unindexed int `json:"unindexed"`
+}
+
+// TextTarget фиксирует местоположение и версию публикации до фонового разбора.
+type TextTarget struct {
+	ID             string
+	Location       source.Locator
+	Format         string
+	TextEncoding   string
+	SourceVersion  string
+	ArchiveVersion string
+}
+
+// TextPart хранит ограниченный участок исходного блока с его смысловыми координатами.
+type TextPart struct {
+	Chapter, Block, Page, Offset int
+	Body                         string
+}
+
+// TextHit содержит выдержку и проверяемую привязку к определённому содержимому книги.
+type TextHit struct {
+	BookID   string        `json:"book_id"`
+	Title    string        `json:"title"`
+	Excerpt  string        `json:"excerpt"`
+	Position book.Position `json:"position"`
+}
+
+const textSourceVersion = `(b.source_sig || CASE WHEN b.text_encoding<>'' THEN ':' || b.text_encoding ELSE '' END)`
+
+const currentTextDocuments = ` FROM books b LEFT JOIN text_archive_versions av ON av.source_id=b.source_id AND av.path=b.archive
+ LEFT JOIN text_documents d ON d.book_id=b.id AND d.source_version=` + textSourceVersion + ` AND d.archive_version=COALESCE(av.version,'') `
+
+const textEligible = ` b.index_present=1 AND b.index_deleted=0 AND b.availability='present'
+ AND b.account_id IN ('',@profile)
+ AND b.format IN (SELECT value FROM json_each(@formats)) AND (@source='' OR b.source_id=@source) `
+
+func textScope(ctx context.Context, sourceID string, formats []string) []any {
+	encoded, _ := json.Marshal(formats)
+	return []any{sql.Named("formats", string(encoded)), sql.Named("source", sourceID), sql.Named("profile", ProfileID(ctx))}
+}
+
+// TextCoverage сверяет готовые записи с действующими версиями источников.
+func (s *Store) TextCoverage(ctx context.Context, sourceID string, formats []string) (TextCoverage, error) {
+	var out TextCoverage
+	err := s.db.QueryRowContext(ctx, `SELECT count(*),COALESCE(sum(d.state='indexed'),0),COALESCE(sum(d.state='no_text'),0)`+
+		currentTextDocuments+`WHERE `+textEligible, textScope(ctx, sourceID, formats)...).Scan(&out.Eligible, &out.Indexed, &out.NoText)
+	out.Unindexed = out.Eligible - out.Indexed - out.NoText
+	return out, err
+}
+
+// TextTargets отбирает ограниченную порцию публикаций без готового индекса текущей версии.
+func (s *Store) TextTargets(ctx context.Context, sourceID string, ids, formats []string, limit int) ([]TextTarget, error) {
+	encoded, _ := json.Marshal(ids)
+	args := append(textScope(ctx, sourceID, formats), sql.Named("all", len(ids) == 0), sql.Named("books", string(encoded)), sql.Named("limit", limit))
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id,b.location,b.format,b.text_encoding,`+textSourceVersion+`,COALESCE(av.version,'')`+currentTextDocuments+
+		`WHERE `+textEligible+` AND d.book_id IS NULL AND (@all OR b.id IN (SELECT value FROM json_each(@books)))
+		ORDER BY b.source_id,b.archive,b.source_key LIMIT @limit`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TextTarget
+	for rows.Next() {
+		var loc string
+		var target TextTarget
+		if err := rows.Scan(&target.ID, &loc, &target.Format, &target.TextEncoding, &target.SourceVersion, &target.ArchiveVersion); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(loc), &target.Location); err != nil {
+			return nil, err
+		}
+		out = append(out, target)
+	}
+	return out, rows.Err()
+}
+
+// SaveTextIndex заменяет индекс книги только при сохранении версии, взятой до разбора.
+func (s *Store) SaveTextIndex(ctx context.Context, target TextTarget, contentID string, parts []TextPart) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var version, archiveVersion string
+	err = tx.QueryRowContext(ctx, `SELECT `+textSourceVersion+`,COALESCE(av.version,'') FROM books b
+		LEFT JOIN text_archive_versions av ON av.source_id=b.source_id AND av.path=b.archive
+		WHERE b.id=? AND b.index_present=1 AND b.index_deleted=0 AND b.availability='present'`, target.ID).Scan(&version, &archiveVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || version != target.SourceVersion || archiveVersion != target.ArchiveVersion {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM text_documents WHERE book_id=?`, target.ID); err != nil {
+		return false, err
+	}
+	state := "indexed"
+	if len(parts) == 0 {
+		state = "no_text"
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO text_documents(book_id,source_version,archive_version,content_id,state) VALUES(?,?,?,?,?)`, target.ID, version, archiveVersion, contentID, state); err != nil {
+		return false, err
+	}
+	if len(parts) > 0 {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO text_parts(book_id,chapter,block,page,offset,body) VALUES(?,?,?,?,?,?)`)
+		if err != nil {
+			return false, err
+		}
+		defer stmt.Close()
+		for _, part := range parts {
+			if _, err = stmt.ExecContext(ctx, target.ID, part.Chapter, part.Block, part.Page, part.Offset, part.Body); err != nil {
+				return false, err
+			}
+		}
+	}
+	err = tx.Commit()
+	return err == nil, err
+}
+
+func recordArchiveTextVersion(ctx context.Context, tx *sql.Tx, sourceID, path, version string) error {
+	if version == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO text_archive_versions(source_id,path,version) VALUES(?,?,?)
+		ON CONFLICT(source_id,path) DO UPDATE SET version=excluded.version WHERE version<>excluded.version`, sourceID, path, version)
+	return err
+}
+
+// SearchText возвращает совпадения с координатами исходных блоков и физическими страницами PDF.
+func (s *Store) SearchText(ctx context.Context, q, sourceID string, formats []string, limit, offset int) (Page[TextHit], error) {
+	limit = max(1, min(200, limit))
+	offset = max(0, offset)
+	out := Page[TextHit]{Items: []TextHit{}, Limit: limit, Offset: offset}
+	match := searchTerms(q)
+	if match == "" {
+		return out, nil
+	}
+	from := ` FROM text_fts JOIN text_parts p ON p.id=text_fts.rowid JOIN text_documents d ON d.book_id=p.book_id
+		JOIN books b ON b.id=p.book_id LEFT JOIN text_archive_versions av ON av.source_id=b.source_id AND av.path=b.archive
+		WHERE text_fts MATCH @match AND d.source_version=` + textSourceVersion + ` AND d.archive_version=COALESCE(av.version,'') AND ` + textEligible
+	args := append(textScope(ctx, sourceID, formats), sql.Named("match", match))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT count(*)`+from, args...).Scan(&out.Total); err != nil || out.Total <= int64(offset) {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT b.id,b.title,d.content_id,p.chapter,p.block,p.page,p.offset,p.body,
+		instr(highlight(text_fts,0,char(1),char(2)),char(1))-1`+from+` ORDER BY rank,p.id LIMIT @limit OFFSET @offset`,
+		append(args, sql.Named("limit", limit), sql.Named("offset", offset))...)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hit TextHit
+		var text string
+		var offset int
+		p := &hit.Position
+		if err := rows.Scan(&hit.BookID, &hit.Title, &p.ContentID, &p.Chapter, &p.Block, &p.Page, &p.Offset, &text, &offset); err != nil {
+			return out, err
+		}
+		runes := []rune(text)
+		offset = min(len(runes), max(0, offset))
+		p.Offset += offset
+		p.Quote = string(runes[offset:min(len(runes), offset+80)])
+		hit.Excerpt = string(runes[max(0, offset-64):min(len(runes), offset+144)])
+		out.Items = append(out.Items, hit)
+	}
+	return out, rows.Err()
+}

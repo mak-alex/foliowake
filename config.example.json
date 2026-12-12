@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "appearance": {
+    "theme": "graphite",
+    "accent": "blue",
+    "density": "comfortable",
+    "ui_scale": 1,
+    "language": "ru",
+    "reduce_motion": false
+  },
+  "library": {
+    "languages": [],
+    "show_deleted": false,
+    "show_missing": true,
+    "view": "list",
+    "start_screen": "library",
+    "home_sections": ["reading", "recent", "collections"],
+    "pinned_shelves": [],
+    "hide_stats": false,
+    "page_size": 60,
+    "genre_mapping": {
+      "adventure": "Приключения",
+      "child_tale": "Сказки",
+      "comp_programming": "Программирование",
+      "det_classic": "Классический детектив",
+      "detective": "Детективы",
+      "history": "История",
+      "nonf_biography": "Биографии",
+      "poetry": "Поэзия",
+      "prose_classic": "Классическая проза",
+      "prose_contemporary": "Современная проза",
+      "sci_phys": "Физика",
+      "science": "Наука",
+      "sf": "Фантастика",
+      "sf_cyberpunk": "Киберпанк",
+      "sf_fantasy": "Фэнтези",
+      "sf_heroic": "Героическая фантастика",
+      "sf_history": "Альтернативная история",
+      "sf_social": "Социальная фантастика",
+      "sf_space": "Космическая фантастика"
+    }
+  },
+  "reader": {
+    "font_family": "Georgia",
+    "font_size": 22,
+    "line_height": 1.7,
+    "alignment": "left",
+    "width": 780,
+    "full_width": false,
+    "theme": "system",
+    "flow": "scroll",
+    "pdf_dpi": 120,
+    "remember_position": true,
+    "text_encoding": "auto"
+  },
+  "indexing": {
+    "workers": 2,
+    "batch_size": 512,
+    "enrich_on_import": false,
+    "extract_visible_covers": true,
+    "watch_interval_seconds": 0
+  },
+  "storage": {
+    "cache_mb": 512,
+    "cover_cache_mb": 256,
+    "max_book_mb": 128,
+    "max_resource_mb": 16,
+    "max_open_documents": 3,
+    "max_total_resource_mb": 64,
+    "max_archive_entries": 100000,
+    "max_chapters": 10000,
+    "max_pdf_pages": 20000,
+    "max_open_archives": 8
+  },
+  "pdf": {
+    "text_command": "pdftotext",
+    "info_command": "pdfinfo",
+    "render_command": "pdftoppm",
+    "timeout_seconds": 45
+  },
+  "network": {
+    "timeout_seconds": 30,
+    "max_download_mb": 128,
+    "allow_remote_metadata": false,
+    "metadata_endpoint": "https://openlibrary.org",
+    "cover_endpoint": "https://covers.openlibrary.org",
+    "metadata_interval_ms": 1200
+  },
+  "server": {
+    "address": "127.0.0.1:7410",
+    "allow_remote": false
+  },
+  "sources": []
+}
