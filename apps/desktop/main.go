@@ -152,6 +152,10 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 		}
 		// Внешняя ссылка открывается системным обработчиком, сохраняя локальное окно.
 		window.Page().OnWillNavigate(func(event *mygo.NavigateEvent) {
+			// WebKitGTK передаёт загрузку встроенного документа главы как навигацию главного окна.
+			if runtime.GOOS == "linux" && event.URL == "about:srcdoc" {
+				return
+			}
 			u, err := url.Parse(event.URL)
 			if err != nil {
 				event.PreventDefault()
