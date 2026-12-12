@@ -10,6 +10,34 @@ import (
 	"testing"
 )
 
+func TestGenreLabelsRespectCustomNamesAndLegacySettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"library":{"genre_mapping":{"sf_action":"Приключения в космосе","sci_history":" "}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := settings.Snapshot().Library
+	for code, want := range map[string]string{
+		"sf_action":            "Приключения в космосе",
+		"love_contemporary":    "Современные любовные романы",
+		"sci_history":          "История",
+		"nonf_publicism":       "Публицистика",
+		" network_literature ": "Сетевая литература и самиздат",
+		"new_genre_code":       "New genre code",
+		"Детективы и нуар":     "Детективы и нуар",
+	} {
+		if got := library.GenreLabel(code); got != want {
+			t.Errorf("подпись жанра %q = %q; ожидалось %q", code, got, want)
+		}
+	}
+	if got := config.GenreLabels()["sf_action"]; got != "Боевая фантастика" {
+		t.Errorf("встроенная подпись должна быть независима от настроек: %q", got)
+	}
+}
+
 // Снимок настроек должен исключать случайное изменение общих карт и массивов.
 func TestAtomicSettingsAndConcurrentUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")

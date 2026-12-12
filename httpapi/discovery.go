@@ -23,9 +23,9 @@ func (h *handler) discovery(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := h.app.Catalog.Discovery(r.Context(), values.Get("lane"), values.Get("seed"), query)
 	if err == nil && len(page.Items) > 0 && page.Items[0].Genre != "" {
-		mapping := h.app.Config().Library.GenreMapping
+		library := h.app.Config().Library
 		for i := range page.Items {
-			page.Items[i].GenreLabel = mapping[page.Items[i].Genre]
+			page.Items[i].GenreLabel = library.GenreLabel(page.Items[i].Genre)
 		}
 	}
 	result(w, page, err)

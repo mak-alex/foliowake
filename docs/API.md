@@ -111,7 +111,7 @@ Job: `{id,kind,title,source_id,state:"queued|running|paused|completed|cancelled|
 
 - `GET /settings`: Config.
 - `PUT /settings`: полный Config после валидации → сохранённый Config.
-- `GET /settings/schema`: `{groups:[{id,title,description,fields:[{path,label,type,description,options,min,max,restart}]}]}`.
+- `GET /settings/schema`: `{groups:[{id,title,description,fields:[{path,label,type,description,options,min,max,restart}]}],genre_labels:{…}}`. `genre_labels` содержит встроенные подписи жанров по их исходным кодам.
 - `POST /demo`: `{}` → Job; создать небольшую библиотеку собственных демонстрационных документов.
 
 Полный начальный профиль находится в [config.example.json](../config.example.json). Каноническая схема генерируется `config.Schema()` из девяти групп: appearance, library, reader, indexing, storage, pdf, network, server, sources. Значения проходят одну и ту же проверку в файловой конфигурации, GUI и TUI. Неизвестные JSON-поля отклоняются. Применяемые при запуске параметры имеют `restart:true`.
