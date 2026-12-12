@@ -456,6 +456,12 @@ func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	online = false
 	lock.Unlock()
 	profile.online.Store(false)
+	notePath := "/api/v1/annotations/" + localNote.ID
+	var linked localAnnotation
+	noteBody := request(profile, "GET", notePath, "", 200).Body.Bytes()
+	if err := json.Unmarshal(noteBody, &linked); err != nil || linked.ID != localNote.ID || linked.BookID != id {
+		t.Fatalf("ссылка на заметку после перезапуска: %s (%v)", noteBody, err)
+	}
 	var shelves struct {
 		Items []localCollectionView `json:"items"`
 	}
@@ -469,6 +475,9 @@ func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	}
 	profile.close()
 	other := open(pairing{origin: origin, token: "second-profile-token", accountID: "second-profile"})
+	if w := request(other, "GET", notePath, "", 404); strings.Contains(w.Body.String(), linked.Text) {
+		t.Fatal("ссылка раскрыла запись другого профиля")
+	}
 	if w := request(other, "GET", "/api/v1/books?device=true", "", 200); strings.Contains(w.Body.String(), id) {
 		t.Fatal("оригинал виден в другом профиле")
 	}

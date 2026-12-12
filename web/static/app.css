@@ -4056,7 +4056,8 @@ img.cover-arrived {
   display: flex;
   gap: 3px;
 }
-.annotation .annotation-actions .icon-btn {
+.annotation .annotation-actions .icon-btn,
+.annotation footer .icon-btn {
   position: static;
 }
 .annotation h3 {

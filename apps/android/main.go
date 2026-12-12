@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"libreshelf-android/internal/platformandroid"
+	"libreshelf/web"
 )
 
 type mobileApp struct {
@@ -48,6 +49,7 @@ type mobileApp struct {
 	linked           pairing
 	accountTrust     pairing
 	incoming         *pairing
+	annotationLink   string
 }
 
 func main() {
@@ -60,7 +62,7 @@ func main() {
 	}
 	// MyGo вычисляет путь файлов профиля по этому имени.
 	mygo.App.SetName("LibreShelf")
-	mygo.App.OnOpenURL(app.openDeviceURL)
+	mygo.App.OnOpenURL(app.openAppURL)
 	mygo.App.OnDidBecomeActive(app.resumeDeviceInvitation)
 	mygo.Native("libreshelfBookImport").On("received", func([]byte) { app.receivedBooks() })
 	mygo.App.WhenReady(func() {
@@ -73,6 +75,21 @@ func main() {
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func (a *mobileApp) openAppURL(raw string) {
+	fragment := web.AnnotationLinkFragment(raw)
+	if fragment == "" {
+		a.openDeviceURL(raw)
+		return
+	}
+	if a.library == nil || a.session == nil || a.switching {
+		a.annotationLink = fragment
+		return
+	}
+	if err := a.library.Page().LoadURL(a.session.appOrigin() + "/" + fragment); err != nil {
+		log.Print("Не удалось открыть ссылку на заметку")
 	}
 }
 
@@ -620,9 +637,14 @@ func (a *mobileApp) loadLibrary(session *readerSession, pair pairing) error {
 	a.gateway.attach(page, session)
 	a.session, a.last = session, pair
 	a.lan = lanSearch{}
-	if err := page.LoadURL(session.appOrigin() + pair.webPath()); err != nil {
+	start := pair.webPath()
+	if a.annotationLink != "" {
+		start = "/" + a.annotationLink
+	}
+	if err := page.LoadURL(session.appOrigin() + start); err != nil {
 		return err
 	}
+	a.annotationLink = ""
 	a.discoverLAN()
 	a.receivedBooks()
 	return nil

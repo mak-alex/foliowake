@@ -63,6 +63,7 @@ Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block
 - `GET /books/{id}/annotations`: `{items:Annotation[]}`.
 - `POST /books/{id}/annotations`: `{kind:"bookmark|note|highlight",title,text,color,position,tags:[]}` → Annotation.
 - `GET /annotations?q=&kind=&book_id=&tag=`: `{items:Annotation[]}`.
+- `GET /annotations/{id}`: запись доступной книги в текущем профиле. При отсутствии доступа сервер возвращает `404`.
 - `PATCH /annotations/{id}`: изменённая Annotation.
 - `PATCH /annotations/{id}/position`: `Position` → `{ok:true}`. Ручная перепривязка меняет только положение и время последнего изменения.
 - `DELETE /annotations/{id}`.
