@@ -1152,8 +1152,23 @@ test("browser-20 Сложный фильтр показывает предвар
   const preview = dialog.getByText(/Книг в выдаче: [1-9]/);
   await preview.waitFor();
   const count = (await preview.textContent()).split(": ").at(-1);
-  await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  const checking = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route("**/api/v1/books?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has("rules") && query.get("limit") === "1") {
+      checking.resolve();
+      await release.promise;
+    }
+    return route.continue();
+  });
+  try {
+    await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
+    await checking.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await page.locator("#catalog-drawer").waitFor({ state: "hidden" });
+  } finally {
+    release.resolve();
+  }
   await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
   const formats = await page.locator(".book-card .pill").allTextContents();
   assert.ok(formats.includes("FB2") && formats.includes("TXT"));
@@ -2547,6 +2562,7 @@ test("browser-android-device-facets Импортированный CBR дост�
   const zippedComic = { ...comic, id: "2234567890abcdef1234567890abcdef", format: "cbz", metadata: { title: "Комикс в ZIP" } };
   let imported = false, holdServer = false;
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const applying = Promise.withResolvers(), finishApply = Promise.withResolvers();
   t.after(() => finish.resolve());
   await page.route(`${android}/**`, async (route) => {
     const { pathname, searchParams, search } = new URL(route.request().url());
@@ -2560,6 +2576,10 @@ test("browser-android-device-facets Импортированный CBR дост�
     if (pathname === "/api/v1/books") {
       const items = (device ? (imported ? [comic, zippedComic] : []) : [serverBook])
         .filter((book) => !searchParams.has("format") || searchParams.getAll("format").includes(book.format));
+      if (device && searchParams.get("format") === "cbr") {
+        applying.resolve();
+        await finishApply.promise;
+      }
       return route.fulfill({ json: { items, total: items.length } });
     }
     if (pathname === "/api/v1/facets") {
@@ -2603,7 +2623,9 @@ test("browser-android-device-facets Импортированный CBR дост�
   assert.equal(await localFormat.locator("..").locator("small").innerText(), "1");
   assert.equal(await serverFormat.count(), 0);
   await sidebar.getByRole("button", { name: "Закрыть", exact: true }).tap();
-  await page.getByRole("button", { name: "Все фильтры", exact: true }).tap();
+  const filters = page.getByRole("button", { name: "Все фильтры", exact: true });
+  await filters.focus();
+  await filters.tap();
   const dialog = page.getByRole("dialog", { name: "Найдите именно свою книгу", exact: true });
   const modalFormat = (value) => dialog.locator(`input[name="format"][value="${value}"]`);
   await modalFormat("cbz").waitFor();
@@ -2613,9 +2635,16 @@ test("browser-android-device-facets Импортированный CBR дост�
     const url = new URL(response.url());
     return url.pathname === "/api/v1/books" && url.searchParams.get("device") === "true" && url.searchParams.get("format") === "cbr";
   });
-  await dialog.getByRole("button", { name: "Применить фильтры", exact: true }).tap();
+  try {
+    await dialog.getByRole("button", { name: "Применить фильтры", exact: true }).tap();
+    await applying.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await page.locator("#catalog-drawer").waitFor({ state: "hidden" });
+    assert.ok(await filters.evaluate((button) => document.activeElement === button));
+  } finally {
+    finishApply.resolve();
+  }
   assert.ok((await filteredDevice).ok());
-  await dialog.waitFor({ state: "hidden" });
   await page.getByRole("row", { name: comic.metadata.title, exact: true }).waitFor();
   await page.getByRole("row", { name: zippedComic.metadata.title, exact: true }).waitFor({ state: "detached" });
   await drawerToggle(page).tap();
