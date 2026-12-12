@@ -51,7 +51,7 @@ func main() {
 		mobile, err = netip.ParseAddrPort(*mobileAddress)
 	}
 	if err == nil {
-		err = run(*dataDir, *configPath, launch, mobile, *apk)
+		err = run(*dataDir, *configPath, launch, mobile, *apk, flag.NFlag() == 0)
 	}
 	if err != nil {
 		log.Print(err)
@@ -73,11 +73,12 @@ type mobileServerControls interface {
 type mobileServerIPC struct{ mobileServerControls }
 
 // run ограничивает слушатель loopback-интерфейсом и закрывает ресурсы после оконного цикла.
-func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string) error {
+func run(dataDir, configPath string, launch url.Values, mobileAddress netip.AddrPort, apk string, defaultLaunch bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	mygo.App.SetName("Foliowake")
-	if dataDir == "" && configPath == "" && runtime.GOOS != "darwin" {
+	// Системный запуск ссылки передаёт URL, а явный запуск CLI сохраняет свои флаги.
+	if defaultLaunch && runtime.GOOS != "darwin" {
 		if !mygo.App.RequestSingleInstanceLock() {
 			return nil
 		}

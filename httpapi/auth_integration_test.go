@@ -111,6 +111,7 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	request("POST", id+"/annotations", first.Token, map[string]string{"kind": "note", "text": "Моя личная заметка."}, 200, &note)
 	var linked catalog.Annotation
 	notePath := "/annotations/" + note.ID
+	request("GET", notePath, "", nil, http.StatusUnauthorized, nil)
 	noteLookup := request("GET", notePath, first.Token, nil, 200, &linked)
 	if linked.ID != note.ID || linked.BookID != shared.ID || noteLookup.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("ссылка не открыла запись текущего профиля: %+v", linked)
@@ -194,6 +195,10 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	chapter := fmt.Sprintf("/reader/%s/chapters/0", opened.ID)
 	request("GET", chapter, first.Token, nil, 200, nil)
 	request("GET", chapter, second.Token, nil, 400, nil)
+	locate := "/reader/" + opened.ID + "/locate"
+	request("POST", locate, first.Token, opened.Position, 200, nil)
+	request("POST", locate, second.Token, opened.Position, 400, nil)
+	request("POST", locate, owner, opened.Position, 400, nil)
 	request("POST", "/reader/"+opened.ID+"/narration", second.Token, narrationRange{End: 12}, 404, nil)
 	request("POST", "/reader/"+opened.ID+"/narration", first.Token, map[string]any{"end": 12, "text": "Произвольный ввод"}, 400, nil)
 	request("DELETE", "/reader/"+opened.ID, second.Token, nil, 200, nil)
