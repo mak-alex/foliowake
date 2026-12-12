@@ -138,6 +138,7 @@ type Config struct {
 	Server              Server              `json:"server"`
 	Sources             []source.Definition `json:"sources"`
 	DefaultOPDSDisabled bool                `json:"default_opds_disabled,omitempty"`
+	LANReaderSources    []string            `json:"lan_reader_sources,omitzero"`
 }
 
 // Default возвращает полный автономный профиль без обязательной сети.

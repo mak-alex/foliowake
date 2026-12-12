@@ -116,6 +116,7 @@ Job: `{id,kind,title,source_id,state:"queued|running|paused|completed|cancelled|
 
 - `GET /settings`: Config.
 - `PUT /settings`: полный Config после валидации → сохранённый Config.
+- `GET /lan-reader/sources` возвращает `{sources,selected}`. `PUT /lan-reader/sources` принимает `{selected:["source-id"]}` и возвращает тот же формат. Пустой массив закрывает доступ ко всем источникам. Оба метода доступны владельцу через HTTPS или loopback.
 - `GET /settings/schema`: `{groups:[{id,title,description,fields:[{path,label,type,description,options,min,max,restart}]}],genre_labels:{…}}`. `genre_labels` содержит встроенные подписи жанров по их исходным кодам.
 - `POST /demo`: `{}` → Job; создать небольшую библиотеку собственных демонстрационных документов.
 

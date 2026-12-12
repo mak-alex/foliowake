@@ -62,6 +62,7 @@ const S = {
   mobileAccess: false,
   lanReader: false,
   releaseVersion: "",
+  lanReaderPolicy: false,
   profile: null,
   sidebar: false,
   inspector: false,
@@ -705,6 +706,7 @@ async function api(path, options = {}) {
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
+    S.lanReaderPolicy = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-LAN-Reader-Policy") === "1";
   }
   return value;
 }
@@ -876,6 +878,19 @@ function closeModal(cancelled = true) {
   const target = modalFocus;
   modalFocus = null;
   if (target) focusRestore({ element: target, id: target.id });
+}
+
+async function showLANReaderPolicy() {
+  if (!S.lanReaderPolicy) return;
+  const { sources, selected } = await api("/lan-reader/sources", { reauthenticate: false });
+  const choices = sources.map((source) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}" ${selected.includes(source.id) ? "checked" : ""}><span>${esc(source.name)}</span></label>`).join("");
+  showModal(tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP"),
+    tr("Отмеченные источники доступны для чтения устройствам в домашней подсети, если в DSM включена веб-читалка по HTTP.", "Selected sources can be read from the home subnet when the HTTP reader is enabled on the server."),
+    choices || `<p>${esc(tr("Нет активных файловых источников.", "There are no enabled file sources."))}</p>`,
+    async (form) => {
+      await api("/lan-reader/sources", { method: "PUT", body: { selected: form.getAll("source") }, reauthenticate: false });
+      toast(tr("Доступ к источникам обновлён", "Source access updated"));
+    });
 }
 
 function showReleaseCheck() {
@@ -2921,6 +2936,7 @@ function settingsHTML() {
     <select id="settings-group-picker" aria-label="${esc(tr("Разделы настроек", "Settings sections"))}">${groups.map((id) => option(id, label(id), S.settingsGroup)).join("")}</select>
     <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts"), "key", "small ghost wide") : ""}</div>
     ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates"), "refresh", "small ghost wide") : ""}
+    ${S.lanReaderPolicy ? btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP"), "folder", "small ghost wide") : ""}
   </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes") : tr("Изменения применяются после сохранения", "Changes take effect when saved"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings"), "check", "primary")}</footer>` : ""}</div></section>`;
 }
 function settingsContent(draft) {
@@ -8613,6 +8629,8 @@ async function action(name, el, event) {
       return showAndroidUpdate();
     case "release-check":
       return showReleaseCheck();
+    case "lan-reader-policy":
+      return showLANReaderPolicy();
     case "android-check-update": {
       const result = await checkAndroidUpdate(true);
       if (result?.build) return showAndroidUpdate();

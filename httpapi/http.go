@@ -197,6 +197,8 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool, checkR
 	mux.HandleFunc("GET /api/v1/settings", h.getSettings)
 	mux.HandleFunc("GET /api/v1/settings/schema", h.settingsSchema)
 	mux.HandleFunc("PUT /api/v1/settings", h.settings)
+	mux.HandleFunc(lanReaderPolicyGet, h.lanReaderPolicy)
+	mux.HandleFunc(lanReaderPolicyPut, h.lanReaderPolicy)
 	mux.HandleFunc(releaseCheckRoute, h.releaseStatus)
 	mux.HandleFunc("GET /api/v1/backup", h.downloadBackup)
 	mux.HandleFunc("POST /api/v1/backup/inspect", h.uploadBackup)
@@ -890,6 +892,7 @@ func (h *handler) enrich(w http.ResponseWriter, r *http.Request) {
 func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if identity := requestCredentials(r); identity.owner && identity.secure {
 		w.Header().Set(releaseCheckHeader, service.Version)
+		w.Header().Set(lanReaderPolicyFlag, "1")
 	}
 	if catalog.ProfileID(r.Context()) != "" {
 		w.Header().Set("X-LibreShelf-Access", "reader")
@@ -901,6 +904,7 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if h.mobile {
 		w.Header().Set("X-LibreShelf-Access", "reader")
 		value.Server = config.Default().Server
+		value.LANReaderSources = nil
 	}
 	respond(w, value)
 }
@@ -944,6 +948,7 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.app.Settings.Update(func(current *config.Config) error {
 		value.DefaultOPDSDisabled = current.DefaultOPDSDisabled
+		value.LANReaderSources = current.LANReaderSources
 		*current = value
 		return nil
 	})

@@ -241,7 +241,13 @@ func (a *App) Close() error {
 }
 
 // SaveSettings применяет единую проверку GUI, TUI и файловой модели.
-func (a *App) SaveSettings(c config.Config) error { return a.Settings.Replace(c) }
+func (a *App) SaveSettings(c config.Config) error {
+	return a.Settings.Update(func(current *config.Config) error {
+		c.LANReaderSources = current.LANReaderSources
+		*current = c
+		return nil
+	})
+}
 
 // SourceDefinitions дополняет настройки общедоступным каталогом без фоновой индексации.
 func (a *App) SourceDefinitions() []source.Definition {
