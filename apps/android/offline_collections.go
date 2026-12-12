@@ -43,6 +43,12 @@ type shelfPage struct {
 	Items []localCollection `json:"items"`
 }
 
+type localCollectionView struct {
+	localCollection
+	SyncPending  bool `json:"sync_pending,omitempty"`
+	SyncConflict bool `json:"sync_conflict,omitempty"`
+}
+
 const offlineShelvesFile = "collections.json"
 
 func readShelves(dir string) (map[string]shelfSnapshot, error) {
@@ -109,7 +115,7 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 	l := s.local
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	items := []localCollection{}
+	items := []localCollectionView{}
 	id := r.PathValue("id")
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		pending := false
@@ -122,7 +128,7 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 			if item.Deleted {
 				continue
 			}
-			view := item.Collection
+			view := localCollectionView{item.Collection, item.pending(), item.Conflict}
 			if view.Query == "" {
 				view.Count = 0
 				for member := range item.Members {
@@ -141,8 +147,10 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 		if s.online.Load() && !pending {
 			return false
 		}
-		slices.SortFunc(items, func(a, b localCollection) int { return strings.Compare(a.Name, b.Name) })
-		offlineJSON(w, 200, shelfPage{Items: items})
+		slices.SortFunc(items, func(a, b localCollectionView) int { return strings.Compare(a.Name, b.Name) })
+		offlineJSON(w, 200, struct {
+			Items []localCollectionView `json:"items"`
+		}{items})
 		return true
 	}
 	item, exists := l.shelf(id)
@@ -220,7 +228,7 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 		return true
 	}
 	s.wakeOffline()
-	offlineJSON(w, 200, item.Collection)
+	offlineJSON(w, 200, localCollectionView{item.Collection, item.pending(), item.Conflict})
 	return true
 }
 

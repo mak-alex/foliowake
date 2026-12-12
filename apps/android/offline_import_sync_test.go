@@ -178,8 +178,8 @@ func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	}
 	request(local, "PATCH", "/api/v1/annotations/"+localNote.ID, `{"text":"С телефона после правки"}`, 200)
 	shelfResponse := request(local, "POST", "/api/v1/collections", `{"name":"Офлайн-полка"}`, 200)
-	var localShelf localCollection
-	if err := json.Unmarshal(shelfResponse.Body.Bytes(), &localShelf); err != nil || !validBookID(localShelf.ID) {
+	var localShelf localCollectionView
+	if err := json.Unmarshal(shelfResponse.Body.Bytes(), &localShelf); err != nil || !validBookID(localShelf.ID) || !localShelf.SyncPending {
 		t.Fatalf("полка: %s (%v)", shelfResponse.Body, err)
 	}
 	request(local, "POST", "/api/v1/collections/"+localShelf.ID+"/books", `{"book_ids":["`+id+`"]}`, 200)
@@ -208,6 +208,15 @@ func TestDeviceImportRetriesAndSynchronizesOnlyToClaimedProfile(t *testing.T) {
 	}
 	online = false
 	lock.Unlock()
+	profile.online.Store(false)
+	var shelves struct {
+		Items []localCollectionView `json:"items"`
+	}
+	shelfList := request(profile, "GET", "/api/v1/collections", "", 200)
+	if err := json.Unmarshal(shelfList.Body.Bytes(), &shelves); err != nil || len(shelves.Items) != 1 ||
+		shelves.Items[0].ID != localShelf.ID || shelves.Items[0].SyncPending {
+		t.Fatalf("синхронизированная полка всё ещё помечена локальной: %s (%v)", shelfList.Body, err)
+	}
 	if w := request(profile, "GET", "/api/v1/books?device=true", "", 200); !strings.Contains(w.Body.String(), id) {
 		t.Fatal(w.Body.String())
 	}
