@@ -11,7 +11,11 @@ const previews = {
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
 const media = new Set(Object.values(previews).flatMap(([poster, clip]) => [poster, clip]));
-const guide = repository + "/wiki";
+const wikiPages = {
+  en: { guide: "EN-Home", installation: "EN-Installation" },
+  ru: { guide: "Home", installation: "Установка-и-первый-запуск" },
+  kk: { guide: "KK-Home", installation: "KK-Installation" },
+};
 const roadmap = repository + "/issues/13";
 const arrows = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/>',
@@ -31,6 +35,9 @@ function render(t, locale, release) {
   const upstream = folder ? "../" : "./";
   const asset = (name) => upstream + "assets/" + name;
   const canonical = siteURL + folder;
+  const wiki = repository + "/wiki/";
+  const guide = wiki + encodeURIComponent(wikiPages[locale].guide);
+  const installation = wiki + encodeURIComponent(wikiPages[locale].installation);
   const navigation = Object.entries(languages).map(([code, [label, path]]) =>
     `<a data-language href="${upstream + path || "./"}" lang="${code}" hreflang="${code}"${code === locale ? ' aria-current="page"' : ""}>${label}</a>`).join("");
   const demoCards = Object.entries(previews).map(([type, [poster, clip, width, height]]) => {
@@ -135,7 +142,7 @@ function render(t, locale, release) {
         ${downloads ? `<div class="download-grid">${downloads}</div>` : `<p class="release-fallback">${esc(t.downloads.releaseUnavailable)}</p>`}
         <div class="release-links">
           <a href="${repository}/releases">${esc(t.downloads.all)} ${icon("external")}</a>
-          <a href="${guide}">${esc(t.downloads.guide)} ${icon("external")}</a>
+          <a href="${installation}">${esc(t.downloads.guide)} ${icon("external")}</a>
           ${checksum ? `<a href="${esc(checksum)}">${esc(t.downloads.checksums)} ${icon("download")}</a>` : ""}
         </div>
       </div>

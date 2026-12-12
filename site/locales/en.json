@@ -7,7 +7,7 @@
     "skip": "Skip to content",
     "features": "Features",
     "downloads": "Downloads",
-    "guide": "Wiki in Russian",
+    "guide": "User guide",
     "language": "Site language",
     "repository": "GitHub repository"
   },
@@ -77,12 +77,12 @@
     "desktop": "Desktop app",
     "webCLI": "Browser and terminal",
     "apk": "Android 8+",
-    "guide": "Installation guide in Russian",
+    "guide": "Installation guide",
     "releaseUnavailable": "Open the latest release on GitHub to choose a package."
   },
   "footer": {
     "tagline": "Foliowake was previously called LibreShelf.",
-    "guide": "Wiki in Russian",
+    "guide": "User guide",
     "roadmap": "Roadmap",
     "source": "Source code",
     "release": "Releases"
