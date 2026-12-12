@@ -148,7 +148,7 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 		go func() { _ = mygo.Shell.OpenExternal(u.String()) }()
 		return
 	}
-	if u.RawQuery != "" && u.Path != "/android/install-update" {
+	if u.RawQuery != "" && u.Path != "/android/install-update" && u.Path != "/android/nearby-scan" {
 		return
 	}
 	origin := u.Scheme + "://" + u.Host
@@ -168,6 +168,10 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 			a.pickLocalBooks(importDownloads)
 		case "/android/import-storage":
 			a.pickLocalBooks(importStorage)
+		case "/android/nearby-scan":
+			if id, ok := nearbyScanBook(u.RawQuery); ok {
+				a.scanNearbyQR(id)
+			}
 		case "/android/install-update":
 			query, err := url.ParseQuery(u.RawQuery)
 			version := query.Get("version")

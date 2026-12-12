@@ -132,6 +132,8 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 	s.opdsHome = opdsHomeClient(s.client)
 	s.opdsDownload = make(chan struct{}, 1)
 	s.mux.HandleFunc("GET /android/status", s.localStatus)
+	s.mux.HandleFunc("GET /android/nearby", s.nearbyHTTP)
+	s.mux.HandleFunc("POST /android/nearby", s.nearbyHTTP)
 	s.mux.HandleFunc("GET /android/discovery", s.localDiscovery)
 	s.mux.HandleFunc("GET /android/series/order", s.localSeriesOrder)
 	s.mux.HandleFunc("GET /android/share", s.share)

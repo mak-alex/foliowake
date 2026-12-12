@@ -66,6 +66,7 @@ type readerSession struct {
 	playback           *nativePlayback
 	preparation        *nativePreparation
 	nearbyTransfer     atomic.Bool
+	nearbyJobs         nearbyJobState
 }
 
 func newReaderSession(parent context.Context, pair pairing, client *http.Client) *readerSession {

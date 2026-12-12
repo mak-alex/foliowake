@@ -24,8 +24,7 @@ func (a *mobileApp) openDeviceURL(raw string) {
 		return
 	}
 	if scanner := a.scanner; scanner != nil {
-		scanner.found = &invitation
-		scanner.window.Pop()
+		scanner.acceptCode(raw)
 		return
 	}
 	a.startDeviceInvitation(invitation, true)

@@ -181,13 +181,21 @@ func (l *localLibrary) bookFileForSharing(id string) (localBook, string, string)
 }
 
 func writeShareQR(w http.ResponseWriter, target shareLink) {
-	image, err := qrcode.Encode(target.URL, qrcode.Medium, 256)
+	qr, err := shareQRImage(target.URL)
 	if err != nil {
 		offlineError(w, http.StatusInternalServerError, "qr_unavailable", "Не удалось создать QR-код")
 		return
 	}
-	target.QR = "data:image/png;base64," + base64.StdEncoding.EncodeToString(image)
+	target.QR = qr
 	offlineJSON(w, http.StatusOK, target)
+}
+
+func shareQRImage(link string) (string, error) {
+	image, err := qrcode.Encode(link, qrcode.Medium, 256)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(image), nil
 }
 
 func (s *readerSession) canInviteDevice() bool {

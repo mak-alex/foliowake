@@ -29,6 +29,7 @@ func offlineError(w http.ResponseWriter, status int, code, message string) {
 
 func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	l := s.local
+	nearby := s.nearbyJobs.snapshot()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var downloaded, pending, conflicts int
@@ -94,7 +95,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load()})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -168,6 +169,14 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			return true
 		}
 		s.patchLocal(w, id, p)
+		return true
+	}
+	if path == "/api/v1/books/"+id && r.Method == http.MethodGet && r.URL.Query().Get("device") == "true" {
+		if !saved || l.localPath(b) == "" {
+			offlineError(w, http.StatusNotFound, "book_not_local", "Книга ещё не сохранена на устройстве")
+		} else {
+			offlineJSON(w, 200, b.Record.withSeriesGroup())
+		}
 		return true
 	}
 	if saved && (b.Record.DeviceBook || b.Pending) && path == "/api/v1/books/"+id {
@@ -472,7 +481,20 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 }
 
 func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) bool {
-	b, err := s.obtainBook(r.Context(), id, nil)
+	l := s.local
+	localOnly := r.URL.Query().Get("device") == "true"
+	var b localBook
+	var err error
+	if localOnly {
+		var saved bool
+		b, saved = l.get(id)
+		if !saved || l.localPath(b) == "" {
+			offlineError(w, http.StatusNotFound, "book_not_local", "Книга ещё не сохранена на устройстве")
+			return true
+		}
+	} else {
+		b, err = s.obtainBook(r.Context(), id, nil)
+	}
 	if err != nil {
 		if s.online.Load() && validBookID(id) {
 			return false
@@ -480,10 +502,9 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 		offlineError(w, 503, "offline_book", err.Error())
 		return true
 	}
-	l := s.local
 	opened, err := l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
 	if err != nil {
-		if s.online.Load() && !b.Record.DeviceBook {
+		if !localOnly && s.online.Load() && !b.Record.DeviceBook {
 			return false
 		}
 		offlineError(w, 400, "invalid_book", err.Error())
@@ -514,7 +535,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	if doc.Capabilities.Text && !doc.Capabilities.FixedLayout || s.pair.origin != nil && doc.Format == "pdf" && !b.Record.DeviceBook {
 		l.rememberRemoteReader(opened.ID, id, doc.ContentID)
 	}
-	if doc.Format == "pdf" && !b.Record.DeviceBook {
+	if !localOnly && doc.Format == "pdf" && !b.Record.DeviceBook {
 		if upstream := s.remoteReader(r.Context(), opened.ID); upstream.ID != "" && upstream.Capabilities.Text {
 			capabilities.Text = true
 			if len(upstream.TOC) > 0 {
