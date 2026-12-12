@@ -109,6 +109,22 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 	write("7", "cbz", book.Metadata{Title: "Невидимый пленник", Series: "Injustice — Year Two", SeriesVolume: "2", SeriesNumber: "002"})
 	write("6", "cbr", book.Metadata{Title: "Другая подсерия", Series: "Injustice — Year Three", SeriesVolume: "2", SeriesNumber: "2"})
 	write("5", "cbz", book.Metadata{Title: "Другой том", Series: "Injustice — Year Two", SeriesVolume: "1", SeriesNumber: "2"})
+	s.observeRemote(localRecord{ID: strings.Repeat("7", 32), SeriesAliases: []string{"Второй год"}})
+	for _, term := range []string{"Второй год", "Второй—год Vol 2 #2"} {
+		get("books?search_scope=device&q="+url.QueryEscape(term), &books)
+		if books.Total != 1 || books.Items[0].ID != strings.Repeat("7", 32) {
+			t.Fatalf("Вариант названия недоступен офлайн: %q %+v", term, books)
+		}
+	}
+	get("series?q="+url.QueryEscape("Второй год"), &groups)
+	if groups.Total != 1 || groups.Items[0].Name != "Injustice — Year Two" || groups.Items[0].Volume != "2" {
+		t.Fatalf("Вариант не находит том на устройстве: %+v", groups)
+	}
+	s.observeRemote(localRecord{ID: strings.Repeat("7", 32)})
+	get("books?q="+url.QueryEscape("Второй год #2"), &books)
+	if books.Total != 0 {
+		t.Fatalf("Отменённый вариант всё ещё находит выпуск: %+v", books)
+	}
 	get("books?search_scope=device&q="+url.QueryEscape("Injustice Year Two Vol 2 #2"), &books)
 	if books.Total != 1 || books.Items[0].Metadata.Title != "Невидимый пленник" || books.Items[0].Metadata.SeriesNumber != "002" {
 		t.Fatalf("Поиск выпуска на устройстве: %+v", books)

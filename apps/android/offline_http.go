@@ -340,6 +340,7 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		}
 	}
 	issue, issueSearch := book.ParseComicIssueSearch(query.Get("q"))
+	aliasKey := book.ComicSeriesNameKey(query.Get("q"))
 	words := strings.Fields(strings.ToLower(query.Get("q")))
 	entryMatches := func(key, value string) bool { return len(query[key]) == 0 || slices.Contains(query[key], value) }
 	aliases := map[string]struct{}{}
@@ -374,10 +375,10 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 			continue
 		}
 		if issueSearch {
-			if !format.IsComic(r.Format) || !issue.Matches(r.Metadata) {
+			if !format.IsComic(r.Format) || !issue.Matches(r.Metadata, r.SeriesAliases...) {
 				continue
 			}
-		} else if len(words) > 0 {
+		} else if len(words) > 0 && !r.matchesSeriesAlias(aliasKey) {
 			value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
 			if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
 				continue

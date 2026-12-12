@@ -60,7 +60,7 @@ func TestComicFilenameAmbiguity(t *testing.T) {
 		{"Moon Keep #02 #special", []string{"Moon Keep"}, "", nil},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
-			m, ambiguity := InspectComicFilename(tc.title, tc.folders...)
+			m, ambiguity := InspectComicFilename(tc.title, nil, tc.folders...)
 			if tc.reason == "" && ambiguity == nil {
 				return
 			}
@@ -71,5 +71,44 @@ func TestComicFilenameAmbiguity(t *testing.T) {
 				t.Fatalf("неоднозначные сведения сохранены: %+v", m)
 			}
 		})
+	}
+}
+
+func TestComicSeriesAliasesAreCompleteNames(t *testing.T) {
+	rules := []ComicSeriesAlias{{Variant: "Звёздная стража", Series: "Star Guard"}}
+	if err := ValidateComicSeriesAliases(rules); err != nil {
+		t.Fatal(err)
+	}
+	aliases := CompileComicSeriesAliases(rules)
+	for _, tc := range []struct {
+		name          string
+		folders       []string
+		series, issue string
+	}{
+		{"Звёздная—стража Vol 2 002", nil, "Star Guard", "002"},
+		{"Star Guard 003", []string{"Звёздная стража"}, "Star Guard", "003"},
+		{"#0004", []string{"Звёздная стража"}, "Star Guard", "0004"},
+		{"Звёздная стража Deluxe #002", nil, "Звёздная стража Deluxe", "002"},
+		{"Звёздная стража 2024", nil, "", ""},
+	} {
+		m, issue := InspectComicFilename(tc.name, aliases, tc.folders...)
+		if issue != nil || m.Series != tc.series || m.SeriesNumber != tc.issue {
+			t.Fatalf("Имя %q: %+v, %+v", tc.name, m, issue)
+		}
+	}
+	_, conflict := InspectComicFilename("Звёздная стража Vol 2 #002", aliases, "Star Guard Vol 1")
+	if conflict == nil || conflict.Reason != ComicVolumeConflict {
+		t.Fatalf("Вариант названия скрыл конфликт томов: %+v", conflict)
+	}
+	for _, invalid := range [][]ComicSeriesAlias{
+		{{Variant: "Saga", Series: "Saga!"}},
+		{{Variant: "Saga", Series: "First"}, {Variant: "SAGA!", Series: "Second"}},
+		{{Variant: "Saga", Series: "First"}, {Variant: "First", Series: "Second"}},
+		{{Variant: "Saga", Series: "First"}, {Variant: "Epic", Series: "FIRST"}},
+		{{Variant: "", Series: "First"}},
+	} {
+		if ValidateComicSeriesAliases(invalid) == nil {
+			t.Fatalf("Разрешено неоднозначное соответствие: %+v", invalid)
+		}
 	}
 }

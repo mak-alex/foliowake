@@ -65,6 +65,9 @@ func (a *App) PreviewSource(ctx context.Context, requested source.Definition) (S
 		if err != nil {
 			return SourcePreview{}, err
 		}
+		if requested.ComicSeriesAliases != nil {
+			def.ComicSeriesAliases = requested.ComicSeriesAliases
+		}
 	}
 	return a.previewSource(ctx, def)
 }
@@ -149,6 +152,9 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 	archiveLimit := a.Config().Storage.MaxArchiveEntries
 	switch def.Kind {
 	case "inpx":
+		if len(def.ComicSeriesAliases) > 0 {
+			return out, errors.New("варианты названий комиксов доступны для файловых источников")
+		}
 		out.Type = "inpx"
 		if def.ArchiveRoot == "" {
 			def.ArchiveRoot = root
@@ -163,6 +169,9 @@ func (a *App) previewSource(ctx context.Context, def source.Definition) (SourceP
 			return out, err
 		}
 	case "files":
+		if err := book.ValidateComicSeriesAliases(def.ComicSeriesAliases); err != nil {
+			return out, err
+		}
 		if !info.IsDir() && strings.EqualFold(filepath.Ext(def.Path), ".inpx") {
 			return out, errors.New("для файла INPX выберите соответствующий тип источника")
 		}

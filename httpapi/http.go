@@ -777,6 +777,7 @@ func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 	for _, def := range h.app.SourceDefinitions() {
 		if profile != "" {
 			def.Path, def.ArchiveRoot = "", ""
+			def.ComicSeriesAliases = nil
 			if !source.IsDefaultOPDS(def) {
 				def.URL = ""
 			}

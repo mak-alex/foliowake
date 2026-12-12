@@ -128,6 +128,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.SetComicSeriesAliasRules(settings.ComicSeriesAliasRules)
 	if err = relocatePortable(ctx, opts.DataDir, db, settings); err != nil {
 		db.Close()
 		return nil, err
@@ -293,6 +294,9 @@ func (a *App) SaveSource(def source.Definition) (source.Definition, error) {
 	err := a.Settings.Update(func(c *config.Config) error {
 		for i := range c.Sources {
 			if c.Sources[i].ID == def.ID {
+				if def.Kind == "files" && def.ComicSeriesAliases == nil {
+					def.ComicSeriesAliases = c.Sources[i].ComicSeriesAliases
+				}
 				c.Sources[i] = def
 				return nil
 			}

@@ -51,7 +51,11 @@ func scanRecord(row scanner) (Record, error) {
 // Get возвращает конкретный ресурс и независимое состояние чтения.
 func (s *Store) Get(ctx context.Context, id string) (Record, error) {
 	query, args := restrictLocalBooks(ctx, getRecordSQL, []any{ProfileID(ctx), id, ProfileID(ctx)})
-	return scanRecord(s.db.QueryRowContext(ctx, query, args...))
+	record, err := scanRecord(s.db.QueryRowContext(ctx, query, args...))
+	if err == nil && (record.Format == "cbz" || record.Format == "cbr") {
+		attachComicAliases(&record, s.comicAliasRules())
+	}
+	return record, err
 }
 
 // Search выполняет полнотекстовый запрос метаданных с серверной пагинацией.
@@ -82,6 +86,15 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 		q.Offset = 0
 	}
 	out := Page[Record]{Items: []Record{}, Limit: q.Limit, Offset: q.Offset}
+	aliasRules := s.comicAliasRules()
+	issue, issueSearch := book.ParseComicIssueSearch(q.Q)
+	if len(aliasRules) > 0 && q.Q != "" {
+		key := issue.Series
+		if !issueSearch {
+			key = book.ComicSeriesNameKey(q.Q)
+		}
+		q.comicAliasMatches = confirmedComicMatches(aliasRules, key)
+	}
 	where, args, err := scopedWhere(ctx, q)
 	if err != nil {
 		return out, err
@@ -95,14 +108,17 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	}
 	from := recordFrom
 	stateRequired := (q.Status != "" && q.Status != "unread") || (q.Favorite != nil && *q.Favorite)
-	_, issueSearch := book.ParseComicIssueSearch(q.Q)
 	ftsScan := !issueSearch && !stateRequired && q.Series == "" && strings.TrimSpace(q.Q) != ""
+	aliasRows := len(q.comicAliasMatches) > 0 && !stateRequired
 	switch {
 	case stateRequired:
 		from = ` FROM reading_states r CROSS JOIN books b ON b.id=r.book_id `
 		where = ` WHERE r.account_id=? AND ` + strings.TrimPrefix(where, ` WHERE `)
 		countFrom = from
 		countArgs = profileArgs
+	case aliasRows:
+		from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
+		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b NOT INDEXED ", 1)
 	case q.Series != "":
 		from = strings.Replace(from, "FROM books b ", "FROM books b INDEXED BY books_series_lookup ", 1)
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b INDEXED BY books_series_lookup ", 1)
@@ -110,9 +126,9 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 		from = strings.Replace(from, "FROM books b ", "FROM books b INDEXED BY books_comic_issues ", 1)
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b INDEXED BY books_comic_issues ", 1)
 	}
-	if ftsScan {
+	if ftsScan && !aliasRows {
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b NOT INDEXED ", 1)
-	} else if q.SourceID == "" && q.Series == "" && !stateRequired {
+	} else if !aliasRows && q.SourceID == "" && q.Series == "" && !stateRequired {
 		countFrom = indexLocalBookScope(ctx, countFrom)
 	}
 	if count {
@@ -148,7 +164,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 			order = `+` + order
 		}
 	}
-	if ftsScan && (!count || out.Total < narrowCatalogPage) {
+	if ftsScan && !aliasRows && (!count || out.Total < narrowCatalogPage) {
 		from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
 	}
 	query := `SELECT ` + recordColumns + from + where + ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
@@ -163,6 +179,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 		if err != nil {
 			return out, err
 		}
+		attachComicAliases(&r, aliasRules)
 		out.Items = append(out.Items, r)
 	}
 	return out, rows.Err()
@@ -191,8 +208,14 @@ func buildWhere(q Query) (string, []any, error) {
 		parts = append(parts, comicFormats("b"), comicIssue("b")+`=?`)
 		args = append(args, issue.Issue)
 		if issue.Series != "" {
-			parts = append(parts, `comic_series_name(CAST(b.series AS TEXT))=?`)
-			args = append(args, issue.Series)
+			if len(q.comicAliasMatches) > 0 {
+				clause, values := matchingBookRows(`SELECT comic.rowid FROM books comic INDEXED BY books_comic_alias_lookup
+					WHERE comic.format IN ('cbr','cbz') AND comic_series_name(CAST(comic.series AS TEXT))=?`, issue.Series, q.comicAliasMatches)
+				parts, args = append(parts, clause), append(args, values...)
+			} else {
+				parts = append(parts, `comic_series_name(CAST(b.series AS TEXT))=?`)
+				args = append(args, issue.Series)
+			}
 		}
 		if issue.Volume != "" {
 			parts = append(parts, `json_extract(b.metadata,'$.series_volume')=?`)
@@ -203,8 +226,8 @@ func buildWhere(q Query) (string, []any, error) {
 		if match == "" {
 			parts = append(parts, "0=1")
 		} else {
-			parts = append(parts, `b.rowid IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`)
-			args = append(args, match)
+			clause, values := matchingBookRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, match, q.comicAliasMatches)
+			parts, args = append(parts, clause), append(args, values...)
 		}
 	}
 	in := func(column string, values []string) {

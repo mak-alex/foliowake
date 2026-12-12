@@ -34,6 +34,8 @@ type Definition struct {
 	IncludeDeleted bool     `json:"include_deleted"`
 	MaxPages       int      `json:"max_pages,omitempty"`
 	Extensions     []string `json:"extensions,omitempty"`
+
+	ComicSeriesAliases []book.ComicSeriesAlias `json:"comic_series_aliases,omitempty"`
 }
 
 // Locator определяет физическое или сетевое местоположение без изменения идентичности книги.

@@ -229,12 +229,21 @@ func (s *readerSession) observeRemote(record localRecord) {
 	}
 	for _, id := range ids {
 		b, ok := l.books[id]
-		if !ok || b.Pending || b.remoteID() != record.ID || b.Remote == record.State {
+		if !ok || b.remoteID() != record.ID {
 			continue
 		}
-		// Сведения о смене дистанционной позиции используются только в следующем открытии книги.
-		b.Record.State, b.Remote = record.State, record.State
-		_ = l.setLocked(id, b)
+		changed := !slices.Equal(b.Record.SeriesAliases, record.SeriesAliases)
+		if changed {
+			b.Record.SeriesAliases = slices.Clone(record.SeriesAliases)
+		}
+		if !b.Pending && b.Remote != record.State {
+			// Сведения о смене дистанционной позиции используются только в следующем открытии книги.
+			b.Record.State, b.Remote = record.State, record.State
+			changed = true
+		}
+		if changed {
+			_ = l.setLocked(id, b)
+		}
 	}
 }
 

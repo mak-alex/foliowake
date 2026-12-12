@@ -3215,6 +3215,10 @@ function sourceForm(source = {}) {
     recursive: data.has("recursive"),
     include_deleted: data.has("include_deleted"),
     maintain_inpx: data.has("maintain_inpx"),
+    comic_series_aliases: String(data.get("comic_series_aliases") || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+      const separator = line.indexOf("=>");
+      return { variant: separator < 0 ? line : line.slice(0, separator).trim(), series: separator < 0 ? "" : line.slice(separator + 2).trim() };
+    }),
     extensions: String(data.get("extensions") || "").split(/[,\s]+/).filter(Boolean).map((extension) => extension.replace(/^\./, "")),
     max_pages: Math.max(1, Number(data.get("max_pages")) || 10),
   });
@@ -3222,6 +3226,8 @@ function sourceForm(source = {}) {
   const maintainedIndexes = `<div class="full" data-source-files hidden>
     <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
     <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
+    ${field(tr("Варианты названий серий комиксов", "Comic series aliases"), `<textarea name="comic_series_aliases" rows="3">${esc((source.comic_series_aliases || []).map((rule) => rule.variant + " => " + rule.series).join("\n"))}</textarea>`,
+      tr("По одному соответствию на строке: вариант => основное название. Для применения к именам файлов обновите источник.", "One pair per line: alias => canonical name. Rescan the source to apply rules to filenames."))}
   </div>`;
   showModal(
     source.id
@@ -3248,6 +3254,7 @@ function sourceForm(source = {}) {
         if (result.scan_error) S.pendingScans.set(source.id, result.scan_error);
         const settings = ["name", "enabled", "recursive", "include_deleted", "extensions", "max_pages"];
         if (definition.maintain_inpx !== Boolean(result.source.maintain_inpx) ||
+          JSON.stringify(definition.comic_series_aliases) !== JSON.stringify(result.source.comic_series_aliases || []) ||
           settings.some((key) => JSON.stringify(definition[key] ?? null) !== JSON.stringify(result.source[key] ?? null)))
           await api(path, { method: "PUT", body: { ...definition, path: result.source.path, archive_root: result.source.archive_root } });
         fire(loadJobs());
@@ -3347,7 +3354,7 @@ function updateSourceFields() {
   if (!type) return;
   const maintainedIndexes = layer.querySelector("[data-source-files]");
   maintainedIndexes.hidden = type !== "files";
-  maintainedIndexes.querySelector("input").disabled = maintainedIndexes.hidden;
+  for (const field of maintainedIndexes.querySelectorAll("input,textarea")) field.disabled = maintainedIndexes.hidden;
   layer
     .querySelectorAll("[data-source-local]")
     .forEach((el) => (el.hidden = type === "opds"));

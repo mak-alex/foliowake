@@ -40,7 +40,7 @@ var (
 // InferComicFilename сохраняет исходное название и извлекает однозначные серию и номер из имени.
 // Каталоги передаются от ближайшего к родительскому.
 func InferComicFilename(title string, folders ...string) Metadata {
-	metadata, _ := InspectComicFilename(title, folders...)
+	metadata, _ := InspectComicFilename(title, nil, folders...)
 	return metadata
 }
 
@@ -56,7 +56,7 @@ type ComicFilenameAmbiguity struct {
 }
 
 // InspectComicFilename сообщает, почему серия и номер не выведены из имени.
-func InspectComicFilename(title string, folders ...string) (Metadata, *ComicFilenameAmbiguity) {
+func InspectComicFilename(title string, aliases map[string]string, folders ...string) (Metadata, *ComicFilenameAmbiguity) {
 	metadata := Metadata{Title: title}
 	var prefix, number, tail string
 	marks := strings.Count(title, "#") + strings.Count(title, "№")
@@ -64,7 +64,8 @@ func InspectComicFilename(title string, folders ...string) (Metadata, *ComicFile
 	case 0:
 		if match := comicNamedRange.FindStringSubmatch(title); match != nil {
 			series, volume := comicSeriesAndVolume(match[1])
-			if matched, _, conflict := matchingComicFolder(series, volume != "", folders); matched != "" || len(conflict) > 0 {
+			if matched, _, conflict := matchingComicFolder(series, volume != "", aliases, folders); matched != "" || len(conflict) > 0 ||
+				(len(aliases) > 0 && aliases[ComicSeriesNameKey(series)] != "") {
 				return metadata, &ComicFilenameAmbiguity{Reason: ComicIssueRange}
 			}
 		}
@@ -92,7 +93,11 @@ func InspectComicFilename(title string, folders ...string) (Metadata, *ComicFile
 		return metadata, &ComicFilenameAmbiguity{Reason: ComicIssueRange}
 	}
 	series, volume := comicSeriesAndVolume(prefix)
-	folderSeries, folderVolume, conflict := matchingComicFolder(series, volume != "", folders)
+	canonical := ""
+	if len(aliases) > 0 {
+		canonical = aliases[ComicSeriesNameKey(series)]
+	}
+	folderSeries, folderVolume, conflict := matchingComicFolder(series, volume != "", aliases, folders)
 	if len(conflict) > 0 {
 		return metadata, &ComicFilenameAmbiguity{Reason: ComicVolumeConflict, Volumes: conflict}
 	}
@@ -104,8 +109,11 @@ func InspectComicFilename(title string, folders ...string) (Metadata, *ComicFile
 		if volume == "" {
 			volume = folderVolume
 		}
-	} else if marks == 0 {
+	} else if marks == 0 && canonical == "" {
 		return metadata, nil
+	}
+	if canonical != "" {
+		series = canonical
 	}
 	if !strings.ContainsFunc(series, unicode.IsLetter) {
 		return metadata, nil
@@ -125,7 +133,7 @@ func comicSeriesAndVolume(name string) (string, string) {
 	return strings.Trim(name[:match[0]], " _:-–—"), volume
 }
 
-func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (string, string, []string) {
+func matchingComicFolder(prefix string, explicitVolume bool, aliases map[string]string, folders []string) (string, string, []string) {
 	if len(folders) == 0 {
 		return "", "", nil
 	}
@@ -134,9 +142,16 @@ func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (
 	if len(folders) > 1 {
 		parent, parentVolume = comicSeriesAndVolume(folders[1])
 	}
-	key := ComicSeriesNameKey(prefix)
+	canonicalKey := func(name string) string {
+		key := ComicSeriesNameKey(name)
+		if name := aliases[key]; name != "" {
+			return ComicSeriesNameKey(name)
+		}
+		return key
+	}
+	key := canonicalKey(prefix)
 	matches := func(name string) bool {
-		return key != "" && (key == ComicSeriesNameKey(name) || key == ComicSeriesNameKey(comicFolderYear.ReplaceAllString(name, "")))
+		return key != "" && (key == canonicalKey(name) || key == canonicalKey(comicFolderYear.ReplaceAllString(name, "")))
 	}
 	if leaf == "" && volume != "" {
 		if parentVolume != "" && parentVolume != volume {
@@ -147,7 +162,11 @@ func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (
 		}
 		leaf, parent = parent, ""
 	}
-	if ComicSeriesNameKey(leaf) != "" && (matches(leaf) || key == "" && (volume != "" || explicitVolume)) {
+	leafKey := ComicSeriesNameKey(leaf)
+	if leafKey != "" && (matches(leaf) || key == "" && (volume != "" || explicitVolume || aliases[leafKey] != "")) {
+		if canonical := aliases[leafKey]; canonical != "" {
+			leaf = canonical
+		}
 		return leaf, volume, nil
 	}
 	if ComicSeriesNameKey(parent) != "" && ComicSeriesNameKey(leaf) != "" {
@@ -158,6 +177,9 @@ func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (
 			}
 			if volume == "" {
 				volume = parentVolume
+			}
+			if canonical := aliases[ComicSeriesNameKey(series)]; canonical != "" {
+				series = canonical
 			}
 			return series, volume, nil
 		}

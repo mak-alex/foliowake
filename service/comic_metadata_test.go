@@ -11,6 +11,7 @@ import (
 
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/jobs"
 	"libreshelf/source"
 )
 
@@ -223,5 +224,88 @@ func TestComicSourcePreviewLeavesManualAndComicInfoIntact(t *testing.T) {
 	bounded, err := app.PreviewSource(ctx, source.Definition{Kind: "files", Path: moved})
 	if err != nil || bounded.ComicAmbiguityCount != sourcePreviewComics+5 || len(bounded.ComicAmbiguities) != sourcePreviewComics {
 		t.Fatalf("нарушен предел предпросмотра: %+v, %v", bounded, err)
+	}
+}
+
+func TestConfirmedComicAliasRescanPreservesIdentitiesAndPreferredMetadata(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	app, err := New(ctx, Options{DataDir: filepath.Join(dir, "profile")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	root := filepath.Join(dir, "comics")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	for _, volume := range []struct{ title, info string }{
+		{"Звёздная стража 002", ""},
+		{"Звёздная стража #006", "<ComicInfo><Series>Другая подсерия</Series><Volume>0</Volume><Number>06</Number></ComicInfo>"},
+		{"Звёздная стража #007", ""},
+	} {
+		writeOverlayZIP(t, filepath.Join(root, volume.title+".cbz"), map[string]string{"1.png": imageData.String(), "ComicInfo.xml": volume.info})
+	}
+	verifyScan := func(job jobs.Snapshot, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := app.Jobs.Wait(ctx, job.ID); err != nil || result.State != "completed" {
+			t.Fatalf("обход источника: %+v, %v", result, err)
+		}
+	}
+	verifyScan(app.ScanSource(def.ID))
+	firstID := catalog.ID(def.ID, "file:Звёздная стража 002.cbz")
+	if _, err := app.Catalog.PatchState(ctx, firstID, catalog.StatePatch{Position: &book.Position{Page: 1, Fraction: 0.4}}); err != nil {
+		t.Fatal(err)
+	}
+	embeddedID := catalog.ID(def.ID, "file:Звёздная стража #006.cbz")
+	if _, err := app.OpenBook(ctx, embeddedID); err != nil {
+		t.Fatal(err)
+	}
+	manualID := catalog.ID(def.ID, "file:Звёздная стража #007.cbz")
+	if err := app.Catalog.SetMetadata(ctx, manualID, book.Metadata{Title: "Моя запись", Series: "Моя серия", SeriesNumber: "7"}, true); err != nil {
+		t.Fatal(err)
+	}
+	def.ComicSeriesAliases = []book.ComicSeriesAlias{{Variant: "Звёздная стража", Series: "Star Guard"}}
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	def.ComicSeriesAliases = nil
+	if saved, err := app.SaveSource(def); err != nil || len(saved.ComicSeriesAliases) != 1 {
+		t.Fatalf("повторная регистрация источника потеряла подтверждённый вариант: %+v, %v", saved, err)
+	}
+	moved := filepath.Join(dir, "renamed")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := app.RebindSource(ctx, def.ID, moved, "")
+	if err != nil || rebound.Job == nil {
+		t.Fatalf("перепривязка источника: %+v, %v", rebound, err)
+	}
+	verifyScan(*rebound.Job, nil)
+	result, err := app.Catalog.Search(ctx, catalog.Query{Q: "Звёздная стража #2"})
+	if err != nil || result.Total != 1 || len(result.Items) != 1 {
+		t.Fatalf("подтверждённый вариант названия: %+v, %v", result, err)
+	}
+	first := result.Items[0]
+	if first.ID != firstID || first.Metadata.Series != "Star Guard" || first.Metadata.SeriesNumber != "002" || first.State.Position.Fraction != 0.4 ||
+		first.Location.Path != filepath.Join(moved, "Звёздная стража 002.cbz") || len(first.SeriesAliases) != 1 {
+		t.Fatalf("изменены идентификатор или прогресс выпуска: %+v", first)
+	}
+	for id, want := range map[string]string{manualID: "Моя серия", embeddedID: "Другая подсерия"} {
+		record, err := app.Catalog.Get(ctx, id)
+		if err != nil || record.Metadata.Series != want || len(record.SeriesAliases) != 0 {
+			t.Fatalf("вариант названия заменил подтверждённые сведения: %+v, %v", record, err)
+		}
 	}
 }

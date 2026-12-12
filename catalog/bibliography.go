@@ -34,6 +34,7 @@ WHEN json_extract(old.metadata,'$.authors') IS NOT json_extract(new.metadata,'$.
 END;
 CREATE INDEX IF NOT EXISTS books_series_lookup ON books(series,language,COALESCE(json_extract(metadata,'$.authors[0]'),'') ) WHERE series<>'';
 CREATE INDEX IF NOT EXISTS books_comic_issues ON books(format,series) WHERE format IN ('cbr','cbz');
+CREATE INDEX IF NOT EXISTS books_comic_alias_lookup ON books(comic_series_name(CAST(series AS TEXT)),source_id) WHERE format IN ('cbr','cbz');
 `
 
 func ensureBibliography(ctx context.Context, db *sql.DB) error {
@@ -118,14 +119,20 @@ func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error)
 func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) {
 	name := q.Q
 	q.Q = ""
+	from := recordFrom
 	where, args, err := scopedWhere(ctx, q)
 	if err != nil {
 		return Page[SeriesEntry]{}, err
 	}
 	if strings.TrimSpace(name) != "" {
 		if terms := searchTerms(name); terms != "" {
-			where += ` AND b.rowid IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
-			args = append(args, `series : (`+terms+`)`)
+			aliases := confirmedComicMatches(s.comicAliasRules(), book.ComicSeriesNameKey(name))
+			if len(aliases) > 0 {
+				from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
+			}
+			clause, values := matchingBookRows(`SELECT rowid FROM books_fts WHERE books_fts MATCH ?`, `series : (`+terms+`)`, aliases)
+			where += ` AND ` + clause
+			args = append(args, values...)
 		} else {
 			where += ` AND 0=1`
 		}
@@ -135,7 +142,7 @@ func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) 
 		CASE WHEN ` + comic + ` THEN ` + comicGroup("b") + ` ELSE '` + booksSeriesGroup + `' END AS series_group,
 		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.series_volume'),'') ELSE '' END AS volume,
 		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.publisher'),'') ELSE '' END AS publisher,
-		CASE WHEN ` + comic + ` THEN min(b.title) ELSE '' END,count(*)` + recordFrom + where +
+		CASE WHEN ` + comic + ` THEN min(b.title) ELSE '' END,count(*)` + from + where +
 		` AND b.series<>'' GROUP BY b.series,author,b.language,series_group,volume,publisher`
 	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language,volume='',CAST(volume AS INTEGER),publisher,series_group`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (SeriesEntry, error) {
 		var item SeriesEntry

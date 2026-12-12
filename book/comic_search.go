@@ -1,6 +1,7 @@
 package book
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -38,8 +39,9 @@ func ParseComicIssueSearch(query string) (ComicIssueSearch, bool) {
 }
 
 // Matches сопоставляет разобранный запрос с метаданными комикса.
-func (q ComicIssueSearch) Matches(m Metadata) bool {
+func (q ComicIssueSearch) Matches(m Metadata, aliases ...string) bool {
 	return ComicIssueKey(m.SeriesNumber, m.SeriesIndex) == q.Issue &&
-		(q.Series == "" || ComicSeriesNameKey(m.Series) == q.Series) &&
+		(q.Series == "" || ComicSeriesNameKey(m.Series) == q.Series ||
+			slices.ContainsFunc(aliases, func(alias string) bool { return ComicSeriesNameKey(alias) == q.Series })) &&
 		(q.Volume == "" || m.SeriesVolume == q.Volume)
 }
