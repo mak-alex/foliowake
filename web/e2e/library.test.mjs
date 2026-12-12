@@ -2500,6 +2500,13 @@ test("browser-catalog-loading Загрузка сетки и обложки со
     metadata: { title: "Книга с медленной обложкой", authors: ["Тестовый автор"] } };
   const catalog = Promise.withResolvers(), cover = Promise.withResolvers();
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOYHWEIRAwQCgAhpgSRczeo2wAAAABJRU5ErkJggg==", "base64");
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      const decoded = decode.call(this);
+      return this.closest(".cover-wrap") ? decoded.then(() => new Promise((resolve) => { window.finishCoverDecode = resolve; })) : decoded;
+    };
+  });
   await page.route("**/api/v1/books?*", async (route) => {
     await catalog.promise;
     await route.fulfill({ json: { items: [book], total: 1 } });
@@ -2525,6 +2532,9 @@ test("browser-catalog-loading Загрузка сетки и обложки со
     assert.equal(await page.locator("#catalog-scroll").getAttribute("aria-busy"), "false");
 
     cover.resolve();
+    await page.waitForFunction(() => typeof window.finishCoverDecode === "function");
+    assert.equal(await image.evaluate((item) => item.classList.contains("cover-loading")), true);
+    await page.evaluate(() => window.finishCoverDecode());
     await page.waitForFunction((id) => {
       const image = document.querySelector(`[data-book="${id}"] img`);
       return image?.classList.contains("cover-arrived") && image.naturalWidth > 0;

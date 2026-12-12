@@ -401,13 +401,16 @@ const missingCoverImage = "data:image/svg+xml," + encodeURIComponent(
 );
 const coverPath = /^\/api\/v1\/books\/[^/]+\/cover(?:\?|$)/;
 const waitingCoverImages = new WeakMap();
-document.addEventListener("load", ({ target }) => {
+document.addEventListener("load", async ({ target }) => {
   if (!(target instanceof HTMLImageElement)) return;
   const source = target.getAttribute("src");
   if (waitingCoverImages.get(target) !== source || !target.naturalWidth) return;
   waitingCoverImages.delete(target);
+  const ready = !!imageRecord(target) || typeof target.decode !== "function" ||
+    await target.decode().then(() => true, () => false);
+  if (!target.isConnected || target.getAttribute("src") !== source) return;
   target.classList.remove("cover-loading");
-  target.classList.add("cover-arrived");
+  if (ready) target.classList.add("cover-arrived");
 }, true);
 document.addEventListener("error", ({ target }) => {
   if (!(target instanceof HTMLImageElement)) return;
