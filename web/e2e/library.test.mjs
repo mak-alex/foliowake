@@ -4151,7 +4151,7 @@ test("browser-android-import-status Android объясняет отказ сер
 
   await page.goto(`${android}/#library`);
   await page.getByRole("button", { name: "Есть неотправленные книги" }).tap();
-  await page.getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
+  await page.locator("#android-server-settings").getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
   await page.getByText(/Сервер отклонил файлы/).waitFor();
   try {
     await page.goto(`${android}/#library`);
@@ -4172,6 +4172,64 @@ test("browser-android-import-status Android объясняет отказ сер
   } finally {
     releaseFacets.resolve();
   }
+});
+
+test("browser-android-import-bell Колокольчик показывает очередь, байты и подтверждение отправки", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const pending = { connected: true, online: false, downloaded: 1, pending: 1, imports: { pending: 1 } };
+  const active = { ...pending, online: true, imports: { pending: 1, active: 1 }, offline_writes: true };
+  const book = { book_id: "0123456789abcdef0123456789abcdef", title: "Тестовая книга", total: 8192 };
+  let status = pending;
+  const jobsBlocked = Promise.withResolvers(), releaseJobs = Promise.withResolvers();
+  t.after(() => releaseJobs.resolve());
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/narration-model") return route.fulfill({ status: 404 });
+    if (pathname === "/api/v1/jobs" && status.online) {
+      jobsBlocked.resolve();
+      await releaseJobs.promise;
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#library`);
+  const bell = page.getByRole("button", { name: "Фоновые задачи" });
+  await bell.tap();
+  const panel = page.locator("#activity-android-imports");
+  await panel.getByText("Книг ждут отправки · 1").waitFor();
+  await panel.getByText("Отправка продолжится после восстановления соединения.").waitFor();
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const progress = panel.getByRole("progressbar", { name: "Отправка файла" });
+
+  status = { ...active, import_progress: { ...book, bytes: 3072 } };
+  await refresh();
+  await panel.getByText(book.title).waitFor();
+  await panel.getByText(/37%/).waitFor();
+  assert.equal(await progress.getAttribute("value"), "3072");
+  assert.equal(await progress.getAttribute("max"), "8192");
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+  const sendingBell = await bell.elementHandle();
+  await jobsBlocked.promise;
+
+  status = { ...active, import_progress: { ...book, bytes: book.total } };
+  await panel.getByText("Ждём подтверждения сервера").waitFor();
+  assert.equal(await progress.getAttribute("value"), "8192");
+  assert.equal(await sendingBell.evaluate((button) => button.isConnected), true);
+  assert.equal(await panel.getByText(/Книг отправлено/).count(), 0);
+
+  status = { ...pending, online: true, imports: { pending: 1, retry: 1 } };
+  await refresh();
+  await panel.getByText("Отправка не завершилась. Повторим автоматически.").waitFor();
+  assert.equal(await progress.count(), 0);
+  assert.equal(await panel.getByText("Книг ждут отправки · 1").count(), 1);
+
+  status = { ...active, pending: 0, imports: { sent: 1 } };
+  await refresh();
+  await panel.getByText("Книг отправлено · 1").waitFor();
+  assert.equal(await panel.getByText(/Книг ждут отправки|Ждём подтверждения сервера/).count(), 0);
+  releaseJobs.resolve();
 });
 
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {

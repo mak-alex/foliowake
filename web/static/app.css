@@ -2786,6 +2786,7 @@ img.cover-arrived {
   padding-inline-start: 1.25rem;
   line-height: 1.5;
 }
+.android-import-progress { width: 100%; }
 .android-update-progress {
   margin-top: 12px;
 }
