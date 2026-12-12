@@ -27,7 +27,7 @@ func (a *App) OverlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 	return a.overlayINPX(ctx, sourceID, indexPath, archiveRoot, dryRun, nil)
 }
 
-func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot string, dryRun bool, checkpoint func() error) (INPXOverlayResult, error) {
+func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot string, dryRun bool, checkpoint func(int) error) (INPXOverlayResult, error) {
 	result := INPXOverlayResult{DryRun: dryRun}
 	def, err := a.FindSource(sourceID)
 	if err != nil {
@@ -65,7 +65,7 @@ func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 	err = inpx.New().Scan(ctx, index, func(entry source.Entry) error {
 		result.Scanned++
 		if checkpoint != nil && result.Scanned%128 == 1 {
-			if err := checkpoint(); err != nil {
+			if err := checkpoint(result.Scanned); err != nil {
 				return err
 			}
 		}
