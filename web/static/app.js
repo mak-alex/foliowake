@@ -3159,10 +3159,15 @@ function sourceForm(source = {}) {
     enabled: data.has("enabled"),
     recursive: data.has("recursive"),
     include_deleted: data.has("include_deleted"),
+    maintain_inpx: data.has("maintain_inpx"),
     extensions: String(data.get("extensions") || "").split(/[,\s]+/).filter(Boolean).map((extension) => extension.replace(/^\./, "")),
     max_pages: Math.max(1, Number(data.get("max_pages")) || 10),
   });
   const moved = (payload) => payload.path !== (source.path || "") || payload.archive_root !== (source.archive_root || "");
+  const maintainedIndexes = `<div class="full" data-source-files hidden>
+    <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
+    <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
+  </div>`;
   showModal(
     source.id
       ? tr("Изменить источник", "Edit source")
@@ -3171,7 +3176,7 @@ function sourceForm(source = {}) {
       "Файлы останутся на своих местах. Каталог станет доступен во время обработки.",
       "Your files stay where they are. The catalog becomes available during indexing.",
     ),
-    `<div class="form-grid">${field(tr("Название", "Name"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library")) + '"'))}${field(tr("Тип источника", "Source type"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders"))}</span></label><label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source"))}</button><div id="source-preview" role="status"></div></div>`,
+    `<div class="form-grid">${field(tr("Название", "Name"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library")) + '"'))}${field(tr("Тип источника", "Source type"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders"))}</span></label>${maintainedIndexes}<label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source"))}</button><div id="source-preview" role="status"></div></div>`,
     async (data) => {
       const payload = payloadFor(data);
       const needsReview = !source.id || moved(payload) || payload.url !== (source.url || "");
@@ -3179,13 +3184,16 @@ function sourceForm(source = {}) {
         throw new Error(tr("Сначала проверьте выбранный источник.", "Preview the selected source first."));
       const location = needsReview ? reviewed.summary.definition : payload;
       const definition = { ...payload, kind: location.kind, path: location.path, archive_root: location.archive_root, url: location.url };
+      if (definition.maintain_inpx && needsReview && reviewed.summary.type !== "directory")
+        throw new Error(tr("Для автоматического обновления INPX укажите папку.", "Choose a folder to keep INPX indexes up to date."));
       const path = source.id ? `/sources/${encodeURIComponent(source.id)}` : "/sources";
       let result;
       if (source.id && source.kind !== "opds" && moved(payload)) {
         result = await api(path + "/rebind", { method: "POST", body: { path: definition.path, archive_root: definition.archive_root } });
         if (result.scan_error) S.pendingScans.set(source.id, result.scan_error);
         const settings = ["name", "enabled", "recursive", "include_deleted", "extensions", "max_pages"];
-        if (settings.some((key) => JSON.stringify(definition[key] ?? null) !== JSON.stringify(result.source[key] ?? null)))
+        if (definition.maintain_inpx !== Boolean(result.source.maintain_inpx) ||
+          settings.some((key) => JSON.stringify(definition[key] ?? null) !== JSON.stringify(result.source[key] ?? null)))
           await api(path, { method: "PUT", body: { ...definition, path: result.source.path, archive_root: result.source.archive_root } });
         fire(loadJobs());
       } else {
@@ -3245,6 +3253,9 @@ function sourceForm(source = {}) {
 function updateSourceFields() {
   const type = document.getElementById("source-kind")?.value;
   if (!type) return;
+  const maintainedIndexes = layer.querySelector("[data-source-files]");
+  maintainedIndexes.hidden = type !== "files";
+  maintainedIndexes.querySelector("input").disabled = maintainedIndexes.hidden;
   layer
     .querySelectorAll("[data-source-local]")
     .forEach((el) => (el.hidden = type === "opds"));

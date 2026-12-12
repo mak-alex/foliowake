@@ -1280,6 +1280,13 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await writeFile(join(previous, `${title}.txt`), `${title}\n\nОригинал остаётся доступен по новому пути.`);
   await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  const inpx = dialog.getByRole("checkbox", { name: "Обновлять индексы INPX автоматически", exact: true });
+  await inpx.waitFor({ state: "hidden" });
+  await dialog.locator('[name="kind"]').selectOption("files");
+  await inpx.waitFor();
+  assert.equal(await inpx.isChecked(), false);
+  await dialog.locator('[name="kind"]').selectOption("auto");
+  await inpx.waitFor({ state: "hidden" });
   await dialog.locator('[name="name"]').fill("Мои книги");
   await dialog.locator('[name="path"]').fill(previous);
   await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
@@ -1299,10 +1306,22 @@ test("browser-15 Предпросмотр перепривязки сохран�
     .getByRole("button", { name: "Действия с источником", exact: true }).click();
   await page.getByRole("menuitem", { name: "Изменить источник" }).click();
   await dialog.locator('[name="path"]').fill(moved);
+  await inpx.check();
   await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
   await dialog.getByText(/Совпало 1 из 1/).waitFor();
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
-  await page.locator(".source-card").getByText(moved, { exact: true }).waitFor();
+  const movedCard = page.locator(".source-card").filter({ hasText: moved });
+  await movedCard.waitFor();
+  await movedCard.getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  assert.equal(await inpx.isChecked(), true);
+  await inpx.uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await movedCard.getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  assert.equal(await inpx.isChecked(), false);
+  await page.keyboard.press("Escape");
   await page.waitForFunction(async ({ id, moved }) => {
     const record = await (await fetch(`/api/v1/books/${id}`)).json();
     return record.id === id && record.location?.path.startsWith(moved);
