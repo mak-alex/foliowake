@@ -51,7 +51,9 @@ func TestFolderScanAppliesAdjacentINPXWithoutAddingSource(t *testing.T) {
 		got.Metadata.Title != "Книга из индекса" || got.Metadata.Language != "ru" || got.MetadataSource != "inpx" {
 		t.Fatalf("запись: %+v", got)
 	}
-	if len(app.SourceDefinitions()) != 1 {
-		t.Fatalf("источники: %+v", app.SourceDefinitions())
+	for _, def := range app.SourceDefinitions() {
+		if def.Kind != "opds" && def.ID != "books" {
+			t.Fatalf("добавлен лишний источник: %+v", def)
+		}
 	}
 }

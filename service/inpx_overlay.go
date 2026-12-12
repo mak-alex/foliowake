@@ -24,6 +24,10 @@ type INPXOverlayResult struct {
 
 // OverlayINPX применяет сведения INPX к существующим записям файлового источника.
 func (a *App) OverlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot string, dryRun bool) (INPXOverlayResult, error) {
+	return a.overlayINPX(ctx, sourceID, indexPath, archiveRoot, dryRun, nil)
+}
+
+func (a *App) overlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot string, dryRun bool, checkpoint func() error) (INPXOverlayResult, error) {
 	result := INPXOverlayResult{DryRun: dryRun}
 	def, err := a.FindSource(sourceID)
 	if err != nil {
@@ -60,6 +64,11 @@ func (a *App) OverlayINPX(ctx context.Context, sourceID, indexPath, archiveRoot 
 	index := source.Definition{Kind: "inpx", Path: indexPath, ArchiveRoot: archiveRoot}
 	err = inpx.New().Scan(ctx, index, func(entry source.Entry) error {
 		result.Scanned++
+		if checkpoint != nil && result.Scanned%128 == 1 {
+			if err := checkpoint(); err != nil {
+				return err
+			}
+		}
 		if entry.IndexDeleted || !strings.EqualFold(filepath.Ext(entry.Location.Archive), ".zip") {
 			return nil
 		}

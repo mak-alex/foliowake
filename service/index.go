@@ -127,6 +127,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			if filesInMemberArchive(memberRoot, e.Location) {
 				return nil
 			}
+			// shortcut: автоматически проверяются до 128 папок с ZIP; для остальных доступен apply-inpx.
 			if def.Kind == "files" && def.ID != managedSourceID && e.Location.Archive != "" && len(inpxFolders) < 128 {
 				inpxFolders[filepath.Dir(e.Location.Archive)] = true
 			}
@@ -232,7 +233,7 @@ func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, fold
 			continue
 		}
 		p.Report("inpx", 0, 0, "Сопоставление названий, авторов и жанров с архивами")
-		result, err := a.OverlayINPX(ctx, def.ID, indices[0], folder, false)
+		result, err := a.overlayINPX(ctx, def.ID, indices[0], folder, false, p.Checkpoint)
 		if err != nil {
 			failures = errors.Join(failures, err)
 			continue
