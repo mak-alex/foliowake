@@ -1403,10 +1403,50 @@ test("browser-10 Прямая ссылка открывает физическу
   assert.equal(await image.getAttribute("alt"), "Страница 2");
   assert.match(await image.getAttribute("src"), /\/pages\/2\?/);
   assert.equal(await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).isDisabled(), true);
+  if (!(await page.locator("#reader-toc").isVisible())) {
+    await page.getByRole("button", { name: "Оглавление", exact: true }).click();
+  }
+  await page.locator('.pdf-thumbs [data-page="2"].active').waitFor();
+  assert.equal(await page.locator(".pdf-outline").count(), 0);
   url.searchParams.set("page", "0");
   await page.goto(url.href);
   await page.getByText("Некорректная ссылка на книгу", { exact: true }).waitFor();
   assert.equal(await page.locator("#pdf-page-image").count(), 0);
+});
+
+test("browser-pdf-outline Вложенный раздел открывает физическую страницу и сохраняет позицию", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Импортировать файлы", exact: true }).tap();
+  const buffer = await readFile(new URL("../../format/pdf/testdata/outline.pdf", import.meta.url));
+  const destination = "/Dest [3 0 R /Fit]";
+  const offset = buffer.indexOf(destination);
+  assert.ok(offset > 0);
+  buffer.fill(32, offset, offset + destination.length);
+  await (await chooser).setFiles({ name: "outline.pdf", mimeType: "application/pdf", buffer });
+  const card = page.locator(".book-card").first();
+  await card.waitFor({ state: "visible" });
+  const url = new URL(page.url());
+  const id = await card.getAttribute("data-book");
+  url.searchParams.set("book", id);
+  await page.goto(url.href);
+  await page.getByLabel("Инструменты чтения", { exact: true }).tap();
+  await page.getByRole("button", { name: "Оглавление", exact: true }).tap();
+  const outline = page.getByRole("navigation", { name: "Оглавление" });
+  const parent = outline.locator(".toc-group").getByText("Intro", { exact: true });
+  const child = outline.getByRole("button", { name: "Вложенный раздел", exact: true });
+  assert.ok(await child.evaluate((el) => parseInt(getComputedStyle(el).paddingInlineStart)) >
+    await parent.evaluate((el) => parseInt(getComputedStyle(el).paddingInlineStart)));
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === "PATCH" && response.url().endsWith(`/api/v1/books/${id}/state`) &&
+    response.request().postDataJSON()?.position?.page === 3);
+  await child.tap();
+  await page.locator("#reader-toc").waitFor({ state: "hidden" });
+  await page.locator('#pdf-page-image[alt="Страница 3"]').waitFor();
+  assert.ok((await saved).ok());
+  await page.reload();
+  await page.locator('#pdf-page-image[alt="Страница 3"]').waitFor();
 });
 
 test("browser-13 Браузер и настоящий TUI продолжают работу с одним профилем", { timeout: 60000 }, async (t) => {

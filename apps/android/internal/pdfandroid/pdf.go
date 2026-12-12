@@ -16,6 +16,7 @@ import (
 
 	"libreshelf/book"
 	"libreshelf/format"
+	"libreshelf/format/pdf"
 )
 
 // Handler реализует тот же контракт физических страниц, что и настольный обработчик.
@@ -61,23 +62,23 @@ func (h *Handler) Inspect(ctx context.Context, name string) (book.Metadata, erro
 }
 
 func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error) {
-	ctx, cancel := context.WithTimeout(ctx, h.options.PDFTimeout)
+	readCtx, cancel := context.WithTimeout(ctx, h.options.PDFTimeout)
 	defer cancel()
 	path, err := filepath.Abs(name)
 	if err != nil {
 		return nil, err
 	}
-	file, err := openBounded(ctx, path, h.options.MaxFileBytes)
+	file, err := openBounded(readCtx, path, h.options.MaxFileBytes)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	pages, err := h.pageCount(ctx, path)
+	pages, err := h.pageCount(readCtx, path)
 	if err != nil {
 		return nil, err
 	}
 	hash := sha256.New()
-	size, err := io.Copy(hash, io.LimitReader(localReader{ctx, file}, h.options.MaxFileBytes+1))
+	size, err := io.Copy(hash, io.LimitReader(localReader{readCtx, file}, h.options.MaxFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -88,9 +89,16 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	for page := 1; page <= pages; page++ {
 		chapters = append(chapters, book.Chapter{ID: fmt.Sprintf("page-%d", page), Title: fmt.Sprintf("Страница %d", page)})
 	}
+	if err := readCtx.Err(); err != nil {
+		return nil, err
+	}
+	cancel()
+	toc := pdf.ReadOutline(ctx, file, pages)
+	capabilities := h.Capabilities()
+	capabilities.TOC = len(toc) > 0
 	return &book.Document{
 		Format: h.ID(), ContentID: fmt.Sprintf("sha256:%x", hash.Sum(nil)),
-		Capabilities: h.Capabilities(), Chapters: chapters, Pages: pages,
+		Capabilities: capabilities, Chapters: chapters, Pages: pages, TOC: toc,
 	}, ctx.Err()
 }
 

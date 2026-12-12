@@ -2333,13 +2333,28 @@ small,
   text-align: left;
   line-height: 1.45;
 }
-.toc-item:hover {
+button.toc-item:hover {
   background: var(--hover);
   color: var(--text);
 }
 .toc-item.active {
   background: rgba(var(--accent-rgb), 0.19);
   color: var(--accent);
+}
+.toc-group {
+  color: var(--text);
+  font-weight: 600;
+}
+.pdf-outline {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-outline .toc-item {
+  overflow-wrap: anywhere;
+}
+.touch-reader .pdf-outline button {
+  min-height: 44px;
 }
 .reading-surface {
   flex: 1;
