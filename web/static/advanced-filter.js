@@ -40,6 +40,170 @@ function encodedRule(node) {
   return { op, field, value };
 }
 
+export function ruleFieldLabels(tr, values = {}) {
+  return {
+    title: tr("Название", "Title"), author: tr("Автор", "Author"), series: tr("Серия", "Series"),
+    language: tr("Язык", "Language"), genre: values.genre?.length ? tr("Жанр", "Genre") : tr("Код жанра", "Genre code"), format: tr("Формат", "Format"),
+    status: tr("Статус", "Status"), source_id: values.source_id?.length ? tr("Источник", "Source") : tr("ID источника", "Source ID"), availability: tr("Доступность", "Availability"),
+    favorite: tr("Избранное", "Favorite"), has_cover: tr("Есть обложка", "Has cover"), has_description: tr("Есть описание", "Has description"),
+    description: tr("Описание", "Description"), index_deleted: tr("Пометка INPX DEL", "INPX deletion flag"),
+    year: tr("Год", "Year"), rating: tr("Оценка", "Rating"), added_at: tr("Дата добавления", "Date added"),
+  };
+}
+
+const opdsShelfValues = {
+  title: (entry) => entry.metadata?.title,
+  author: (entry) => entry.metadata?.authors,
+  language: (entry) => entry.metadata?.language,
+  genre: (entry) => entry.metadata?.genres,
+  description: (entry) => entry.metadata?.description,
+  year: (entry) => /^\d{1,4}$/.test(entry.metadata?.year) && Number(entry.metadata.year) || undefined,
+  format: (_, link) => link.format,
+  source_id: (_, __, sourceID) => sourceID,
+  availability: (entry) => entry.availability,
+  has_cover: (entry) => entry.links?.some(({ rel }) => /(?:^|\s)https?:\/\/opds-spec\.org\/image(?:\/thumbnail)?(?:$|\s)/.test(rel || "")) || false,
+  has_description: (entry) => !!entry.metadata?.description?.trim(),
+};
+const opdsLegacyFields = ["author", "series", "language", "genre", "format", "status", "source_id", "availability", "favorite", "index_deleted",
+  "series_author", "series_language", "series_group", "collection_id", "hidden_copies"];
+// unicode61 снимает диакритику с латинских букв.
+const words = (value) => value.normalize("NFC")
+  .replace(/\p{Script=Latin}/gu, (letter) => letter.normalize("NFD").replace(/\p{M}/gu, ""))
+  .toLowerCase().match(/[\p{L}\p{Nd}]+/gu) || [];
+const matchWords = (tokens, terms) => terms.length > 0 && terms.every((term) => tokens.some((token) => token.startsWith(term)));
+
+const latinLayout = [..."qwertyuiop[]asdfghjkl;'zxcvbnm,.\x60"];
+const cyrillicLayout = [..."йцукенгшщзхъфывапролджэячсмитьбюё"];
+const spellingAlphabets = [/^[a-z]+$/u, /^[абвгдеёжзийклмнопрстуфхцчшщъыьэюяәіңғүұқөһ]+$/u];
+const shelfWords = (value) => words(value).map((word) => word.replaceAll("ё", "е"));
+
+function shelfLayoutWords(query) {
+  const characters = [...query.toLowerCase()];
+  if (characters.length < 3 || characters.length > 256) return [];
+  const reverse = characters.some((letter) => cyrillicLayout.includes(letter));
+  const [from, to] = reverse ? [cyrillicLayout, latinLayout] : [latinLayout, cyrillicLayout];
+  let letters = 0, alternate = "";
+  for (const character of characters) {
+    const index = from.indexOf(character);
+    if (/\p{L}/u.test(character)) {
+      if (index === -1) return [];
+      letters++;
+    }
+    alternate += to[index] ?? character;
+  }
+  return letters >= 3 ? shelfWords(alternate).slice(0, 20) : [];
+}
+
+function oneShelfEdit(first, second) {
+  if (Math.abs(first.length - second.length) > 1) return false;
+  const [a, b] = first.length <= second.length ? [[...first], [...second]] : [[...second], [...first]];
+  const different = a.findIndex((letter, index) => letter !== b[index]);
+  const index = different === -1 ? a.length : different;
+  if (a.length !== b.length) return a.slice(index).join("") === b.slice(index + 1).join("");
+  if (different === -1) return false;
+  return a.slice(index + 1).join("") === b.slice(index + 1).join("") ||
+    a[index] === b[index + 1] && a[index + 1] === b[index] && a.slice(index + 2).join("") === b.slice(index + 2).join("");
+}
+
+function savedShelfText(query) {
+  const terms = shelfWords(query).slice(0, 20);
+  const layout = shelfLayoutWords(query);
+  const edits = terms.map((word, index) => ({ word, index, alphabet: spellingAlphabets.find((pattern) => pattern.test(word)) }))
+    .filter(({ word, alphabet }) => alphabet && word.length >= 4 && word.length <= 16)
+    .sort((a, b) => b.word.length - a.word.length).slice(0, 3);
+  return ({ metadata }, _link, _sourceID, missing) => {
+    const names = [metadata?.title, ...(metadata?.authors || []), metadata?.series].join(" ");
+    const known = shelfWords([names, metadata?.description, metadata?.isbn].join(" "));
+    if (!known.length) {
+      missing.add("q");
+      return null;
+    }
+    if (matchWords(known, terms)) return true;
+    const tokens = shelfWords(names);
+    if (matchWords(tokens, layout)) return true;
+    const unmatched = terms.map((term, index) => ({ term, index }))
+      .filter(({ term }) => !tokens.some((token) => token.startsWith(term)));
+    if (unmatched.length !== 1) return false;
+    const edit = edits.find(({ index }) => index === unmatched[0].index);
+    return !!edit && tokens.some((token) => edit.alphabet.test(token) && oneShelfEdit(edit.word, token));
+  };
+}
+
+export function opdsShelfRules(saved, filter) {
+  const unsupported = new Set();
+  let nodes = 0;
+  function compile(node, depth) {
+    if (++nodes > 32 || depth > 6 || !node || typeof node !== "object") {
+      unsupported.add("rules");
+      return () => null;
+    }
+    const { op, field, value, min, max } = node;
+    if (isGroup(op) && Array.isArray(node.children) && node.children.length &&
+        (op !== "not" || node.children.length === 1)) {
+      if (node.children.length > 32) return compile(null, depth);
+      const children = node.children.map((child) => compile(child, depth + 1));
+      return (...args) => {
+        const values = children.map((child) => child(...args));
+        // Отсутствующее значение остаётся неизвестным и под НЕ.
+        if (op === "not") return values[0] === null ? null : !values[0];
+        const decisive = op === "or";
+        return values.includes(decisive) ? decisive : values.includes(null) ? null : !decisive;
+      };
+    }
+    const read = Object.hasOwn(opdsShelfValues, field) && opdsShelfValues[field];
+    if (!read || !["eq", "match", "range"].includes(op)) {
+      unsupported.add(field || "rules");
+      return () => null;
+    }
+    const terms = op === "match" && typeof value === "string" ? words(value).slice(0, 20) : [];
+    return (entry, link, sourceID, missing) => {
+      const actual = read(entry, link, sourceID);
+      const values = Array.isArray(actual) ? actual : [actual];
+      const known = values.filter((v) => v != null && v !== "");
+      if (!known.length) {
+        missing.add(field);
+        return null;
+      }
+      return known.some((v) => {
+        if (op === "eq") return v === value || Array.isArray(value) && value.includes(v);
+        if (op === "range") return typeof v === "number" && (min != null || max != null) &&
+          (min == null || v >= min) && (max == null || v <= max);
+        return typeof v === "string" && matchWords(words(v), terms);
+      });
+    };
+  }
+
+  const tests = [];
+  const encoder = new TextEncoder();
+  for (const conditions of [saved, filter]) {
+    const { rules, q } = conditions;
+    if (rules) {
+      let parsed;
+      try {
+        if (encoder.encode(rules).length <= 4096) parsed = JSON.parse(rules);
+      } catch {}
+      nodes = 0;
+      tests.push(compile(parsed, 1));
+    }
+    if (q?.trim() && conditions === saved) {
+      tests.push(savedShelfText(q));
+    } else if (q?.trim()) {
+      const terms = words(q).slice(0, 20);
+      tests.push(({ metadata }) => matchWords(words([metadata?.title, ...(metadata?.authors || []), metadata?.description, metadata?.isbn].join(" ")), terms));
+    }
+    for (const field of opdsLegacyFields) {
+      // ID открытой полки не является условием членства в другой полке.
+      if (field === "collection_id" && conditions === filter) continue;
+      const value = conditions[field];
+      if (value == null || value === "" && field !== "series_author" || Array.isArray(value) && !value.length ||
+          field === "hidden_copies" && String(value) !== "true") continue;
+      tests.push(compile({ op: "eq", field, value: field === "favorite" || field === "index_deleted" ? String(value) === "true" : value }, 1));
+    }
+  }
+  return { unsupported, matches: (entry, link, sourceID, missing) =>
+    tests.map((test) => test(entry, link, sourceID, missing)).every((value) => value === true) };
+}
+
 // Редактор сохраняет дерево независимо от перерисовки его элементов управления.
 export function mountRuleEditor(target, initial, tr, values = {}, genreLabel = (value) => value) {
   const esc = escapeHTML;
@@ -48,14 +212,7 @@ export function mountRuleEditor(target, initial, tr, values = {}, genreLabel = (
     not: tr("Исключить (НЕ)", "Exclude (NOT)"), eq: tr("Равно", "Equals"),
     match: tr("Содержит слова", "Matches words"), range: tr("Диапазон", "Range"),
   };
-  const labels = {
-    title: tr("Название", "Title"), author: tr("Автор", "Author"), series: tr("Серия", "Series"),
-    language: tr("Язык", "Language"), genre: values.genre?.length ? tr("Жанр", "Genre") : tr("Код жанра", "Genre code"), format: tr("Формат", "Format"),
-    status: tr("Статус", "Status"), source_id: values.source_id?.length ? tr("Источник", "Source") : tr("ID источника", "Source ID"), availability: tr("Доступность", "Availability"),
-    favorite: tr("Избранное", "Favorite"), has_cover: tr("Есть обложка", "Has cover"), has_description: tr("Есть описание", "Has description"),
-    description: tr("Описание", "Description"), index_deleted: tr("Пометка INPX DEL", "INPX deletion flag"),
-    year: tr("Год", "Year"), rating: tr("Оценка", "Rating"), added_at: tr("Дата добавления", "Date added"),
-  };
+  const labels = ruleFieldLabels(tr, values);
   let root = normalizeDraft(initial || { op: "and", children: [condition()] });
   const option = (key, label, current) => `<option value="${esc(key)}" ${String(current) === key ? "selected" : ""}>${esc(label)}</option>`;
   const button = (action, label) => `<button type="button" class="btn small outline" data-rule-action="${action}">${esc(label)}</button>`;
