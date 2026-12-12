@@ -555,6 +555,69 @@ test("browser-cbr Диалог импорта сохраняет комикс с
   assert.deepEqual(await cover.body(), Buffer.from(png, "base64"));
 });
 
+test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "архив страниц.cbz");
+  await runCLI("python3", ["-c", `
+from struct import pack
+from sys import argv
+from zipfile import ZipFile
+from zlib import compress, crc32
+def chunk(tag, data):
+    return pack('!I', len(data)) + tag + data + pack('!I', crc32(tag + data))
+def image(width):
+    return bytes.fromhex('89504e470d0a1a0a') + chunk(b'IHDR', pack('!IIBBBBB', width, 100, 8, 0, 0, 0, 0)) + chunk(b'IDAT', compress(bytes(100 * (width + 1)))) + chunk(b'IEND', b'')
+with ZipFile(argv[1], 'w') as archive:
+    for number in (10, 1, 2):
+        archive.writestr(f'pages/{number}.png', image(16 + number))
+    archive.writestr('ComicInfo.xml', '<ComicInfo><Title>Проверка режимов</Title><Series>Листы</Series><Number>1A</Number><Summary>Тестовый комикс.</Summary><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')`, file]);
+  const chooser = page.waitForEvent("filechooser");
+  const uploaded = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/imports/books"));
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(file);
+  const { items: [item] } = await (await uploaded).json();
+  assert.equal(item.format, "cbz");
+  assert.equal(item.metadata.title, "Проверка режимов");
+  assert.equal(item.metadata.series_number, "1A");
+  assert.equal(item.cover_source, "embedded");
+  const url = new URL(`/?book=${item.id}`, page.url()).href;
+  await page.goto(url);
+  const waitPage = (n, width) => page.waitForFunction(([number, expected]) => {
+    const image = document.getElementById("pdf-page-image");
+    return image?.parentElement.dataset.sheetPage === String(number) && image.naturalWidth === expected;
+  }, [n, width]);
+  await waitPage(1, 17);
+  await page.locator(".reader-toolbar [data-action=reader-next]").click();
+  await waitPage(2, 18);
+  const control = page.getByRole("combobox", { name: "Режим комикса" });
+  const setMode = async (mode) => {
+    const saved = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/api/v1/settings"));
+    await control.selectOption(mode);
+    const response = await saved;
+    assert.ok(response.ok(), await response.text());
+    assert.equal((await response.json()).reader.comic_mode, mode);
+  };
+  await setMode("rtl");
+  await waitPage(2, 18);
+  const arrows = page.locator(".reader-toolbar :is([data-action=reader-prev], [data-action=reader-next])");
+  assert.equal(await arrows.first().getAttribute("data-action"), "reader-next");
+  await page.keyboard.press("ArrowLeft");
+  await waitPage(3, 26);
+  await page.keyboard.press("ArrowRight");
+  await waitPage(2, 18);
+  await setMode("webtoon");
+  await page.locator(".comic-webtoon").waitFor();
+  await waitPage(2, 18);
+  await page.locator(".comic-webtoon").evaluate((viewport) => {
+    viewport.scrollTop = viewport.querySelector('[data-sheet-page="3"]').offsetTop;
+  });
+  await waitPage(3, 26);
+  await page.waitForFunction(() => document.getElementById("reader-save-state")?.textContent === "Позиция сохранена");
+  await page.goto(url);
+  await page.locator(".comic-webtoon").waitFor();
+  await waitPage(3, 26);
+});
+
 test("browser-23 Импорт INPX и ZIP через диалог открывает книгу из архива", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const generator = fileURLToPath(new URL("../../tests/e2e/process/test_import_restart.py", import.meta.url));

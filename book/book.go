@@ -3,17 +3,18 @@ package book
 
 // Metadata содержит библиографические сведения, полученные из публикации или каталога.
 type Metadata struct {
-	Title       string   `json:"title"`
-	Authors     []string `json:"authors"`
-	Language    string   `json:"language"`
-	Genres      []string `json:"genres"`
-	Series      string   `json:"series,omitempty"`
-	SeriesIndex float64  `json:"series_index,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Publisher   string   `json:"publisher,omitempty"`
-	Year        string   `json:"year,omitempty"`
-	ISBN        string   `json:"isbn,omitempty"`
-	CoverID     string   `json:"cover_id,omitempty"`
+	Title        string   `json:"title"`
+	Authors      []string `json:"authors"`
+	Language     string   `json:"language"`
+	Genres       []string `json:"genres"`
+	Series       string   `json:"series,omitempty"`
+	SeriesIndex  float64  `json:"series_index,omitempty"`
+	SeriesNumber string   `json:"series_number,omitempty"`
+	Description  string   `json:"description,omitempty"`
+	Publisher    string   `json:"publisher,omitempty"`
+	Year         string   `json:"year,omitempty"`
+	ISBN         string   `json:"isbn,omitempty"`
+	CoverID      string   `json:"cover_id,omitempty"`
 }
 
 // Capabilities описывает возможности конкретного обработчика без привязки к интерфейсу.

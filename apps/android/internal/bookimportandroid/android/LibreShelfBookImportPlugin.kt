@@ -29,7 +29,7 @@ private const val maxDepth = 24
 private const val maxBookBytes = 128L * 1024 * 1024
 private const val maxStagedBytes = 512L * 1024 * 1024
 private const val stagePrefix = "libreshelf-book-import-"
-private val folderFormats = setOf("fb2", "epub", "mobi", "cbr", "zip")
+private val folderFormats = setOf("fb2", "epub", "mobi", "cbr", "cbz", "zip")
 private val manualFormats = folderFormats + setOf("azw", "prc", "txt", "pdf")
 
 class LibreShelfBookImportPlugin : MyGoPlugin {

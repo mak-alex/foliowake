@@ -6,6 +6,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"libreshelf/catalog"
 	"libreshelf/config"
+	"libreshelf/format"
 	"strings"
 	"unicode"
 )
@@ -524,8 +525,8 @@ func (m *model) renderReader() {
 	m.box(area, title, m.focus == 0)
 	if m.document.Capabilities.FixedLayout && !m.document.Capabilities.Text {
 		label := "PDF без доступного текстового слоя."
-		if m.document.Format == "cbr" {
-			label = "Комикс CBR содержит графические страницы."
+		if format.IsComic(m.document.Format) {
+			label = "Комикс " + strings.ToUpper(m.document.Format) + " содержит графические страницы."
 		}
 		hint := "Для графического просмотра требуется Poppler."
 		if m.document.Capabilities.PageRendering {

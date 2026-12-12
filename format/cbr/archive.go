@@ -31,28 +31,31 @@ type pageEntry struct {
 	sortName string
 	zipFile  *zip.File
 	rarIndex int
+	readCost int64
 }
 
 type archive struct {
 	file  *os.File
 	size  int64
 	pages []pageEntry
+	info  *pageEntry
 }
 
-func openArchive(ctx context.Context, filename string, options format.Options) (*archive, error) {
+func (h *Handler) openArchive(ctx context.Context, filename string) (*archive, error) {
+	options := h.options
 	file, err := content.OpenFile(ctx, filename, options.MaxFileBytes)
 	if err != nil {
 		return nil, err
 	}
 	a := &archive{file: file}
-	if err = a.index(ctx, options); err != nil {
+	if err = a.index(ctx, options, h.ID() == "cbz"); err != nil {
 		file.Close()
 		return nil, err
 	}
 	return a, nil
 }
 
-func (a *archive) index(ctx context.Context, options format.Options) error {
+func (a *archive) index(ctx context.Context, options format.Options, zipOnly bool) error {
 	info, err := a.file.Stat()
 	if err != nil {
 		return err
@@ -70,6 +73,9 @@ func (a *archive) index(ctx context.Context, options format.Options) error {
 	case bytes.HasPrefix(prefix[:n], []byte("PK\x03\x04")), bytes.HasPrefix(prefix[:n], []byte("PK\x05\x06")):
 		err = a.indexZIP(ctx, options)
 	case bytes.HasPrefix(prefix[:n], []byte("Rar!\x1a\x07\x00")), bytes.HasPrefix(prefix[:n], []byte("Rar!\x1a\x07\x01\x00")):
+		if zipOnly {
+			return fmt.Errorf("%w: для CBZ ожидается архив ZIP", format.ErrMalformed)
+		}
 		err = a.indexRAR(ctx, options)
 	default:
 		return fmt.Errorf("%w: ожидается архив RAR или ZIP", format.ErrMalformed)
@@ -114,6 +120,10 @@ func (a *archive) indexZIP(ctx context.Context, options format.Options) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		page := pageEntry{name: name, sortName: strings.ToLower(name), zipFile: entry}
+		if isComicInfo(name) && entry.Mode().IsRegular() && entry.Flags&1 == 0 && entry.UncompressedSize64 <= maxComicInfoBytes {
+			a.registerInfo(page)
+		}
 		if !isPage(name) || entry.FileInfo().IsDir() {
 			continue
 		}
@@ -123,7 +133,8 @@ func (a *archive) indexZIP(ctx context.Context, options format.Options) error {
 		if entry.UncompressedSize64 > uint64(options.MaxResourceBytes) {
 			return fmt.Errorf("%w: размер страницы комикса", format.ErrLimit)
 		}
-		a.pages = append(a.pages, pageEntry{name: name, sortName: strings.ToLower(name), zipFile: entry})
+		page.readCost = int64(entry.UncompressedSize64)
+		a.pages = append(a.pages, page)
 	}
 	return nil
 }
@@ -153,16 +164,21 @@ func (a *archive) indexRAR(ctx context.Context, options format.Options) error {
 			return fmt.Errorf("%w: недопустимое или повторное имя записи RAR", format.ErrMalformed)
 		}
 		names[name] = true
+		direct := header.Mode().IsRegular() && header.LinkType == 0 && !header.Encrypted && !header.HeaderEncrypted
+		page := pageEntry{name: name, sortName: strings.ToLower(name), rarIndex: i, readCost: options.MaxFileBytes - remaining}
+		if isComicInfo(name) && direct && header.UnPackedSize <= maxComicInfoBytes {
+			a.registerInfo(page)
+		}
 		if !isPage(name) || header.IsDir {
 			continue
 		}
-		if !header.Mode().IsRegular() || header.LinkType != 0 || header.Encrypted || header.HeaderEncrypted {
+		if !direct {
 			return fmt.Errorf("%w: защищённая запись или ссылка RAR", format.ErrUnsupported)
 		}
 		if header.UnPackedSize > options.MaxResourceBytes {
 			return fmt.Errorf("%w: размер страницы комикса", format.ErrLimit)
 		}
-		a.pages = append(a.pages, pageEntry{name: name, sortName: strings.ToLower(name), rarIndex: i})
+		a.pages = append(a.pages, page)
 	}
 }
 
@@ -172,11 +188,11 @@ func (a *archive) rar(ctx context.Context) (*rardecode.Reader, error) {
 		rardecode.MaxDictionarySize(maxRARDictionary))
 }
 
-func (a *archive) image(ctx context.Context, page pageEntry, options format.Options) (book.Resource, error) {
+func (a *archive) readMember(ctx context.Context, page pageEntry, limit int64) ([]byte, error) {
 	var data []byte
 	var err error
 	if page.zipFile != nil {
-		data, err = content.ZIPRead(ctx, page.zipFile, options.MaxResourceBytes)
+		data, err = content.ZIPRead(ctx, page.zipFile, limit)
 	} else {
 		var r *rardecode.Reader
 		r, err = a.rar(ctx)
@@ -184,12 +200,17 @@ func (a *archive) image(ctx context.Context, page pageEntry, options format.Opti
 			_, err = r.Next()
 		}
 		if err == nil {
-			data, err = content.ReadAll(ctx, r, options.MaxResourceBytes)
+			data, err = content.ReadAll(ctx, r, limit)
 		}
 		if err != nil {
 			err = rarError(ctx, err)
 		}
 	}
+	return data, err
+}
+
+func (a *archive) image(ctx context.Context, page pageEntry, options format.Options) (book.Resource, error) {
+	data, err := a.readMember(ctx, page, options.MaxResourceBytes)
 	if err != nil {
 		return book.Resource{}, err
 	}

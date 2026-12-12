@@ -26,6 +26,9 @@ type PageTextExtractor interface {
 	ExtractPageText(context.Context, string, int) (book.PageText, error)
 }
 
+// IsComic распознаёт форматы архивов с графическими страницами.
+func IsComic(id string) bool { return id == "cbr" || id == "cbz" }
+
 // TextEncodingHandler создаёт неизменяемый обработчик с выбранной кодировкой.
 type TextEncodingHandler interface {
 	WithTextEncoding(string) (Handler, error)

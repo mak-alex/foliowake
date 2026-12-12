@@ -2518,6 +2518,18 @@ small,
   overscroll-behavior: contain;
   padding: 12px;
 }
+.comic-paged:not(.comic-zoomed) {
+  touch-action: pan-y;
+}
+.comic-webtoon {
+  padding: 0;
+}
+.comic-webtoon .pdf-scroll-stack {
+  gap: 0;
+}
+.comic-webtoon .pdf-sheet-image {
+  box-shadow: none;
+}
 .reader-focus .pdf-continuous {
   padding: 0;
 }

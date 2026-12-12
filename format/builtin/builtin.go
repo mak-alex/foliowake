@@ -14,7 +14,7 @@ import (
 // New создаёт независимый реестр встроенных форматов без побочных эффектов init.
 func New(options format.Options) *format.Registry {
 	registry := format.NewRegistry()
-	for _, handler := range []format.Handler{fb2.New(options), epub.New(options), mobi.New(options), txt.New(options), pdf.New(options), cbr.New(options)} {
+	for _, handler := range []format.Handler{fb2.New(options), epub.New(options), mobi.New(options), txt.New(options), pdf.New(options), cbr.New(options), cbr.NewCBZ(options)} {
 		if err := registry.Register(handler); err != nil {
 			panic("внутреннее противоречие встроенного реестра: " + err.Error())
 		}
