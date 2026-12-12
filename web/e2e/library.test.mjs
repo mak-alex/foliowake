@@ -3262,7 +3262,7 @@ test("browser-32 Узкое окно оставляет одну область 
 });
 
 test("browser-33 Карточка сравнивает точные копии по содержимому", { timeout: 35000 }, async (t) => {
-  const { page, temp } = await openLibrary(t);
+  const { page, temp, restart } = await openLibrary(t);
   const title = "Одно название для трёх файлов";
   const directory = join(temp, "copies");
   await mkdir(directory);
@@ -3296,9 +3296,25 @@ test("browser-33 Карточка сравнивает точные копии �
   await possible.getByRole("button", { name: "Вернуть в библиотеку", exact: true }).waitFor();
   const candidate = page.locator(`[data-book="${distinct.id}"]`);
   await candidate.waitFor({ state: "detached" });
-  await possible.getByRole("button", { name: "Вернуть в библиотеку", exact: true }).click();
+
+  await restart();
+  await page.locator(`[data-book="${original.id}"]`).waitFor();
+  assert.equal(await candidate.count(), 0);
+  await page.locator("#catalog-filters").click();
+  const filters = page.getByRole("dialog");
+  await filters.getByRole("checkbox", { name: "Скрытые копии", exact: true }).check();
+  await filters.getByRole("button", { name: "Применить фильтры", exact: true }).click();
+  await candidate.waitFor();
+  assert.equal(await page.locator(`[data-book="${original.id}"]`).count(), 0);
+  await candidate.locator(".book-title").click();
+  await inspector.getByRole("button", { name: "Действия с книгой", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Вернуть в библиотеку", exact: true }).click();
+  await candidate.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Скрытые копии", exact: true }).click();
   await candidate.waitFor();
   assert.ok((await readFile(files[2], "utf8")).includes("Другой текст"));
+  await page.locator(`[data-book="${original.id}"] .book-title`).click();
+  await inspector.getByRole("button", { name: "Найти копии", exact: true }).click();
   await other.click();
   await page.locator(`[data-book="${same.id}"][aria-current="true"]`).waitFor();
 });

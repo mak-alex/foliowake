@@ -45,7 +45,7 @@ func (s *Store) CopyHidden(ctx context.Context, id string) (bool, error) {
 
 // CopyCandidates выбирает ограниченную группу доступных для сравнения локальных записей.
 func (s *Store) CopyCandidates(ctx context.Context, id string) ([]Record, bool, error) {
-	return s.copyCandidates(ctx, id, ` AND b.author_norm=origin.author_norm AND b.format=origin.format AND b.size=origin.size`, maxCopyCandidates)
+	return s.copyCandidates(ctx, id, ` AND b.format=origin.format AND b.size=origin.size`, maxCopyCandidates)
 }
 
 // MetadataCopyCandidates выбирает одноимённые книги с тем же языком для проверки состава авторов.

@@ -55,7 +55,7 @@ func TestHTTPBookCopiesUsesExactLocalFileBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		metadata := common
-		if file.key == "different" {
+		if file.key == "identical" || file.key == "different" {
 			metadata.Authors = []string{"Анна Петрова", "Иван Иванов"}
 		}
 		entries = append(entries, source.Entry{
