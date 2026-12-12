@@ -68,9 +68,14 @@ case "${1:-}" in
         valid_bind "$bind" && valid_web_host "$web_host" || exit 1
         android_url=''
         browser_url=''
+        lan_url=''
         if [ -n "$bind" ]; then
             set -- serve-mobile --addr "$bind:17410"
             android_url="https://$bind:17411"
+            if [ -f "$state/lan-web" ]; then
+                set -- "$@" --lan-web
+                lan_url="http://$bind:17410"
+            fi
         else
             set -- serve --addr 127.0.0.1:17410
         fi
@@ -91,6 +96,7 @@ case "${1:-}" in
             "$0" stop
             exit 1
         fi
+        if [ -n "$lan_url" ]; then browser_url=$lan_url; fi
         publish_launcher || printf '%s\n' 'Не удалось обновить ярлык Foliowake.' >&2
         ;;
     stop)
