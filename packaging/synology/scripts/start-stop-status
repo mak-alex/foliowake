@@ -60,6 +60,19 @@ start_runtime() {
     return 1
 }
 
+start_server() {
+    if [ -n "$bind" ] && [ -n "$web_host" ] && [ -r "$state/tls/fullchain.pem" ] && [ -r "$state/tls/privkey.pem" ]; then
+        if start_runtime "$@" --web-host "$web_host" --web-cert "$state/tls/fullchain.pem" --web-key "$state/tls/privkey.pem"; then
+            browser_url="https://$web_host:17411"
+            return 0
+        fi
+        "$0" stop
+        mv "$logfile" "$state/browser-https.log"
+        printf '%s\n' 'Браузерный HTTPS недоступен. Перезапускаем домашний сервер для Android.' >&2
+    fi
+    start_runtime "$@"
+}
+
 case "${1:-}" in
     start)
         running && exit 0
@@ -73,7 +86,6 @@ case "${1:-}" in
             set -- serve-mobile --addr "$bind:17410"
             android_url="https://$bind:17411"
             if [ -f "$state/lan-web" ]; then
-                set -- "$@" --lan-web
                 lan_url="http://$bind:17410"
             fi
         else
@@ -83,20 +95,19 @@ case "${1:-}" in
         rm -f "$launcher" 2>/dev/null || true
         register_folders
         if [ -f "$state/scan-on-start" ]; then set -- "$@" --scan-sources; fi
-        if [ -n "$bind" ] && [ -n "$web_host" ] && [ -r "$state/tls/fullchain.pem" ] && [ -r "$state/tls/privkey.pem" ]; then
-            if start_runtime "$@" --web-host "$web_host" --web-cert "$state/tls/fullchain.pem" --web-key "$state/tls/privkey.pem"; then
-                browser_url="https://$web_host:17411"
-            else
+        if [ -n "$lan_url" ] && start_server "$@" --lan-web; then
+            browser_url=$lan_url
+        else
+            if [ -n "$lan_url" ]; then
                 "$0" stop
-                mv "$logfile" "$state/browser-https.log"
-                printf '%s\n' 'Браузерный HTTPS недоступен. Перезапускаем домашний сервер для Android.' >&2
+                mv "$logfile" "$state/lan-http.log"
+                printf '%s\n' 'Не удалось включить веб-читалку по HTTP. Перезапускаем домашний сервер для Android.' >&2
+            fi
+            if ! start_server "$@"; then
+                "$0" stop
+                exit 1
             fi
         fi
-        if [ -z "$browser_url" ] && ! start_runtime "$@"; then
-            "$0" stop
-            exit 1
-        fi
-        if [ -n "$lan_url" ]; then browser_url=$lan_url; fi
         publish_launcher || printf '%s\n' 'Не удалось обновить ярлык Foliowake.' >&2
         ;;
     stop)
