@@ -1142,6 +1142,60 @@ test("browser-09 Резервная копия восстанавливает з
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
 });
 
+test("browser-annotation-links Ссылки на записи открывают главу EPUB и физическую страницу PDF", { timeout: 50000 }, async (t) => {
+  const { page } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const notes = page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true });
+  const headers = { "X-LibreShelf-Client": "web" };
+  async function makeNote(bookTitle, kind, title, position) {
+    const card = await findBook(page, bookTitle);
+    const bookID = await card.getAttribute("data-book");
+    const route = `${origin}/api/v1/books/${bookID}`;
+    const sessionResponse = await page.request.post(route + "/open", { headers, data: {} });
+    assert.ok(sessionResponse.ok(), await sessionResponse.text());
+    const session = await sessionResponse.json();
+    const saved = await page.request.post(route + "/annotations", {
+      headers, data: { title, kind, text: "Личный текст записи", position: { ...position, content_id: session.content_id } },
+    });
+    assert.ok(saved.ok(), await saved.text());
+    const { id } = await saved.json();
+    await page.request.delete(`${origin}/api/v1/reader/${session.id}`, { headers });
+    return id;
+  }
+  const ids = [
+    await makeNote(fixture, "note", "Запись EPUB", { chapter: 1, fraction: 0.5 }),
+    await makeNote("The Geometry of Quiet", "bookmark", "Закладка PDF", { chapter: 1, page: 2, fraction: 0.5 }),
+  ];
+  for (const [i, title] of ["Запись EPUB", "Закладка PDF"].entries()) {
+    await notes.click();
+    const card = page.locator(".annotation").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    await card.getByRole("button", { name: "Копировать ссылку на запись", exact: true }).click();
+    await page.getByText("Ссылка на запись скопирована", { exact: true }).last().waitFor();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(link, `${origin}/#annotation=${ids[i]}`);
+    await page.goto("about:blank");
+    await page.goto(link);
+    if (i === 0) {
+      await readText(page);
+      await page.getByText(/Глава 2 \/ \d+/).waitFor();
+    } else {
+      await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
+      assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+    }
+  }
+  await notes.click();
+  await page.getByRole("button", { name: "Открыть ссылку", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Ссылка", exact: true }).fill(`libreshelf://annotation/${ids[0]}`);
+  await dialog.getByRole("button", { name: "Открыть", exact: true }).click();
+  await readText(page);
+  await page.getByText(/Глава 2 \/ \d+/).waitFor();
+  await page.goto(`${origin}/#annotation=${"0".repeat(32)}`);
+  await page.getByText("Запись недоступна в этой библиотеке или профиле", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Личный текст записи", { exact: true }).count(), 0);
+});
+
 test("browser-11 PDF показывает настоящий разворот", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

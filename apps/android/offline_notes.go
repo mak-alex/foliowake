@@ -76,9 +76,44 @@ func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool
 		return false
 	}
 	if strings.HasPrefix(path, "/api/v1/annotations/") {
+		if r.Method == http.MethodGet {
+			return s.readLocalNote(w, r, id)
+		}
 		return s.changeLocalNote(w, r, "", id)
 	}
 	return false
+}
+
+func (s *readerSession) readLocalNote(w http.ResponseWriter, r *http.Request, id string) bool {
+	l := s.local
+	online := s.online.Load()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if validBookID(id) {
+		for _, item := range l.books {
+			if r.Context().Err() != nil {
+				return false
+			}
+			change, pending := item.NoteChanges[id]
+			if change.Delete {
+				offlineError(w, http.StatusNotFound, "not_found", "Заметка недоступна в текущем профиле")
+				return true
+			}
+			if online && item.remoteID() != "" && !pending {
+				continue
+			}
+			notes := localAnnotations(item)
+			if index := annotationIndex(notes, id); index >= 0 {
+				offlineJSON(w, http.StatusOK, notes[index])
+				return true
+			}
+		}
+		if online {
+			return false
+		}
+	}
+	offlineError(w, http.StatusNotFound, "not_found", "Заметка недоступна в текущем профиле")
+	return true
 }
 
 func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, id string) {
