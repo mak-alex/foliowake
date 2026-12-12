@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"libreshelf/book"
+	"libreshelf/format"
 	"libreshelf/source"
 )
 
@@ -249,14 +250,14 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	if err != nil {
 		return "", false, err
 	}
-	if handler.ID() == "cbr" {
-		metadata.Title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-	}
-	if opds.Title != "" && (handler.ID() == "txt" || handler.ID() == "cbr") {
+	if opds.Title != "" && handler.ID() == "txt" {
 		metadata.Title = opds.Title
 	}
 	if metadata.Title == "" {
 		metadata.Title = name
+		if format.IsComic(handler.ID()) {
+			metadata.Title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+		}
 		if opds.Title != "" {
 			metadata.Title = opds.Title
 		}
