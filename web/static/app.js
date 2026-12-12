@@ -3956,6 +3956,10 @@ function annotationBrowserBase() {
   return androidClient || window.mygo?.call ? "" : location.origin + location.pathname;
 }
 
+function annotationLink(id, base) {
+  return base ? base + "#annotation=" + id : `libreshelf://annotation/${id}`;
+}
+
 function annotationLinkID(link) {
   const native = "libreshelf://annotation/";
   if (link.startsWith(native)) {
@@ -3975,8 +3979,7 @@ function annotationLinkID(link) {
 
 async function copyAnnotationLink(id) {
   if (!annotationLinkPattern.test(id)) return;
-  const base = annotationBrowserBase();
-  const link = base ? base + "#annotation=" + id : `libreshelf://annotation/${id}`;
+  const link = annotationLink(id, annotationBrowserBase());
   try {
     await navigator.clipboard.writeText(link);
     toast(tr("Ссылка на запись скопирована", "Annotation link copied"));
@@ -3990,30 +3993,45 @@ async function copyAnnotationLink(id) {
   }
 }
 
+async function annotationQuoteText(id, base) {
+  const query = new URLSearchParams({ format: "markdown" });
+  if (base) query.set("annotation_base", base);
+  const response = await rawAPI(`/api/v1/annotations/${id}?${query}`);
+  const mediaType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (mediaType === "text/markdown") return response.text();
+  // Старый сервер возвращает JSON даже при запросе Markdown.
+  const note = mediaType === "application/json" ? await response.json() : null;
+  if (note?.id !== id || !annotationLinkPattern.test(note.book_id) || !note.position?.quote)
+    throw new Error(tr("Не удалось получить текст цитаты", "Could not load the quote"));
+  const book = await api(`/books/${note.book_id}`, { reauthenticate: false }).catch(() => null);
+  const chapter = (note.position.chapter || 0) + 1;
+  const page = note.position.page || (book?.format === "pdf" ? chapter : 0);
+  const place = page ? `${tr("Страница", "Page")} ${page}` : `${tr("Глава", "Chapter")} ${chapter}`;
+  const source = [bookAuthors(book), book?.metadata?.title || note.book_title, place].filter(Boolean).join(" · ");
+  return [note.position.quote, note.text, source, annotationLink(id, base)].filter(Boolean).join("\n\n");
+}
+
 async function copyAnnotationQuote(id) {
   if (!annotationLinkPattern.test(id)) return;
   const profile = discoveryAccount();
-  const query = new URLSearchParams({ format: "markdown" });
-  const base = annotationBrowserBase();
-  if (base) query.set("annotation_base", base);
-  const markdown = rawAPI(`/api/v1/annotations/${id}?${query}`).then((response) => response.text()).then((text) => {
+  const quote = annotationQuoteText(id, annotationBrowserBase()).then((text) => {
     if (profile !== discoveryAccount()) throw new DOMException("", "AbortError");
     return text;
   });
   try {
     if (window.ClipboardItem && navigator.clipboard?.write) {
-      await navigator.clipboard.write([new ClipboardItem({ "text/plain": markdown.then((text) => new Blob([text], { type: "text/plain" })) })]);
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": quote.then((text) => new Blob([text], { type: "text/plain" })) })]);
     } else {
-      await navigator.clipboard?.writeText(await markdown);
+      await navigator.clipboard?.writeText(await quote);
       if (!navigator.clipboard) throw new Error();
     }
     if (profile === discoveryAccount()) toast(tr("Цитата с источником скопирована", "Quote and source copied"));
   } catch {
     if (profile !== discoveryAccount()) {
-      await markdown.catch(() => {});
+      await quote.catch(() => {});
       return;
     }
-    const text = await markdown;
+    const text = await quote;
     showModal(tr("Цитата с источником", "Quote and source"), null,
       field(tr("Скопируйте цитату", "Copy this quote"), `<textarea readonly id="annotation-quote-copy" rows="9">${esc(text)}</textarea>`),
       null, undefined);

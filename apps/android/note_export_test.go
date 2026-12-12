@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,58 @@ import (
 
 	"libreshelf/book"
 )
+
+func TestSaveNotesExportChecksServerMediaType(t *testing.T) {
+	const legacy = "# Заметки LibreShelf\n\n## Маяк\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/annotations/export" || r.URL.Query().Get("format") != "markdown" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("q") == "login" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<p>Войдите в систему</p>")
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = io.WriteString(w, legacy)
+	}))
+	defer server.Close()
+
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := newReaderSession(t.Context(), pairing{origin: origin}, server.Client())
+	session.syncReady = make(chan struct{})
+	if _, err := openOfflineSession(session, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer session.close()
+	session.online.Store(true)
+
+	for _, incoming := range []struct {
+		query  string
+		status int
+	}{
+		{"legacy", http.StatusNoContent},
+		{"login", http.StatusBadGateway},
+	} {
+		request := httptest.NewRequest(http.MethodPost, session.androidOrigin()+"/api/v1/android/notes-export?format=markdown&q="+incoming.query, nil)
+		recorder := httptest.NewRecorder()
+		saved := false
+		session.saveNotesExport(recorder, request, func(path, name string) (string, error) {
+			saved = true
+			if body, err := os.ReadFile(path); err != nil || string(body) != legacy {
+				t.Fatalf("системное сохранение получило подмену Markdown: %q, %v", body, err)
+			}
+			return "content://mock/" + name, nil
+		})
+		if recorder.Code != incoming.status || saved != (incoming.status == http.StatusNoContent) {
+			t.Fatalf("%s: HTTP %d, системное сохранение %v", incoming.query, recorder.Code, saved)
+		}
+	}
+}
 
 func TestSaveFilteredNotesFromDevice(t *testing.T) {
 	session, err := newOfflineSession(t.Context(), pairing{}, http.DefaultClient, t.TempDir())

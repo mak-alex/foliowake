@@ -1267,6 +1267,42 @@ test("browser-09 Резервная копия восстанавливает з
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
 });
 
+test("browser-android-legacy-quote Android копирует цитату с источником со старого сервера", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const record = {
+    id: "2".repeat(32), format: "pdf", metadata: { title: "Атлас маяков", authors: ["Анна Лесная"] },
+  };
+  const note = {
+    id: "1".repeat(32), book_id: record.id, book_title: record.metadata.title, kind: "highlight",
+    title: "Старая запись", text: "Комментарий к цитате", position: { quote: "Погас последний маяк", chapter: 5 },
+  };
+  let legacy = true;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 0 } });
+    if (pathname === "/api/v1/annotations") return route.fulfill({ json: { items: [note] } });
+    if (pathname === `/api/v1/annotations/${note.id}`) {
+      assert.equal(searchParams.get("format"), "markdown");
+      return route.fulfill(legacy ? { json: note } : { contentType: "text/html", body: "<p>Войдите в систему</p>" });
+    }
+    if (pathname === `/api/v1/books/${record.id}`) return route.fulfill({ json: record });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByRole("button", { name: "Копировать цитату с источником", exact: true }).tap();
+  await page.getByText("Цитата с источником скопирована", { exact: true }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(!copied.startsWith("{"), copied);
+  for (const part of [note.position.quote, note.text, "Анна Лесная · Атлас маяков · Страница 6", "libreshelf://annotation/" + note.id]) {
+    assert.ok(copied.includes(part), copied);
+  }
+  legacy = false;
+  await page.getByRole("button", { name: "Копировать цитату с источником", exact: true }).tap();
+  await page.getByText("Не удалось получить текст цитаты", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), copied);
+});
+
 function citationPDF(title, author) {
   const metadata = (value) => "<FEFF" + Buffer.from(value, "utf16le").swap16().toString("hex") + ">";
   const stream = (body) => `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
