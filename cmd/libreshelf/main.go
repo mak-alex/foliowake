@@ -44,6 +44,9 @@ func run() error {
 		fmt.Println("Foliowake", service.Version)
 		return nil
 	}
+	if command == "check-update" {
+		return checkUpdate(args)
+	}
 	if command == "help" {
 		usage()
 		return nil
@@ -439,6 +442,7 @@ func usage() {
   libreshelf info --data DIR --id BOOK_ID
   libreshelf inspect --path BOOK
   libreshelf sources|stats|doctor|verify --data DIR
+  libreshelf check-update
   libreshelf settings --data DIR [--from settings.json] [--output file.json]
   libreshelf export-notes --data DIR [--id BOOK_ID] [--output notes.json]
   libreshelf backup --data DIR --output backup.json
