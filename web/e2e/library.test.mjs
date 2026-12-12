@@ -1179,6 +1179,12 @@ test("browser-13 Браузер и настоящий TUI продолжают �
   const card = await findBook(page, title);
   const bookID = await card.getAttribute("data-book");
   await card.press("Enter");
+  const positionSaved = page.waitForResponse((response) => {
+    const request = response.request();
+    return response.ok() && request.method() === "PATCH"
+      && new URL(response.url()).pathname === `/api/v1/books/${bookID}/state`
+      && request.postDataJSON()?.position?.chapter === 1;
+  });
   await page.locator(".reader-toc").getByRole("button", { name: "Раздел передачи", exact: true }).click();
   const chapter = () => page.frameLocator("#book-frame").getByText(passage, { exact: true });
   await chapter().waitFor();
@@ -1189,10 +1195,7 @@ test("browser-13 Браузер и настоящий TUI продолжают �
   await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Заметка из браузера");
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await page.locator(".reader-aside").getByText(noteTitle, { exact: true }).waitFor();
-  await page.waitForFunction(async (id) => {
-    const response = await fetch(`/api/v1/books/${encodeURIComponent(id)}`);
-    return response.ok && (await response.json()).state.position.chapter === 1;
-  }, bookID, { polling: 100 });
+  assert.equal((await (await positionSaved).json()).state.position.chapter, 1);
 
   const exported = await whileStopped(async (profile) => {
     const path = fileURLToPath(new URL("../../tests/e2e/tui/handoff.py", import.meta.url));
