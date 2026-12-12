@@ -3831,15 +3831,18 @@ async function addToCollection(ids) {
     tr("Добавить", "Add"),
   );
 }
+function annotationFilters() {
+  const query = new URLSearchParams();
+  if (S.notesQuery) query.set("q", S.notesQuery);
+  if (S.notesKind) query.set("kind", S.notesKind);
+  if (S.notesTag) query.set("tag", S.notesTag);
+  return query;
+}
 async function loadAnnotations() {
   S.notesLoading = true;
   if (S.view === "notes") render();
   try {
-    const q = new URLSearchParams();
-    if (S.notesQuery) q.set("q", S.notesQuery);
-    if (S.notesKind) q.set("kind", S.notesKind);
-    if (S.notesTag) q.set("tag", S.notesTag);
-    const result = await api("/annotations?" + q, {
+    const result = await api("/annotations?" + annotationFilters(), {
       signal: abort("annotations"),
     });
     S.annotations = result.items || [];
@@ -8297,9 +8300,12 @@ async function action(name, el, event) {
       );
     }
     case "export-notes-md":
-      return download("/annotations/export?format=markdown");
-    case "export-notes-json":
-      return download("/annotations/export?format=json");
+    case "export-notes-json": {
+      const query = annotationFilters();
+      query.set("format", name === "export-notes-md" ? "markdown" : "json");
+      if (androidClient) return api("/android/notes-export?" + query, { method: "POST" });
+      return download("/annotations/export?" + query);
+    }
     case "settings-group": {
       if (
         S.settingsGroup === "advanced" &&

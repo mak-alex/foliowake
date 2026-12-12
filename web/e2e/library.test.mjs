@@ -1202,6 +1202,47 @@ test("browser-24 Поиск и выделение текста на PDF сохр
   assert.ok(rotatedWord.x + rotatedWord.width <= rotatedSheet.x + rotatedSheet.width);
 });
 
+test("browser-notes-filtered-export Экспорт сохраняет подборку заметок из нескольких книг", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  await page.locator(".book-card").first().waitFor();
+  const { items: books } = await (await page.request.get(`${origin}/api/v1/books?limit=2`)).json();
+  const wanted = ["Маяк на берегу", "Маяк на карте"];
+  for (const [book, kind, tag, body] of [
+    [books[0], "note", "Экспедиция", wanted[0]],
+    [books[1], "note", "Экспедиция", wanted[1]],
+    [books[0], "bookmark", "Экспедиция", "Маяк в закладке"],
+    [books[1], "note", "Личное", "Маяк в личных записях"],
+    [books[1], "note", "Экспедиция", "Другой материал"],
+  ]) {
+    const response = await page.request.post(`${origin}/api/v1/books/${book.id}/annotations`, {
+      headers: { "X-LibreShelf-Client": "test" },
+      data: { kind, text: body, tags: [tag] },
+    });
+    assert.ok(response.ok(), await response.text());
+  }
+  await page.goto(`${origin}/#notes`);
+  await page.getByText("Маяк в личных записях", { exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Поиск по заметкам" }).fill("МАЯК");
+  await page.getByRole("combobox", { name: "Тип заметки" }).selectOption("note");
+  await page.getByRole("textbox", { name: "Фильтр по тегу" }).fill("ЭКСПЕДИЦИЯ");
+  const visible = page.locator(".annotation p");
+  await page.waitForFunction(() => document.querySelectorAll(".annotation p").length === 2);
+  assert.deepEqual((await visible.allTextContents()).sort(), wanted);
+
+  const markdownDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Экспорт Markdown" }).click();
+  const markdown = await readFile(await (await markdownDownload).path(), "utf8");
+  for (const item of wanted) assert.ok(markdown.includes(item));
+  assert.doesNotMatch(markdown, /Маяк в закладке|Маяк в личных записях|Другой материал/);
+
+  const jsonDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "JSON", exact: true }).click();
+  const json = JSON.parse(await readFile(await (await jsonDownload).path(), "utf8"));
+  assert.deepEqual(json.map((entry) => entry.text).sort(), wanted);
+});
+
 test("browser-12 Полнотекстовый поиск показывает покрытие и открывает фрагмент", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const title = "Поисковый образец";
