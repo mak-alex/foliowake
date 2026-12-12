@@ -17,6 +17,41 @@ import (
 	"libreshelf/source"
 )
 
+func TestPortableUpdateLayoutRequiresPackagedCLIAndProfileSettings(t *testing.T) {
+	root := t.TempDir()
+	install, profile := filepath.Join(root, "package"), filepath.Join(root, "profile")
+	writePortableActivationFixture(t, install, Version, "old executable")
+	makeApp := func(data, settingsPath string) *App {
+		t.Helper()
+		if err := os.MkdirAll(data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := config.Open(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &App{DataDir: data, Settings: settings, ctx: t.Context()}
+	}
+	app := makeApp(profile, filepath.Join(profile, "settings.json"))
+	if err := app.CheckPortableUpdateLayout(install); err != nil {
+		t.Fatalf("отдельный профиль переносимой установки: %v", err)
+	}
+	custom := makeApp(profile, filepath.Join(root, "external-settings.json"))
+	if err := custom.CheckPortableUpdateLayout(install); err == nil {
+		t.Fatal("предложена установка с настройками за пределами снимка")
+	}
+	managed := filepath.Join(root, "bin")
+	if err := os.Mkdir(managed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(managed, PortableUpdateExecutableName()), []byte("package manager executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CheckPortableUpdateLayout(managed); err == nil {
+		t.Fatal("предложена автоматическая замена без метки переносимого пакета")
+	}
+}
+
 func TestPortableActivationPreservesClosedProfileAndPreviousVersion(t *testing.T) {
 	profile, install := portableActivationFixture(t)
 	for _, outcome := range []string{"wrong-version", "failed-verification", "cancelled", "late-custom-file", "success"} {

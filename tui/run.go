@@ -4,27 +4,40 @@ package tui
 import (
 	"context"
 	"errors"
-	"github.com/gdamore/tcell/v2"
-	"libreshelf/service"
 	"sync"
 	"time"
+
+	"github.com/gdamore/tcell/v2"
+
+	"libreshelf/internal/releaseupdate"
+	"libreshelf/service"
 )
 
 // Run создаёт терминальный экран и при отмене контекста сохраняет позицию перед выходом.
 func Run(ctx context.Context, app *service.App) error {
+	_, err := RunWithUpdate(ctx, app, nil)
+	return err
+}
+
+// RunWithUpdate возвращает подтверждённый выпуск после штатного закрытия экрана.
+func RunWithUpdate(ctx context.Context, app *service.App, portableTarget func() (string, error)) (*UpdateSelection, error) {
 	screen, err := tcell.NewScreen()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return runScreen(ctx, app, screen, true)
+	updates := &updateFlow{check: releaseupdate.Check, portableTarget: portableTarget}
+	if err := runScreen(ctx, app, screen, true, updates); err != nil {
+		return nil, err
+	}
+	return updates.selected, nil
 }
 
 // RunScreen инициализирует переданный экран и гарантированно завершает его при выходе.
 func RunScreen(ctx context.Context, app *service.App, screen tcell.Screen) error {
-	return runScreen(ctx, app, screen, false)
+	return runScreen(ctx, app, screen, false, &updateFlow{check: releaseupdate.Check})
 }
 
-func runScreen(ctx context.Context, app *service.App, screen tcell.Screen, saveOnCancel bool) error {
+func runScreen(ctx context.Context, app *service.App, screen tcell.Screen, saveOnCancel bool, updates *updateFlow) error {
 	if app == nil || screen == nil {
 		return errors.New("приложение и экран обязательны")
 	}
@@ -39,6 +52,7 @@ func runScreen(ctx context.Context, app *service.App, screen tcell.Screen, saveO
 	life, cancelLife := context.WithCancel(context.Background())
 	workCtx, cancelWork := context.WithCancel(ctx)
 	m := newModel(app, screen, workCtx, cancelWork)
+	m.updates = updates
 	events := make(chan tcell.Event, 64)
 	var wg sync.WaitGroup
 	wg.Add(1)

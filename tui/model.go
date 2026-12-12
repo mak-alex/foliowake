@@ -61,6 +61,7 @@ type model struct {
 	quitting             bool
 	finished             bool
 	exitError            error
+	updates              *updateFlow
 	paste                []rune
 	query                catalog.Query
 	page                 catalog.Page[catalog.Record]

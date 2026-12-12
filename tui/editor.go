@@ -492,6 +492,7 @@ func (m *model) help() {
 		"Настройки: Tab группы/поля · Enter изменить · j JSON группы",
 		"J полный JSON · Ctrl+S сохранить с проверкой общей схемы",
 		"F9 резервная копия и восстановление отдельного профиля",
+		"Ctrl+K → Проверить обновления Foliowake",
 		"Редактор: Ctrl+A выделить всё · Ctrl+S сохранить · Esc отменить",
 		"Пользовательские данные и исходные книги хранятся общим ядром.",
 	}, "\n")}
@@ -503,6 +504,7 @@ func (m *model) commandPalette() {
 		v := view(i)
 		items = append(items, choice{label: fmt.Sprintf("F%d  %s", i+2, name), action: func() { m.show(v) }})
 	}
+	items = append(items, choice{label: "Проверить обновления Foliowake", action: m.checkUpdates})
 	items = append(items, choice{label: "Фильтры библиотеки", action: m.filterForm},
 		choice{label: "Действия с отмеченными книгами", action: m.bulkMenu},
 		choice{label: "Оценить выбранную книгу", action: func() {
