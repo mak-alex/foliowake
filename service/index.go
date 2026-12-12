@@ -304,20 +304,24 @@ func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, fold
 				continue
 			}
 		}
-		const status = "Сопоставление названий, авторов и жанров с архивами"
-		p.Report("inpx", 0, 0, status)
-		result, err := a.overlayINPX(ctx, def.ID, index.Path, folder, false, func(scanned int) error {
-			p.Report("inpx", int64(scanned), 0, status)
+		p.Report("inpx", 0, 0, "Проверка строк INPX")
+		result, err := a.overlayINPX(ctx, def.ID, index.Path, folder, false, func(processed, total int) error {
+			status := "Проверка строк INPX"
+			if total > 0 {
+				status = "Сопоставление с архивами"
+			}
+			p.Report("inpx", int64(processed), int64(total), status)
 			return p.Checkpoint()
 		})
 		if err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if fingerprint != "" && result.Matched == result.Scanned && sourceFingerprint(ctx, index) == fingerprint {
+		if fingerprint != "" && result.Skipped == 0 && result.Conflicts == 0 && sourceFingerprint(ctx, index) == fingerprint {
 			complete[index.Path] = fingerprint
 		}
-		p.Report("inpx", int64(result.Scanned), int64(result.Scanned), fmt.Sprintf("Сопоставлено книг: %d", result.Matched))
+		p.Report("inpx", int64(result.Scanned), int64(result.Scanned),
+			fmt.Sprintf("Совпадений %d · конфликтов %d · пропущено %d", result.Matched, result.Conflicts, result.Skipped))
 	}
 	if failures != nil {
 		return fmt.Errorf("не удалось применить INPX: %w", failures)

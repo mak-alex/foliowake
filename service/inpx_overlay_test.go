@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,7 +183,7 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	checkOverlay := func(dry bool, changed int) {
 		t.Helper()
 		got, err := app.OverlayINPX(ctx, def.ID, index, "", dry)
-		if err != nil || got != (INPXOverlayResult{Scanned: 6, Matched: 4, Changed: changed, DryRun: dry}) {
+		if err != nil || got != (INPXOverlayResult{Scanned: 6, Matched: 4, Changed: changed, Conflicts: 1, Skipped: 1, DryRun: dry}) {
 			t.Fatalf("overlay: %+v %v", got, err)
 		}
 	}
@@ -250,6 +251,63 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 	cancel()
 	if _, err := app.OverlayINPX(cancelled, def.ID, index, "", false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
+	}
+}
+
+func TestOverlayINPXValidatesWholeIndexAndSkipsConflictingRows(t *testing.T) {
+	ctx := t.Context()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	root := t.TempDir()
+	books := make(map[string]string)
+	var rows strings.Builder
+	for n := 1; n <= 130; n++ {
+		books[fmt.Sprintf("%d.fb2", n)] = "<FictionBook/>"
+		fmt.Fprintf(&rows, "Книга %d\x04%d\x04fb2\x04\x04\n", n, n)
+	}
+	writeOverlayZIP(t, filepath.Join(root, "volume.zip"), books)
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+		t.Fatalf("обход: %+v %v", done, err)
+	}
+	get := func(member string) string {
+		t.Helper()
+		entry, err := app.Catalog.Get(ctx, catalog.ID(def.ID, "zip:volume.zip\x00"+member+".fb2"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry.Metadata.Title
+	}
+	index := filepath.Join(root, "books.inpx")
+	writeIndex := func(tail string) {
+		t.Helper()
+		writeOverlayZIP(t, index, map[string]string{"structure.info": "TITLE;FILE;EXT;SIZE", "volume.inp": rows.String() + tail})
+	}
+	writeIndex("Некорректная строка\x04131\x04fb2\x04не число\x04\n")
+	if _, err := app.OverlayINPX(ctx, def.ID, index, "", false); err == nil || get("2") != "2" {
+		t.Fatalf("частично применён повреждённый индекс: %v", err)
+	}
+	writeIndex("Противоречивое название\x041\x04fb2\x04\x04\nКнига 2\x042\x04fb2\x04\x04\n")
+	want := INPXOverlayResult{Scanned: 132, Matched: 129, Changed: 129, Conflicts: 1, Duplicates: 2, DryRun: true}
+	if got, err := app.OverlayINPX(ctx, def.ID, index, "", true); err != nil || got != want || get("2") != "2" {
+		t.Fatalf("предпросмотр: %+v %v", got, err)
+	}
+	want.DryRun = false
+	if got, err := app.OverlayINPX(ctx, def.ID, index, "", false); err != nil || got != want {
+		t.Fatalf("применение: %+v %v", got, err)
+	}
+	if got := get("1"); got != "1" || get("2") != "Книга 2" {
+		t.Fatalf("неправильно применены повторные строки: %q", got)
 	}
 }
 
