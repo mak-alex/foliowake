@@ -2296,6 +2296,100 @@ test("browser-covers-bounded Android ограничивает одновреме
   });
 });
 
+test("browser-android-facets Фильтры переживают тайм-аут и переключаются между каталогами", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, listDefault: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const serverBook = { id: "0123456789abcdef0123456789abcdef", format: "fb2", metadata: { title: "Книга сервера", language: "ru", genres: ["sf"] },
+    availability: "present", metadata_state: "enriched", state: { status: "unread" } };
+  const localBook = { ...serverBook, id: "1234567890abcdef1234567890abcdef", format: "epub", metadata: { title: "Книга на устройстве", language: "en", genres: ["history"] } };
+  const facetResult = (local) => ({
+    total: 1,
+    genres: [{ value: local ? "history" : "sf", label: local ? "История" : "Фантастика", count: 1 }],
+    languages: [{ value: local ? "en" : "ru", label: local ? "English" : "Русский", count: 1 }],
+    formats: [{ value: local ? "epub" : "fb2", label: local ? "epub" : "fb2", count: 1 }],
+    offline: local,
+  });
+  let online = true, facetFailure = false, allowFallback = false, requests = 0;
+  const first = Promise.withResolvers(), reconnect = Promise.withResolvers();
+  let delayReconnect = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, auth_mode: "token", downloaded: 1 } });
+    if (pathname === "/api/v1/books") {
+      const items = [online ? serverBook : localBook];
+      return route.fulfill({ json: { items, total: items.length } });
+    }
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: online ? [{ id: "home", name: "Домашний каталог", kind: "files", enabled: true }] : [], offline: !online } });
+    if (pathname === "/api/v1/facets") {
+      const request = ++requests;
+      if (request === 1) await first.promise;
+      if (request <= 2 || facetFailure) return route.fulfill({ status: 504, json: { code: "server_timeout", error: "Сервер занят" } });
+      if (delayReconnect) await reconnect.promise;
+      return route.fulfill({ json: facetResult(!online || allowFallback) });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.clock.install();
+  try {
+    await page.goto(android);
+    await page.getByRole("row", { name: "Книга сервера", exact: true }).waitFor();
+    await drawerToggle(page).tap();
+    const sidebar = page.locator("#catalog-sidebar");
+    await sidebar.getByRole("button", { name: "Домашний каталог", exact: true }).waitFor();
+    await sidebar.getByText("Загружаем фильтры…", { exact: true }).waitFor({ timeout: 4000 });
+    assert.equal(requests, 1, "Открытие шторки не прерывает первый запрос");
+    first.resolve();
+    const retry = sidebar.getByRole("button", { name: "Повторить загрузку фильтров", exact: true });
+    await retry.waitFor();
+    assert.equal(requests, 2, "После тайм-аута выполняется одна автоматическая попытка");
+    await retry.tap();
+    const remoteGenre = sidebar.locator('[data-filter="genre"][value="sf"]');
+    const localGenre = sidebar.locator('[data-filter="genre"][value="history"]');
+    await remoteGenre.waitFor();
+    for (const [kind, value] of [["language", "ru"], ["format", "fb2"]])
+      await sidebar.locator(`[data-filter="${kind}"][value="${value}"]`).waitFor();
+    assert.equal(await remoteGenre.locator("..").locator("small").innerText(), "1");
+    const remoteQuery = page.waitForResponse((response) => new URL(response.url()).searchParams.get("genre") === "sf" && response.ok());
+    await remoteGenre.check();
+    await remoteQuery;
+    await remoteGenre.uncheck();
+
+    facetFailure = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await retry.waitFor();
+    assert.ok(await remoteGenre.isVisible(), "Кеш сервера переживает ошибку обновления");
+
+    facetFailure = false;
+    allowFallback = true;
+    const fallback = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/facets" && response.ok());
+    await retry.tap();
+    await fallback;
+    assert.ok(await remoteGenre.isVisible(), "Резервный локальный ответ не заменяет кеш сервера");
+    assert.equal(await localGenre.count(), 0);
+
+    online = false;
+    await page.clock.runFor(2500);
+    await localGenre.waitFor();
+    for (const [kind, value] of [["language", "en"], ["format", "epub"]])
+      await sidebar.locator(`[data-filter="${kind}"][value="${value}"]`).waitFor();
+    assert.equal(await remoteGenre.count(), 0);
+    const localQuery = page.waitForRequest((request) => new URL(request.url()).searchParams.get("genre") === "history");
+    await localGenre.check();
+    await localQuery;
+    await localGenre.uncheck();
+
+    allowFallback = false;
+    delayReconnect = true;
+    online = true;
+    await page.clock.runFor(3000);
+    await remoteGenre.waitFor();
+    assert.equal(await localGenre.count(), 0);
+  } finally {
+    first.resolve();
+    reconnect.resolve();
+  }
+});
+
 test("browser-discovery-android Ленты сохраняются при переподключении и обновлении каталога", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
