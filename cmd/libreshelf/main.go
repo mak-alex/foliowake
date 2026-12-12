@@ -462,7 +462,7 @@ func usage() {
   libreshelf info --data DIR --id BOOK_ID
   libreshelf inspect --path BOOK
   libreshelf sources|stats|doctor|verify --data DIR
-  libreshelf check-update
+  libreshelf check-update [--download DIR]
   libreshelf settings --data DIR [--from settings.json] [--output file.json]
   libreshelf export-notes --data DIR [--id BOOK_ID] [--output notes.json]
   libreshelf export-inpx --data DIR --archive-root BOOKS_DIR --format books|comics --output FILE.inpx [--id SOURCE_ID]
