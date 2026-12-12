@@ -83,6 +83,7 @@ type TOCEntry struct {
 	Chapter int    `json:"chapter"`
 	Anchor  string `json:"anchor,omitempty"`
 	Level   int    `json:"level"`
+	Group   bool   `json:"group,omitempty"`
 }
 
 // Document является результатом открытия публикации; ресурсы доступны по идентификаторам.

@@ -12,6 +12,7 @@ GigaEdge использует отдельно устанавливаемый [S
 
 | Модуль | Версия | Лицензионные файлы |
 |---|---|---|
+| `github.com/clipperhouse/uax29/v2` | `v2.7.0` | [LICENSE](third_party/github.com_clipperhouse_uax29_v2@v2.7.0/LICENSE) |
 | `github.com/dustin/go-humanize` | `v1.1.0` | [LICENSE](third_party/github.com_dustin_go-humanize@v1.1.0/LICENSE) |
 | `github.com/ebitengine/purego` | `v0.11.1` | [LICENSE](third_party/github.com_ebitengine_purego@v0.11.1/LICENSE) |
 | `github.com/egoist/mygo` | `v0.7.4` | [LICENSE](third_party/github.com_egoist_mygo@v0.7.4/LICENSE) |
@@ -24,29 +25,32 @@ GigaEdge использует отдельно устанавливаемый [S
 | `github.com/google/uuid` | `v1.6.0` | [LICENSE](third_party/github.com_google_uuid@v1.6.0/LICENSE) |
 | `github.com/hajimehoshi/go-mp3` | `v0.3.4` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
 | `github.com/hashicorp/golang-lru/v2` | `v2.0.7` | [LICENSE](third_party/github.com_hashicorp_golang-lru_v2@v2.0.7/LICENSE) |
+| `github.com/hhrutter/tiff` | `v1.0.7` | [LICENSE](third_party/github.com_hhrutter_tiff@v1.0.7/LICENSE) |
 | `github.com/jfreymuth/oggvorbis` | `v1.0.5` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
 | `github.com/jfreymuth/vorbis` | `v1.0.2` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
 | `github.com/lucasb-eyer/go-colorful` | `v1.2.0` | [LICENSE](third_party/github.com_lucasb-eyer_go-colorful@v1.2.0/LICENSE) |
 | `github.com/mattn/go-isatty` | `v0.0.24` | [LICENSE](third_party/github.com_mattn_go-isatty@v0.0.24/LICENSE) |
-| `github.com/mattn/go-runewidth` | `v0.0.16` | [LICENSE](third_party/github.com_mattn_go-runewidth@v0.0.16/LICENSE) |
+| `github.com/mattn/go-runewidth` | `v0.0.31` | [LICENSE](third_party/github.com_mattn_go-runewidth@v0.0.31/LICENSE) |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | [LICENSE](third_party/github.com_ncruces_go-strftime@v1.1.0/LICENSE) |
 | `github.com/nwaples/rardecode/v2` | `v2.4.6` | [LICENSE](third_party/github.com_nwaples_rardecode_v2@v2.4.6/LICENSE) |
+| `github.com/pdfcpu/pdfcpu` | `v0.16.4` | [LICENSE.txt](third_party/github.com_pdfcpu_pdfcpu@v0.16.4/LICENSE.txt), [internal/filter/lzw/LICENSE](third_party/github.com_pdfcpu_pdfcpu@v0.16.4/internal/filter/lzw/LICENSE), [pkg/pdfcpu/pkcs7/LICENSE](third_party/github.com_pdfcpu_pdfcpu@v0.16.4/pkg/pdfcpu/pkcs7/LICENSE) |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | [LICENSE](third_party/github.com_remyoudompheng_bigfft@v0.0.0-20230129092748-24d4a6f8daec/LICENSE) |
 | `github.com/pion/opus` | `v0.1.0` (Android) | [LICENSE](third_party/github.com_pion_opus@v0.1.0/LICENSE), [MIT](third_party/github.com_pion_opus@v0.1.0/MIT.txt) |
-| `github.com/rivo/uniseg` | `v0.4.3` | [LICENSE.txt](third_party/github.com_rivo_uniseg@v0.4.3/LICENSE.txt) |
+| `github.com/rivo/uniseg` | `v0.4.7` | [LICENSE.txt](third_party/github.com_rivo_uniseg@v0.4.7/LICENSE.txt) |
 | `github.com/skip2/go-qrcode` | `v0.0.0-20200617195104-da1b6568686e` | [LICENSE](third_party/github.com_skip2_go-qrcode@v0.0.0-20200617195104-da1b6568686e/LICENSE) |
+| `github.com/xdg-go/stringprep` | `v1.0.4` | [LICENSE](third_party/github.com_xdg-go_stringprep@v1.0.4/LICENSE) |
 | `github.com/yuin/goldmark` | `v1.4.13` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
+| `go.yaml.in/yaml/v3` | `v3.0.5` | [LICENSE](third_party/go.yaml.in_yaml_v3@v3.0.5/LICENSE), [NOTICE](third_party/go.yaml.in_yaml_v3@v3.0.5/NOTICE) |
 | `golang.org/x/crypto` | `v0.46.0` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
 | `golang.org/x/crypto` | `v0.57.0` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
-| `golang.org/x/image` | `v0.46.0` | [LICENSE](third_party/golang.org_x_image@v0.46.0/LICENSE) |
+| `golang.org/x/crypto` | `v0.58.0` | [LICENSE](third_party/golang.org_x_crypto@v0.58.0/LICENSE) |
+| `golang.org/x/image` | `v0.47.0` | [LICENSE](third_party/golang.org_x_image@v0.47.0/LICENSE) |
 | `golang.org/x/mod` | `v0.42.0` | [LICENSE](third_party/golang.org_x_mod@v0.42.0/LICENSE) |
-| `golang.org/x/net` | `v0.48.0` | [LICENSE](third_party/golang.org_x_net@v0.48.0/LICENSE) |
-| `golang.org/x/net` | `v0.59.0` | [LICENSE](third_party/golang.org_x_net@v0.59.0/LICENSE) |
+| `golang.org/x/net` | `v0.60.0` | [LICENSE](third_party/golang.org_x_net@v0.60.0/LICENSE) |
 | `golang.org/x/sync` | `v0.24.0` | [LICENSE](third_party/golang.org_x_sync@v0.24.0/LICENSE) |
 | `golang.org/x/sys` | `v0.49.0` | [LICENSE](third_party/golang.org_x_sys@v0.49.0/LICENSE) |
 | `golang.org/x/telemetry` | `v0.0.0-20240228155512-f48c80bd79b2` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
-| `golang.org/x/term` | `v0.38.0` | [LICENSE](third_party/golang.org_x_term@v0.38.0/LICENSE) |
-| `golang.org/x/term` | `v0.46.0` | Только метаданные графа в окружении; исходники этого модуля в поставку не включены |
+| `golang.org/x/term` | `v0.47.0` | [LICENSE](third_party/golang.org_x_term@v0.47.0/LICENSE) |
 | `golang.org/x/text` | `v0.42.0` | [LICENSE](third_party/golang.org_x_text@v0.42.0/LICENSE) |
 | `golang.org/x/text` | `v0.43.0` | [LICENSE](third_party/golang.org_x_text@v0.43.0/LICENSE) |
 | `golang.org/x/tools` | `v0.52.0` | [LICENSE](third_party/golang.org_x_tools@v0.52.0/LICENSE) |

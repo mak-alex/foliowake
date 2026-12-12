@@ -77,7 +77,7 @@ const S = {
   reader: null,
   opds: null,
   metadataBooks: [],
-  metadataPage: { offset: 0, total: 0, loading: false, error: "" },
+  metadataPage: { offset: 0, requestedOffset: null, total: 0, loading: false, error: "" },
   textSearch: { query: "", source: "", offset: 0, total: 0, items: [], loading: false },
   authors: { query: "", offset: 0, items: [] },
   series: { query: "", offset: 0, items: [], author: "" },
@@ -4045,14 +4045,16 @@ function healthHTML() {
 }
 const metadataPageSize = 60;
 const missingMetadataRule = JSON.stringify({ op: "or", children: ["has_description", "has_cover"].map((field) => ({ op: "eq", field, value: false })) });
-async function loadMetadataBooks(offset = S.metadataPage.offset) {
+async function loadMetadataBooks(offset = S.metadataPage.requestedOffset ?? S.metadataPage.offset) {
   const page = S.metadataPage;
+  page.requestedOffset = offset;
   page.loading = true;
   page.error = "";
   const signal = abort("metadata-books");
   if (S.view === "metadata") render();
   try {
     const res = await api("/books?" + queryString({ rules: missingMetadataRule, sort: "added", limit: metadataPageSize, offset }), { signal });
+    if (signal.aborted) return;
     if (offset > 0 && offset >= res.total) return loadMetadataBooks(Math.max(0, Math.floor((res.total - 1) / metadataPageSize) * metadataPageSize));
     S.metadataBooks = res.items || [];
     page.total = res.total;
@@ -4062,6 +4064,7 @@ async function loadMetadataBooks(offset = S.metadataPage.offset) {
     page.error = error.message;
   }
   page.loading = false;
+  page.requestedOffset = null;
   if (S.view === "metadata") render();
 }
 function metadataHTML() {
@@ -5337,7 +5340,7 @@ function displayNarrationChapter(r, index, chapter) {
   r.restore = r.position;
   r.restoreAnchor = "";
   const heading = app.querySelector(".reader-heading small");
-  if (heading) heading.textContent = chapter.title || r.session.toc?.find((entry) => entry.chapter === index)?.title || "";
+  if (heading) heading.textContent = chapter.title || r.session.toc?.find((entry) => !entry.group && entry.chapter === index)?.title || "";
   for (const item of app.querySelectorAll(".reader-toc [data-chapter]"))
     item.classList.toggle("active", Number(item.dataset.chapter) === index);
   if (S.config.reader.flow !== "pages") {
@@ -5521,7 +5524,7 @@ function readerHTML() {
     text = readerTextAvailable(session);
   const chapterTitle =
     r.chapterData?.title ||
-    session.toc?.find((x) => x.chapter === r.chapter)?.title ||
+    session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title ||
     "";
   const review = r.annotationReview
     ? `<div class="reader-anchor-review info-box"><span role="status"><strong>${esc(tr("Нужно проверить место", "Location needs review"))}</strong>${r.annotationReview.title ? ` · ${esc(r.annotationReview.title)}` : ""}</span>${btn("reattach-annotation", tr("Привязать к текущему месту", "Attach here"), "bookmark", "small outline")}${ib("dismiss-annotation-review", tr("Закрыть подсказку о привязке", "Dismiss location reminder"), "close")}</div>`
@@ -5548,7 +5551,7 @@ function readerHTML() {
     ${back}<strong class="truncate" title="${title}">${title}</strong><div id="reader-listen-entry">${narration.play}</div>${enterFocus}
     <details class="reader-tools"><summary class="icon-btn" aria-label="${toolsLabel}" title="${toolsLabel}">${icon("more")}</summary>
       <div class="panel reader-tools-panel">
-        ${btn("reader-toc", pdf ? tr("Страницы", "Pages") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
+        ${btn("reader-toc", pdf && !session.toc?.length ? tr("Страницы", "Pages") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
         ${text ? btn("reader-search-toggle", searchToggleLabel, "search", "ghost", searchToggleAttrs) : ""}
         ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
         ${mode()}${textEncodingButton(r.book)}
@@ -5571,12 +5574,23 @@ function readerHTML() {
 }
 function readerToc() {
   const r = S.reader;
+  const toc = r.session.toc || [];
+  const title = r.mode === "pdf" && !toc.length ? tr("Страницы", "Pages") : tr("Оглавление", "Contents");
+  const itemIndent = (entry, max) => `padding-inline-start:${10 + clamp(entry.level || 0, 0, max) * 12}px`;
+  const heading = (entry) => `<div class="toc-item toc-group" style="${itemIndent(entry, 6)}">${esc(entry.title)}</div>`;
   let content;
   if (r.mode === "pdf") {
     const total = r.session.pages || 0,
       start = Math.max(1, r.page - 3),
       end = Math.min(total, start + 8);
-    content = `<div class="pdf-thumbs">${Array.from(
+    const outline = toc
+      .filter((entry) => Number.isInteger(entry.chapter) && entry.chapter >= 0 && entry.chapter < total)
+      .map((entry) => {
+        if (entry.group) return heading(entry);
+        const page = entry.chapter + 1;
+        return `<button class="toc-item ${page === r.page ? "active" : ""}" data-action="pdf-goto" data-page="${page}" style="${itemIndent(entry, 6)}">${esc(entry.title)}</button>`;
+      }).join("");
+    content = `${outline ? `<nav class="pdf-outline" aria-label="${esc(title)}">${outline}</nav>` : ""}<div class="pdf-thumbs">${Array.from(
       { length: Math.max(0, end - start + 1) },
       (_, i) => i + start,
     )
@@ -5586,17 +5600,16 @@ function readerToc() {
       )
       .join("")}</div>`;
   } else {
-    const toc = r.session.toc || [];
     content = toc.length
       ? toc
           .map(
-            (t) =>
-              `<button class="toc-item ${t.chapter === r.chapter ? "active" : ""}" data-action="reader-goto" data-chapter="${t.chapter}" data-anchor="${esc(t.anchor || "")}" style="padding-left:${10 + clamp(t.level, 0, 4) * 12}px">${esc(t.title || `${tr("Глава", "Chapter")} ${t.chapter + 1}`)}</button>`,
+            (t) => t.group ? heading(t) :
+              `<button class="toc-item ${t.chapter === r.chapter ? "active" : ""}" data-action="reader-goto" data-chapter="${t.chapter}" data-anchor="${esc(t.anchor || "")}" style="${itemIndent(t, 4)}">${esc(t.title || `${tr("Глава", "Chapter")} ${t.chapter + 1}`)}</button>`,
           )
           .join("")
       : `<p class="muted" style="padding:12px;font-size:12px">${esc(tr("Оглавление не задано.", "No table of contents."))}</p>`;
   }
-  return `<aside id="reader-toc" class="reader-toc ${r.toc ? "" : "compact-only"} ${r.compactPanel === "toc" ? "compact-open" : ""}"><div class="panel-title"><span>${esc(r.mode === "pdf" ? tr("Страницы", "Pages") : tr("Оглавление", "Contents"))}</span>${ib("reader-toc", tr("Скрыть оглавление", "Hide contents"), "close", "reader-panel-close")}</div>${content}</aside>`;
+  return `<aside id="reader-toc" class="reader-toc ${r.toc ? "" : "compact-only"} ${r.compactPanel === "toc" ? "compact-open" : ""}"><div class="panel-title"><span>${esc(title)}</span>${ib("reader-toc", tr("Скрыть оглавление", "Hide contents"), "close", "reader-panel-close")}</div>${content}</aside>`;
 }
 function pdfSheetHTML(r, page, id = "", width = "") {
   const dpi = clamp(S.config.reader.pdf_dpi || 120, 72, 240);

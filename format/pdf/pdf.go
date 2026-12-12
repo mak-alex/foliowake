@@ -100,7 +100,8 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 		return nil, err
 	}
 	d := &book.Document{Metadata: info.metadata, Format: h.ID(), ContentID: content.ContentID(raw), Capabilities: h.Capabilities(), Pages: info.pages, Resources: make(map[string]book.Resource)}
-	d.Capabilities.TOC = false
+	d.TOC = ReadOutline(ctx, bytes.NewReader(raw), d.Pages)
+	d.Capabilities.TOC = len(d.TOC) > 0
 	d.Capabilities.Text = false
 	extracted, err := h.run(ctx, h.options.PDFTextCommand, []string{"-enc", "UTF-8", "-eol", "unix", "-layout", absolute, "-"}, h.options.MaxFileBytes)
 	if err != nil {
