@@ -5,18 +5,26 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"libreshelf/internal/releaseupdate"
-	"libreshelf/service"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
+
+	"libreshelf/internal/releaseupdate"
+	"libreshelf/service"
 )
 
 func checkUpdate(args []string) error {
 	flags := flag.NewFlagSet("check-update", flag.ContinueOnError)
 	directory := flags.String("download", "", "существующий каталог для сохранения проверенного архива")
+	stage := flags.String("stage", "", "существующий каталог для подготовки выпуска с проверкой происхождения")
+	install := flags.Bool("install", false, "установить проверенный переносимый выпуск с сохранением снимка профиля")
+	profile := flags.String("data", "", "явный каталог закрытого профиля для --stage или --install")
+	provenance := flags.Bool("verify-provenance", false, "проверить происхождение архива с помощью GitHub CLI")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "foliowake check-update — проверить стабильную версию и показать переносимый архив.")
+		fmt.Fprintln(flags.Output(), "foliowake check-update — проверить стабильную версию и обновить переносимую сборку.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -27,6 +35,47 @@ func checkUpdate(args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("команда check-update не принимает аргументы")
+	}
+	if *install && (*stage != "" || *directory != "" || *provenance) {
+		return errors.New("--install уже включает скачивание, проверку происхождения и подготовку выпуска")
+	}
+	if *stage != "" && (*directory != "" || *provenance) {
+		return errors.New("--stage уже включает скачивание и проверку происхождения")
+	}
+	if *provenance && *directory == "" {
+		return errors.New("для --verify-provenance укажите --download DIR")
+	}
+	var prepareRecovery bool
+	flags.Visit(func(option *flag.Flag) { prepareRecovery = prepareRecovery || option.Name == "data" })
+	var installDir string
+	if *install {
+		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+			return errors.New("установка обновления доступна на macOS и Linux")
+		}
+		if strings.TrimSpace(*profile) == "" {
+			return errors.New("для --install укажите --data PROFILE")
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		executable, err = filepath.EvalSymlinks(executable)
+		if err != nil {
+			return err
+		}
+		if filepath.Base(executable) != "foliowake" {
+			return errors.New("запустите ./foliowake из переносимой сборки")
+		}
+		installDir = filepath.Dir(executable)
+	} else if prepareRecovery {
+		if *stage == "" {
+			return errors.New("для --data укажите --stage DIR или --install")
+		}
+		parent, err := service.UpdateRecoveryParent(*profile, *stage)
+		if err != nil {
+			return err
+		}
+		*stage = parent
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -45,7 +94,7 @@ func checkUpdate(args []string) error {
 	fmt.Printf("\nВыпуск: %s\n", result.URL)
 	if result.Package == nil {
 		message := "Для этой системы в выпуске нет совместимого переносимого архива."
-		if *directory != "" {
+		if *directory != "" || *stage != "" || *install {
 			return errors.New(message)
 		}
 		fmt.Println(message)
@@ -53,9 +102,41 @@ func checkUpdate(args []string) error {
 	}
 	fmt.Printf("Переносимый архив: %s (%d байт)\nСкачать: %s\nSHA-256: %s\n",
 		result.Package.Name, result.Package.Size, result.Package.URL, result.Package.SHA256)
+	if *install {
+		fmt.Fprintln(os.Stderr, "Подготавливаем проверенный выпуск и снимок закрытого профиля…")
+		updated, err := service.ActivatePortableUpdate(ctx, installDir, *profile, result)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Установлен Foliowake %s: %s\nПредыдущая сборка: %s\nСнимок профиля: %s\n",
+			result.Version, installDir, updated.PreviousInstall, updated.RecoveryProfile)
+		return nil
+	}
+	if *stage != "" {
+		fmt.Fprintln(os.Stderr, "Скачиваем архив, проверяем происхождение и распаковываем выпуск…")
+		path, err := releaseupdate.StageVerified(ctx, result, *stage)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Выпуск подготовлен: %s\n", path)
+		if prepareRecovery {
+			recovery := filepath.Join(filepath.Dir(path), "recovery-profile")
+			fmt.Fprintln(os.Stderr, "Подготавливаем снимок закрытого профиля…")
+			if err := service.PrepareUpdateRecovery(ctx, *profile, recovery); err != nil {
+				return fmt.Errorf("снимок профиля: %w", err)
+			}
+			fmt.Printf("Снимок профиля сохранён: %s\n", recovery)
+		}
+	}
 	if *directory != "" {
-		fmt.Fprintln(os.Stderr, "Скачиваем архив и проверяем SHA-256…")
-		path, err := releaseupdate.Download(ctx, result, *directory)
+		download := releaseupdate.Download
+		message := "Скачиваем архив и проверяем SHA-256…"
+		if *provenance {
+			download = releaseupdate.DownloadVerified
+			message = "Скачиваем архив и проверяем SHA-256 и происхождение…"
+		}
+		fmt.Fprintln(os.Stderr, message)
+		path, err := download(ctx, result, *directory)
 		if err != nil {
 			return err
 		}

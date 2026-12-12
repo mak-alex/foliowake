@@ -56,7 +56,7 @@ func TestDownloadVerifiesBeforePublishing(t *testing.T) {
 		}
 		return assetResponse(http.StatusOK, downloadTestBytes, release.Package.Size), nil
 	})}
-	name, err := download(t.Context(), client, release, downloadTestTarget, directory)
+	name, err := download(t.Context(), client, release, downloadTestTarget, directory, nil)
 	if err != nil || calls != 2 || filepath.Dir(filepath.Dir(name)) != directory || filepath.Base(name) != release.Package.Name {
 		t.Fatalf("архив: %q, обращений %d, ошибка %v", name, calls, err)
 	}
@@ -91,7 +91,7 @@ func TestDownloadRejectsUntrustedLocations(t *testing.T) {
 				response.Header = http.Header{"Location": {location}}
 				return response, nil
 			})}
-			if path, err := download(t.Context(), client, release, downloadTestTarget, directory); path != "" || !errors.Is(err, errDownloadRedirect) {
+			if path, err := download(t.Context(), client, release, downloadTestTarget, directory, nil); path != "" || !errors.Is(err, errDownloadRedirect) {
 				t.Fatalf("архив %q, ошибка %v", path, err)
 			}
 		})
@@ -119,7 +119,7 @@ func TestDownloadRejectsInvalidArchive(t *testing.T) {
 				t.Fatal("архив с неверными метаданными отправлен в загрузку")
 				return nil, nil
 			})}
-			if path, err := download(t.Context(), client, release, downloadTestTarget, t.TempDir()); path != "" || err == nil {
+			if path, err := download(t.Context(), client, release, downloadTestTarget, t.TempDir(), nil); path != "" || err == nil {
 				t.Fatalf("архив %q, ошибка %v", path, err)
 			}
 		})
@@ -141,7 +141,7 @@ func TestDownloadCleansUpOnFailedVerification(t *testing.T) {
 			client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
 				return assetResponse(http.StatusOK, tc.body, tc.length), nil
 			})}
-			path, err := download(t.Context(), client, downloadFixture(), downloadTestTarget, directory)
+			path, err := download(t.Context(), client, downloadFixture(), downloadTestTarget, directory, nil)
 			if path != "" || err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("архив %q, ошибка %v", path, err)
 			}
@@ -174,7 +174,7 @@ func TestDownloadCancellationRemovesPartialArchive(t *testing.T) {
 	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(&interruptedAsset{cancel: cancel})}, nil
 	})}
-	path, err := download(ctx, client, downloadFixture(), downloadTestTarget, directory)
+	path, err := download(ctx, client, downloadFixture(), downloadTestTarget, directory, nil)
 	if path != "" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("архив %q, ошибка %v", path, err)
 	}

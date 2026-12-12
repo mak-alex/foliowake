@@ -40,12 +40,39 @@ func Acquire(dir string) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("открытие блокировки каталога: %w", err)
 	}
+	return acquire(file, absolute)
+}
+
+// AcquireExisting удерживает блокировку существующего профиля без создания файлов.
+func AcquireExisting(root *os.Root) (*Lock, error) {
+	info, err := root.Lstat(lockName)
+	if err != nil {
+		return nil, fmt.Errorf("проверка блокировки каталога: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("блокировка профиля должна быть обычным файлом")
+	}
+	file, err := root.OpenFile(lockName, os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("открытие блокировки каталога: %w", err)
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if !os.SameFile(info, opened) {
+		return nil, errors.Join(errors.New("файл блокировки профиля изменился"), file.Close())
+	}
+	return acquire(file, root.Name())
+}
+
+func acquire(file *os.File, directory string) (*Lock, error) {
 	if err := acquireFile(file); err != nil {
 		_ = file.Close()
 		if errors.Is(err, ErrInUse) {
-			return nil, fmt.Errorf("%w: %s", ErrInUse, absolute)
+			return nil, fmt.Errorf("%w: %s", ErrInUse, directory)
 		}
-		return nil, fmt.Errorf("блокировка каталога %s: %w", absolute, err)
+		return nil, fmt.Errorf("блокировка каталога %s: %w", directory, err)
 	}
 	return &Lock{file: file}, nil
 }
