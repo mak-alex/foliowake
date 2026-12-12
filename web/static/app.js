@@ -1,7 +1,7 @@
 import { icon } from "./icons.js";
 import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
-import { mountRuleEditor } from "./advanced-filter.js";
+import { mountRuleEditor, opdsShelfRules, ruleFieldLabels } from "./advanced-filter.js";
 import { readingAnchor, readingAnchorAtPoint, scrollToReadingAnchor, screenPages, showNarrationHighlight, clearNarrationHighlight } from "./reading-layout.js";
 import { NarrationPlayer } from "./narration.js";
 import { NativeNarration, nativeNarrationStatus, nativeNarrationCommand } from "./native-narration.js";
@@ -2199,11 +2199,14 @@ function androidSearchHTML() {
       ${cards || ""}${pager}
     </section>`;
   });
-  const opds = librarySearchQuery() ? `<div id="catalog-opds" data-search-group="opds">${androidOPDSSearchHTML()}</div>` : "";
+  const opds = androidSearchShelf() || librarySearchQuery() ? `<div id="catalog-opds" data-search-group="opds">${androidOPDSSearchHTML()}</div>` : "";
   return `<div class="stack">${groupHTML.join("")}${opds}</div>`;
 }
 function androidOPDSSearchHTML() {
-  const status = opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…")
+  const shelf = androidSearchShelf();
+  const status = shelf && !shelf.query && !librarySearchQuery()
+    ? tr("Введите запрос, чтобы найти книги во внешних каталогах.", "Enter a query to find books in external catalogs.")
+    : opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…")
     : tr("Нет доступных каталогов", "No catalogs available");
   return libraryOPDSHTML() || `<section class="stack"><h2>OPDS</h2><p class="muted">${esc(status)}</p></section>`;
 }
@@ -4772,6 +4775,9 @@ const opdsDownloadKey = (id, url) => `${id}\n${url}`;
 const opdsSections = feed => (feed?.links || []).filter(({ rel }) => !["search", "start", "next", "previous", "prev", "up", "last", "first"].some((control) => (rel || "").split(/\s+/).includes(control)));
 const opdsPageSize = 60;
 const opdsSearchPreviewSize = 12;
+const opdsShelfCatalogLimit = 128;
+const opdsSearchWorkers = 3;
+const opdsRequestLimit = opdsSearchWorkers + 1;
 
 const discoveryLabels = {
   opds: ["Новинки OPDS", "New in OPDS"], genres: ["По жанру", "By genre"],
@@ -5209,8 +5215,11 @@ function mountLibraryDiscovery() {
 }
 
 let libraryOPDS;
+const opdsShelf = () => androidCatalogGrouped() && androidSearchShelf();
+const opdsShelfKey = (shelf) => shelf ? JSON.stringify([androidSearchKey(), shelf.query, serverVisible()]) : "";
 function librarySearchQuery() {
   const { q, device, status, favorite, source_id, collection_id, author, series, rules, availability, index_deleted } = S.filter;
+  if (opdsShelf()) return q?.trim() || "";
   return S.view === "library" && S.librarySection === "all" &&
     !device && !status && !favorite && !source_id && !collection_id && !author && !series && !rules && !availability && !index_deleted ? q?.trim() || "" : "";
 }
@@ -5231,10 +5240,12 @@ function updateLibraryOPDSContent() {
 }
 function searchLibraryOPDS(retry = false) {
   const query = libraryOPDSQuery();
+  const shelf = opdsShelf(), shelfKey = opdsShelfKey(shelf);
   const grouped = groupedOPDS();
   const confirmed = grouped || emptyCatalogFilter === queryString(S.filter);
-  const sources = query && runeLength(query) <= 256 && confirmed
+  const eligible = opdsAvailable() && (query || shelf?.query) && runeLength(query) <= 256 && confirmed
     ? S.sources.filter(source => source.kind === "opds" && source.enabled) : [];
+  const sources = shelf ? eligible.slice(0, opdsShelfCatalogLimit) : eligible;
   if (!sources.length) {
     if (libraryOPDS && (libraryOPDS.query !== query || !emptyCatalogFilter || confirmed)) {
       stopLibraryOPDS();
@@ -5243,7 +5254,7 @@ function searchLibraryOPDS(retry = false) {
     return;
   }
   const account = grouped ? androidSearchAccount() : null;
-  const key = JSON.stringify([query, grouped ? account : serverVisible(), sources.map(source => [source.id, source.name, source.url])]);
+  const key = JSON.stringify([query, grouped ? account : serverVisible(), shelfKey, sources.map(source => [source.id, source.name, source.url])]);
   let search = libraryOPDS;
   const same = search?.key === key;
   if (same) {
@@ -5251,68 +5262,135 @@ function searchLibraryOPDS(retry = false) {
   } else {
     stopLibraryOPDS();
     const results = sources.map(source => ({ source, mode: "books", feed: null, failed: false }));
-    search = libraryOPDS = { query, key, account, controller: new AbortController(), results };
+    const filter = shelf?.query ? opdsShelfRules(parseQuery(shelf.query), S.filter) : null;
+    search = libraryOPDS = { query, key, account, shelfKey, filter, grouped, controller: new AbortController(), results,
+      limitedSources: sources.length < eligible.length };
   }
-  const { controller, results } = search;
+  const { results } = search;
   const queue = retry && same ? results.filter((result) => result.failed) : [...results];
   if (!queue.length) return;
   search.loading = true;
   updateLibraryOPDSContent();
-  const active = () => libraryOPDS === search && query === libraryOPDSQuery() &&
-    (!grouped || account === androidSearchAccount()) && !controller.signal.aborted;
   async function searchSources() {
-    while (queue.length && active()) {
+    while (queue.length && activeLibraryOPDS(search)) {
       const result = queue.shift();
-      result.failed = false;
-      try {
-        const find = () => fetchOPDS(result.source.id, { query, mode: result.mode }, controller.signal);
-        let feed = await find();
-        if (active() && !feed.entries?.length && feed.search_modes?.includes("authors")) {
-          result.mode = "authors";
-          feed = await find();
-        }
-        const entries = feed.entries || [];
-        const links = opdsSections(feed);
-        if (grouped && entries.length + links.length <= opdsPageSize) {
-          const size = new TextEncoder().encode(JSON.stringify(feed)).byteLength;
-          if (size + (search.firstPageSize || 0) <= 512 * 1024) {
-            result.firstPage = feed;
-            search.firstPageSize = size + (search.firstPageSize || 0);
-          }
-        }
-        result.feed = { entries: entries.slice(0, opdsSearchPreviewSize), links: links.slice(0, opdsSearchPreviewSize),
-          more: !!feed.next || entries.length > opdsSearchPreviewSize || links.length > opdsSearchPreviewSize };
-      } catch {
-        result.failed = true;
-      }
-      if (active()) updateLibraryOPDSContent();
+      await loadLibraryOPDSResult(search, result, result.request || { query });
     }
   }
-  void Promise.all(queue.slice(0, 3).map(searchSources)).then(() => {
-    if (!active()) return;
+  void Promise.all(queue.slice(0, opdsSearchWorkers).map(searchSources)).then(() => {
+    if (!activeLibraryOPDS(search)) return;
     search.loading = false;
     updateLibraryOPDSContent();
   });
 }
+function activeLibraryOPDS(search) {
+  return libraryOPDS === search && opdsAvailable() && !search.controller.signal.aborted && search.query === libraryOPDSQuery() &&
+    search.shelfKey === opdsShelfKey(opdsShelf()) && (!search.grouped || search.account === androidSearchAccount());
+}
+async function loadLibraryOPDSResult(search, result, request) {
+  const { controller, grouped, filter } = search;
+  result.pending = true;
+  result.failed = false;
+  result.request = request;
+  updateLibraryOPDSContent();
+  try {
+    const find = () => fetchOPDS(result.source.id, { ...request, mode: result.mode }, controller.signal);
+    let feed = await find();
+    if (!activeLibraryOPDS(search)) return;
+    if (request.query && !feed.entries?.length && result.mode === "books" && feed.search_modes?.includes("authors")) {
+      result.mode = "authors";
+      feed = await find();
+      if (!activeLibraryOPDS(search)) return;
+    }
+    const entries = feed.entries || [];
+    const links = opdsSections(feed);
+    if (filter) {
+      result.feed = filterLibraryOPDSShelfPage(search, result, feed, entries, links);
+      result.page = (result.page || 0) + 1;
+    } else {
+      if (grouped && entries.length + links.length <= opdsPageSize) {
+        const size = new TextEncoder().encode(JSON.stringify(feed)).byteLength;
+        if (size + (search.firstPageSize || 0) <= 512 * 1024) {
+          result.firstPage = feed;
+          search.firstPageSize = size + (search.firstPageSize || 0);
+        }
+      }
+      result.feed = { entries: entries.slice(0, opdsSearchPreviewSize), links: links.slice(0, opdsSearchPreviewSize),
+        more: !!feed.next || entries.length > opdsSearchPreviewSize || links.length > opdsSearchPreviewSize };
+    }
+  } catch {
+    if (activeLibraryOPDS(search)) result.failed = true;
+  } finally {
+    result.pending = false;
+    if (activeLibraryOPDS(search)) updateLibraryOPDSContent();
+  }
+}
+function filterLibraryOPDSShelfPage(search, result, feed, records, sections) {
+  const missing = new Set();
+  const entries = [], links = [];
+  const encoder = new TextEncoder();
+  let remaining = Math.floor(512 * 1024 / search.results.length);
+  let limited = records.length > opdsPageSize || sections.length > opdsSearchPreviewSize;
+  function fits(item) {
+    const size = encoder.encode(JSON.stringify(item)).length;
+    if (size > remaining) {
+      limited = true;
+      return false;
+    }
+    remaining -= size;
+    return true;
+  }
+  const next = feed.next && feed.next !== feed.url && feed.next !== result.request.url && fits(feed.next) ? feed.next : "";
+  const previous = feed.links?.find(({ rel }) => (rel || "").split(/\s+/).some((part) => part === "prev" || part === "previous"))?.url;
+  for (const record of records.slice(0, opdsPageSize)) {
+    const variants = (record.links || []).filter((link) => link.format && search.filter.matches(record, link, result.source.id, missing));
+    if (variants.length) {
+      const item = { ...record, links: variants };
+      if (fits(item)) entries.push(item);
+    }
+  }
+  for (const section of sections.slice(0, opdsSearchPreviewSize)) if (fits(section)) links.push(section);
+  return { entries, links, next, previous: previous && fits(previous) ? previous : "", limited, missing };
+}
+
+function shelfOPDSResult(search, element) {
+  if (!search?.filter || !activeLibraryOPDS(search)) return null;
+  const result = search.results.find(({ source }) => source.id === element.dataset.opdsSource);
+  return result && Number(element.dataset.opdsShelfPage) === (result.page || 0) ? result : null;
+}
+const opdsSlotsFull = (search) => search.results.filter(({ pending }) => pending).length >= opdsRequestLimit;
+async function followShelfOPDS(element, retry = false) {
+  const search = libraryOPDS;
+  const result = shelfOPDSResult(search, element);
+  if (!result || result.pending || opdsSlotsFull(search)) return;
+  // При ошибке повторяем только страницу этого каталога.
+  const request = retry ? result.request : { url: element.dataset.url || "" };
+  if (!request) return;
+  return loadLibraryOPDSResult(search, result, request);
+}
 function libraryOPDSHTML() {
   const search = libraryOPDS;
   const grouped = groupedOPDS();
-  if (!search || search.query !== libraryOPDSQuery() ||
+  if (!search || !activeLibraryOPDS(search) ||
     (grouped ? search.account !== androidSearchAccount() : emptyCatalogFilter !== queryString(S.filter))) return "";
   const waitingForDevice = grouped && !androidLibrarySearch.groups[0].ready;
+  const waitingMessage = tr("Ждём книги на устройстве…", "Waiting for books on this device…");
+  const scoped = !!search.filter, opdsBusy = scoped && opdsSlotsFull(search);
   const localISBN = new Set(grouped ? androidSearchBooks(androidLibrarySearch).flat().map((book) => isbnSearchKey(book.metadata)).filter(Boolean) : []);
   const seenEntries = new Set();
   const seenURLs = new Set();
-  const found = search.results.flatMap(({ source, feed, mode }) => {
-    if (!feed) return [];
-    const origin = `data-opds-source="${esc(source.id)}" data-mode="${mode}"`;
+  const found = search.results.flatMap(({ source, feed, mode, failed, pending, page, request }) => {
+    if (!scoped && !feed) return [];
+    const origin = `data-opds-source="${esc(source.id)}" data-mode="${mode}"${scoped ? ` data-opds-shelf-page="${page || 0}"` : ""}`;
+    const navigation = origin + (scoped && (pending || opdsBusy) ? " disabled" : "");
     const books = waitingForDevice ? "" : opdsBooksHTML(source.id, feed, origin, 0, grouped ? (entry) => {
       const { language, genres } = entry.metadata || {};
-      if (S.filter.language?.length && language && !S.filter.language.includes(language) ||
+      if (!scoped && (S.filter.language?.length && language && !S.filter.language.includes(language) ||
         S.filter.genre?.length && genres?.length && !genres.some((genre) => S.filter.genre.includes(genre)) ||
-        S.filter.format?.length && !entry.links?.some((link) => S.filter.format.includes(link.format))) return false;
+        S.filter.format?.length && !entry.links?.some((link) => S.filter.format.includes(link.format)))) return false;
       const key = entry.key ? JSON.stringify([source.id, entry.key]) : "";
-      const url = entry.location?.url || entry.links?.find((link) => link.format)?.url;
+      const firstLink = entry.links?.find((link) => link.format)?.url;
+      const url = scoped ? firstLink : entry.location?.url || firstLink;
       const isbn = isbnSearchKey(entry.metadata);
       if (seenEntries.has(key) || seenURLs.has(url) || localISBN.has(isbn)) return false;
       if (key) seenEntries.add(key);
@@ -5320,14 +5398,41 @@ function libraryOPDSHTML() {
       if (isbn) localISBN.add(isbn);
       return true;
     } : undefined);
-    const sections = feed.links.map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section"), "folder", "small outline", origin));
+    const sections = (feed?.links || []).map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section"), "folder", "small outline", navigation));
+    if (scoped) {
+      if (request?.url || request?.query) sections.push(btn("opds-shelf-root", tr("К началу каталога", "Back to catalog start"), "left", "small ghost", navigation));
+      if (feed?.previous) sections.push(opdsLink({ url: feed.previous }, tr("Предыдущая страница", "Previous page"), "left", "small outline", navigation));
+      if (feed?.next) sections.push(opdsLink({ url: feed.next }, tr("Следующая страница", "Next page"), "right", "small outline", navigation));
+      if (feed?.limited) sections.push(btn("browse-opds", tr("Открыть каталог", "Open catalog"), "book", "small ghost", `data-id="${esc(source.id)}"`));
+      if (failed) sections.push(btn("opds-shelf-retry", tr("Повторить", "Retry"), "refresh", "small outline", navigation));
+      const loading = pending || !feed && !failed;
+      const waiting = waitingForDevice && !!feed?.entries.length;
+      const status = loading ? tr("Загружаем страницу…", "Loading page…")
+        : failed ? tr("Не удалось загрузить страницу.", "Could not load the page.")
+        : waiting ? waitingMessage
+        : feed?.limited ? tr("Показана часть страницы каталога.", "Showing part of the catalog page.")
+        : !books ? tr("На этой странице совпадений нет.", "No matches on this page.") : "";
+      return [`<section class="panel stack" aria-busy="${loading || waiting}"><h3>${esc(source.name)}</h3>
+        ${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${books}
+        ${sections.length ? `<div class="row wrap">${sections.join("")}</div>` : ""}</section>`];
+    }
     if (!books && !sections.length) return [];
     const more = feed.more ? btn("opds-show-search", tr("Все результаты каталога", "All catalog results"), "right", "small ghost", origin) : "";
     return [`<section class="panel stack"><h3>${esc(source.name)}</h3>${books}${sections.length || more ? `<div class="row wrap">${sections.join("")}${more}</div>` : ""}</section>`];
   });
+  if (search.filter) {
+    const labels = { ...ruleFieldLabels(tr), collection_id: tr("Полка", "Shelf"), rules: tr("Условия полки", "Shelf rules"),
+      q: tr("Сохранённый запрос", "Saved search"),
+      series_author: tr("Автор серии", "Series author"), series_language: tr("Язык серии", "Series language"),
+      series_group: tr("Группа серии", "Series group"), hidden_copies: tr("Скрытые копии", "Hidden copies") };
+    const unavailable = new Set([...search.filter.unsupported, ...search.results.flatMap(({ feed }) => [...(feed?.missing || [])])]);
+    const warning = unavailable.size ? `<p class="muted" role="status">${esc(tr("В OPDS нельзя проверить некоторые условия", "Some conditions could not be checked in OPDS"))}: ${esc([...unavailable].map((field) => labels[field] || field).join(", "))}</p>` : "";
+    const limit = search.limitedSources ? `<p class="muted">${esc(tr("Проверена часть каталогов.", "Only some catalogs were checked."))}</p>` : "";
+    return `<section class="library-opds stack"><h2>OPDS</h2>${warning}${limit}${found.join("")}</section>`;
+  }
   const failed = search.results.filter(result => result.failed).map(result => result.source.name);
   const status = waitingForDevice && search.results.some(({ feed }) => feed?.entries.length)
-    ? tr("Ждём книги на устройстве…", "Waiting for books on this device…")
+    ? waitingMessage
     : search.loading ? tr("Ищем в подключённых OPDS…", "Searching connected OPDS catalogs…")
     : !found.length && failed.length < search.results.length ? tr("В проверенных OPDS совпадений нет.", "No matches in the OPDS catalogs checked.") : "";
   const warning = failed.length && !search.loading ? `<p class="muted">${esc(tr("Не удалось проверить", "Could not check"))}: ${esc(failed.join(", "))} ${btn("opds-search-retry", tr("Повторить", "Retry"), "refresh", "small ghost")}</p>` : "";
@@ -9392,12 +9497,17 @@ async function action(name, el, event) {
       if (groupedOPDS()) return searchLibraryOPDS(true);
       stopLibraryOPDS();
       return searchLibraryOPDS();
+    case "opds-shelf-root":
+      return followShelfOPDS(el);
+    case "opds-shelf-retry":
+      return followShelfOPDS(el, true);
     case "opds-show-search": {
       const id = el.dataset.opdsSource;
       const firstPage = groupedOPDS() ? libraryOPDS?.results.find((result) => result.source.id === id)?.firstPage : undefined;
       return browseOPDS(id, { query: libraryOPDSQuery(), mode: el.dataset.mode }, [], firstPage);
     }
     case "opds-link": {
+      if (el.dataset.opdsShelfPage !== undefined) return followShelfOPDS(el);
       if (el.dataset.opdsSource) {
         const query = libraryOPDSQuery();
         const mode = el.dataset.mode;
@@ -9444,6 +9554,7 @@ async function action(name, el, event) {
       const search = el.dataset.opdsSource ? libraryOPDS : null;
       const discovery = el.dataset.opdsDiscovery ? discoveryLanes.get("opds") : null;
       if (el.dataset.opdsDiscovery && (!discovery?.available || el.dataset.opdsDiscovery !== discovery.seed)) return;
+      if (el.dataset.opdsShelfPage !== undefined && !shelfOPDSResult(search, el)) return;
       const catalog = discovery || (el.dataset.opdsSource ? search?.results.find(({ source }) => source.id === el.dataset.opdsSource) : S.opds);
       const startingView = S.view;
       const entry = (discovery?.items || catalog?.feed?.entries)?.[Number(el.dataset.index)];

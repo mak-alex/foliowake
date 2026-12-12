@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { opdsShelfRules } from "../static/advanced-filter.js";
 import {
   escapeHTML,
   queryString,
@@ -70,4 +71,70 @@ test("позиции GUI и TUI используют одинаковые Unicod
   assert.equal(runeLength(text), 5);
   assert.equal(utf16Offset(text, 3), 4);
   assert.equal(text.slice(utf16Offset(text, 3)), "𝄞я");
+});
+
+test("умная полка проверяет каждый формат OPDS и сохраняет смысл ИЛИ и НЕ", () => {
+  const eq = (field, value) => ({ op: "eq", field, value });
+  const book = { metadata: { title: "Лесные истории", authors: ["Иван Сергеев"], year: "1992" } };
+  const rules = { op: "and", children: [
+    eq("format", "epub"),
+    { op: "range", field: "year", min: 1990, max: 2000 },
+    { op: "or", children: [{ op: "match", field: "author", value: "серг Ива" }, eq("favorite", true)] },
+  ] };
+  const evaluator = opdsShelfRules({ rules: JSON.stringify(rules), format: ["epub", "pdf"] }, {});
+  assert.deepEqual([...evaluator.unsupported], ["favorite"]);
+  assert.equal(evaluator.matches(book, { format: "epub" }, "source", new Set()), true);
+  assert.equal(evaluator.matches(book, { format: "pdf" }, "source", new Set()), false);
+  assert.equal(evaluator.matches({ metadata: { year: "1992" } }, { format: "epub" }, "source", new Set()), false);
+
+  const excluded = opdsShelfRules({ rules: JSON.stringify({ op: "not", children: [eq("language", "ru")] }) }, {});
+  const missing = new Set();
+  assert.equal(excluded.matches(book, { format: "epub" }, "source", missing), false);
+  assert.deepEqual([...missing], ["language"]);
+  assert.equal(excluded.matches({ metadata: { language: "en" } }, { format: "epub" }, "source", new Set()), true);
+  const nested = opdsShelfRules({ collection_id: "other-shelf" }, { collection_id: "open-shelf" });
+  assert.deepEqual([...nested.unsupported], ["collection_id"]);
+  assert.equal(nested.matches(book, { format: "epub" }, "source", new Set()), false);
+
+  const savedFilter = opdsShelfRules({ q: "лесные", format: ["epub"] }, { q: "серг", format: ["pdf"] });
+  assert.equal(savedFilter.matches(book, { format: "pdf" }, "source", new Set()), false);
+  const savedQuery = opdsShelfRules({ q: "лесные" }, { q: "серг" });
+  assert.equal(savedQuery.matches(book, { format: "epub" }, "source", new Set()), true);
+  assert.equal(savedQuery.matches({ metadata: { title: "Лесные истории" } }, { format: "epub" }, "source", new Set()), false);
+});
+
+test("поиск на умной полке OPDS снимает диакритику только с латинских букв", () => {
+  const matches = (query, title) => opdsShelfRules({ rules: JSON.stringify({ op: "match", field: "title", value: query }) }, {})
+    .matches({ metadata: { title } }, { format: "epub" }, "source", new Set());
+  assert.equal(matches("miserables sot", "Les Mise\u0301rables Sột"), true);
+  assert.equal(matches("елка", "Ёлка"), false);
+  assert.equal(matches("αλφα", "άλφα"), false);
+  assert.equal(matches("istanbul", "İstanbul"), true);
+});
+
+test("сохранённый запрос OPDS обрабатывает ограниченную опечатку и раскладку", () => {
+  const matches = (query, title) => opdsShelfRules({ q: query }, {}).matches({ metadata: { title } }, { format: "epub" }, "source", new Set());
+  for (const query of ["cmoet", "comt", "comat", "comett", "сщьуе"]) assert.equal(matches(query, "Comet"), true, query);
+  assert.equal(matches("rjvtnf", "Комета"), true);
+  assert.equal(matches("Қазақтсан", "Қазақстан"), true);
+  assert.equal(matches("И проснетс", "И проснётся"), true);
+  assert.equal(matches("miserables", "Les Misérables"), true);
+  assert.equal(matches("octem", "Comet"), false);
+  assert.equal(matches("cm", "Comet"), false);
+  const scoped = opdsShelfRules({ q: "cmoet", format: ["epub"] }, {});
+  assert.equal(scoped.matches({ metadata: { title: "Comet" } }, { format: "pdf" }, "source", new Set()), false);
+  const missing = new Set();
+  assert.equal(scoped.matches({}, { format: "epub" }, "source", missing), false);
+  assert.deepEqual([...missing], ["q"]);
+});
+
+test("OPDS проверяет известную доступность и отмечает отсутствующую", () => {
+  const rule = { op: "not", children: [{ op: "eq", field: "availability", value: "present" }] };
+  const scoped = opdsShelfRules({ rules: JSON.stringify(rule) }, {});
+  const missing = new Set();
+  assert.equal(scoped.matches({ availability: "remote" }, { format: "epub" }, "source", missing), true);
+  assert.equal(scoped.matches({ availability: "present" }, { format: "epub" }, "source", missing), false);
+  assert.equal(scoped.matches({}, { format: "epub" }, "source", missing), false);
+  assert.deepEqual([...scoped.unsupported], []);
+  assert.deepEqual([...missing], ["availability"]);
 });

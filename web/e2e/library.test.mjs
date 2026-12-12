@@ -4010,6 +4010,166 @@ test("browser-android-grouped-search Поиск отделяет устройс�
   await network.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
 });
 
+test("browser-android-shelf-opds OPDS проверяет правила полки и не ждёт серверную группу", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const regular = { id: "1".repeat(32), name: "Обычная полка OPDS" };
+  const smart = { id: "2".repeat(32), name: "Умная полка OPDS", query: "q=" + encodeURIComponent("Катаолг") + "&rules=" + encodeURIComponent(JSON.stringify({
+    op: "and", children: [{ op: "eq", field: "format", value: "epub" },
+      { op: "or", children: [{ op: "match", field: "title", value: "Каталог" }, { op: "eq", field: "favorite", value: true }] }],
+  })) };
+  const source = { id: "opds-shelf-fixture", kind: "opds", name: "Образец OPDS", enabled: true, url: "https://catalog.example.test/opds" };
+  const slowSource = { ...source, id: "opds-shelf-slow", name: "Медленный каталог", url: "https://second.example.test/opds" };
+  const book = { id: "3".repeat(32), format: "epub", downloaded: true, availability: "present",
+    metadata: { title: "Сохранённая книга", isbn: "9780306406157" } };
+  const remote = { ...book, id: "4".repeat(32), downloaded: false, metadata: { title: "Ответ домашнего сервера" } };
+  const entry = (id, title, formats, isbn) => ({ key: id, metadata: { title, isbn },
+    links: formats.map((format) => ({ format, url: `${source.url}/${id}.${format}` })) });
+  const next = source.url + "?page=2", late = source.url + "?page=3";
+  const slowNext = slowSource.url + "?page=2";
+  const started = Promise.withResolvers(), firstPage = Promise.withResolvers(), home = Promise.withResolvers();
+  const devicePage = Promise.withResolvers();
+  const slowPage = Promise.withResolvers();
+  const lateStarted = Promise.withResolvers(), latePage = Promise.withResolvers(), lateFinished = Promise.withResolvers();
+  const downloaded = Promise.withResolvers();
+  let pageTwo = 0, slowPageTwo = 0, browses = 0, failedDevice = false;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, auth_mode: "account",
+      opds_available: true, downloaded: 1, offline_writes: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: [regular, smart] } });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [source, slowSource] } });
+    if (pathname === "/api/v1/books" && searchParams.has("collection_id")) {
+      if (searchParams.get("search_scope") === "device") {
+        if (searchParams.get("q") && !failedDevice) {
+          failedDevice = true;
+          return route.fulfill({ status: 500, json: { error: "Не удалось открыть локальную полку" } });
+        }
+        if (searchParams.get("collection_id") === smart.id) await devicePage.promise;
+        return route.fulfill({ json: { items: [book], total: 1, on_device_ids: [book.id] } });
+      }
+      if (searchParams.get("collection_id") === smart.id) await home.promise;
+      return route.fulfill({ json: { items: [remote], total: 1 } }).catch(() => {});
+    }
+    if (pathname === `/api/v1/sources/${source.id}/acquire`) {
+      downloaded.resolve(route.request().postDataJSON());
+      return route.fulfill({ json: book });
+    }
+    if (pathname === `/api/v1/sources/${slowSource.id}/browse`) {
+      browses++;
+      if (searchParams.has("q")) return route.fulfill({ json: { entries: [] } }).catch(() => {});
+      if (searchParams.get("url") === slowNext) {
+        if (++slowPageTwo === 1) return route.fulfill({ status: 504, json: { error: "Каталог не успел ответить" } });
+        return route.fulfill({ json: { url: slowNext, entries: [entry("slow-second", "Каталог B после повтора", ["epub"])] } });
+      }
+      await slowPage.promise;
+      return route.fulfill({ json: { url: slowSource.url, next: slowNext,
+        entries: [entry("slow-first", "Каталог B, первая страница", ["epub"])] } }).catch(() => {});
+    }
+    if (pathname === `/api/v1/sources/${source.id}/browse`) {
+      browses++;
+      if (searchParams.get("q") === "Отдельный запрос") {
+        return route.fulfill({ json: { entries: [entry("query", "Ответ по запросу", ["pdf"])] } });
+      }
+      assert.equal(searchParams.has("q"), false, "Условия полки остаются на устройстве");
+      const url = searchParams.get("url");
+      if (!url) {
+        started.resolve();
+        await firstPage.promise;
+        return route.fulfill({ json: { url: source.url, next, entries: [
+          entry("matching", "Каталог с EPUB и PDF", ["pdf", "epub"]),
+          entry("copy", "Каталог с сохранённой книгой", ["epub"], book.metadata.isbn),
+          entry("pdf", "Каталог только с PDF", ["pdf"]),
+          entry("unknown", "Книга без подходящих сведений", ["epub"]),
+        ] } }).catch(() => {});
+      }
+      if (url === next) {
+        if (++pageTwo === 1) return route.fulfill({ status: 502, json: { error: "OPDS недоступен" } });
+        return route.fulfill({ json: { url, next: late, entries: [entry("second", "Каталог на второй странице", ["epub"])] } });
+      }
+      assert.equal(url, late);
+      lateStarted.resolve();
+      await latePage.promise;
+      await route.fulfill({ json: { url, entries: [entry("late", "Запоздавшая страница каталога", ["epub"])] } }).catch(() => {});
+      lateFinished.resolve();
+      return;
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const network = page.locator('[data-search-group="opds"]');
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  const nav = page.getByRole("navigation", { name: "Основные разделы" });
+  const saved = device.getByRole("row", { name: book.metadata.title, exact: true });
+  try {
+    await page.goto(android + "/#collections");
+    await page.getByRole("button", { name: regular.name, exact: true }).tap();
+    await network.getByText("Введите запрос, чтобы найти книги во внешних каталогах.", { exact: true }).waitFor();
+    assert.equal(browses, 0);
+    await nav.getByRole("button", { name: "Коллекции", exact: true }).tap();
+    await page.getByRole("button", { name: smart.name, exact: true }).tap();
+    await started.promise;
+    firstPage.resolve();
+    const match = network.locator(".opds-entry").filter({ hasText: "Каталог с EPUB и PDF" });
+    await network.getByText("Ждём книги на устройстве…", { exact: true }).waitFor();
+    assert.equal(await network.locator(".opds-entry").count(), 0);
+    devicePage.resolve();
+    await saved.waitFor();
+    assert.equal(await server.getByText(remote.metadata.title, { exact: true }).count(), 0);
+    await match.getByRole("button", { name: "Скачать EPUB", exact: true }).waitFor();
+    assert.equal(await match.getByRole("button", { name: "Скачать PDF", exact: true }).count(), 0);
+    await network.getByText(/В OPDS нельзя проверить некоторые условия.*Избранное/).waitFor();
+    assert.equal(await network.getByRole("heading", { name: /с сохранённой книгой|только с PDF|без подходящих/ }).count(), 0);
+    await match.getByRole("button", { name: "Скачать EPUB", exact: true }).tap();
+    const acquired = await downloaded.promise;
+    assert.equal(acquired.format, "epub");
+    assert.equal(acquired.location.url, source.url + "/matching.epub");
+    const preview = page.getByRole("dialog");
+    await preview.getByRole("button", { name: "Закрыть", exact: true }).tap();
+
+    await network.getByRole("button", { name: "Следующая страница", exact: true }).tap();
+    await network.getByText("Не удалось загрузить страницу.", { exact: true }).waitFor();
+    await match.waitFor();
+    await saved.waitFor();
+    await network.getByRole("button", { name: "Повторить", exact: true }).tap();
+    await network.getByRole("heading", { name: "Каталог на второй странице", exact: true }).waitFor();
+    assert.equal(await network.locator("section[aria-busy=true]").getByText("Медленный каталог", { exact: true }).count(), 1);
+    await network.getByRole("button", { name: "Следующая страница", exact: true }).tap();
+    await lateStarted.promise;
+    slowPage.resolve();
+    const secondCatalog = network.locator("section.panel").filter({ has: page.getByRole("heading", { name: slowSource.name, exact: true }) });
+    await secondCatalog.getByRole("heading", { name: "Каталог B, первая страница", exact: true }).waitFor();
+    const nextInSecond = secondCatalog.getByRole("button", { name: "Следующая страница", exact: true });
+    assert.equal(await nextInSecond.isEnabled(), true, "Медленная страница A не блокирует B");
+    await nextInSecond.tap();
+    await secondCatalog.getByText("Не удалось загрузить страницу.", { exact: true }).waitFor();
+    await secondCatalog.getByRole("button", { name: "Повторить", exact: true }).tap();
+    await secondCatalog.getByRole("heading", { name: "Каталог B после повтора", exact: true }).waitFor();
+    assert.equal(await secondCatalog.getByRole("heading", { name: "Каталог B, первая страница", exact: true }).count(), 0);
+    await nav.getByRole("button", { name: "Коллекции", exact: true }).tap();
+    await page.getByRole("button", { name: regular.name, exact: true }).tap();
+    await catalogSearch(page).fill("Отдельный запрос");
+    await network.getByRole("heading", { name: "Ответ по запросу", exact: true }).waitFor();
+    latePage.resolve();
+    await lateFinished.promise;
+    slowPage.resolve();
+    home.resolve();
+    assert.equal(await network.getByRole("heading", { name: "Запоздавшая страница каталога", exact: true }).count(), 0);
+    await device.getByText("Не удалось открыть локальную полку", { exact: true }).waitFor();
+    await server.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
+    await device.getByRole("button", { name: "Повторить", exact: true }).tap();
+    await saved.waitFor();
+    await network.getByRole("heading", { name: "Ответ по запросу", exact: true }).waitFor();
+  } finally {
+    devicePage.resolve();
+    firstPage.resolve();
+    home.resolve();
+    latePage.resolve();
+    slowPage.resolve();
+  }
+});
+
 test("browser-android-manual-shelf Ручная полка показывает сохранённые книги до ответа сервера", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin;
@@ -4077,7 +4237,7 @@ test("browser-android-manual-shelf Ручная полка показывает 
     await server.getByRole("button", { name: "Повторить", exact: true }).tap();
     await server.getByRole("row", { name: remote.metadata.title, exact: true }).waitFor();
     assert.equal(await server.locator("[data-book]").count(), 1);
-    assert.equal(await page.locator('[data-search-group="opds"]').count(), 0);
+    await page.locator('[data-search-group="opds"]').getByText("Введите запрос, чтобы найти книги во внешних каталогах.", { exact: true }).waitFor();
 
     revision++;
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
