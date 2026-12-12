@@ -388,6 +388,7 @@ func (h *handler) books(w http.ResponseWriter, r *http.Request) {
 				}
 				base.Limit = q.Limit
 				base.Offset = q.Offset
+				base.HiddenCopies = base.HiddenCopies || q.HiddenCopies
 				if q.Q != "" {
 					base.Q = strings.TrimSpace(base.Q + " " + q.Q)
 				}

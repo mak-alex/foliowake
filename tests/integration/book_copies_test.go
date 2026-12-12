@@ -187,6 +187,10 @@ func TestHiddenCopyIsOmittedFromTextAndNextVolumeButRemainsOnShelf(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	smartShelf, err := app.Catalog.SaveCollection(ctx, catalog.Collection{Name: "Умная полка", Query: "format=txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := app.Catalog.AddToCollection(ctx, shelf.ID, []string{hidden}); err != nil {
 		t.Fatal(err)
 	}
@@ -196,12 +200,18 @@ func TestHiddenCopyIsOmittedFromTextAndNextVolumeButRemainsOnShelf(t *testing.T)
 	if err := app.Catalog.SetCopyHidden(ctx, hidden, true); err != nil {
 		t.Fatal(err)
 	}
+	handler := httpapi.New(app)
+	var filtered catalog.Page[catalog.Record]
+	decodeResponse(t, apiRequest(t, handler, http.MethodGet, "/api/v1/books?collection_id="+smartShelf.ID+"&hidden_copies=true", nil), &filtered)
+	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].ID != hidden {
+		t.Fatalf("умная полка потеряла фильтр скрытых копий: %+v", filtered)
+	}
 	targets, err := app.Catalog.TextTargets(ctx, catalog.TextScope{}, nil, []string{"txt"}, 10)
 	if err != nil || len(targets) != 2 || slices.ContainsFunc(targets, func(target catalog.TextTarget) bool { return target.ID == hidden }) {
 		t.Fatalf("скрытая запись попала в общий обход: %+v, %v", targets, err)
 	}
 	var task jobs.Snapshot
-	decodeResponse(t, apiRequest(t, httpapi.New(app), http.MethodPost, "/api/v1/text-index", map[string]any{"book_ids": ids}), &task)
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, "/api/v1/text-index", map[string]any{"book_ids": ids}), &task)
 	if done := awaitJob(t, app, task); done.State != "completed" {
 		t.Fatal(done)
 	}
