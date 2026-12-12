@@ -10,6 +10,10 @@ mkdir -p "$profile"
 if [ ! -f "$state/bind" ] || [ -n "${foliowake_bind:-}" ]; then
     printf '%s\n' "${foliowake_bind:-}" > "$state/bind"
 fi
+case "${foliowake_lan_web:-}" in
+    on) touch "$state/lan-web" ;;
+    off) rm -f "$state/lan-web" ;;
+esac
 if [ -n "${foliowake_web_host:-}" ]; then
     printf '%s\n' "$foliowake_web_host" > "$state/web-host"
 fi

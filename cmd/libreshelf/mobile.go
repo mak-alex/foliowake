@@ -11,7 +11,7 @@ import (
 	"libreshelf/service"
 )
 
-func serveMobile(ctx context.Context, app *service.App, address, apk string, browser *mobilehost.BrowserCertificate) error {
+func serveMobile(ctx context.Context, app *service.App, address, apk string, browser *mobilehost.BrowserCertificate, lanWeb bool) error {
 	if address == "" {
 		address = "0.0.0.0:7410"
 	}
@@ -24,7 +24,7 @@ func serveMobile(ctx context.Context, app *service.App, address, apk string, bro
 	}
 	host := mobilehost.New(ctx, app, apk, browser)
 	defer host.Close()
-	status, err := host.Start(listen.Addr().String(), int(listen.Port()))
+	status, err := host.StartWithLANReader(listen.Addr().String(), int(listen.Port()), lanWeb)
 	if err != nil {
 		return err
 	}

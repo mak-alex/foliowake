@@ -113,12 +113,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool) http.H
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)
 	mux.HandleFunc("POST /api/v1/reader/{session}/locate", h.locateAnnotation)
-	mux.HandleFunc("DELETE /api/v1/reader/{session}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := h.readerSession(r); err == nil {
-			app.Reader.CloseSession(r.PathValue("session"))
-		}
-		respond(w, map[string]bool{"ok": true})
-	})
+	mux.HandleFunc("DELETE /api/v1/reader/{session}", h.closeReader)
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
 		value, err := app.Facets(r.Context())
 		result(w, value, err)
@@ -210,12 +205,16 @@ type handler struct {
 	throttle profileThrottle
 }
 
+func setSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'")
+}
+
 func (h *handler) protect(next *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'")
+		setSecurityHeaders(w)
 		if h.mobile && !localNetworkPeer(r) {
 			http.Error(w, "Доступ разрешён только из локальной сети", http.StatusForbidden)
 			return
@@ -454,6 +453,10 @@ func (h *handler) cover(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	writeCover(w, data, mime)
+}
+
+func writeCover(w http.ResponseWriter, data []byte, mime string) {
 	w.Header().Set("Content-Type", mime)
 	if mime == "image/svg+xml" {
 		w.Header().Set("Cache-Control", "no-store")
@@ -499,6 +502,13 @@ func (h *handler) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, prepared.Path)
 }
+func (h *handler) closeReader(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.readerSession(r); err == nil {
+		h.app.Reader.CloseSession(r.PathValue("session"))
+	}
+	respond(w, map[string]bool{"ok": true})
+}
+
 func (h *handler) readerSession(r *http.Request) (*reader.Session, error) {
 	session, err := h.app.Reader.Get(r.PathValue("session"))
 	if err == nil && session.ProfileID != catalog.ProfileID(r.Context()) {

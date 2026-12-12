@@ -62,6 +62,23 @@ validate_settings() {
         report_error 'Укажите частный IPv4-адрес NAS (например, 192.168.1.10) или оставьте поле пустым.'
         return 1
     fi
+    case "${foliowake_lan_web:-}" in
+        ''|off) ;;
+        on)
+            reader_bind=${foliowake_bind:-}
+            if [ -z "$reader_bind" ] && [ -n "${SYNOPKG_PKGVAR:-}" ] && [ -r "$SYNOPKG_PKGVAR/bind" ]; then
+                reader_bind="$(cat "$SYNOPKG_PKGVAR/bind")"
+            fi
+            if [ -z "$reader_bind" ] || ! valid_bind "$reader_bind"; then
+                report_error 'Для локальной веб-читалки укажите частный IPv4-адрес NAS.'
+                return 1
+            fi
+            ;;
+        *)
+            report_error 'Выберите режим веб-читалки из списка.'
+            return 1
+            ;;
+    esac
     if ! valid_web_host "${foliowake_web_host:-}"; then
         report_error 'Введите DNS-имя браузерного HTTPS без схемы и порта, например library.example.net.'
         return 1

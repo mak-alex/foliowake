@@ -67,18 +67,19 @@ func (s *readerSession) serveOPDS(w http.ResponseWriter, r *http.Request) bool {
 			input = bytes.NewReader(body)
 		}
 		remote, err := s.newRequest(ctx, r.Method, r.URL.Path, r.URL.RawQuery, input)
-		if err != nil {
-			offlineError(w, http.StatusBadRequest, "invalid_request", "Не удалось подготовить запрос OPDS")
-			return true
-		}
-		remote.Header.Set("X-LibreShelf-Client", "android")
-		if acquire {
-			remote.Header.Set("Content-Type", "application/json")
-		}
-		reply, err := s.opdsHome.Do(remote)
 		if err == nil {
-			defer reply.Body.Close()
-			s.forwardOPDSReply(w, r, reply, acquire)
+			remote.Header.Set("X-LibreShelf-Client", "android")
+			if acquire {
+				remote.Header.Set("Content-Type", "application/json")
+			}
+			reply, err := s.opdsHome.Do(remote)
+			if err == nil {
+				defer reply.Body.Close()
+				s.forwardOPDSReply(w, r, reply, acquire)
+				return true
+			}
+		} else if !isLegacyHTTPConnectionError(err) {
+			offlineError(w, http.StatusBadRequest, "invalid_request", "Не удалось подготовить запрос OPDS")
 			return true
 		}
 		if ctx.Err() != nil {

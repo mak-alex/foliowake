@@ -195,7 +195,12 @@ func (m *Server) token() (string, error) {
 }
 
 // Start открывает локальный адрес с сохранённым токеном подключённых устройств.
-func (m *Server) Start(address string, port int) (_ Status, err error) {
+func (m *Server) Start(address string, port int) (Status, error) {
+	return m.StartWithLANReader(address, port, false)
+}
+
+// StartWithLANReader дополнительно включает гостевое чтение на HTTP-слушателе.
+func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ Status, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer func() {
@@ -213,6 +218,13 @@ func (m *Server) Start(address string, port int) (_ Status, err error) {
 	if port < 0 || port > 65535 {
 		return Status{}, errors.New("порт должен быть в диапазоне 0–65535")
 	}
+	var subnet netip.Prefix
+	if lanWeb {
+		subnet, err = connectedLANPrefix(address)
+		if err != nil {
+			return Status{}, err
+		}
+	}
 	var config net.ListenConfig
 	listener, err := config.Listen(m.ctx, "tcp4", net.JoinHostPort(address, strconv.Itoa(port)))
 	if err != nil {
@@ -226,8 +238,25 @@ func (m *Server) Start(address string, port int) (_ Status, err error) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	active := &mobileListener{listener: listener, cancel: cancel, token: token, done: make(chan struct{})}
 	active.server = &http.Server{
-		Handler: httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk), BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
+	}
+	protected := httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk)
+	var guest http.Handler
+	if lanWeb {
+		bound := listener.Addr().(*net.TCPAddr).AddrPort()
+		guest = httpapi.NewLANReader(m.app, bound, subnet, m.apk)
+		active.browserURL = "http://" + bound.String()
+	}
+	active.server.Handler = protected
+	if guest != nil {
+		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil {
+				guest.ServeHTTP(w, r)
+				return
+			}
+			protected.ServeHTTP(w, r)
+		})
 	}
 	m.active, m.done, m.lastError = active, active.done, ""
 	// Защищённый вход под учётной записью не меняет адрес для прежних устройств.
@@ -243,7 +272,10 @@ func (m *Server) Start(address string, port int) (_ Status, err error) {
 		active.fingerprint = pin
 		certificateDigest := sha256.Sum256(certificate.Certificate[0])
 		active.certificateSHA256 = hex.EncodeToString(certificateDigest[:])
-		active.server.Handler = httpapi.WithMobileOwnerProof(active.server.Handler, token, pin)
+		protected = httpapi.WithMobileOwnerProof(protected, token, pin)
+		if guest == nil {
+			active.server.Handler = protected
+		}
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
 		if m.browser != nil {
 			active.browserURL = "https://" + net.JoinHostPort(m.browser.host, strconv.Itoa(active.secureListener.Addr().(*net.TCPAddr).Port))

@@ -29,6 +29,90 @@ before(async () => {
   });
 });
 
+test("browser-lan-reader Домашний каталог и читалка работают без входа и записей на сервер", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const owner = new URL(page.url()).origin;
+  const title = "Книга в домашней сети";
+  const chapter = "Дальний берег";
+  const passage = "На горизонте зажёгся маяк.";
+  const path = join(temp, `${title}.fb2`);
+  await writeFile(path, `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf_adventure</genre><book-title>${title}</book-title><lang>ru</lang></title-info></description><body><section><title><p>Первый раздел</p></title><p>Пролог.</p></section><section><title><p>${chapter}</p></title><p>${passage}</p></section></body></FictionBook>`);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  const id = await (await findBook(page, title)).getAttribute("data-book");
+  const guest = "http://foliowake-dsm.invalid";
+  const denied = [], withCredentials = [];
+  const reads = /^\/api\/v1\/(?:settings(?:\/schema)?|sources|facets|books(?:\/[a-f0-9]{32}(?:\/(?:cover|excerpt))?)?|reader\/[^/]+\/(?:chapters|resources|pages|search)(?:\/.*)?)$/;
+  await page.route(guest + "/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path.startsWith("/downloads/")) {
+      denied.push(`${method} ${path}`);
+      return route.fulfill({ status: 403 });
+    }
+    if (path.startsWith("/api/v1/")) {
+      if (request.headers().authorization || request.headers().cookie) withCredentials.push(path);
+      const allowed = method === "GET" && reads.test(path) || method === "POST" && path === `/api/v1/books/${id}/open` ||
+        method === "DELETE" && /^\/api\/v1\/reader\/[^/]+$/.test(path);
+      if (!allowed) {
+        denied.push(`${method} ${path}`);
+        return route.fulfill({ status: 403, json: { error: "Недоступно в режиме чтения" } });
+      }
+    }
+    const headers = { ...request.headers() };
+    delete headers.host;
+    delete headers.origin;
+    delete headers.referer;
+    delete headers.authorization;
+    delete headers.cookie;
+    const response = await route.fetch({ url: owner + path + url.search, headers });
+    if (path === "/api/v1/settings") {
+      return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "lan-reader" } });
+    }
+    return route.fulfill({ response });
+  });
+  const stored = "A".repeat(43);
+  await page.addInitScript(({ guest, stored }) => {
+    if (location.origin !== guest) return;
+    Object.defineProperty(navigator, "userAgent", { value: navigator.userAgent + " Android" });
+    if (!sessionStorage.getItem("libreshelf.token")) sessionStorage.setItem("libreshelf.token", stored);
+  }, { guest, stored });
+  await page.goto(guest + "/#access=" + "B".repeat(43));
+  await page.locator(".book-card").first().waitFor();
+  const card = await findBook(page, title);
+  assert.equal(await page.evaluate(() => location.hash), "");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(await page.locator(".topnav [data-view]").evaluateAll((buttons) => buttons.map((button) => button.dataset.view)), ["library", "reader"]);
+  assert.equal(await page.locator("[data-action=import-files],[data-action=favorite],[data-action=rate]").count(), 0);
+  await card.click({ button: "right" });
+  assert.equal(await page.getByRole("menuitem", { name: "Экспортировать файл", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await drawerToggle(page).click();
+  await page.getByText("Локальный доступ · чтение", { exact: true }).waitFor();
+  assert.equal(await page.locator('.sidebar [data-view="settings"]').count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator("#quick-theme").click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
+  await card.press("Enter");
+  await page.frameLocator("#book-frame").getByText("Пролог.", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-action=reader-bookmark],[data-action=narration-play]").count(), 0);
+  await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).fill("маяк");
+  await page.locator("[data-action=reader-result]").first().waitFor();
+  await page.locator(".reader-toc").getByRole("button", { name: chapter, exact: true }).click();
+  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена в этом браузере", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator(".reader-mobile-toolbar").waitFor();
+  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "sepia");
+  assert.deepEqual(withCredentials, [], "Браузер не отправляет прежний токен гостевому серверу");
+  assert.deepEqual(denied, [], "Гостевой интерфейс использует только маршруты каталога и читалки");
+});
+
 test("browser-opds Навигация, OpenSearch и форматы OPDS доступны из каталога", { timeout: 30000 }, async (t) => {
   const searchable = `<link rel="search" href="/description.xml" type="application/opensearchdescription+xml"/>`;
   const pageFeed = (title, content) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${content}</feed>`;

@@ -91,6 +91,22 @@ func (a *mobileApp) prefillLAN() {
 	}
 }
 
+func (a *mobileApp) deviceSetupAddress(address string) string {
+	ip, err := netip.ParseAddr(address)
+	if err != nil || !ip.Is4() {
+		return address
+	}
+	if a.last.origin != nil && a.last.origin.Hostname() == ip.String() {
+		return a.last.origin.String()
+	}
+	for _, server := range a.lan.servers {
+		if server.HTTP.Addr() == ip && server.SecurePort != 0 {
+			return "https://" + netip.AddrPortFrom(ip, server.SecurePort).String()
+		}
+	}
+	return netip.AddrPortFrom(ip, 7410).String()
+}
+
 func (a *mobileApp) accountLANOrigin(origin *url.URL) *url.URL {
 	for _, server := range a.lan.servers {
 		if server.HTTP.String() == origin.Host && server.SecurePort != 0 {
@@ -128,7 +144,7 @@ func (a *mobileApp) lanFields(c *ui.Context) {
 	case a.lan.pending:
 		ui.Text(c, "Ищем Foliowake в локальной сети…").TextColor(theme.TextMuted)
 	case len(a.lan.servers) > 0:
-		ui.Text(c, "Foliowake найден. Сверьте адрес с настройками на компьютере.").TextColor(theme.TextMuted)
+		ui.Text(c, "Foliowake найден в домашней сети.").TextColor(theme.TextMuted)
 		for _, server := range a.lan.servers {
 			mode := a.mode
 			address := lanURL(server, mode)

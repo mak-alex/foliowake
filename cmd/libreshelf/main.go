@@ -55,7 +55,9 @@ func run() error {
 	openBrowser := flags.Bool("open-browser", false, "открыть локальный каталог в браузере после запуска сервера")
 	apk := flags.String("apk", "", "путь к готовому APK для загрузки с телефона")
 	var webHost, webCert, webKey string
+	var lanWeb bool
 	if command == "serve-mobile" {
+		flags.BoolVar(&lanWeb, "lan-web", false, "открыть чтение по HTTP в подключённой домашней сети")
 		flags.StringVar(&webHost, "web-host", "", "DNS-имя браузерного HTTPS")
 		flags.StringVar(&webCert, "web-cert", "", "файл сертификата и цепочки браузерного HTTPS")
 		flags.StringVar(&webKey, "web-key", "", "файл закрытого ключа браузерного HTTPS")
@@ -152,7 +154,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return serveMobile(ctx, app, *address, *apk, certificate)
+		return serveMobile(ctx, app, *address, *apk, certificate, lanWeb)
 	case "serve":
 		c := app.Config()
 		if *apk == "" {
@@ -416,7 +418,7 @@ func usage() {
 
   libreshelf tui   --data DIR
   libreshelf serve --data DIR [--addr 127.0.0.1:7410] [--open-browser]
-  libreshelf serve-mobile --data DIR [--addr 0.0.0.0:7410] [--apk FILE]
+  libreshelf serve-mobile --data DIR [--addr 0.0.0.0:7410] [--lan-web] [--apk FILE]
                         [--web-host NAME --web-cert CERT.pem --web-key KEY.pem]
   libreshelf demo  --data DIR
   libreshelf import --data DIR --path COLLECTION.inpx --archive-root BOOKS_DIR
