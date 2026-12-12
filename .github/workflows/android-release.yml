@@ -69,6 +69,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '22'
+          cache: gradle
+          cache-dependency-path: |
+            Makefile
+            apps/android/go.mod
+            apps/android/go.sum
       - name: Install Android SDK and NDK
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
