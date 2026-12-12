@@ -6652,6 +6652,7 @@ async function textEncodingForm(id) {
 function metadataOrigin(book) {
   const labels = {
     catalog: tr("Из каталога", "From catalog"),
+    inpx: tr("Из индекса INPX", "From the INPX index"),
     embedded: tr("Из файла книги", "From book file"),
     manual: tr("Ваши исправления", "Your corrections"),
     template: tr("Обложка по шаблону", "Template cover"),

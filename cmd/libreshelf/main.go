@@ -75,7 +75,7 @@ func run() error {
 	deleted := flags.Bool("include-deleted", false, "показывать помеченные удалёнными")
 	output := flags.String("output", "", "файл результата")
 	settingsFile := flags.String("from", "", "файл настроек или резервной копии")
-	preview := flags.Bool("preview", false, "проверить копию и показать её состав")
+	preview := flags.Bool("preview", false, "показать результат без применения изменений")
 	restoreMode := flags.String("mode", "new", "режим восстановления: new, merge или replace")
 	maxPages := flags.Int("max-pages", 1, "число последовательных страниц OPDS при сканировании")
 	var registerOnly, scanAtStart bool
@@ -281,6 +281,15 @@ func run() error {
 			return err
 		}
 		return waitJob(ctx, app, job, *output)
+	case "apply-inpx":
+		if *id == "" || *path == "" {
+			return errors.New("укажите --id существующего источника и --path к INPX")
+		}
+		result, err := app.OverlayINPX(ctx, *id, *path, *archiveRoot, *preview)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result, *output)
 	case "demo":
 		job, err := app.CreateDemo()
 		if err != nil {
@@ -425,6 +434,7 @@ func usage() {
   libreshelf import --data DIR --path BOOK_OR_DIRECTORY [--register-only]
   libreshelf import --data DIR --kind opds --url https://example.org/opds
   libreshelf scan --data DIR [--id SOURCE_ID]
+  libreshelf apply-inpx --data DIR --id SOURCE_ID --path COLLECTION.inpx [--archive-root DIR] [--preview]
   libreshelf list --data DIR --q QUERY [--language ru] [--format epub]
   libreshelf info --data DIR --id BOOK_ID
   libreshelf inspect --path BOOK

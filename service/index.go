@@ -15,6 +15,7 @@ import (
 	"libreshelf/source/files"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -118,12 +119,16 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			return nil
 		}
 		memberRoot := filepath.Join(a.DataDir, "imports", "members")
+		inpxFolders := make(map[string]bool)
 		accept := func(e source.Entry) error {
 			if err := p.Checkpoint(); err != nil {
 				return err
 			}
 			if filesInMemberArchive(memberRoot, e.Location) {
 				return nil
+			}
+			if def.Kind == "files" && def.ID != managedSourceID && e.Location.Archive != "" && len(inpxFolders) < 128 {
+				inpxFolders[filepath.Dir(e.Location.Archive)] = true
 			}
 			e.SourceID = def.ID
 			batch = append(batch, e)
@@ -181,6 +186,12 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		if partial {
 			p.Report("catalog", count, count, "Загружена ограниченная часть OPDS; продолжение доступно в каталоге")
 		}
+		if len(inpxFolders) > 0 {
+			a.setHealth(def.ID, "online")
+			if err := a.applyAdjacentINPX(ctx, def, inpxFolders, p); err != nil {
+				return err
+			}
+		}
 	} else {
 		p.Report("catalog", 0, 0, "INPX не изменился; проверяются только архивы")
 	}
@@ -199,6 +210,39 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		_, _ = a.Enrich(def.ID, 10000)
 	}
 	return nil
+}
+
+func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, folders map[string]bool, p *jobs.Progress) error {
+	list := make([]string, 0, len(folders))
+	for folder := range folders {
+		list = append(list, folder)
+	}
+	sort.Strings(list)
+	var failures error
+	for _, folder := range list {
+		if err := p.Checkpoint(); err != nil {
+			return err
+		}
+		indices, limited, err := findPreviewINPX(ctx, folder)
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if limited || len(indices) != 1 {
+			continue
+		}
+		p.Report("inpx", 0, 0, "Сопоставление названий, авторов и жанров с архивами")
+		result, err := a.OverlayINPX(ctx, def.ID, indices[0], folder, false)
+		if err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		p.Report("inpx", int64(result.Scanned), int64(result.Scanned), fmt.Sprintf("Сопоставлено книг: %d", result.Matched))
+	}
+	if failures != nil {
+		return fmt.Errorf("файлы проиндексированы, но не удалось применить INPX: %w", failures)
+	}
+	return ctx.Err()
 }
 
 func filesInMemberArchive(root string, location source.Locator) bool {
