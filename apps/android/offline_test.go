@@ -57,16 +57,25 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []struct {
-		online                  bool
+		online, device          bool
 		total                   int64
 		genre, language, format string
-	}{{true, 2, "history", "en", "epub"}, {false, 1, "love_contemporary", "ru", "fb2"}, {true, 2, "history", "en", "epub"}} {
+	}{
+		{true, false, 2, "history", "en", "epub"},
+		{true, true, 1, "love_contemporary", "ru", "fb2"},
+		{false, false, 1, "love_contemporary", "ru", "fb2"},
+		{true, false, 2, "history", "en", "epub"},
+	} {
 		reachable.Store(want.online)
 		if err := session.probe(t.Context()); (err == nil) != want.online {
 			t.Fatalf("доступность сервера %t: %v", want.online, err)
 		}
 		w := httptest.NewRecorder()
-		session.ServeHTTP(w, httptest.NewRequest(http.MethodGet, session.androidOrigin()+facetsURL, nil))
+		endpoint := session.androidOrigin() + facetsURL
+		if want.device {
+			endpoint += "?device=true"
+		}
+		session.ServeHTTP(w, httptest.NewRequest(http.MethodGet, endpoint, nil))
 		type facetCount struct {
 			Value string
 			Label string
@@ -83,7 +92,7 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 		matches := func(items []facetCount, value string) bool {
 			return len(items) == 1 && items[0].Value == value && items[0].Count == want.total
 		}
-		if result.Offline == want.online || result.Total != want.total || !matches(result.Genres, want.genre) ||
+		if result.Offline != (!want.online || want.device) || result.Total != want.total || !matches(result.Genres, want.genre) ||
 			!matches(result.Languages, want.language) || !matches(result.Formats, want.format) {
 			t.Fatalf("доступность сервера %t: %s", want.online, w.Body.String())
 		}
