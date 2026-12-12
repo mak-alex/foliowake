@@ -63,8 +63,17 @@ if CommandLine.arguments[4] == "pdf" {
     _ = find("Страница 2", role: kAXImageRole)
 } else {
     _ = find("Foliowake — Библиотека", role: kAXWindowRole)
-    _ = find(CommandLine.arguments[2])
-    click("Начать чтение")
+    let book = find(CommandLine.arguments[2], role: kAXRowRole)
+    guard AXUIElementSetAttributeValue(book, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+        fail("AX: не удалось сфокусировать строку книги.")
+    }
+    let returnKey: CGKeyCode = 36
+    for keyDown in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: returnKey, keyDown: keyDown) else {
+            fail("AX: не удалось создать событие клавиши Return.")
+        }
+        event.postToPid(pid)
+    }
     _ = find("Foliowake — Чтение", role: kAXWindowRole)
     _ = find(CommandLine.arguments[3])
 }
