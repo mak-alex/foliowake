@@ -14,7 +14,6 @@ import (
 	"libreshelf/mobilehost"
 	"libreshelf/service"
 	"libreshelf/source"
-	"libreshelf/tui"
 	"net"
 	"net/http"
 	"os"
@@ -167,7 +166,7 @@ func run() error {
 	}
 	switch command {
 	case "tui":
-		return tui.Run(ctx, app)
+		return runTUIWithUpdate(ctx, app)
 	case "serve-mobile":
 		certificate, err := mobilehost.LoadBrowserCertificate(webHost, webCert, webKey)
 		if err != nil {

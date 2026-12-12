@@ -14,6 +14,7 @@ import (
 
 	"libreshelf/internal/releaseupdate"
 	"libreshelf/service"
+	"libreshelf/tui"
 )
 
 func checkUpdate(args []string) error {
@@ -60,19 +61,10 @@ func checkUpdate(args []string) error {
 			return err
 		}
 		*profile = path
-		executable, err := os.Executable()
+		installDir, err = portableUpdateInstallDir()
 		if err != nil {
 			return err
 		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err != nil {
-			return err
-		}
-		name := service.PortableUpdateExecutableName()
-		if filepath.Base(executable) != name && !(runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), name)) {
-			return fmt.Errorf("запустите %s из переносимой сборки", name)
-		}
-		installDir = filepath.Dir(executable)
 	} else if prepareRecovery {
 		if *stage == "" {
 			return errors.New("для --data укажите --stage DIR или --install")
@@ -109,17 +101,7 @@ func checkUpdate(args []string) error {
 	fmt.Printf("Переносимый архив: %s (%d байт)\nСкачать: %s\nSHA-256: %s\n",
 		result.Package.Name, result.Package.Size, result.Package.URL, result.Package.SHA256)
 	if *install {
-		fmt.Fprintln(os.Stderr, "Подготавливаем проверенный выпуск и снимок закрытого профиля…")
-		updated, err := service.ActivatePortableUpdate(ctx, installDir, *profile, result)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("Установлен Foliowake %s: %s\nПредыдущая сборка: %s\nСнимок профиля: %s\n",
-			result.Version, updated.Install, updated.PreviousInstall, updated.RecoveryProfile)
-		if runtime.GOOS == "windows" {
-			fmt.Printf("Запускайте выпуск из новой папки с тем же профилем: %s\n", *profile)
-		}
-		return nil
+		return installPortableUpdate(ctx, installDir, *profile, result)
 	}
 	if *stage != "" {
 		fmt.Fprintln(os.Stderr, "Скачиваем архив, проверяем происхождение и распаковываем выпуск…")
@@ -150,6 +132,57 @@ func checkUpdate(args []string) error {
 			return err
 		}
 		fmt.Printf("Проверенный архив сохранён: %s\n", path)
+	}
+	return nil
+}
+
+func portableUpdateInstallDir() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", err
+	}
+	name := service.PortableUpdateExecutableName()
+	if filepath.Base(executable) != name && !(runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(executable), name)) {
+		return "", fmt.Errorf("запустите %s из переносимой сборки", name)
+	}
+	return filepath.Dir(executable), nil
+}
+
+func runTUIWithUpdate(ctx context.Context, app *service.App) error {
+	selection, err := tui.RunWithUpdate(ctx, app, func() (string, error) {
+		directory, err := portableUpdateInstallDir()
+		if err != nil {
+			return "", err
+		}
+		return directory, app.CheckPortableUpdateLayout(directory)
+	})
+	if err != nil || selection == nil {
+		return err
+	}
+	if err := app.Close(); err != nil {
+		return fmt.Errorf("не удалось закрыть профиль перед обновлением: %w", err)
+	}
+	if err := installPortableUpdate(ctx, selection.Directory, app.DataDir, selection.Release); err != nil {
+		return fmt.Errorf("обновление не завершено: %w\nПовторите проверку из TUI или через check-update", err)
+	}
+	return nil
+}
+
+func installPortableUpdate(ctx context.Context, installDir, profile string, release releaseupdate.Result) error {
+	fmt.Fprintln(os.Stderr, "Подготавливаем проверенный выпуск и снимок закрытого профиля…")
+	updated, err := service.ActivatePortableUpdate(ctx, installDir, profile, release)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Установлен Foliowake %s: %s\nПредыдущая сборка: %s\nСнимок профиля: %s\n",
+		release.Version, updated.Install, updated.PreviousInstall, updated.RecoveryProfile)
+	if updated.Install != installDir {
+		fmt.Printf("Терминальная версия: %s\nЗапускайте её с командой tui --data и тем же профилем: %s\n",
+			filepath.Join(updated.Install, service.PortableUpdateExecutableName()), profile)
 	}
 	return nil
 }
