@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"libreshelf/book"
+	"libreshelf/format"
+	"libreshelf/source"
 )
 
 type localAuthorEntry struct {
@@ -16,10 +18,44 @@ type localAuthorEntry struct {
 }
 
 type localSeriesEntry struct {
-	Name     string `json:"name"`
-	Author   string `json:"author"`
-	Language string `json:"language"`
-	Count    int64  `json:"count"`
+	Name      string `json:"name"`
+	Author    string `json:"author"`
+	Language  string `json:"language"`
+	Group     string `json:"series_group"`
+	Volume    string `json:"volume,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	Example   string `json:"example_title,omitempty"`
+	Count     int64  `json:"count"`
+}
+
+func localSeriesGroup(record localRecord) string {
+	if !format.IsComic(record.Format) {
+		return "books"
+	}
+	if record.SeriesGroup != "" {
+		return record.SeriesGroup
+	}
+	return source.ComicSeriesGroup(record.Metadata, record.SourceID, record.Location)
+}
+
+func (record localRecord) withSeriesGroup() localRecord {
+	if group := localSeriesGroup(record); group != "books" {
+		record.SeriesGroup = group
+	}
+	return record
+}
+
+func localIssueKey(m book.Metadata) string { return book.ComicIssueKey(m.SeriesNumber, m.SeriesIndex) }
+
+func compareLocalIssue(a, b localRecord) int {
+	x, y := localIssueKey(a.Metadata), localIssueKey(b.Metadata)
+	if x == "" && y != "" {
+		return 1
+	}
+	if x != "" && y == "" {
+		return -1
+	}
+	return cmp.Or(cmp.Compare(x, y), cmp.Compare(strings.ToLower(a.Metadata.Title), strings.ToLower(b.Metadata.Title)), cmp.Compare(a.ID, b.ID))
 }
 
 type localDirectoryPage[T any] struct {
@@ -77,19 +113,29 @@ func (s *readerSession) localDirectory(w http.ResponseWriter, r *http.Request, s
 	books := s.local.localBooks(query, false)
 	if series {
 		counts := map[localSeriesEntry]int64{}
+		examples := map[localSeriesEntry]string{}
 		for _, record := range books {
 			m := record.Metadata
 			if matches(m.Series) {
-				counts[localSeriesEntry{Name: m.Series, Author: leadLocalAuthor(m), Language: m.Language}]++
+				item := localSeriesEntry{Name: m.Series, Author: leadLocalAuthor(m), Language: m.Language, Group: localSeriesGroup(record)}
+				if item.Group != "books" {
+					item.Author, item.Volume, item.Publisher = "", m.SeriesVolume, m.Publisher
+					if title := examples[item]; title == "" || m.Title < title {
+						examples[item] = m.Title
+					}
+				}
+				counts[item]++
 			}
 		}
 		items := make([]localSeriesEntry, 0, len(counts))
 		for item, count := range counts {
+			item.Example = examples[item]
 			item.Count = count
 			items = append(items, item)
 		}
 		slices.SortFunc(items, func(a, b localSeriesEntry) int {
-			return cmp.Or(compareDirectoryName(a.Name, b.Name), compareDirectoryName(a.Author, b.Author), cmp.Compare(a.Language, b.Language))
+			return cmp.Or(compareDirectoryName(a.Name, b.Name), compareDirectoryName(a.Author, b.Author), cmp.Compare(a.Language, b.Language),
+				cmp.Compare(len(a.Volume), len(b.Volume)), cmp.Compare(a.Volume, b.Volume), cmp.Compare(a.Publisher, b.Publisher), cmp.Compare(a.Group, b.Group))
 		})
 		offlineJSON(w, 200, directoryPage(items, query))
 		return
@@ -118,11 +164,27 @@ func compareDirectoryName(a, b string) int {
 
 func (l *localLibrary) nextLocalSeries(record localRecord) *localRecord {
 	m := record.Metadata
-	if m.Series == "" || m.SeriesIndex <= 0 {
+	if m.Series == "" {
+		return nil
+	}
+	group := localSeriesGroup(record)
+	if group != "books" {
+		key := localIssueKey(m)
+		if key == "" {
+			return nil
+		}
+		for _, item := range l.localBooks(url.Values{"series": {m.Series}, "series_group": {group}, "sort": {"series"}}, false) {
+			if localIssueKey(item.Metadata) > key {
+				return &item
+			}
+		}
+		return nil
+	}
+	if m.SeriesIndex <= 0 {
 		return nil
 	}
 	items := l.localBooks(url.Values{
-		"series": {m.Series}, "series_author": {leadLocalAuthor(m)}, "series_language": {m.Language}, "sort": {"series"},
+		"series": {m.Series}, "series_group": {group}, "series_author": {leadLocalAuthor(m)}, "series_language": {m.Language}, "sort": {"series"},
 	}, false)
 	for _, item := range items {
 		if item.Metadata.SeriesIndex > m.SeriesIndex {

@@ -12,6 +12,7 @@ import (
 	"libreshelf-android/internal/pdfandroid"
 	"libreshelf/book"
 	"libreshelf/config"
+	"libreshelf/format"
 	"libreshelf/reader"
 	"libreshelf/source"
 )
@@ -170,7 +171,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 		return true
 	}
 	if saved && (b.Record.DeviceBook || b.Pending) && path == "/api/v1/books/"+id {
-		offlineJSON(w, 200, b.Record)
+		offlineJSON(w, 200, b.Record.withSeriesGroup())
 		return true
 	}
 	if saved && b.Record.DeviceBook {
@@ -250,7 +251,7 @@ func (s *readerSession) serveOffline(w http.ResponseWriter, r *http.Request) boo
 			}
 			switch path {
 			case prefix:
-				offlineJSON(w, 200, item.Record)
+				offlineJSON(w, 200, item.Record.withSeriesGroup())
 				return true
 			case prefix + "/cover":
 				s.serveLocalCover(w, r, item)
@@ -338,6 +339,7 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 			return items
 		}
 	}
+	issue, issueSearch := book.ParseComicIssueSearch(query.Get("q"))
 	words := strings.Fields(strings.ToLower(query.Get("q")))
 	entryMatches := func(key, value string) bool { return len(query[key]) == 0 || slices.Contains(query[key], value) }
 	aliases := map[string]struct{}{}
@@ -357,10 +359,11 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		if _, duplicate := aliases[r.ID]; duplicate {
 			continue
 		}
+		group := localSeriesGroup(r)
 		if l.localPath(b) == "" || continued && r.State.Status != "reading" ||
 			!entryMatches("language", r.Metadata.Language) || !entryMatches("format", r.Format) || !entryMatches("status", r.State.Status) ||
 			!entryMatches("series", r.Metadata.Series) || !entryMatches("series_language", r.Metadata.Language) ||
-			!entryMatches("series_author", leadLocalAuthor(r.Metadata)) ||
+			!entryMatches("series_author", leadLocalAuthor(r.Metadata)) || !entryMatches("series_group", group) ||
 			!entryMatches("source_id", r.SourceID) || !entryMatches("favorite", strconv.FormatBool(r.State.Favorite)) {
 			continue
 		}
@@ -370,12 +373,21 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 		if len(query["genre"]) > 0 && !slices.ContainsFunc(r.Metadata.Genres, func(genre string) bool { return slices.Contains(query["genre"], genre) }) {
 			continue
 		}
-		value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
-		if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
-			continue
+		if issueSearch {
+			if !format.IsComic(r.Format) || !issue.Matches(r.Metadata) {
+				continue
+			}
+		} else if len(words) > 0 {
+			value := strings.ToLower(r.Metadata.Title + " " + strings.Join(r.Metadata.Authors, " ") + " " + r.Metadata.Series)
+			if slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(value, word) }) {
+				continue
+			}
 		}
 		if query.Get("search_scope") == "device" {
 			r.SearchRemoteID = b.RemoteID
+		}
+		if group != "books" {
+			r.SeriesGroup = group
 		}
 		items = append(items, r)
 	}
@@ -383,6 +395,9 @@ func (l *localLibrary) localBooks(query url.Values, continued bool) []localRecor
 	slices.SortStableFunc(items, func(a, b localRecord) int {
 		if !continued && sortOrder == "series" {
 			if query.Get("series") != "" {
+				if group := query.Get("series_group"); group != "" && group != "books" {
+					return compareLocalIssue(a, b)
+				}
 				return compareLocalVolume(a, b)
 			}
 			return compareLocalSeries(a, b)

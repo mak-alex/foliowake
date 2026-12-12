@@ -10,6 +10,9 @@ import (
 	"strings"
 	"unicode"
 
+	"libreshelf/book"
+	"libreshelf/source"
+
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -37,6 +40,9 @@ func scanRecord(row scanner) (Record, error) {
 	}
 	if err = json.Unmarshal([]byte(location), &r.Location); err != nil {
 		return r, err
+	}
+	if r.Format == "cbr" || r.Format == "cbz" {
+		r.SeriesGroup = source.ComicSeriesGroup(r.Metadata, r.SourceID, r.Location)
 	}
 	err = json.Unmarshal([]byte(position), &r.State.Position)
 	return r, err
@@ -88,7 +94,8 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	}
 	from := recordFrom
 	stateRequired := (q.Status != "" && q.Status != "unread") || (q.Favorite != nil && *q.Favorite)
-	ftsScan := !stateRequired && q.Series == "" && strings.TrimSpace(q.Q) != ""
+	_, issueSearch := book.ParseComicIssueSearch(q.Q)
+	ftsScan := !issueSearch && !stateRequired && q.Series == "" && strings.TrimSpace(q.Q) != ""
 	switch {
 	case stateRequired:
 		from = ` FROM reading_states r CROSS JOIN books b ON b.id=r.book_id `
@@ -98,6 +105,9 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	case q.Series != "":
 		from = strings.Replace(from, "FROM books b ", "FROM books b INDEXED BY books_series_lookup ", 1)
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b INDEXED BY books_series_lookup ", 1)
+	case issueSearch:
+		from = strings.Replace(from, "FROM books b ", "FROM books b INDEXED BY books_comic_issues ", 1)
+		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b INDEXED BY books_comic_issues ", 1)
 	}
 	if ftsScan {
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b NOT INDEXED ", 1)
@@ -125,6 +135,9 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	}
 	if q.Sort == "series" && q.Series != "" {
 		order = seriesPosition("b")
+		if q.SeriesGroup != "" && q.SeriesGroup != booksSeriesGroup {
+			order = comicPosition("b")
+		}
 	} else if preferDetails {
 		order = cardHasDetails + ` DESC,` + order
 		if count && out.Total < narrowCatalogPage {
@@ -179,7 +192,18 @@ func restrictBookSources(where string, args []any, sources []string) (string, []
 func buildWhere(q Query) (string, []any, error) {
 	parts := []string{"1=1"}
 	args := []any{}
-	if strings.TrimSpace(q.Q) != "" {
+	if issue, ok := book.ParseComicIssueSearch(q.Q); ok {
+		parts = append(parts, comicFormats("b"), comicIssue("b")+`=?`)
+		args = append(args, issue.Issue)
+		if issue.Series != "" {
+			parts = append(parts, `comic_series_name(CAST(b.series AS TEXT))=?`)
+			args = append(args, issue.Series)
+		}
+		if issue.Volume != "" {
+			parts = append(parts, `json_extract(b.metadata,'$.series_volume')=?`)
+			args = append(args, issue.Volume)
+		}
+	} else if strings.TrimSpace(q.Q) != "" {
 		match := searchTerms(q.Q)
 		if match == "" {
 			parts = append(parts, "0=1")
@@ -213,6 +237,12 @@ func buildWhere(q Query) (string, []any, error) {
 		// SQLite применяет частичный индекс серии лишь при явном предикате его области.
 		parts = append(parts, `b.series<>'' AND b.series=?`)
 		args = append(args, q.Series)
+	}
+	if q.SeriesGroup == booksSeriesGroup {
+		parts = append(parts, `NOT (`+comicFormats("b")+`)`)
+	} else if q.SeriesGroup != "" {
+		parts = append(parts, comicFormats("b"), comicGroup("b")+`=?`)
+		args = append(args, q.SeriesGroup)
 	}
 	if q.SeriesAuthor != nil {
 		parts = append(parts, leadAuthor("b")+`=?`)

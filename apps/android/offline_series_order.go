@@ -15,6 +15,11 @@ func (s *readerSession) localSeriesOrder(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	filters := url.Values{"series": {name}, "include_deleted": {query.Get("include_deleted")}}
+	group := query.Get("series_group")
+	comic := group != "" && group != "books"
+	if group != "" {
+		filters.Set("series_group", group)
+	}
 	if query.Has("series_author") {
 		filters.Set("series_author", query.Get("series_author"))
 	}
@@ -23,13 +28,23 @@ func (s *readerSession) localSeriesOrder(w http.ResponseWriter, r *http.Request)
 	}
 
 	books := s.local.localBooks(filters, false)
-	slices.SortFunc(books, compareLocalVolume)
+	if comic {
+		slices.SortFunc(books, compareLocalIssue)
+	} else {
+		slices.SortFunc(books, compareLocalVolume)
+	}
 	counts := map[float64]int{}
 	repeats := []float64{}
 	var start *localRecord
 	for i := range books {
 		book := &books[i]
 		book.Availability = "present"
+		if comic {
+			if !book.IndexDeleted && start == nil && localIssueKey(book.Metadata) != "" {
+				start = book
+			}
+			continue
+		}
 		number := book.Metadata.SeriesIndex
 		if number <= 0 {
 			continue
