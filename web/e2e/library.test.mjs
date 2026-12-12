@@ -1253,6 +1253,11 @@ test("browser-25 Колесо в ридере прокручивает текс�
   await wheel(-700);
   await waitChapter(1);
 
+  // Прогон воспроизводит один непрерывный жест независимо от задержек между вызовами Playwright.
+  await page.evaluate(() => {
+    const started = performance.now();
+    performance.now = () => started;
+  });
   await wheel(1800);
   for (const delta of [930, 810, 690, 570, 450, 330]) await page.mouse.wheel(0, delta);
   await waitChapter(2);
@@ -1266,6 +1271,7 @@ test("browser-25 Колесо в ридере прокручивает текс�
   for (const delta of [240, 160, 100, 60]) await page.mouse.wheel(0, delta);
   await page.waitForFunction(() => document.querySelector("#book-frame")?.contentDocument?.documentElement.dataset.testWheels === "4");
   assert.match(await footer.innerText(), /Глава 2 \/ 4/, "инерция не перелистывает вторую главу");
+  await page.evaluate(() => { delete performance.now; });
   await wheel(-700);
   await waitChapter(1);
   assert.ok(await text.getByText(firstEnd, { exact: true }).evaluate((paragraph) => {
@@ -1603,8 +1609,9 @@ test("browser-catalog-scale Масштаб каталога и обложки в
     const widths = [];
     for (const limit of [125, 230]) {
       if (width < 600) {
-        const bounds = await scale.boundingBox();
-        await page.touchscreen.tap(limit === 125 ? bounds.x + 2 : bounds.x + bounds.width - 2, bounds.y + bounds.height / 2);
+        await scale.waitFor({ state: "visible" });
+        const { width, height } = await scale.evaluate((element) => element.getBoundingClientRect().toJSON());
+        await scale.tap({ position: { x: limit === 125 ? 2 : width - 2, y: height / 2 } });
       } else await scale.press(limit === 125 ? "Home" : "End");
       assert.equal(await scale.inputValue(), String(limit));
       widths.push((await card.boundingBox()).width);
@@ -1935,12 +1942,13 @@ test("browser-mobile-reading PDF листается вертикально, а �
   const client = await page.context().newCDPSession(page);
   const swipe = async (direction) => {
     const point = await viewport.boundingBox();
-    await client.send("Input.synthesizeScrollGesture", {
-      x: Math.floor(point.x + point.width / 2),
-      y: Math.floor(point.y + point.height * (direction > 0 ? 0.8 : 0.2)),
-      yDistance: -direction * Math.floor(point.height * 0.6),
-      speed: 350, preventFling: true, gestureSourceType: "touch",
-    });
+    const x = Math.round(point.x + point.width / 2);
+    const y = Math.round(point.y + point.height * (direction > 0 ? 0.8 : 0.2));
+    const stepSize = Math.floor(point.height / 10);
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 6; step++)
+      await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - direction * step * stepSize }] });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
   const waitPage = (number) => page.waitForFunction((p) => document.getElementById("pdf-page")?.value === p, String(number));
   const saved = page.waitForResponse((response) => response.ok() && response.url().endsWith(`/books/${id}/state`) &&
@@ -2751,16 +2759,19 @@ test("browser-mobile-drawer Касание вне панели фильтров 
   const sidebar = page.getByRole("complementary", { name: "Навигация и фильтры" });
   for (const origin of [backend, android]) {
     await page.goto(origin);
-    const card = page.locator(".book-card").nth(1);
-    await card.scrollIntoViewIfNeeded();
     await toggle.tap();
     await sidebar.waitFor();
     await sidebar.locator("summary").filter({ hasText: "Жанры" }).tap();
-    assert.equal(await sidebar.isVisible(), true);
-    const book = await card.boundingBox();
-    assert.ok(book.y + 12 >= 0 && book.y + 12 < page.viewportSize().height);
-    assert.ok(book.x + book.width - 10 > (await sidebar.boundingBox()).width);
-    await page.touchscreen.tap(book.x + book.width - 10, book.y + 12);
+    const point = await page.waitForFunction(() => {
+      const card = document.querySelectorAll(".book-card")[1];
+      if (!card) return null;
+      card.scrollIntoView({ block: "nearest" });
+      const { right, top } = card.getBoundingClientRect();
+      const x = right - 10, y = top + 12;
+      return document.elementFromPoint(x, y)?.matches(".sidebar-backdrop") ? { x, y } : null;
+    });
+    const { x, y } = await point.jsonValue();
+    await page.touchscreen.tap(x, y);
     await sidebar.waitFor({ state: "hidden" });
     assert.equal(await page.locator(".inspector.drawer-open").count(), 0);
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
@@ -2790,8 +2801,10 @@ test("browser-ui-collections Полка и умная коллекция соз�
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await page.locator(".collection-card").filter({ hasText: "Только формат FB2" }).getByText("Умная подборка", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Только формат FB2", exact: true }).click();
-  await page.locator(".book-card .pill").getByText("FB2", { exact: true }).first().waitFor();
-  assert.ok((await page.locator(".book-card .pill").allTextContents()).every((format) => format === "FB2"));
+  await page.waitForFunction(() => {
+    const formats = [...document.querySelectorAll(".book-card .pill")];
+    return formats.length > 0 && formats.every((badge) => badge.textContent === "FB2");
+  });
 });
 
 test("browser-ui-library Меню сохраняет заметку, фильтр удерживает карточки до ответа", { timeout: 40000 }, async (t) => {
