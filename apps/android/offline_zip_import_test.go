@@ -157,6 +157,35 @@ func TestLocalZIPBookCanBeReadAfterRemovingPickerCopy(t *testing.T) {
 	}
 }
 
+func TestReceivedBookOpensImportedOrExistingCopy(t *testing.T) {
+	const fixture = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Полученная книга</book-title></title-info></description><body><section><p>Текст для проверки.</p></section></body></FictionBook>`
+	one := makeZIPImportFixture(t, "книга.fb2.zip", []zipImportFixture{{name: "книга.fb2", data: fixture}}, "")
+	selection := bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: one, Name: filepath.Base(one)}}}
+	session := openCoverTestLibrary(t, t.TempDir())
+	first := session.importSelection(t.Context(), selection, nil)
+	id := first.receivedReaderID(selection)
+	if id == "" || first.added != 1 {
+		t.Fatalf("полученная книга не открывается после импорта: %+v", first)
+	}
+	second := session.importSelection(t.Context(), selection, nil)
+	if second.receivedReaderID(selection) != id || second.duplicates != 1 {
+		t.Fatalf("повторный импорт не открыл исходную копию: %+v", second)
+	}
+	selection.Multiple = true
+	if second.receivedReaderID(selection) != "" {
+		t.Fatal("пакет файлов ошибочно направлен в читалку")
+	}
+	two := makeZIPImportFixture(t, "антология.zip", []zipImportFixture{
+		{name: "первая.fb2", data: fixture},
+		{name: "вторая.fb2", data: strings.ReplaceAll(fixture, "Полученная книга", "Вторая книга")},
+	}, "")
+	selection = bookimportandroid.Selection{Selected: true, Files: []bookimportandroid.File{{Path: two, Name: filepath.Base(two)}}}
+	batch := session.importSelection(t.Context(), selection, nil)
+	if batch.added != 1 || batch.duplicates != 1 || batch.receivedReaderID(selection) != "" {
+		t.Fatalf("архив с несколькими книгами не обработан как пакет: %+v", batch)
+	}
+}
+
 func TestEachLocalZIPBookLimitsLargeCentralDirectory(t *testing.T) {
 	comment := strings.Repeat("я", 30_000)
 	entries := make([]zipImportFixture, maxLocalZIPDirectory/len(comment)+2)

@@ -16,6 +16,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.core.content.IntentCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -35,8 +36,24 @@ private val manualFormats = folderFormats + setOf("azw", "prc", "txt", "pdf")
 class LibreShelfBookImportPlugin : MyGoPlugin {
     private val main = Handler(Looper.getMainLooper())
     private var active: ImportJob? = null
+    private val received = ArrayDeque<ReceivedBooks>()
+
+    init {
+        val previous = PluginHost.onIntent
+        PluginHost.onIntent = { intent ->
+            previous?.invoke(intent)
+            receivedBooks(intent)?.let { incoming ->
+                if (received.size < 4) received.addLast(incoming)
+                PluginHost.emit("libreshelfBookImport", "received")
+            }
+        }
+    }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
+        if (method == "hasReceived") {
+            reply.success(received.isNotEmpty())
+            return
+        }
         val id = args.optString("id")
         if (!Regex("[A-Z2-7]{26,64}").matches(id)) {
             reply.failure(PluginFailure("Request", "Не удалось подготовить импорт"))
@@ -46,6 +63,7 @@ class LibreShelfBookImportPlugin : MyGoPlugin {
         when (method) {
             "pick" -> pick(stage, args.optBoolean("folder"), reply)
             "shared" -> shared(stage, args.optBoolean("downloads"), reply)
+            "receive" -> receive(stage, reply)
             "cancel" -> {
                 val job = active?.takeIf { it.stage == stage }
                 if (job == null) Thread { stage.deleteRecursively() }.start()
@@ -57,6 +75,28 @@ class LibreShelfBookImportPlugin : MyGoPlugin {
             }
             else -> reply.failure(PluginFailure("NoMethod", "Неизвестный запрос импорта"))
         }
+    }
+
+    private fun receive(stage: File, reply: PluginReply) {
+        if (active != null) {
+            reply.failure(PluginFailure("Busy", "Сначала завершите текущий импорт книг"))
+            return
+        }
+        val incoming = received.pollFirst()
+        if (incoming == null) {
+            reply.success(PickedBooks().payload(false))
+            return
+        }
+        val job = ImportJob(stage)
+        active = job
+        Thread {
+            stageSelection(job, reply) { resolver, books ->
+                books.limited = incoming.limited
+                books.skipped = incoming.skipped
+                books.multiple = incoming.multiple
+                chosenBooks(resolver, incoming.uris, job.signal, books)
+            }
+        }.start()
     }
 
     private fun pick(stage: File, folder: Boolean, reply: PluginReply, initialUri: Uri? = null) {
@@ -82,7 +122,12 @@ class LibreShelfBookImportPlugin : MyGoPlugin {
                 if (result != Activity.RESULT_OK || data == null) {
                     active = null
                     reply.success(PickedBooks().payload(false))
-                } else Thread { stageSelection(job, data, folder, reply) }.start()
+                } else Thread {
+                    stageSelection(job, reply) { resolver, books ->
+                        if (folder) folderBooks(resolver, data.data, job.signal, books)
+                        else chosenBooks(resolver, pickedURIs(data, books), job.signal, books)
+                    }
+                }.start()
             }
         } catch (_: Exception) {
             active = null
@@ -140,15 +185,14 @@ class LibreShelfBookImportPlugin : MyGoPlugin {
         }
     }
 
-    private fun stageSelection(job: ImportJob, data: Intent, folder: Boolean, reply: PluginReply) {
+    private fun stageSelection(job: ImportJob, reply: PluginReply, collect: (ContentResolver, PickedBooks) -> List<Candidate>) {
         var payload: JSONObject? = null
         var failure: PluginFailure? = null
         try {
             job.signal.throwIfCanceled()
             val resolver = PluginHost.context.contentResolver
             val books = PickedBooks()
-            val candidates = if (folder) folderBooks(resolver, data.data, job.signal, books)
-                else chosenBooks(resolver, data, job.signal, books)
+            val candidates = collect(resolver, books)
             if (candidates.isNotEmpty()) {
                 if (!job.stage.mkdir()) throw IOException()
                 stageBooks(resolver, job, candidates, books)
@@ -174,14 +218,15 @@ class LibreShelfBookImportPlugin : MyGoPlugin {
 
 private class ImportJob(val stage: File, val signal: CancellationSignal = CancellationSignal(), var abandoned: Boolean = false)
 
-private class PickedBooks(val files: JSONArray = JSONArray(), var skipped: Int = 0, var limited: Boolean = false) {
+private class PickedBooks(val files: JSONArray = JSONArray(), var skipped: Int = 0, var limited: Boolean = false, var multiple: Boolean = false) {
     fun payload(selected: Boolean, stage: File? = null) = JSONObject().put("files", files).put("skipped", skipped)
-        .put("limited", limited).put("selected", selected).apply { stage?.let { put("stage", it.absolutePath) } }
+        .put("limited", limited).put("selected", selected).put("multiple", multiple).apply { stage?.let { put("stage", it.absolutePath) } }
 }
 
 private data class Candidate(val uri: Uri, val name: String, val size: Long)
+private data class ReceivedBooks(val uris: Set<Uri>, val skipped: Int, val limited: Boolean, val multiple: Boolean)
 
-private fun chosenBooks(resolver: ContentResolver, data: Intent, signal: CancellationSignal, books: PickedBooks): List<Candidate> {
+private fun pickedURIs(data: Intent, books: PickedBooks): Set<Uri> {
     val uris = linkedSetOf<Uri>()
     val clips = data.clipData
     if (clips == null) data.data?.let { uris.add(it) }
@@ -192,6 +237,31 @@ private fun chosenBooks(resolver: ContentResolver, data: Intent, signal: Cancell
             books.limited = true
         }
     }
+    return uris
+}
+
+private fun receivedBooks(data: Intent): ReceivedBooks? {
+    val books = PickedBooks()
+    val uris = when (data.action) {
+        Intent.ACTION_VIEW -> setOf(data.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: return null)
+        Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+            val clips = pickedURIs(data, books)
+            val streams = runCatching {
+                if (data.action == Intent.ACTION_SEND_MULTIPLE)
+                    IntentCompat.getParcelableArrayListExtra(data, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else listOfNotNull(IntentCompat.getParcelableExtra(data, Intent.EXTRA_STREAM, Uri::class.java))
+            }.getOrDefault(emptyList())
+            if (streams.size > maxBooks) books.limited = true
+            val unique = (clips + streams.take(maxBooks))
+            if (unique.size > maxBooks) books.limited = true
+            unique.take(maxBooks).toSet()
+        }
+        else -> return null
+    }
+    return ReceivedBooks(uris, books.skipped, books.limited, data.action == Intent.ACTION_SEND_MULTIPLE || uris.size > 1)
+}
+
+private fun chosenBooks(resolver: ContentResolver, uris: Set<Uri>, signal: CancellationSignal, books: PickedBooks): List<Candidate> {
     return uris.mapNotNull { uri ->
         signal.throwIfCanceled()
         try {
