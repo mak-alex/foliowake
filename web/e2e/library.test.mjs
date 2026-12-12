@@ -72,6 +72,70 @@ test("browser-opds Навигация, OpenSearch и форматы OPDS дос�
   await page.getByText("Книга в Флибусте", { exact: true }).waitFor();
 });
 
+test("browser-opds-long-label Длинные ссылки и несколько форматов остаются внутри карточки OPDS", { timeout: 30000 }, async (t) => {
+  const title = "СверхдлинноеНазваниеБезПробелов".repeat(4);
+  const query = "Космические дневники";
+  const series = `Все книги серии «Дневники исследователей дальних планет и забытых космических станций ${"ЭкспедицияБезОстановок".repeat(3)}»`;
+  const feed = (title, content) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${content}</feed>`;
+  const formats = ["fb2", "epub", "mobi", "pdf"].map((ext) => `<link rel="http://opds-spec.org/acquisition/open-access" href="/book.${ext}" type="application/octet-stream"/>`).join("");
+  const entry = `<entry><id>urn:book:long</id><title>${title}</title><author><name>Лина Волна</name></author>${formats}<link rel="related" href="/series" type="application/atom+xml" title="${series}"/></entry>`;
+  const catalog = createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    response.setHeader("Content-Type", "application/atom+xml; charset=utf-8");
+    if (url.pathname === "/opds") return response.end(feed("Проверочный каталог", '<link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/>'));
+    if (url.pathname === "/search" && url.searchParams.get("q") === query) return response.end(feed("Результаты", entry));
+    if (url.pathname === "/series") return response.end(feed("Книги серии", entry));
+    response.writeHead(404).end();
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => new Promise((done) => catalog.close(done)));
+
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 820 }, hasTouch: true, isMobile: true });
+  const origin = new URL(page.url()).origin;
+  const created = await page.request.post(`${origin}/api/v1/sources`, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { kind: "opds", name: "Проверочный каталог", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
+  });
+  assert.ok(created.ok(), await created.text());
+  await page.goto(`${origin}/#library`);
+  await catalogSearch(page).fill(query);
+  await page.getByRole("heading", { name: "Найдено в OPDS", exact: true }).waitFor();
+  const verifyCard = async (scope, wraps) => {
+    const card = scope.locator(".opds-entry").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    const related = card.getByRole("button", { name: series, exact: true });
+    await related.waitFor();
+    assert.equal(await card.locator(".opds-formats button").count(), 4);
+    const geometry = await related.evaluate((button) => {
+      const card = button.closest(".opds-entry");
+      const panel = card.closest(".panel");
+      const viewport = document.documentElement;
+      const rect = card.getBoundingClientRect();
+      const label = button.querySelector("span");
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        contained: [...card.querySelectorAll("button"), card.querySelector("h3")].every((element) => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.left >= rect.left - 1 && bounds.right <= rect.right + 1;
+        }),
+        lineCount: range.getClientRects().length,
+        overflow: Math.max(panel.scrollWidth - panel.clientWidth, viewport.scrollWidth - viewport.clientWidth, card.scrollWidth - card.clientWidth),
+      };
+    });
+    assert.ok(geometry.contained && geometry.overflow <= 1, JSON.stringify(geometry));
+    if (wraps) assert.ok(geometry.lineCount > 1, JSON.stringify(geometry));
+    return related;
+  };
+  const seriesButton = await verifyCard(page.locator(".library-opds"), true);
+  await seriesButton.tap();
+  await page.waitForURL(/#opds$/);
+  await page.getByRole("heading", { name: "Книги серии", exact: true }).waitFor();
+  await verifyCard(page.locator(".page-inner"), true);
+  await page.setViewportSize({ width: 1550, height: 940 });
+  await verifyCard(page.locator(".page-inner"), false);
+});
+
 test("browser-global-search-opds Общий поиск обращается к OPDS после пустой выдачи библиотеки", { timeout: 30000 }, async (t) => {
   const query = "Маяк + остров";
   const slowQuery = "Предыдущий запрос";
