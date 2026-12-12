@@ -206,6 +206,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("PUT /api/v1/settings", h.settings)
 	mux.HandleFunc(lanReaderPolicyGet, h.lanReaderPolicy)
 	mux.HandleFunc(lanReaderPolicyPut, h.lanReaderPolicy)
+	h.registerOPDSPublication(mux)
 	mux.HandleFunc(releaseCheckRoute, h.releaseStatus)
 	mux.HandleFunc("GET /api/v1/backup", h.downloadBackup)
 	mux.HandleFunc("POST /api/v1/backup/inspect", h.uploadBackup)
@@ -246,19 +247,8 @@ func (h *handler) protect(next *http.ServeMux) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Add("Vary", "Authorization, Cookie")
 			auth := h.auth()
-			host := r.Host
-			if name, _, err := net.SplitHostPort(host); err == nil {
-				host = name
-			}
-			host = strings.Trim(host, "[]")
-			local := host == "localhost"
-			if ip := net.ParseIP(host); ip != nil {
-				local = ip.IsLoopback()
-			}
-			peer, _, peerErr := net.SplitHostPort(r.RemoteAddr)
-			peerIP := net.ParseIP(peer)
-			peerLocal := peerErr == nil && peerIP != nil && peerIP.IsLoopback()
-			if (!local || !peerLocal) && !auth.AllowRemote {
+			local := loopbackRequest(r)
+			if !local && !auth.AllowRemote {
 				http.Error(w, "Доступ разрешён только с локального адреса", http.StatusForbidden)
 				return
 			}
@@ -281,12 +271,22 @@ func (h *handler) protect(next *http.ServeMux) http.Handler {
 			}
 			_, pattern := next.Handler(r)
 			var ok bool
-			if r, ok = h.authenticate(w, r, pattern, local && peerLocal); !ok {
+			if r, ok = h.authenticate(w, r, pattern, local); !ok {
 				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func loopbackRequest(r *http.Request) bool {
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.Trim(host, "[]")
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && net.ParseIP(peer).IsLoopback() && (host == "localhost" || net.ParseIP(host).IsLoopback())
 }
 
 func respond(w http.ResponseWriter, value any) {
@@ -956,6 +956,7 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(automaticReleaseCheckHeader, "1")
 		}
 		w.Header().Set(lanReaderPolicyFlag, "1")
+		w.Header().Set(opdsPublicationFlag, "1")
 	}
 	if catalog.ProfileID(r.Context()) != "" {
 		w.Header().Set("X-LibreShelf-Access", "reader")

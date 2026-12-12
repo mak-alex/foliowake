@@ -348,6 +348,9 @@ func buildWhere(q Query) (string, []any, error) {
 	if !q.IncludeDeleted {
 		parts = append(parts, `b.index_deleted=0`)
 	}
+	if q.PresentOnly {
+		parts = append(parts, `b.index_present=1`)
+	}
 	if q.Availability != "" {
 		parts = append(parts, `b.availability=?`)
 		args = append(args, q.Availability)

@@ -144,6 +144,9 @@ func (r *DefaultResolver) open(ctx context.Context, loc Locator) (io.ReadCloser,
 	if count != 1 || (loc.Member != "" && loc.Archive == "") {
 		return nil, fmt.Errorf("местоположение должно задавать ровно один источник")
 	}
+	if root, ok := ctx.Value(localFileRootKey{}).(*os.Root); ok {
+		return r.openInLocalRoot(ctx, root, loc)
+	}
 	if loc.Archive != "" {
 		return r.openArchive(ctx, loc)
 	}
@@ -225,29 +228,10 @@ func (r *DefaultResolver) openArchive(ctx context.Context, loc Locator) (io.Read
 		if err != nil {
 			return nil, err
 		}
-		if len(zr.File) > r.opts.MaxArchiveEntries {
+		entries, err := r.archiveEntries(ctx, zr.File)
+		if err != nil {
 			zr.Close()
-			return nil, ErrLimitExceeded
-		}
-		entries := make(map[string]*zip.File, len(zr.File))
-		for _, f := range zr.File {
-			if err := ctx.Err(); err != nil {
-				zr.Close()
-				return nil, err
-			}
-			name, err := SafeMember(f.Name)
-			if err != nil {
-				zr.Close()
-				return nil, err
-			}
-			if f.FileInfo().IsDir() {
-				continue
-			}
-			if _, exists := entries[name]; exists {
-				zr.Close()
-				return nil, fmt.Errorf("неоднозначное имя записи ZIP %q", name)
-			}
-			entries[name] = f
+			return nil, err
 		}
 		a = &cachedArchive{zr: zr, entries: entries, info: st, size: st.Size(), modified: st.ModTime(), retained: true}
 		r.archives[archivePath] = a

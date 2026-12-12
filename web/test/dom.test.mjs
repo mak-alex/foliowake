@@ -43,6 +43,7 @@ test("каталог, фильтры, чтение, настройки, заме
     return windowSetTimeout(fn, delay, ...args);
   };
   let desktopUpdates = false, releaseOffline = false, networkOnline = true, latestRelease = "0.3.5";
+  let opdsEnabled = false;
   Object.defineProperty(w.navigator, "onLine", { get: () => networkOnline });
   const config = defaultConfig();
   config.library.view = "grid";
@@ -136,8 +137,20 @@ test("каталог, фильтры, чтение, настройки, заме
     else if (route === "/settings") {
       if (method === "PUT") Object.assign(config, body);
       headers["X-LibreShelf-Release-Check"] = "0.3.4";
+      headers["X-LibreShelf-OPDS-Publication"] = "1";
       if (desktopUpdates) headers["X-LibreShelf-Release-Automatic"] = "1";
       value = config;
+    } else if (route === "/opds-publication") {
+      if (method === "PUT") {
+        assert.deepEqual(body, { selected: ["local"] });
+        opdsEnabled = true;
+      }
+      if (method === "DELETE") opdsEnabled = false;
+      value = {
+        enabled: opdsEnabled, path: "/opds", username: "foliowake",
+        sources: [{ id: "local", name: "Мои книги" }], selected: opdsEnabled ? ["local"] : [],
+        ...(method === "PUT" ? { password: "synthetic-opds-only-password" } : {}),
+      };
     } else if (route === "/updates/check") {
       if (releaseOffline) throw new TypeError("offline");
       value = {
@@ -363,6 +376,18 @@ test("каталог, фильтры, чтение, настройки, заме
     await w.__test.action("release-check", w.document.body);
     assert.match(w.document.querySelector("#release-details").textContent, /0\.3\.6/);
     assert.equal(releaseRequests(), 4);
+    click(w.document.querySelector('[data-action="modal-close"]'));
+    await w.__test.action("opds-publication", w.document.body);
+    assert.match(w.document.querySelector(".modal-header p").textContent, /Каталог выключен/);
+    w.document.querySelector('#modal-form input[name="source"]').checked = true;
+    w.document.querySelector("#modal-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    await until(() => w.document.querySelector("#opds-publication-password"));
+    assert.equal(w.document.querySelector("#opds-publication-address").value, "http://127.0.0.1:7410/opds");
+    assert.equal(w.document.querySelector("#opds-publication-password").value, "synthetic-opds-only-password");
+    assert.ok(w.document.querySelector('[data-action="mobile-server-copy"][data-target="opds-publication-address"]'));
+    click(w.document.querySelector('[data-action="opds-publication-revoke"]'));
+    await until(() => w.document.querySelector(".modal-header p")?.textContent === "Каталог выключен");
+    assert.equal(w.document.querySelector("#opds-publication-password"), null);
     click(w.document.querySelector('[data-action="modal-close"]'));
     w.setTimeout = windowSetTimeout;
     assert.equal(

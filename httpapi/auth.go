@@ -128,7 +128,12 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 		authError(w, http.StatusForbidden, "lan_reader_policy_owner", errors.New("гостевыми источниками управляет владелец в защищённом подключении"))
 		return r, false
 	}
-	if h.mobile && !isAuth && pattern != releaseCheckRoute && !lanPolicy && !mobileRoute(pattern) {
+	opdsPolicy := pattern == opdsPublicationGet || pattern == opdsPublicationPut || pattern == opdsPublicationDelete
+	if opdsPolicy && (!identity.owner || !secure) {
+		authError(w, http.StatusForbidden, "opds_publication_owner", errors.New("каталогом OPDS управляет владелец в защищённом подключении"))
+		return r, false
+	}
+	if h.mobile && !isAuth && pattern != releaseCheckRoute && !lanPolicy && !opdsPolicy && !mobileRoute(pattern) {
 		http.Error(w, "Это действие доступно на компьютере", http.StatusForbidden)
 		return r, false
 	}

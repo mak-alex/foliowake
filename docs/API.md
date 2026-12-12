@@ -103,6 +103,8 @@ Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_
 - `DELETE /sources/{id}`: отключить источник и убрать из настроек; оригиналы и пользовательские данные не удалять.
 - `POST /sources/{id}/scan`: `{}` → Job.
 - `GET /sources/{id}/browse?url=`: OPDS Feed `{title,url,entries:[Entry],links:[{title,url,rel,type}],next,search}`.
+
+Публикация собственной библиотеки отдельно от входящих OPDS-источников. В защищённом сеансе владельца `GET /opds-publication` возвращает состояние, адрес и допустимые источники. `PUT /opds-publication` принимает `{"selected":["source-id"]}` и выдаёт пароль чтения. Ответы последующих запросов состояния его не содержат. `DELETE /opds-publication` отзывает доступ. Внешние читалки открывают `GET /opds` вне префикса `/api/v1`. HTTPS в локальной сети и HTTP на loopback принимают Basic с именем `foliowake` и отдельным паролем. Поиск, обложки и скачивание требуют той же пары. При выключенной публикации каталог возвращает 404.
 - `POST /sources/{id}/acquire`: Entry → Book; добавить выбранную книгу из каталога, загрузка только по open/download.
 - `GET /jobs`: `{items:Job[]}`.
 - `POST /jobs/{id}/cancel` и `/pause`, `/resume`.
