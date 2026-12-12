@@ -74,6 +74,24 @@ func TestCalibreLegacyMOBIAliases(t *testing.T) {
 	}
 }
 
+func TestAlternateKF8Writer(t *testing.T) {
+	doc, err := NewAZW3(format.Options{}).Open(t.Context(), filepath.Join("testdata", "alternate-writer.azw3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Chapters) != 2 || len(doc.TOC) != 2 || doc.Metadata.CoverID == "" {
+		t.Fatalf("не восстановлены главы или обложка KF8: %+v", doc.TOC)
+	}
+	for i, title := range []string{"Первая глава", "Вторая глава"} {
+		if item := doc.TOC[i]; item.Title != title || item.Chapter != i {
+			t.Fatalf("ошибочная привязка раздела по абсолютной позиции: %+v", item)
+		}
+	}
+	if !strings.Contains(doc.Chapters[0].HTML, "bookres://") || !strings.Contains(doc.Chapters[1].HTML, "Свет маяка виден в тумане.") {
+		t.Fatal("не восстановлены иллюстрация или текст в AZW3")
+	}
+}
+
 func TestKF8RefusesProtectedAndBrokenHeaders(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "synthetic.azw3"))
 	if err != nil {

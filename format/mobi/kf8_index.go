@@ -177,6 +177,12 @@ func readIndexRow(data []byte, fields []indexField, controls int, wanted string)
 		for j := 0; j < count; j++ {
 			number, width := indexInteger(payload)
 			if width == 0 {
+				// Некоторые генераторы объявляют повтор пары координат, но записывают её один раз.
+				if length < 0 && field.tag == 6 && field.values == 2 && j == 2 && count == 4 &&
+					len(payload) <= 3 && len(bytes.Trim(payload, "\x00")) == 0 {
+					values = nil
+					break
+				}
 				return indexRow{}, kf8Invalid
 			}
 			if strings.IndexByte(wanted, field.tag) >= 0 && len(row.tags[field.tag]) < 2 {

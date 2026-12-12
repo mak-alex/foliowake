@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -55,12 +56,10 @@ func (p *publication) kf8Chapters(ctx context.Context, doc *book.Document, raw [
 	}
 	anchors := make([]map[int]bool, len(sections))
 	numAnchors := 0
-	addTarget := func(fragment, offset int) string {
-		position, ok := positions[fragment]
-		if !ok || offset < 0 || offset > position.length {
+	addAnchor := func(chapter, at int) string {
+		if at < 0 || at >= len(sections[chapter]) {
 			return ""
 		}
-		chapter, at := position.chapter, position.offset+offset
 		if anchors[chapter] == nil {
 			anchors[chapter] = make(map[int]bool)
 		}
@@ -70,22 +69,44 @@ func (p *publication) kf8Chapters(ctx context.Context, doc *book.Document, raw [
 		}
 		return kf8Anchor(at)
 	}
+	addTarget := func(fragment, offset int) string {
+		position, ok := positions[fragment]
+		if !ok || offset < 0 || offset > position.length {
+			return ""
+		}
+		return addAnchor(position.chapter, position.offset+offset)
+	}
 	titles := make(map[int]string)
 	if p.kf8.toc != noIndex {
-		items, labels, err := p.index(ctx, p.kf8.toc, min(options.MaxArchiveEntries, maxKF8Entries), "\x03\x04\x06", true)
+		items, labels, err := p.index(ctx, p.kf8.toc, min(options.MaxArchiveEntries, maxKF8Entries), "\x01\x03\x04\x06", true)
 		if err != nil {
 			return err
 		}
 		for _, item := range items {
 			name, address, level := item.tags[3], item.tags[6], item.tags[4]
-			if len(name) != 1 || len(address) != 2 || labels[name[0]] == "" {
+			if len(name) == 0 || labels[name[0]] == "" {
 				continue
 			}
-			anchor := addTarget(address[0], address[1])
-			if anchor == "" {
+			chapter, anchor := -1, ""
+			chapterStart := false
+			if len(address) == 2 {
+				chapter = positions[address[0]].chapter
+				anchor = addTarget(address[0], address[1])
+			}
+			if offset := item.tags[1]; anchor == "" && len(offset) != 0 {
+				chapter = sort.Search(len(skeletons), func(i int) bool { return skeletons[i].tags[6][0] > offset[0] }) - 1
+				if chapter >= 0 {
+					at := offset[0] - skeletons[chapter].tags[6][0]
+					chapterStart = at == 0
+					if !chapterStart {
+						anchor = addAnchor(chapter, at)
+					}
+				}
+			}
+			if anchor == "" && !chapterStart {
 				continue
 			}
-			chapter, depth := positions[address[0]].chapter, 0
+			depth := 0
 			if len(level) != 0 {
 				depth = min(level[0], 32)
 			}
@@ -148,11 +169,11 @@ func (p *publication) kf8Chapters(ctx context.Context, doc *book.Document, raw [
 				if !ok {
 					return ""
 				}
-				anchor := addTarget(fragment, offset)
-				if anchor == "" {
+				target, exists := positions[fragment]
+				if !exists || offset > target.length || !anchors[target.chapter][target.offset+offset] {
 					return ""
 				}
-				return fmt.Sprintf("bookchapter://%d#%s", positions[fragment].chapter, anchor)
+				return fmt.Sprintf("bookchapter://%d#%s", target.chapter, kf8Anchor(target.offset+offset))
 			},
 		})
 		if err != nil {
@@ -189,7 +210,7 @@ func assembleKF8(ctx context.Context, raw []byte, skeletons, fragments []indexRo
 			return nil, nil, kf8Invalid
 		}
 		start, length := segment[0], segment[1]
-		if start > len(raw) || length > len(raw)-start {
+		if start > len(raw) || length > len(raw)-start || c > 0 && start <= skeletons[c-1].tags[6][0] {
 			return nil, nil, kf8Invalid
 		}
 		base := raw[start : start+length]
