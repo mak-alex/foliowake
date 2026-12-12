@@ -2187,7 +2187,8 @@ function mobileServerHTML() {
       ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
       ${status?.pending ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending)}</p>` : ""}
       ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
-      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${status?.online ? btn("android-share-apk", tr("Поделиться приложением", "Share Foliowake"), "share", "outline") : ""}
+      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>${status?.connected ? `<a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
+      ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "outline") : ""}
       ${status?.online && status.device_admin ? btn("device-list", tr("Подключённые устройства", "Connected devices"), "globe", "outline") : ""}<div id="android-update-option">${androidUpdateHTML()}</div></section>`;
   }
   if (!canManageLocalServer()) return androidDownloadHTML();
@@ -2239,8 +2240,8 @@ async function copyMobileServerValue(id) {
     field.select();
   }
 }
-async function showAndroidShare(kind, id, notice = "") {
-  if (!androidClient || !S.android?.online) return;
+async function showAndroidShare(kind, id) {
+  if (!androidClient || kind !== "app" && !S.android?.online) return;
   const request = id ? { kind, id } : { kind };
   const share = await withRequestTimeout(7000, async (signal) => {
     const response = await fetch("/android/share?" + new URLSearchParams(request), { cache: "no-store", signal });
@@ -2253,15 +2254,18 @@ async function showAndroidShare(kind, id, notice = "") {
       !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(share.qr)) {
     throw new Error(tr("Ссылка для отправки недоступна", "Share link unavailable"));
   }
-  const apk = kind === "apk";
+  const appSite = kind === "app", apk = kind === "apk";
   const book = id && (S.books.find((item) => item.id === id) || (S.selected?.id === id && S.selected));
-  const caption = apk ? tr("Скачивание APK Foliowake", "Foliowake APK download") : tr("Ссылка на книгу", "Book link");
-  const description = apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.") + (link.protocol === "https:"
+  const caption = appSite ? tr("Сайт Foliowake", "Foliowake website")
+    : apk ? tr("Скачивание APK Foliowake", "Foliowake APK download") : tr("Ссылка на книгу", "Book link");
+  const description = appSite ? tr("Отсканируйте QR-код, чтобы открыть сайт и выбрать сборку для своего устройства.", "Scan the QR code to open the website and choose a download for your device.")
+    : apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.") + (link.protocol === "https:"
     ? " " + tr("Браузер может запросить подтверждение сертификата домашнего сервера.", "The browser may ask you to trust the home server certificate.") : "")
     : tr("Ссылка откроет книгу у читателя с доступом к этой библиотеке в локальной сети.", "Readers with access to this library can open the book on the local network.");
-  showModal(apk ? tr("Поделиться приложением", "Share Foliowake") : tr("Поделиться книгой", "Share book"),
+  showModal(appSite ? tr("Поделиться приложением", "Share Foliowake")
+    : apk ? tr("Поделиться APK", "Share APK") : tr("Поделиться книгой", "Share book"),
     book ? bookTitle(book) : "",
-    `<div class="stack">${notice ? `<p class="info-box" role="status">${esc(notice)}</p>` : ""}<p>${esc(description)}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(caption)}">
+    `<div class="stack"><p>${esc(description)}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(caption)}">
       ${field(caption, input("share-link", link.href, "text", 'id="android-share-url" readonly spellcheck="false"'))}
       ${btn("mobile-server-copy", tr("Копировать ссылку", "Copy link"), "copy", "outline", 'data-target="android-share-url"')}</div>`,
     () => withRequestTimeout(8500, async (signal) => {
@@ -6584,8 +6588,11 @@ function catalogActions(anchor) {
     ...androidImportActions(),
     { href: "/android/import-storage", icon: "folder", label: tr("Найти во внутренней памяти", "Find in internal storage") },
   );
-  if (androidClient && S.android?.online)
-    items.push({ action: "android-share-apk", icon: "share", label: tr("Поделиться приложением", "Share Foliowake") });
+  if (androidClient) {
+    items.push({ action: "android-share-app", icon: "share", label: tr("Поделиться приложением", "Share Foliowake") });
+    if (S.android?.online && S.android.device_invites)
+      items.push({ action: "device-invite", icon: "plus", label: tr("Пригласить устройство", "Invite a device") });
+  }
   if (androidAPKAvailable)
     items.push({ action: "download-apk", icon: "download", label: tr("Скачать APK", "Download APK") });
   if (serverVisible()) items.push({ action: "refresh-library", icon: "refresh", label: tr("Обновить каталог", "Refresh library") });
@@ -7664,12 +7671,8 @@ async function action(name, el, event) {
       return mobileServerCall("Status");
     case "mobile-server-copy":
       return copyMobileServerValue(el.dataset.target);
-    case "android-share-apk":
-      if (S.android?.device_invites) {
-        try { return await showDeviceInvite(); }
-        catch (error) { return showAndroidShare("apk", undefined, error.message); }
-      }
-      return showAndroidShare("apk");
+    case "android-share-app":
+      return showAndroidShare("app");
     case "android-share-apk-only":
       return showAndroidShare("apk");
     case "android-share-book":

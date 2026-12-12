@@ -10,12 +10,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skip2/go-qrcode"
+
 	"libreshelf/web"
 )
 
 type shareTestTransport func(*http.Request) (*http.Response, error)
 
 func (f shareTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAndroidShareAppCreatesPublicQRWithoutServer(t *testing.T) {
+	const expected = "https://mak-alex.github.io/foliowake/?lang=auto"
+	session := sharingSession(t, pairing{}, func(*http.Request) (*http.Response, error) {
+		t.Error("QR-код сайта не должен обращаться к сети")
+		return shareResponse(http.StatusNotFound, ""), nil
+	})
+	rec := httptest.NewRecorder()
+	session.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, session.androidOrigin()+"/android/share?kind=app", nil))
+	link := readShareLink(t, rec)
+	if link.URL != expected || link.APK != "" || link.Hint != "" {
+		t.Fatalf("Неверные данные публичной ссылки: %+v", link)
+	}
+	png, err := qrcode.Encode(expected, qrcode.Medium, 256)
+	if err != nil || link.QR != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png) {
+		t.Fatalf("QR-код не соответствует публичной ссылке: %v", err)
+	}
+}
 
 func TestAndroidSharePackageUsesVerifiedPublicAddress(t *testing.T) {
 	for _, test := range []struct {
@@ -112,6 +132,8 @@ func TestAndroidShareRejectsOfflineAndUntrustedRequests(t *testing.T) {
 	}{
 		{http.MethodGet, "/android/share?kind=apk", "", "", http.StatusServiceUnavailable},
 		{http.MethodGet, "/android/share?kind=apk&token=secret", "", "", http.StatusBadRequest},
+		{http.MethodGet, "/android/share?kind=app&id=0123456789abcdef0123456789abcdef", "", "", http.StatusBadRequest},
+		{http.MethodGet, "/android/share?kind=app", "", "https://outside.invalid", http.StatusForbidden},
 		{http.MethodPost, "/android/share", `{"kind":"apk"}`, "", http.StatusForbidden},
 		{http.MethodGet, "/android/share?kind=apk", "", "https://outside.invalid", http.StatusForbidden},
 	} {

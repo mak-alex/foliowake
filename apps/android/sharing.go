@@ -19,6 +19,7 @@ import (
 )
 
 const androidAPKType = "application/vnd.android.package-archive"
+const appShareURL = "https://mak-alex.github.io/foliowake/?lang=auto"
 
 type shareRequest struct {
 	Kind       string `json:"kind"`
@@ -53,12 +54,12 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 		valid = err == nil && len(query["kind"]) == 1 && len(query["id"]) <= 1 && len(query) <= 1+len(query["id"])
 	}
 	device := r.Method == http.MethodPost && input.Kind == "device" && input.ID == ""
-	ordinary := input.Invitation == "" && (input.Kind == "apk" && input.ID == "" || input.Kind == "book" && validBookID(input.ID))
+	ordinary := input.Invitation == "" && ((input.Kind == "app" || input.Kind == "apk") && input.ID == "" || input.Kind == "book" && validBookID(input.ID))
 	if !valid || !device && !ordinary {
 		offlineError(w, http.StatusBadRequest, "invalid_request", "Не удалось определить, чем поделиться")
 		return
 	}
-	if s.pair.origin == nil || !s.online.Load() {
+	if input.Kind != "app" && (s.pair.origin == nil || !s.online.Load()) {
 		offlineError(w, http.StatusServiceUnavailable, "offline", "Подключитесь к домашнему серверу LibreShelf, чтобы поделиться ссылкой")
 		return
 	}
@@ -204,6 +205,9 @@ func validDeviceInviteCode(code string) bool {
 }
 
 func (s *readerSession) shareDestination(ctx context.Context, input shareRequest) (shareLink, int, error) {
+	if input.Kind == "app" {
+		return shareLink{URL: appShareURL}, http.StatusOK, nil
+	}
 	client := *s.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	target := url.URL{Scheme: s.pair.origin.Scheme, Host: s.pair.origin.Host}

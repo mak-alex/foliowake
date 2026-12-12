@@ -72,6 +72,70 @@ test("browser-opds Навигация, OpenSearch и форматы OPDS дос�
   await page.getByText("Книга в Флибусте", { exact: true }).waitFor();
 });
 
+test("browser-opds-long-label Длинные ссылки и несколько форматов остаются внутри карточки OPDS", { timeout: 30000 }, async (t) => {
+  const title = "СверхдлинноеНазваниеБезПробелов".repeat(4);
+  const query = "Космические дневники";
+  const series = `Все книги серии «Дневники исследователей дальних планет и забытых космических станций ${"ЭкспедицияБезОстановок".repeat(3)}»`;
+  const feed = (title, content) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${content}</feed>`;
+  const formats = ["fb2", "epub", "mobi", "pdf"].map((ext) => `<link rel="http://opds-spec.org/acquisition/open-access" href="/book.${ext}" type="application/octet-stream"/>`).join("");
+  const entry = `<entry><id>urn:book:long</id><title>${title}</title><author><name>Лина Волна</name></author>${formats}<link rel="related" href="/series" type="application/atom+xml" title="${series}"/></entry>`;
+  const catalog = createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    response.setHeader("Content-Type", "application/atom+xml; charset=utf-8");
+    if (url.pathname === "/opds") return response.end(feed("Проверочный каталог", '<link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/>'));
+    if (url.pathname === "/search" && url.searchParams.get("q") === query) return response.end(feed("Результаты", entry));
+    if (url.pathname === "/series") return response.end(feed("Книги серии", entry));
+    response.writeHead(404).end();
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => new Promise((done) => catalog.close(done)));
+
+  const { page } = await openLibrary(t, { viewport: { width: 360, height: 820 }, hasTouch: true, isMobile: true });
+  const origin = new URL(page.url()).origin;
+  const created = await page.request.post(`${origin}/api/v1/sources`, {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { kind: "opds", name: "Проверочный каталог", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
+  });
+  assert.ok(created.ok(), await created.text());
+  await page.goto(`${origin}/#library`);
+  await catalogSearch(page).fill(query);
+  await page.getByRole("heading", { name: "Найдено в OPDS", exact: true }).waitFor();
+  const verifyCard = async (scope, wraps) => {
+    const card = scope.locator(".opds-entry").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+    const related = card.getByRole("button", { name: series, exact: true });
+    await related.waitFor();
+    assert.equal(await card.locator(".opds-formats button").count(), 4);
+    const geometry = await related.evaluate((button) => {
+      const card = button.closest(".opds-entry");
+      const panel = card.closest(".panel");
+      const viewport = document.documentElement;
+      const rect = card.getBoundingClientRect();
+      const label = button.querySelector("span");
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        contained: [...card.querySelectorAll("button"), card.querySelector("h3")].every((element) => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.left >= rect.left - 1 && bounds.right <= rect.right + 1;
+        }),
+        lineCount: range.getClientRects().length,
+        overflow: Math.max(panel.scrollWidth - panel.clientWidth, viewport.scrollWidth - viewport.clientWidth, card.scrollWidth - card.clientWidth),
+      };
+    });
+    assert.ok(geometry.contained && geometry.overflow <= 1, JSON.stringify(geometry));
+    if (wraps) assert.ok(geometry.lineCount > 1, JSON.stringify(geometry));
+    return related;
+  };
+  const seriesButton = await verifyCard(page.locator(".library-opds"), true);
+  await seriesButton.tap();
+  await page.waitForURL(/#opds$/);
+  await page.getByRole("heading", { name: "Книги серии", exact: true }).waitFor();
+  await verifyCard(page.locator(".page-inner"), true);
+  await page.setViewportSize({ width: 1550, height: 940 });
+  await verifyCard(page.locator(".page-inner"), false);
+});
+
 test("browser-global-search-opds Общий поиск обращается к OPDS после пустой выдачи библиотеки", { timeout: 30000 }, async (t) => {
   const query = "Маяк + остров";
   const slowQuery = "Предыдущий запрос";
@@ -2024,7 +2088,11 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
   const card = await findBook(page, "The Geometry of Quiet");
   const id = await card.getAttribute("data-book");
-  await card.press("Enter");
+  // Загрузка аннотаций заменяет область просмотра.
+  await Promise.all([
+    page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `/api/v1/books/${id}/annotations`),
+    card.press("Enter"),
+  ]);
   const viewport = page.locator("#pdf-viewport");
   const displayPage = page.locator("#pdf-page");
   await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
@@ -2036,26 +2104,31 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.getByRole("button", { name: "Уменьшить", exact: true }).tap();
   assert.equal(await page.locator("#pdf-zoom-value").textContent(), "100%");
   await tools.tap();
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll("#pdf-viewport .pdf-sheet-image")];
+    return images.length === 2 && images.every((image) => image.naturalWidth > 0);
+  });
   const client = await page.context().newCDPSession(page);
   const swipe = async (direction) => {
     const point = await viewport.boundingBox();
     const x = Math.round(point.x + point.width / 2);
-    const y = Math.round(point.y + point.height * (direction > 0 ? 0.8 : 0.2));
+    const y = Math.round(point.y + point.height * (direction > 0 ? 0.9 : 0.1));
     const stepSize = Math.floor(point.height / 10);
+    // Один жест проходит границу второй страницы без зависимости от инерции.
     await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    for (let step = 1; step <= 6; step++)
+    for (let step = 1; step <= 8; step++)
       await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - direction * step * stepSize }] });
     await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
   const waitPage = (number) => page.waitForFunction((p) => document.getElementById("pdf-page")?.value === p, String(number));
-  const saved = page.waitForResponse((response) => response.ok() && response.url().endsWith(`/books/${id}/state`) &&
-    response.request().method() === "PATCH" && response.request().postDataJSON()?.position?.page === 2);
-  saved.catch(() => {});
-  await swipe(1);
+  const waitSavedPage = (number) => page.waitForFunction(async ({ id, number }) => {
+    const response = await fetch(`/api/v1/books/${id}`, { cache: "no-store" });
+    return response.ok && (await response.json()).state?.position?.page === number;
+  }, { id, number }, { polling: 200 });
+  await waitPage(1);
   await swipe(1);
   await waitPage(2);
-  assert.equal(await displayPage.inputValue(), "2");
-  await saved;
+  await waitSavedPage(2);
   await page.getByRole("button", { name: "Только книга", exact: true }).tap();
   await page.locator(".reader-toolbar").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".reader-heading").isVisible(), false);
@@ -2065,8 +2138,8 @@ test("browser-mobile-reading PDF листается вертикально, а �
   await page.locator(".reader-toolbar").waitFor({ state: "visible" });
   assert.equal(await displayPage.inputValue(), "2");
   await swipe(-1);
-  await swipe(-1);
   await waitPage(1);
+  await waitSavedPage(1);
 });
 
 test("browser-mobile-text-swipe Свайп перелистывает короткую главу, режим книги сохраняет это место", { timeout: 30000 }, async (t) => {
@@ -2657,14 +2730,14 @@ test("browser-mobile-apk-nearby Найденный сервер предлага
   await prompt.waitFor({ state: "hidden" });
 });
 
-test("browser-android-share Приложение и книга передаются обычной ссылкой и QR-кодом", { timeout: 30000 }, async (t) => {
+test("browser-android-share Публичный QR сайта доступен офлайн и отделён от приглашения и книги", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
   const title = "The Geometry of Quiet";
   const card = await findBook(page, title);
   const id = await card.getAttribute("data-book");
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
-  const address = "http://192.168.20.46:7410";
+  const address = "http://192.168.20.46:7410", website = "https://mak-alex.github.io/foliowake/?lang=auto";
   const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
   let online = true;
   const sent = [];
@@ -2675,7 +2748,7 @@ test("browser-android-share Приложение и книга передают�
   const installer = address + "/downloads/libreshelf.apk";
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: {
-      writeText: async (value) => { window.copiedDeviceInvitation = value; },
+      writeText: async (value) => { window.copiedShareLink = value; },
     } });
   });
   await page.route(`${android}/**`, async (route) => {
@@ -2691,7 +2764,12 @@ test("browser-android-share Приложение и книга передают�
         return route.fulfill({ status: 204 });
       }
       const kind = url.searchParams.get("kind");
+      if (kind === "app") {
+        assert.equal(url.search, "?kind=app");
+        return route.fulfill({ json: { url: website, qr: png } });
+      }
       if (kind === "book") assert.equal(url.searchParams.get("id"), id);
+      else assert.equal(kind, "apk");
       return route.fulfill({ json: { url: address + (kind === "apk" ? "/downloads/libreshelf.apk" : `/?book=${id}`), qr: png } });
     }
     return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search }) });
@@ -2700,21 +2778,30 @@ test("browser-android-share Приложение и книга передают�
   const actions = page.getByRole("button", { name: "Действия каталога", exact: true });
   await actions.tap();
   await page.getByRole("menuitem", { name: "Поделиться приложением", exact: true }).tap();
+  const app = page.getByRole("dialog", { name: "Поделиться приложением", exact: true });
+  assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
+  assert.equal(await app.getByRole("img", { name: "Сайт Foliowake" }).getAttribute("src"), png);
+  await app.getByRole("button", { name: "Копировать ссылку" }).tap();
+  await page.waitForFunction((value) => window.copiedShareLink === value, website);
+  await app.getByRole("button", { name: "Отправить ссылку" }).tap();
+  await app.waitFor({ state: "hidden" });
+  await actions.tap();
+  await page.getByRole("menuitem", { name: "Пригласить устройство", exact: true }).tap();
   const invite = page.getByRole("dialog", { name: "Приглашение устройства" });
   assert.equal(await invite.getByRole("textbox", { name: "Ссылка-приглашение" }).inputValue({ timeout: 3500 }), invitation);
   assert.equal(await invite.getByRole("textbox", { name: "Скачать APK" }).inputValue(), installer);
   await invite.getByText(/Отсканируйте QR обычной камерой/).waitFor();
   await invite.getByRole("button", { name: "Копировать приглашение" }).tap();
-  await page.waitForFunction((value) => window.copiedDeviceInvitation === value, invitation);
+  await page.waitForFunction((value) => window.copiedShareLink === value, invitation);
   await invite.getByRole("button", { name: "Отправить APK и приглашение" }).tap();
   await invite.waitFor({ state: "hidden" });
   qrInvitation = legacyInvitation;
   await actions.tap();
-  await page.getByRole("menuitem", { name: "Поделиться приложением", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Пригласить устройство", exact: true }).tap();
   assert.equal(await invite.getByRole("textbox", { name: "Ссылка-приглашение" }).inputValue(), legacyInvitation);
   await invite.getByText(/отсканируйте QR в настройках сервера/).waitFor();
   await invite.getByRole("button", { name: "Поделиться только APK" }).tap();
-  const apk = page.getByRole("dialog", { name: "Поделиться приложением", exact: true });
+  const apk = page.getByRole("dialog", { name: "Поделиться APK", exact: true });
   await apk.getByRole("img", { name: "Скачивание APK Foliowake" }).waitFor();
   assert.equal(await apk.getByRole("textbox").inputValue(), address + "/downloads/libreshelf.apk");
   assert.equal(await apk.getByRole("img").getAttribute("src"), png);
@@ -2726,7 +2813,6 @@ test("browser-android-share Приложение и книга передают�
   assert.equal(await book.getByRole("textbox").inputValue(), address + `/?book=${id}`);
   await book.getByRole("button", { name: "Отправить ссылку" }).tap();
   await book.waitFor({ state: "hidden" });
-  assert.deepEqual(sent, [{ kind: "device" }, { kind: "device", invitation }, { kind: "device" }, { kind: "apk" }, { kind: "book", id }]);
   await openSettings(page);
   await page.getByRole("combobox", { name: "Разделы настроек", exact: true }).selectOption("server");
   const shareButton = page.getByRole("button", { name: "Поделиться приложением", exact: true });
@@ -2734,7 +2820,58 @@ test("browser-android-share Приложение и книга передают�
   online = false;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.getByText("Офлайн · сервер недоступен", { exact: true }).waitFor();
-  await shareButton.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("button", { name: "Пригласить устройство", exact: true }).count(), 0);
+  await shareButton.tap();
+  assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
+  await app.getByRole("button", { name: "Отправить ссылку" }).tap();
+  await app.waitFor({ state: "hidden" });
+  assert.deepEqual(sent, [
+    { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
+    { kind: "apk" }, { kind: "book", id }, { kind: "app" },
+  ]);
+});
+
+test("browser-pages-share Язык QR-ссылки определяется настройками браузера получателя", { timeout: 15000 }, async (t) => {
+  const javascript = await readFile(new URL("../../site/interactions.js", import.meta.url), "utf8");
+  const prefix = "/foliowake/";
+  const languages = { en: "", ru: "ru/", kk: "kk/" };
+  const links = Object.entries(languages).map(([language, folder]) =>
+    `<a data-language hreflang="${language}" href="${prefix + folder}">${language}</a>`).join("");
+  const server = createServer((request, response) => {
+    const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+    if (pathname === prefix + "assets/interactions.js") {
+      response.writeHead(200, { "Content-Type": "application/javascript" }).end(javascript);
+      return;
+    }
+    const language = Object.keys(languages).find((key) => pathname === prefix + languages[key]);
+    if (!language) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+      `<!doctype html><html lang="${language}"><head><script defer src="${prefix}assets/interactions.js"></script></head><body>${links}<main id="downloads"></main></body></html>`);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((done) => server.close(done)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  for (const [locale, language] of [["en-US", "en"], ["ru-RU", "ru"], ["kk-KZ", "kk"], ["fr-CA", "en"]]) {
+    const context = await browser.newContext({ locale });
+    try {
+      const page = await context.newPage();
+      const expected = origin + prefix + languages[language] + "?ref=qr#downloads";
+      await page.goto(origin + prefix + "?lang=auto&ref=qr#downloads", { waitUntil: "commit" });
+      await page.waitForURL(expected);
+      assert.equal(await page.locator("html").getAttribute("lang"), language);
+      if (language === "kk") {
+        const explicit = origin + prefix + "ru/#downloads";
+        await page.goto(explicit);
+        assert.equal(page.url(), explicit);
+      }
+    } finally {
+      await context.close();
+    }
+  }
 });
 
 test("browser-mobile-apk-pdf Режим книги управляет системными панелями, поиск учитывает доступность текста", { timeout: 30000 }, async (t) => {
