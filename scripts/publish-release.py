@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 TARGETS = (
@@ -32,6 +33,29 @@ def remote_assets(release):
     }
 
 
+def create_draft(repo, tag, title, notes):
+    ref = json.loads(github("api", f"repos/{repo}/git/ref/tags/{tag}"))
+    if ref.get("ref") != f"refs/tags/{tag}":
+        raise SystemExit(f"Удалённый тег {tag} не подтверждён.")
+    try:
+        release = json.loads(github(
+            "api", "--method", "POST", f"repos/{repo}/releases",
+            "-f", "tag_name=" + tag, "-f", "name=" + title,
+            "-F", "draft=true", "-F", "prerelease=false", "-F", "body=@" + str(notes),
+        ))
+    except (subprocess.CalledProcessError, json.JSONDecodeError):
+        # При потере ответа запрос создания мог уже дойти до GitHub.
+        for delay in (0.5, 1, 2):
+            time.sleep(delay)
+            release = find_release(repo, tag)
+            if release is not None:
+                return release
+        raise
+    if release.get("draft") is not True:
+        raise SystemExit(f"GitHub не вернул черновик {tag}.")
+    return release
+
+
 def publish(repo, tag, directory, notes):
     version = tag.removeprefix("v")
     names = {f"foliowake-{version}-{target}.zip" for target in TARGETS}
@@ -51,10 +75,9 @@ def publish(repo, tag, directory, notes):
     release = find_release(repo, tag)
     title = "Foliowake " + version
     if release is None:
-        github("release", "create", tag, "--repo", repo, "--verify-tag", "--draft",
-               "--title", title, "--notes-file", str(notes))
-        release = find_release(repo, tag)
-    if release is None or release["prerelease"]:
+        release = create_draft(repo, tag, title, notes)
+    release_id = release.get("id")
+    if type(release_id) is not int or release_id <= 0 or release.get("tag_name") != tag or release["prerelease"]:
         raise SystemExit(f"Стабильный черновик {tag} недоступен.")
 
     current = remote_assets(release)
@@ -66,13 +89,18 @@ def publish(repo, tag, directory, notes):
     if current.keys() - names:
         raise SystemExit(f"В черновике {tag} есть файлы вне комплекта выпуска.")
 
-    pending = [str(directory / name) for name in expected if current.get(name) != expected[name]]
-    if pending:
-        github("release", "upload", tag, *pending, "--repo", repo, "--clobber")
+    endpoint = f"repos/{repo}/releases/{release_id}"
+    asset_ids = {asset["name"]: asset["id"] for asset in release["assets"]}
+    for name in expected:
+        if current.get(name) == expected[name]:
+            continue
+        if name in asset_ids:
+            github("api", "--method", "DELETE", f"repos/{repo}/releases/assets/{asset_ids[name]}")
+        github("api", "--method", "POST", f"https://uploads.github.com/{endpoint}/assets?name={name}",
+               "-H", "Content-Type: application/octet-stream", "--input", str(directory / name))
 
-    endpoint = f"repos/{repo}/releases/{release['id']}"
     verified = json.loads(github("api", endpoint))
-    if verified["tag_name"] != tag or verified["prerelease"] or remote_assets(verified) != expected:
+    if verified["id"] != release_id or verified["tag_name"] != tag or verified["prerelease"] or remote_assets(verified) != expected:
         raise SystemExit(f"Файлы {tag} на GitHub не совпали по именам, размеру или SHA-256.")
     if not verified["draft"]:
         print(f"{tag} уже опубликован с теми же файлами.")
@@ -82,7 +110,7 @@ def publish(repo, tag, directory, notes):
         "api", "--method", "PATCH", endpoint, "-F", "draft=false", "-F", "prerelease=false",
         "-f", "name=" + title, "-f", "make_latest=legacy", "-F", "body=@" + str(notes),
     ))
-    if response["draft"] or response["prerelease"] or response["tag_name"] != tag:
+    if response["id"] != release_id or response["draft"] or response["prerelease"] or response["tag_name"] != tag:
         raise SystemExit(f"GitHub не подтвердил публикацию {tag}.")
     print(f"Стабильный выпуск {tag} опубликован.")
 
