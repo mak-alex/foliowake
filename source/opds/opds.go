@@ -445,11 +445,15 @@ func convertEntry(def source.Definition, raw atomEntry, base *url.URL) (source.E
 }
 
 func formatFor(mime, address string) string {
+	u, err := url.Parse(address)
+	if err == nil && readableFormat(source.NormalizeFormat(path.Ext(u.Path))) == "azw3" {
+		return "azw3"
+	}
 	mime = strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
 	switch mime {
 	case "application/epub+zip":
 		return "epub"
-	case "application/x-mobipocket-ebook", "application/x-mobipocket-ebook+zip":
+	case "application/x-mobipocket-ebook", "application/x-mobipocket-ebook+zip", "application/vnd.amazon.ebook":
 		return "mobi"
 	case "application/fb2+xml", "application/x-fictionbook+xml", "application/fb2+zip":
 		return "fb2"
@@ -462,7 +466,6 @@ func formatFor(mime, address string) string {
 	case "text/plain", "application/txt+zip":
 		return "txt"
 	}
-	u, err := url.Parse(address)
 	if err != nil {
 		return ""
 	}
@@ -475,6 +478,8 @@ func readableFormat(format string) string {
 		return format
 	case "mobi", "azw", "prc":
 		return "mobi"
+	case "azw3", "kf8":
+		return "azw3"
 	}
 	return ""
 }

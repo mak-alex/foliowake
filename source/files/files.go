@@ -50,7 +50,7 @@ func New(options ...Options) *Provider {
 // Kind возвращает имя типа источника.
 func (p *Provider) Kind() string { return "files" }
 
-var defaultExtensions = []string{"fb2", "epub", "pdf", "txt", "text", "md", "html", "htm", "rtf", "mobi", "azw", "prc", "azw3", "djvu", "cbz", "cbr"}
+var defaultExtensions = []string{"fb2", "epub", "pdf", "txt", "text", "md", "html", "htm", "rtf", "mobi", "azw", "prc", "azw3", "kf8", "djvu", "cbz", "cbr"}
 
 // SelectedFormats определяет форматы, наблюдаемые при обходе и последующей сверке.
 func SelectedFormats(def source.Definition) []string {

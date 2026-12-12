@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -19,6 +20,8 @@ const readingJoin = ` LEFT JOIN reading_states r ON r.book_id=b.id AND r.account
 const getRecordSQL = `SELECT ` + recordColumns + recordFrom + `WHERE b.id=? AND ` + bookVisibility
 const cardHasDetails = `(cover_path<>'' OR trim(description,char(9,10,13,32,160))<>'')`
 const narrowCatalogPage = 4096
+const bookFacetCountsSQL = `SELECT language,format,source_id,count(*) FROM books b WHERE ` + bookVisibility +
+	` GROUP BY account_id,language,format,source_id`
 
 type scanner interface{ Scan(...any) error }
 
@@ -283,6 +286,9 @@ func searchTerms(q string) string {
 func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	out := Facets{Languages: []Facet{}, Genres: []Facet{}, Formats: []Facet{}, Sources: []Facet{}, Statuses: []Facet{}}
 	profile := ProfileID(ctx)
+	if err := s.bookFacets(ctx, profile, &out); err != nil {
+		return out, err
+	}
 	read := func(query string, dst *[]Facet) error {
 		rows, err := s.db.QueryContext(ctx, query, profile)
 		if err != nil {
@@ -299,22 +305,10 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 		}
 		return rows.Err()
 	}
-	for _, item := range []struct {
-		sql string
-		dst *[]Facet
-	}{{`SELECT language,count(*) FROM books b WHERE ` + bookVisibility + ` GROUP BY language ORDER BY count(*) DESC`, &out.Languages},
-		{`SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?) GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, &out.Genres},
-		{`SELECT format,count(*) FROM books b WHERE ` + bookVisibility + ` GROUP BY format ORDER BY count(*) DESC`, &out.Formats},
-		{`SELECT source_id,count(*) FROM books b WHERE ` + bookVisibility + ` GROUP BY source_id`, &out.Sources}} {
-		if err := read(item.sql, item.dst); err != nil {
-			return out, err
-		}
-	}
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM books b WHERE `+bookVisibility, profile).Scan(&out.Total)
-	if err != nil {
+	if err := read(`SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?) GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, &out.Genres); err != nil {
 		return out, err
 	}
-	if err = read(`SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread' GROUP BY status`, &out.Statuses); err != nil {
+	if err := read(`SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread' GROUP BY status`, &out.Statuses); err != nil {
 		return out, err
 	}
 	unread := out.Total
@@ -326,6 +320,48 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	}
 	out.Statuses = append(out.Statuses, Facet{Value: "unread", Label: "unread", Count: unread})
 	return out, nil
+}
+
+func (s *Store) bookFacets(ctx context.Context, profile string, out *Facets) error {
+	// Порядок группировки соответствует покрывающему индексу, чтобы SQLite не сортировала строки всей коллекции.
+	rows, err := s.db.QueryContext(ctx, bookFacetCountsSQL, profile)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	languages, formats, sources := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	for rows.Next() {
+		var language, format, source string
+		var count int64
+		if err := rows.Scan(&language, &format, &source, &count); err != nil {
+			return err
+		}
+		languages[language] += count
+		formats[format] += count
+		sources[source] += count
+		out.Total += count
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	out.Languages = sortedFacets(languages, true)
+	out.Formats = sortedFacets(formats, true)
+	out.Sources = sortedFacets(sources, false)
+	return nil
+}
+
+func sortedFacets(counts map[string]int64, byCount bool) []Facet {
+	result := make([]Facet, 0, len(counts))
+	for value, count := range counts {
+		result = append(result, Facet{Value: value, Label: value, Count: count})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if byCount && result[i].Count != result[j].Count {
+			return result[i].Count > result[j].Count
+		}
+		return result[i].Value < result[j].Value
+	})
+	return result
 }
 
 // Stats читает агрегаты без загрузки записей в приложение.

@@ -17,13 +17,23 @@ import (
 
 // EditionFingerprint различает версии FB2, включая разметку, примечания и иллюстрации внутри книги.
 func EditionFingerprint(ctx context.Context, input io.Reader) ([sha256.Size]byte, error) {
+	return editionFingerprint(ctx, input, false)
+}
+
+// ImportEditionFingerprint учитывает сведения об издании и не зависит от порядка соавторов.
+func ImportEditionFingerprint(ctx context.Context, input io.Reader) ([sha256.Size]byte, error) {
+	return editionFingerprint(ctx, input, true)
+}
+
+func editionFingerprint(ctx context.Context, input io.Reader, forImport bool) ([sha256.Size]byte, error) {
 	var result [sha256.Size]byte
 	root, err := content.XMLReader(ctx, input, false)
 	if err != nil {
 		return result, err
 	}
 	bodies := root.Children("body")
-	info := root.Child("description").Child("document-info")
+	description := root.Child("description")
+	info := description.Child("document-info")
 	id, version := info.Child("id").Text(), info.Child("version").Text()
 	if root.Name != "FictionBook" || len(bodies) == 0 || id == "" || version == "" {
 		return result, errors.New("издание FB2 не имеет идентификатора, версии или текста")
@@ -68,20 +78,28 @@ func EditionFingerprint(ctx context.Context, input io.Reader) ([sha256.Size]byte
 			words := strings.Join(strings.Fields(text), " ")
 			if words != "" {
 				write("text")
-				first, _ := utf8.DecodeRuneInString(text)
-				last, _ := utf8.DecodeLastRuneInString(text)
-				if unicode.IsSpace(first) {
-					words = " " + words
-				}
-				if unicode.IsSpace(last) {
-					words += " "
+				if forImport {
+					words = text
+				} else {
+					first, _ := utf8.DecodeRuneInString(text)
+					last, _ := utf8.DecodeLastRuneInString(text)
+					if unicode.IsSpace(first) {
+						words = " " + words
+					}
+					if unicode.IsSpace(last) {
+						words += " "
+					}
 				}
 				write(words)
 			} else if text != "" {
 				switch n.Name {
 				case "p", "v", "a", "emphasis", "strong", "code", "strikethrough", "sub", "sup", "td", "th", "text-author", "subtitle":
 					write("text")
-					write(" ")
+					if forImport {
+						write(text)
+					} else {
+						write(" ")
+					}
 				}
 			}
 			run.Reset()
@@ -99,6 +117,25 @@ func EditionFingerprint(ctx context.Context, input io.Reader) ([sha256.Size]byte
 		flush()
 		write("end")
 		return nil
+	}
+	if forImport {
+		if title := description.Child("title-info"); title != nil {
+			authors := title.Children("author")
+			slices.SortStableFunc(authors, func(a, b *content.Node) int { return strings.Compare(a.Text(), b.Text()) })
+			for i, part := range title.Parts {
+				if part.Node != nil && part.Node.Name == "author" {
+					title.Parts[i].Node, authors = authors[0], authors[1:]
+				}
+			}
+		}
+		if err := walk(description); err != nil {
+			return result, err
+		}
+		for _, style := range root.Children("stylesheet") {
+			if err := walk(style); err != nil {
+				return result, err
+			}
+		}
 	}
 	for _, body := range bodies {
 		if err := walk(body); err != nil {

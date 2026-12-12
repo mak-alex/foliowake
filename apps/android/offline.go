@@ -242,7 +242,7 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 	}
 	registry := format.NewRegistry()
 	opts := format.Options{MaxFileBytes: offlineBookBytes}
-	for _, handler := range []format.Handler{fb2.New(opts), epub.New(opts), mobi.New(opts), txt.New(opts), pdfandroid.New(opts), cbr.New(opts), cbr.NewCBZ(opts)} {
+	for _, handler := range []format.Handler{fb2.New(opts), epub.New(opts), mobi.New(opts), mobi.NewAZW3(opts), txt.New(opts), pdfandroid.New(opts), cbr.New(opts), cbr.NewCBZ(opts)} {
 		if err := registry.Register(handler); err != nil {
 			return nil, err
 		}
@@ -265,7 +265,7 @@ func validBookID(id string) bool {
 func localBookName(id, kind string) string {
 	if validBookID(id) {
 		switch kind {
-		case "fb2", "epub", "mobi", "azw", "prc", "txt", "pdf", "cbr", "cbz", "cover":
+		case "fb2", "epub", "mobi", "azw", "prc", "azw3", "kf8", "txt", "pdf", "cbr", "cbz", "cover":
 			return id + "." + kind
 		}
 	}
