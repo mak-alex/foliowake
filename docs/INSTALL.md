@@ -85,7 +85,9 @@ npm --prefix web test
 
 ## Релизы на GitHub
 
-Workflow **Build release** собирает восемь ZIP-архивов и APK. Для пробной сборки откройте **Actions → Build release → Run workflow**. Файлы появятся в артефакте `foliowake-release`. При отправке тега `vX.Y.Z` workflow готовит черновик в **Releases** с контрольными суммами и русским описанием из `CHANGELOG.md`. После проверки черновика выпуск можно опубликовать. [Workflow](https://github.com/mak-alex/foliowake/blob/main/.github/workflows/release.yml)
+Workflow **Build release** собирает восемь ZIP-архивов и APK. Для пробной сборки откройте **Actions → Build release → Run workflow**. Файлы появятся в артефакте `foliowake-release`.
+
+Отправка тега `vX.Y.Z` запускает проверки и сборку стабильного выпуска. Версия тега, Android и верхнего раздела `CHANGELOG.md` должны совпадать с версией приложения. После успешных проверок GitHub получает черновик с русским списком изменений. Workflow сверяет имена, размеры и SHA-256 загруженных файлов, публикует выпуск и запускает обновление ссылок на сайте. Если проверка загруженных файлов не проходит, выпуск остаётся черновиком. Повторный прогон с тем же комплектом файлов завершится без изменений уже опубликованной версии. [Workflow](https://github.com/mak-alex/foliowake/blob/main/.github/workflows/release.yml)
 
 Для получения обновления из приложения опубликуйте стабильный выпуск с обоими файлами `foliowake-X.Y.Z-android.apk` и `foliowake-X.Y.Z-android.apk.json`. Второй файл содержит код версии, размер, контрольную сумму APK и описание изменений.
 
