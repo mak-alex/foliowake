@@ -9,6 +9,7 @@ import (
 	"io"
 	"libreshelf/book"
 	"libreshelf/source"
+	"math"
 	"path"
 	"path/filepath"
 	"sort"
@@ -305,7 +306,7 @@ func parseRecord(text string, fields map[string]int, inp, root, sourceID string)
 			Description: get("ANNOTATION"), Publisher: get("PUBLISHER"), Year: get("YEAR"), ISBN: get("ISBN"),
 		},
 	}
-	if n, err := strconv.ParseFloat(strings.ReplaceAll(get("SERNO"), ",", "."), 64); err == nil {
+	if n, err := strconv.ParseFloat(strings.ReplaceAll(get("SERNO"), ",", "."), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		entry.Metadata.SeriesIndex = n
 	}
 	if date, err := time.Parse("2006-01-02", get("DATE")); err == nil {

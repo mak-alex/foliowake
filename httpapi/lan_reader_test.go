@@ -1,9 +1,15 @@
 package httpapi
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/config"
 	"libreshelf/service"
 	"libreshelf/source"
 	"net/http"
@@ -12,7 +18,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
@@ -96,7 +104,9 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 		t.Fatal("фасеты включили закрытую часть каталога", err)
 	}
 	for _, id := range []string{"disabled", "managed-books", "unregistered"} {
-		call(request("GET", "/api/v1/books/"+catalog.ID(id, "file:"+name)), 404)
+		path := "/api/v1/books/" + catalog.ID(id, "file:"+name)
+		call(request("GET", path), 404)
+		call(request("GET", path+"/cover"), 404)
 	}
 	call(request("GET", "/api/v1/books/"+catalog.ID("shelf", "private")), 404)
 	call(request("GET", "/api/v1/books/"+bookID+"/cover"), 200)
@@ -150,4 +160,149 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 	}
 	call(request("GET", "/api/v1/books/"+bookID), 404)
 	call(request("GET", "/api/v1/reader/"+unclosed.ID+"/chapters/0"), 400)
+}
+
+func TestLANReaderRepairsVisibleEmbeddedMetadataAndEvictedCover(t *testing.T) {
+	var requests atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer provider.Close()
+	root := t.TempDir()
+	settings, err := config.Open(filepath.Join(root, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = settings.Update(func(c *config.Config) error {
+		c.Network.AllowRemoteMetadata = true
+		c.Network.MetadataEndpoint = provider.URL
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app, err := service.New(t.Context(), service.Options{DataDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	const address = "192.168.45.20:17410"
+	const peer = "192.168.45.21:60000"
+	const member = "123.fb2"
+	const title = "Название из архива"
+	const annotation = "Встроенная аннотация"
+	rootBooks := t.TempDir()
+	archive := filepath.Join(rootBooks, "books.zip")
+	var imageFile, zipFile bytes.Buffer
+	if err = png.Encode(&imageFile, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(&zipFile)
+	file, err := zw.Create(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>` + title + `</book-title>
+<author><first-name>Иван</first-name><last-name>Примеров</last-name></author>
+<annotation><p>` + annotation + `</p></annotation><coverpage><image l:href="#cover"/></coverpage><lang>ru</lang></title-info>
+<publish-info><isbn>978-0-00-000000-0</isbn></publish-info></description>
+<body><section><p>Текст книги.</p></section></body>
+<binary id="cover" content-type="image/png">` + base64.StdEncoding.EncodeToString(imageFile.Bytes()) + `</binary></FictionBook>`
+	if _, err = file.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err = zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(archive, zipFile.Bytes(), 0444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.SaveSource(source.Definition{ID: "shelf", Kind: "files", Path: rootBooks, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	entry := source.Entry{
+		SourceID: "shelf", Key: "zip:books.zip\x00" + member, Format: "fb2", Availability: "present",
+		Location: source.Locator{Archive: archive, Member: member}, Metadata: book.Metadata{Title: "123", Language: "und"},
+	}
+	if err = app.Catalog.UpsertBatch(t.Context(), []source.Entry{entry}, 1); err != nil {
+		t.Fatal(err)
+	}
+	id := catalog.ID(entry.SourceID, entry.Key)
+	status := "finished"
+	position := book.Position{Fraction: .75}
+	if _, err = app.Catalog.PatchState(t.Context(), id, catalog.StatePatch{Status: &status, Position: &position}); err != nil {
+		t.Fatal(err)
+	}
+	guest := NewLANReader(app, netip.MustParseAddrPort(address), netip.MustParsePrefix("192.168.45.0/24"), "")
+	get := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/books/"+id+path, nil).WithContext(t.Context())
+		r.Host, r.RemoteAddr = address, peer
+		w := httptest.NewRecorder()
+		guest.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d: %s", path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	if initial := get("/cover"); initial.Header().Get("X-LibreShelf-Metadata-State") != "basic" ||
+		initial.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("первый запрос должен вернуть временную обложку: %v", initial.Header())
+	}
+	awaitCover := func(metadataState string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			cover := get("/cover")
+			if cover.Header().Get("X-LibreShelf-Metadata-State") == metadataState &&
+				cover.Header().Get("Content-Type") == "image/png" {
+				if !bytes.Equal(cover.Body.Bytes(), imageFile.Bytes()) {
+					t.Fatal("получена другая обложка")
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("не получена встроенная обложка: %v", cover.Header())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	awaitCover("enriched")
+	var visible catalog.Record
+	if err = json.Unmarshal(get("").Body.Bytes(), &visible); err != nil || visible.ID != id ||
+		visible.Metadata.Title != title || visible.Metadata.Description != annotation ||
+		visible.Metadata.Language != "ru" || strings.Join(visible.Metadata.Authors, ",") != "Иван Примеров" ||
+		visible.State.Position.Fraction != 0 || visible.Location.Archive != "" {
+		t.Fatalf("сведения гостя: %+v; %v", visible, err)
+	}
+	owner, err := app.Catalog.Get(t.Context(), id)
+	if err != nil || owner.State.Status != status || owner.State.Position.Fraction != .75 {
+		t.Fatalf("позиция владельца изменилась: %+v; %v", owner.State, err)
+	}
+	const correctedTitle = "Название, исправленное вручную"
+	owner.Metadata.Title = correctedTitle
+	if err = app.Catalog.SetMetadata(t.Context(), id, owner.Metadata, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(owner.CoverPath); err != nil {
+		t.Fatal(err)
+	}
+	if evicted := get("/cover"); evicted.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatal("не воспроизведено вытеснение обложки")
+	}
+	awaitCover("manual")
+	if current, err := app.Catalog.Get(t.Context(), id); err != nil || current.Metadata.Title != correctedTitle {
+		t.Fatalf("изменилось ручное исправление: %v; %v", current.Metadata, err)
+	}
+	if err = app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("гостевой запрос обратился к внешнему поставщику")
+	}
+	original, err := os.ReadFile(archive)
+	if err != nil || !bytes.Equal(original, zipFile.Bytes()) {
+		t.Fatalf("исходный архив изменился: %v", err)
+	}
 }
