@@ -31,6 +31,7 @@ var (
 	comicMarkedIssue = regexp.MustCompile(`[#№]\s*(` + comicIssueToken + `)(?:$|[\s:_()\-–—])`)
 	comicNamedIssue  = regexp.MustCompile(`^(.+?)[\s_\-–—]+(` + comicIssueToken + `)(?:\s+[:\-–—]\s*.+)?$`)
 	comicIssueRange  = regexp.MustCompile(`^\s*[\-–—]\s*[0-9]`)
+	comicNamedRange  = regexp.MustCompile(`^(.+?)[\s_\-–—]+` + comicIssueToken + `\s*[\-–—]\s*` + comicIssueToken + `(?:$|[\s:_()])`)
 	comicVolume      = regexp.MustCompile(`(?i)(?:^|[\s_\-–—])(?:v|vol\.?|volume|том)[\s_.\-–—]*([0-9]{1,4})$`)
 	comicFolderYear  = regexp.MustCompile(`^\([12][0-9]{3}\)\s+|\s+\([12][0-9]{3}\)$`)
 	comicBareYear    = regexp.MustCompile(`^[12][0-9]{3}$`)
@@ -39,50 +40,79 @@ var (
 // InferComicFilename сохраняет исходное название и извлекает однозначные серию и номер из имени.
 // Каталоги передаются от ближайшего к родительскому.
 func InferComicFilename(title string, folders ...string) Metadata {
+	metadata, _ := InspectComicFilename(title, folders...)
+	return metadata
+}
+
+const (
+	ComicIssueRange     = "issue_range"
+	ComicMultipleIssues = "multiple_issues"
+	ComicVolumeConflict = "volume_conflict"
+)
+
+type ComicFilenameAmbiguity struct {
+	Reason  string   `json:"reason"`
+	Volumes []string `json:"volumes,omitempty"`
+}
+
+// InspectComicFilename сообщает, почему серия и номер не выведены из имени.
+func InspectComicFilename(title string, folders ...string) (Metadata, *ComicFilenameAmbiguity) {
 	metadata := Metadata{Title: title}
 	var prefix, number, tail string
 	marks := strings.Count(title, "#") + strings.Count(title, "№")
 	switch marks {
 	case 0:
+		if match := comicNamedRange.FindStringSubmatch(title); match != nil {
+			series, volume := comicSeriesAndVolume(match[1])
+			if matched, _, conflict := matchingComicFolder(series, volume != "", folders); matched != "" || len(conflict) > 0 {
+				return metadata, &ComicFilenameAmbiguity{Reason: ComicIssueRange}
+			}
+		}
 		match := comicNamedIssue.FindStringSubmatchIndex(title)
 		if match == nil {
-			return metadata
+			return metadata, nil
 		}
 		prefix, number, tail = title[match[2]:match[3]], title[match[4]:match[5]], title[match[5]:]
 		if comicBareYear.MatchString(number) {
-			return metadata
+			return metadata, nil
 		}
 	case 1:
 		match := comicMarkedIssue.FindStringSubmatchIndex(title)
 		if match == nil {
-			return metadata
+			return metadata, nil
 		}
 		prefix, number, tail = title[:match[0]], title[match[2]:match[3]], title[match[3]:]
 	default:
-		return metadata
+		if len(comicMarkedIssue.FindAllStringIndex(title, 2)) == 2 {
+			return metadata, &ComicFilenameAmbiguity{Reason: ComicMultipleIssues}
+		}
+		return metadata, nil
 	}
 	if comicIssueRange.MatchString(tail) {
-		return metadata
+		return metadata, &ComicFilenameAmbiguity{Reason: ComicIssueRange}
 	}
 	series, volume := comicSeriesAndVolume(prefix)
-	folderSeries, folderVolume := matchingComicFolder(series, volume != "", folders)
+	folderSeries, folderVolume, conflict := matchingComicFolder(series, volume != "", folders)
+	if len(conflict) > 0 {
+		return metadata, &ComicFilenameAmbiguity{Reason: ComicVolumeConflict, Volumes: conflict}
+	}
 	if folderSeries != "" {
 		series = folderSeries
 		if volume != "" && folderVolume != "" && volume != folderVolume {
-			return metadata
+			return metadata, &ComicFilenameAmbiguity{Reason: ComicVolumeConflict, Volumes: []string{volume, folderVolume}}
 		}
 		if volume == "" {
 			volume = folderVolume
 		}
 	} else if marks == 0 {
-		return metadata
+		return metadata, nil
 	}
 	if !strings.ContainsFunc(series, unicode.IsLetter) {
-		return metadata
+		return metadata, nil
 	}
 	metadata.Series, metadata.SeriesVolume = series, volume
 	metadata.SeriesNumber, metadata.SeriesIndex = number, ComicIssueIndex(number)
-	return metadata
+	return metadata, nil
 }
 
 func comicSeriesAndVolume(name string) (string, string) {
@@ -95,41 +125,44 @@ func comicSeriesAndVolume(name string) (string, string) {
 	return strings.Trim(name[:match[0]], " _:-–—"), volume
 }
 
-func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (string, string) {
+func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (string, string, []string) {
 	if len(folders) == 0 {
-		return "", ""
+		return "", "", nil
 	}
 	leaf, volume := comicSeriesAndVolume(folders[0])
 	var parent, parentVolume string
 	if len(folders) > 1 {
 		parent, parentVolume = comicSeriesAndVolume(folders[1])
 	}
-	if leaf == "" && volume != "" {
-		if parentVolume != "" && parentVolume != volume {
-			return "", ""
-		}
-		leaf, parent = parent, ""
-	}
 	key := ComicSeriesNameKey(prefix)
 	matches := func(name string) bool {
 		return key != "" && (key == ComicSeriesNameKey(name) || key == ComicSeriesNameKey(comicFolderYear.ReplaceAllString(name, "")))
 	}
+	if leaf == "" && volume != "" {
+		if parentVolume != "" && parentVolume != volume {
+			if ComicSeriesNameKey(parent) != "" && (key == "" || matches(parent)) {
+				return "", "", []string{volume, parentVolume}
+			}
+			return "", "", nil
+		}
+		leaf, parent = parent, ""
+	}
 	if ComicSeriesNameKey(leaf) != "" && (matches(leaf) || key == "" && (volume != "" || explicitVolume)) {
-		return leaf, volume
+		return leaf, volume, nil
 	}
 	if ComicSeriesNameKey(parent) != "" && ComicSeriesNameKey(leaf) != "" {
 		series := parent + " — " + leaf
 		if matches(series) {
 			if volume != "" && parentVolume != "" && volume != parentVolume {
-				return "", ""
+				return "", "", []string{volume, parentVolume}
 			}
 			if volume == "" {
 				volume = parentVolume
 			}
-			return series, volume
+			return series, volume, nil
 		}
 	}
-	return "", ""
+	return "", "", nil
 }
 
 // ComicSeriesNameKey выравнивает регистр и разделители, сохраняя границы слов полного названия.

@@ -2,8 +2,10 @@ package service
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -118,5 +120,108 @@ func TestComicSeriesBackfillAndEmbeddedPriority(t *testing.T) {
 				t.Fatalf("утрачены прежние сведения или прогресс: %+v", row)
 			}
 		})
+	}
+}
+
+func TestComicSourcePreviewLeavesManualAndComicInfoIntact(t *testing.T) {
+	ctx := t.Context()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	root := filepath.Join(t.TempDir(), "Лунный порт")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var page bytes.Buffer
+	if err := png.Encode(&page, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
+	const manual = "Лунный порт 02-03.cbz"
+	const embedded = "Лунный порт #04-05.cbz"
+	const review = "Подсерия #06 и #07.cbr"
+	writeOverlayZIP(t, filepath.Join(root, manual), map[string]string{"1.png": page.String()})
+	writeOverlayZIP(t, filepath.Join(root, embedded), map[string]string{
+		"1.png": page.String(), "ComicInfo.xml": "<ComicInfo><Series>Лунный порт</Series><Volume>0</Volume><Number>04A</Number></ComicInfo>",
+	})
+	writeOverlayZIP(t, filepath.Join(root, "сборник.zip"), map[string]string{review: "проверяется только имя элемента"})
+
+	def := source.Definition{Kind: "files", Path: root, Recursive: true, Enabled: true}
+	first, err := app.PreviewSource(ctx, def)
+	if err != nil || !first.CanSave || first.ComicAmbiguityCount != 3 || len(first.ComicAmbiguities) != 3 {
+		t.Fatalf("неоднозначные имена нового источника: %+v, %v", first, err)
+	}
+	for _, row := range first.ComicAmbiguities {
+		if row.BookID != "" {
+			t.Fatalf("в предпросмотре нового источника есть идентификатор книги: %+v", row)
+		}
+	}
+	def, err = app.SaveSource(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := app.ScanSource(def.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+		t.Fatalf("обход источника: %+v, %v", done, err)
+	}
+	manualID := catalog.ID(def.ID, "file:"+manual)
+	if err := app.Catalog.SetMetadata(ctx, manualID, book.Metadata{Title: "Выбранный выпуск", Series: "Подсерия", SeriesVolume: "3", SeriesNumber: "03"}, true); err != nil {
+		t.Fatal(err)
+	}
+	embeddedID := catalog.ID(def.ID, "file:"+embedded)
+	if _, err := app.OpenBook(ctx, embeddedID); err != nil {
+		t.Fatal(err)
+	}
+	id := catalog.ID(def.ID, "zip:сборник.zip\x00"+review)
+	next, err := app.PreviewSource(ctx, def)
+	if err != nil || !next.CanSave || next.ComicAmbiguityCount != 2 || len(next.ComicAmbiguities) != 2 {
+		t.Fatalf("предпросмотр записей с подтверждёнными сведениями: %+v, %v", next, err)
+	}
+	for _, row := range next.ComicAmbiguities {
+		switch row.BookID {
+		case embeddedID:
+			if row.File != embedded || row.Reason != book.ComicIssueRange {
+				t.Fatalf("неверная запись из ComicInfo: %+v", row)
+			}
+		case id:
+			if row.Archive != "сборник.zip" || row.File != review || row.Reason != book.ComicMultipleIssues {
+				t.Fatalf("неверная запись для ручной правки: %+v", row)
+			}
+		default:
+			t.Fatalf("неожиданная запись: %+v", row)
+		}
+	}
+	for id, issue := range map[string]string{manualID: "03", embeddedID: "04A", id: ""} {
+		record, err := app.Catalog.Get(ctx, id)
+		if err != nil || record.Metadata.SeriesNumber != issue {
+			t.Fatalf("предпросмотр изменил сведения: %+v, %v", record, err)
+		}
+	}
+	moved := filepath.Join(t.TempDir(), "Лунный порт")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	def.Path = moved
+	relocated, err := app.PreviewSource(ctx, def)
+	if err != nil || !relocated.CanSave || len(relocated.ComicAmbiguities) != 2 {
+		t.Fatalf("для предлагаемого пути доступна ручная правка: %+v, %v", relocated, err)
+	}
+	for _, row := range relocated.ComicAmbiguities {
+		if row.BookID != "" {
+			t.Fatalf("предлагаемый путь ссылается на старую запись: %+v", row)
+		}
+	}
+
+	for i := range sourcePreviewComics + 2 {
+		filename := filepath.Join(moved, fmt.Sprintf("Лунный порт #00-%02d.cbz", i+1))
+		writeOverlayZIP(t, filename, map[string]string{"1.png": page.String()})
+	}
+	bounded, err := app.PreviewSource(ctx, source.Definition{Kind: "files", Path: moved})
+	if err != nil || bounded.ComicAmbiguityCount != sourcePreviewComics+5 || len(bounded.ComicAmbiguities) != sourcePreviewComics {
+		t.Fatalf("нарушен предел предпросмотра: %+v, %v", bounded, err)
 	}
 }

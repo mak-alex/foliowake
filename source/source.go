@@ -59,6 +59,8 @@ type Entry struct {
 	IndexDeleted bool          `json:"index_deleted"`
 	Availability string        `json:"availability"`
 	Links        []Link        `json:"links,omitempty"`
+
+	ComicAmbiguity *book.ComicFilenameAmbiguity `json:"-"`
 }
 
 // Provider перечисляет записи потоково и не владеет каталогом или пользовательским интерфейсом.

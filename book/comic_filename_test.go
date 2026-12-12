@@ -1,6 +1,9 @@
 package book
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestInferComicFilename(t *testing.T) {
 	tests := []struct {
@@ -35,6 +38,37 @@ func TestInferComicFilename(t *testing.T) {
 			m := InferComicFilename(tc.title, tc.folders...)
 			if m.Title != tc.title || m.Series != tc.series || m.SeriesVolume != tc.volume || m.SeriesNumber != tc.issue || m.SeriesIndex != tc.index {
 				t.Fatalf("метаданные %q в %v: %+v", tc.title, tc.folders, m)
+			}
+		})
+	}
+}
+
+func TestComicFilenameAmbiguity(t *testing.T) {
+	for _, tc := range []struct {
+		title   string
+		folders []string
+		reason  string
+		volumes []string
+	}{
+		{"Moon Keep v2 #003", []string{"Vol 1", "Moon Keep"}, ComicVolumeConflict, []string{"2", "1"}},
+		{"Moon Keep #003", []string{"Vol 1", "Moon Keep Vol 2"}, ComicVolumeConflict, []string{"1", "2"}},
+		{"Moon Keep #02-03", nil, ComicIssueRange, nil},
+		{"Moon Keep 02-03", []string{"Moon Keep"}, ComicIssueRange, nil},
+		{"Moon Keep #02 and #03", nil, ComicMultipleIssues, nil},
+		{"Moon Keep 2024", []string{"Moon Keep"}, "", nil},
+		{"Moon Keeper 08", []string{"Moon Keep"}, "", nil},
+		{"Moon Keep #02 #special", []string{"Moon Keep"}, "", nil},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			m, ambiguity := InspectComicFilename(tc.title, tc.folders...)
+			if tc.reason == "" && ambiguity == nil {
+				return
+			}
+			if ambiguity == nil || ambiguity.Reason != tc.reason || !slices.Equal(ambiguity.Volumes, tc.volumes) {
+				t.Fatalf("неверное объяснение: %+v", ambiguity)
+			}
+			if m.Title != tc.title || m.Series != "" || m.SeriesVolume != "" || m.SeriesNumber != "" {
+				t.Fatalf("неоднозначные сведения сохранены: %+v", m)
 			}
 		})
 	}

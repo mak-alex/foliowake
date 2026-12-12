@@ -1532,6 +1532,62 @@ test("browser-series-order Рекомендация открывает всю с
   await rows.nth(2).getByText("Том 3", { exact: true }).waitFor();
 });
 
+test("browser-comic-preview Проверка источника позволяет пропустить или исправить неоднозначный выпуск", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const root = join(temp, "Тихий порт");
+  const names = ["Тихий порт 02-03.cbz", "Тихий порт #04 и #05.cbz"];
+  await mkdir(root);
+  await runCLI("python3", ["-c", `import base64, sys, zipfile
+for filename in sys.argv[1:]:
+    with zipfile.ZipFile(filename, "w") as archive:
+        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII="))
+`, ...names.map((name) => join(root, name))]);
+  const origin = new URL(page.url()).origin;
+  const catalog = async () => (await (await page.request.get(origin + "/api/v1/books")).json()).items;
+  await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const check = dialog.getByRole("button", { name: "Проверить источник", exact: true });
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await dialog.locator('[name="path"]').fill(root);
+  await check.click();
+  await dialog.getByRole("heading", { name: "Неоднозначные имена комиксов", exact: true }).waitFor();
+  const range = dialog.getByRole("listitem").filter({ hasText: names[0] });
+  const multiple = dialog.getByRole("listitem").filter({ hasText: names[1] });
+  await range.getByText("Диапазон выпусков", { exact: true }).waitFor();
+  await multiple.getByText("Несколько номеров выпуска", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Уточнить сведения", exact: true }).count(), 0);
+  await multiple.getByRole("button", { name: "Пропустить", exact: true }).click();
+  await multiple.waitFor({ state: "detached" });
+  assert.equal((await catalog()).length, 0);
+  await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
+  await (await findBook(page, names[0].slice(0, -4))).waitFor();
+  await page.goto(origin + "/#sources");
+  await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  await dialog.locator('[name="name"]').fill("Несохранённое имя");
+  await check.click();
+  await dialog.getByText("Сохраните настройки источника перед правкой выпуска.", { exact: true }).waitFor();
+  assert.equal(await range.getByRole("button", { name: "Уточнить сведения", exact: true }).count(), 0);
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  await range.getByRole("button", { name: "Уточнить сведения", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Сведения о книге", exact: true });
+  await editor.getByRole("textbox", { name: "Серия", exact: true }).fill("Тихий порт");
+  await editor.getByRole("spinbutton", { name: "Том", exact: true }).fill("1");
+  await editor.getByRole("textbox", { name: "Выпуск", exact: true }).fill("02");
+  await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Сведения обновлены", { exact: true }).waitFor();
+  const [unreviewed, corrected] = await Promise.all(names.slice().reverse().map(async (name) => {
+    const found = (await catalog()).find((item) => item.metadata.title === name.slice(0, -4));
+    assert.ok(found, name);
+    return found;
+  }));
+  assert.equal(unreviewed.metadata.series_number, undefined);
+  assert.equal(corrected.metadata.series_number, "02");
+  assert.equal(corrected.metadata.series_volume, "1");
+  assert.equal(corrected.metadata_state, "manual");
+});
+
 test("browser-15 Предпросмотр перепривязки сохраняет книгу и закладку", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const previous = join(temp, "первая папка");

@@ -3286,6 +3286,7 @@ function sourceForm(source = {}) {
       if (summary.limited) lines.push(tr("Проверена часть коллекции.", "Only part of the collection was checked."));
       for (const warning of summary.warnings || []) lines.push(warning);
       output.textContent = lines.join(" · ");
+      showComicSourceAmbiguities(output, summary, input === initialInput);
       if (!summary.can_save) for (const path of summary.inpx_candidates || []) {
         const button = document.createElement("button");
         button.type = "button";
@@ -3304,7 +3305,43 @@ function sourceForm(source = {}) {
     }
   });
   updateSourceFields();
+  const initialInput = JSON.stringify(payloadFor(new FormData(form)));
 }
+
+function showComicSourceAmbiguities(output, summary, canEdit) {
+  const issues = summary.comic_ambiguities || [];
+  if (!issues.length) return;
+  const box = document.createElement("section");
+  box.className = "stack";
+  const heading = tr("Неоднозначные имена комиксов", "Ambiguous comic filenames");
+  const coverage = summary.comic_ambiguity_count > issues.length
+    ? tr(`Показаны ${n(issues.length)} из ${n(summary.comic_ambiguity_count)} найденных в выборке.`, `Showing ${n(issues.length)} of ${n(summary.comic_ambiguity_count)} found in the sample.`)
+    : "";
+  const hint = !canEdit && issues.some((item) => item.book_id)
+    ? tr("Сохраните настройки источника перед правкой выпуска.", "Save the source settings before editing an issue.")
+    : tr("После индексации сведения можно уточнить в карточке выпуска.", "After indexing, you can edit the issue details.");
+  box.innerHTML = `<h3>${esc(heading)}</h3><small>${esc([hint, coverage].filter(Boolean).join(" "))}</small><ul class="stack">${issues.map((item) => {
+    const location = [item.archive, item.file].filter(Boolean).join(" → ");
+    const volumes = (item.volumes || []).join(" / ");
+    const reason = {
+      volume_conflict: tr(`Разные номера тома (${volumes})`, `Conflicting volume numbers (${volumes})`),
+      issue_range: tr("Диапазон выпусков", "Issue range"),
+      multiple_issues: tr("Несколько номеров выпуска", "Multiple issue numbers"),
+    }[item.reason];
+    const edit = canEdit && item.book_id ? btn("edit-book-metadata", tr("Уточнить сведения", "Edit details"), "edit", "small outline", `data-id="${esc(item.book_id)}" data-fresh="true"`) : "";
+    return `<li><div>${esc(location)}</div><small>${esc(reason || "")}</small><div class="row wrap">${edit}<button type="button" class="btn ghost small" data-skip-comic>${esc(tr("Пропустить", "Skip"))}</button></div></li>`;
+  }).join("")}</ul>`;
+  box.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-skip-comic]")) return;
+    const row = event.target.closest("li");
+    const sibling = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    if (!sibling) box.remove();
+    (sibling?.querySelector("[data-skip-comic]") || document.getElementById("source-check"))?.focus();
+  });
+  output.append(box);
+}
+
 function updateSourceFields() {
   const type = document.getElementById("source-kind")?.value;
   if (!type) return;
@@ -7377,10 +7414,9 @@ async function editAnnotation(id) {
   );
 }
 
-async function editMetadata(id) {
+async function editMetadata(id, fresh = false) {
   const b = id
-    ? S.books.find((x) => x.id === id) ||
-      S.metadataBooks.find((x) => x.id === id) ||
+    ? (!fresh && (S.books.find((x) => x.id === id) || S.metadataBooks.find((x) => x.id === id))) ||
       (await api("/books/" + encodeURIComponent(id)))
     : S.selected;
   if (!b) return;
@@ -8285,7 +8321,7 @@ async function action(name, el, event) {
       return;
     }
     case "edit-book-metadata":
-      return editMetadata(id);
+      return editMetadata(id, el.dataset.fresh === "true");
     case "book-excerpt":
       return showBookExcerpt(id);
     case "book-copies":
