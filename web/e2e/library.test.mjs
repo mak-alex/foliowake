@@ -1560,17 +1560,53 @@ for filename in sys.argv[1:]:
   await multiple.waitFor({ state: "detached" });
   assert.equal((await catalog()).length, 0);
   await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
-  await (await findBook(page, names[0].slice(0, -4))).waitFor();
+  const bookID = await (await findBook(page, names[0].slice(0, -4))).getAttribute("data-book");
   await page.goto(origin + "/#sources");
-  await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  const openSource = async () => {
+    await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Изменить источник" }).click();
+  };
+  await openSource();
   await dialog.locator('[name="name"]').fill("Несохранённое имя");
   await check.click();
   await dialog.getByText("Сохраните настройки источника перед правкой выпуска.", { exact: true }).waitFor();
   assert.equal(await range.getByRole("button", { name: "Уточнить сведения", exact: true }).count(), 0);
   await dialog.locator('[name="name"]').fill("Мои комиксы");
   await check.click();
-  await range.getByRole("button", { name: "Уточнить сведения", exact: true }).click();
+  const edit = range.getByRole("button", { name: "Уточнить сведения", exact: true });
+  const details = `${origin}/api/v1/books/${bookID}`;
+  async function changeDuringLookup(change) {
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route(details, async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    const response = page.waitForResponse(details);
+    try {
+      await edit.click();
+      await requested.promise;
+      await change();
+    } finally {
+      release.resolve();
+    }
+    await (await response).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await dialog.getByRole("heading").first().textContent(), "Изменить источник");
+  }
+  await changeDuringLookup(() => dialog.locator('[name="name"]').fill("Новый черновик источника"));
+  assert.equal(await dialog.locator('[name="name"]').inputValue(), "Новый черновик источника");
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  await changeDuringLookup(async () => {
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    await openSource();
+    await dialog.locator('[name="name"]').fill("Черновик в новом окне");
+  });
+  assert.equal(await dialog.locator('[name="name"]').inputValue(), "Черновик в новом окне");
+  await dialog.locator('[name="name"]').fill("Мои комиксы");
+  await check.click();
+  await edit.click();
   const editor = page.getByRole("dialog", { name: "Сведения о книге", exact: true });
   await editor.getByRole("textbox", { name: "Серия", exact: true }).fill("Тихий порт");
   await editor.getByRole("spinbutton", { name: "Том", exact: true }).fill("1");

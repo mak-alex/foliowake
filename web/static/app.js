@@ -3328,7 +3328,7 @@ function showComicSourceAmbiguities(output, summary, canEdit) {
       issue_range: tr("Диапазон выпусков", "Issue range"),
       multiple_issues: tr("Несколько номеров выпуска", "Multiple issue numbers"),
     }[item.reason];
-    const edit = canEdit && item.book_id ? btn("edit-book-metadata", tr("Уточнить сведения", "Edit details"), "edit", "small outline", `data-id="${esc(item.book_id)}" data-fresh="true"`) : "";
+    const edit = canEdit && item.book_id ? btn("edit-book-metadata", tr("Уточнить сведения", "Edit details"), "edit", "small outline", `data-id="${esc(item.book_id)}" data-source-preview`) : "";
     return `<li><div>${esc(location)}</div><small>${esc(reason || "")}</small><div class="row wrap">${edit}<button type="button" class="btn ghost small" data-skip-comic>${esc(tr("Пропустить", "Skip"))}</button></div></li>`;
   }).join("")}</ul>`;
   box.addEventListener("click", (event) => {
@@ -7414,12 +7414,13 @@ async function editAnnotation(id) {
   );
 }
 
-async function editMetadata(id, fresh = false) {
+async function editMetadata(id, sourcePreviewButton = null) {
   const b = id
-    ? (!fresh && (S.books.find((x) => x.id === id) || S.metadataBooks.find((x) => x.id === id))) ||
+    ? (!sourcePreviewButton && (S.books.find((x) => x.id === id) || S.metadataBooks.find((x) => x.id === id))) ||
       (await api("/books/" + encodeURIComponent(id)))
     : S.selected;
-  if (!b) return;
+  // Правка настроек и закрытие формы удаляют кнопку прежнего предпросмотра.
+  if (!b || (sourcePreviewButton && !sourcePreviewButton.isConnected)) return;
   const m = b.metadata || {};
   const isComic = isComicFormat(b.format);
   const seriesFields = isComic
@@ -8321,7 +8322,7 @@ async function action(name, el, event) {
       return;
     }
     case "edit-book-metadata":
-      return editMetadata(id, el.dataset.fresh === "true");
+      return editMetadata(id, el.hasAttribute("data-source-preview") ? el : null);
     case "book-excerpt":
       return showBookExcerpt(id);
     case "book-copies":
