@@ -99,7 +99,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 	}
 	switch path {
 	case "/api/v1/settings/schema":
-		offlineJSON(w, 200, map[string]any{"groups": config.Schema()})
+		offlineJSON(w, 200, map[string]any{"groups": config.Schema(), "genre_labels": config.GenreLabels()})
 		return true
 	case "/api/v1/settings":
 		w.Header().Set("X-LibreShelf-Access", "reader")
@@ -405,11 +405,16 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 		}
 	}
 	out := map[string]any{"total": len(items), "offline": true}
+	library := s.local.preferences.Snapshot().Library
 	for name, values := range counts {
 		facets := []facet{}
 		for value, count := range values {
 			if value != "" {
-				facets = append(facets, facet{value, value, count})
+				label := value
+				if name == "genres" {
+					label = library.GenreLabel(value)
+				}
+				facets = append(facets, facet{value, label, count})
 			}
 		}
 		out[name] = facets

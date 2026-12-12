@@ -1201,6 +1201,22 @@ function setSidebar(open, focus = true) {
   if (focus)
     (open ? document.getElementById("catalog-sidebar-close") : toggle)?.focus({ preventScroll: true });
 }
+function genreLabel(value, supplied) {
+  const custom = S.config.library.genre_mapping || {};
+  if (Object.hasOwn(custom, value) && custom[value]?.trim()) return custom[value].trim();
+  if (supplied && supplied !== value) return supplied;
+  const key = String(value ?? "").trim();
+  const known = S.schema.genre_labels || {};
+  if (Object.hasOwn(known, key.toLowerCase())) return known[key.toLowerCase()];
+  return key.replace(/^[a-z0-9]+(?:_[a-z0-9]+)+$/i, (code) => code[0].toUpperCase() + code.slice(1).replaceAll("_", " "));
+}
+function facetLabel(kind, facet) {
+  return (kind === "genre" ? genreLabel(facet.value, facet.label) : facet.label || facet.value) ||
+    tr("Не определён", "Unknown");
+}
+function genreChoices() {
+  return S.facets.genres.filter(({ value }) => value).map(({ value, label }) => [value, genreLabel(value, label)]);
+}
 function facetHTML(kind, title, ic, items, limit = 9) {
   return `<details class="sidebar-group" open><summary>${icon(ic)}${esc(title)}${icon("chevron", "chevron")}</summary>${(
     items || []
@@ -1208,7 +1224,7 @@ function facetHTML(kind, title, ic, items, limit = 9) {
     .slice(0, limit)
     .map(
       (f) =>
-        `<label class="check"><input type="checkbox" data-filter="${kind}" value="${esc(f.value)}" ${(S.filter[kind] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`,
+        `<label class="check"><input type="checkbox" data-filter="${kind}" value="${esc(f.value)}" ${(S.filter[kind] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(kind, f))}</span><small>${n(f.count)}</small></label>`,
     )
     .join(
       "",
@@ -1251,7 +1267,7 @@ function activeChips() {
             : S.facets.formats;
       const f = fs?.find((x) => x.value === v);
       chips.push(
-        `<button class="chip" data-action="remove-filter" data-key="${k}" data-value="${esc(v)}"><span>${esc(f?.label || v)}</span>${icon("close")}</button>`,
+        `<button class="chip" data-action="remove-filter" data-key="${k}" data-value="${esc(v)}"><span>${esc(facetLabel(k, f || { value: v }))}</span>${icon("close")}</button>`,
       );
     }
   for (const k of ["source_id", "collection_id", "availability", "author", "series"])
@@ -1586,7 +1602,7 @@ function inspectorHTML() {
     .slice(0, 3)
     .map(
       (g) =>
-        `<span class="pill blue">${esc(S.config.library.genre_mapping?.[g] || g)}</span>`,
+        `<span class="pill blue">${esc(genreLabel(g, S.facets.genres.find(({ value }) => value === g)?.label))}</span>`,
     )
     .join(
       "",
@@ -2168,7 +2184,7 @@ async function enterView(view) {
       break;
     case "settings":
       if (!S.schema.groups?.length) {
-        S.schema = await api("/settings/schema");
+        await loadSettingsSchema();
         render();
       }
       if (S.settingsGroup === "server") await mobileServerCall("Status");
@@ -2521,7 +2537,7 @@ function settingsContent(draft) {
         ...S.facets.genres.map((x) => x.value),
       ]),
     ].sort();
-    return `<div class="panel"><h3>${esc(tr("Понятные названия жанров", "Meaningful genre names"))}</h3><p class="muted" style="font-size:12px">${esc(tr("Исходный код остаётся в книге. Вы меняете только название, которое показывает библиотека.", "Original genre codes remain in your books. You only change the library’s display labels."))}</p><table class="mapping-table"><thead><tr><th>${esc(tr("Исходный код", "Original code"))}</th><th>${esc(tr("Название в библиотеке", "Library label"))}</th></tr></thead><tbody>${keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><input data-genre-key="${esc(k)}" value="${esc(mapping[k] || "")}" aria-label="${esc(k)}"></td></tr>`).join("")}</tbody></table><div class="divider"></div>${btn("add-genre", tr("Добавить соответствие", "Add mapping"), "plus", "outline")}</div>`;
+    return `<div class="panel"><h3>${esc(tr("Понятные названия жанров", "Meaningful genre names"))}</h3><p class="muted" style="font-size:12px">${esc(tr("Исходный код остаётся в книге. Вы меняете только название, которое показывает библиотека.", "Original genre codes remain in your books. You only change the library’s display labels."))}</p><table class="mapping-table"><thead><tr><th>${esc(tr("Исходный код", "Original code"))}</th><th>${esc(tr("Название в библиотеке", "Library label"))}</th></tr></thead><tbody>${keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td><input data-genre-key="${esc(k)}" value="${esc(mapping[k] || "")}" placeholder="${esc(genreLabel(k))}" aria-label="${esc(k)}"></td></tr>`).join("")}</tbody></table><div class="divider"></div>${btn("add-genre", tr("Добавить соответствие", "Add mapping"), "plus", "outline")}</div>`;
   }
   if (id === "sources")
     return `<div class="info-box">${icon("folder")}<span>${esc(tr("Добавление, пути и обновление источников доступны в отдельном рабочем разделе. Полная конфигурация также доступна в редакторе JSON.", "Manage source paths and scanning in the dedicated workspace. The full configuration is also available in the JSON editor."))}</span></div>${btn("navigate", tr("Открыть источники", "Open sources"), "folder", "primary", 'data-view="sources"')}`;
@@ -3243,7 +3259,7 @@ async function collectionForm(c = {}) {
   const formats = [...new Set(["fb2", "epub", "mobi", "pdf", "txt", ...S.facets.formats.map((item) => item.value).filter(Boolean)])];
   const choices = {
     language: facets(S.facets.languages),
-    genre: facets(S.facets.genres),
+    genre: genreChoices(),
     format: formats.map((format) => [format, format.toUpperCase()]),
     status: ["unread", "reading", "planned", "finished"].map((status) => [status, stateLabel(status)]),
     source_id: S.sources.map((source) => [source.id, source.name]),
@@ -3258,7 +3274,7 @@ async function collectionForm(c = {}) {
     series_language: tr("Язык серии", "Series language"), favorite: tr("Избранное", "Favorite"),
     include_deleted: tr("Включая исключённые в INPX", "Include excluded books"), index_deleted: tr("Исключена в INPX", "Excluded in INPX"),
   };
-  const labelValue = (key, value) => `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes") : value === "false" ? tr("Нет", "No") : value || tr("Не указан", "Unspecified"))}»`;
+  const labelValue = (key, value) => key === "genre" ? `«${genreLabel(value)}»` : `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes") : value === "false" ? tr("Нет", "No") : value || tr("Не указан", "Unspecified"))}»`;
   const sorts = [["added", tr("Недавно добавленные", "Recently added")], ["title", tr("По названию", "Title")], ["author", tr("По автору", "Author")], ["progress", tr("По прогрессу", "Reading progress")], ["series", tr("Порядок серии", "Series order")], ["recent", tr("По недавнему чтению", "Recently read")]];
   let readRules;
   const buildQuery = (data) => queryString({ ...retained, sort: data.get("sort"), rules: data.has("use-rules") ? readRules() : undefined }, false);
@@ -3299,7 +3315,7 @@ async function collectionForm(c = {}) {
   const retainedFilters = document.getElementById("collection-retained");
   const conditions = document.getElementById("collection-conditions");
   const enableRules = document.getElementById("collection-use-rules");
-  readRules = mountRuleEditor(editor, rules ? JSON.parse(rules) : { op: "and", children: [{ op: "eq", field: "genre", value: "" }] }, tr, choices);
+  readRules = mountRuleEditor(editor, rules ? JSON.parse(rules) : { op: "and", children: [{ op: "eq", field: "genre", value: "" }] }, tr, choices, genreLabel);
   const draw = () => {
     conditions.hidden = form.elements.type.value !== "smart";
     editor.hidden = !enableRules.checked;
@@ -3631,7 +3647,7 @@ function discoveryEntryHTML(lane, { item, index, device, volumes }) {
       <strong>${esc(title)}</strong><small>${esc(item.metadata?.authors?.join(", ") || "")}</small></button>`;
   }
   const series = item.book.metadata?.series;
-  const genre = item.genre_label || item.genre;
+  const genre = genreLabel(item.genre, item.genre_label);
   if (lane.name === "genres") return discoveryCard(item.book, [bookAuthors(item.book), genre].filter(Boolean).join(" · "), device);
   const seriesAttrs = `${seriesOrderAttrs(item.book.metadata || {})} data-all-authors="${!device}" data-discovery-device="${device}"`;
   if (lane.name === "series") return `<button type="button" class="discovery-card" data-action="open-series-order" ${seriesAttrs}>
@@ -6223,7 +6239,7 @@ function typographyForm() {
 
 function filterForm() {
   const group = (key, title, items) =>
-    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(f.label || f.value || tr("Не определён", "Unknown"))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
+    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
   showModal(
     tr("Найдите именно свою книгу", "Find exactly your book"),
     tr(
@@ -6263,7 +6279,7 @@ function advancedFilterForm() {
     await applyCatalogFilter();
   }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
-  readRules = mountRuleEditor(editor, current, tr);
+  readRules = mountRuleEditor(editor, current, tr, { genre: genreChoices() }, genreLabel);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
 }
 
@@ -8699,6 +8715,13 @@ async function refreshAndroidStatus(checkNow = false) {
     if (active === "/android/connect") document.querySelector('#android-server-settings a[href="/android/connect"]')?.focus({ preventScroll: true });
   }
 }
+let schemaRequest;
+function loadSettingsSchema() {
+  schemaRequest ||= api("/settings/schema").then((schema) => {
+    S.schema = schema;
+  }).finally(() => { schemaRequest = null; });
+  return schemaRequest;
+}
 async function bootstrap() {
   clearFailedImages();
   clearTimeout(pollTimer);
@@ -8726,6 +8749,10 @@ async function bootstrap() {
       }
     }
     S.config = await api("/settings");
+    if (!S.schema.groups?.length) void loadSettingsSchema().then(() => {
+      updateOverviewView();
+      updateInspector();
+    }, () => {});
     const view = localStorage.getItem("libreshelf.view");
     if (["grid", "list"].includes(view)) S.config.library.view = view;
     Object.assign(S.filter, libraryPreferences(S.config.library));

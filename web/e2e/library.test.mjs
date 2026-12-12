@@ -1136,6 +1136,59 @@ test("browser-19 История метаданных показывает пра
   await modal.getByText("Отменено", { exact: true }).waitFor();
 });
 
+test("browser-genre-labels Каталог читает названия жанров и отправляет исходные коды", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const title = "Проверка названий жанров";
+  const expected = {
+    love_contemporary: "Современные любовные романы",
+    sf_action: "Боевая фантастика",
+    sci_history: "История",
+    nonf_publicism: "Публицистика",
+    extra_genre: "Extra genre",
+  };
+  const imported = await page.request.post(origin + "/api/v1/imports/books", {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "genres.fb2", mimeType: "application/xml", buffer: Buffer.from(
+      fb2Book(title, [["Текст проверочной книги."]]).replace("<title-info>", "<title-info>" +
+        Object.keys(expected).map((code) => `<genre>${code}</genre>`).join("")),
+    ) } },
+  });
+  assert.ok(imported.ok(), await imported.text());
+  await page.reload();
+  const card = await findBook(page, title);
+  await card.getByText(title, { exact: true }).click();
+  await page.locator(".inspector .pill").getByText(expected.love_contemporary, { exact: true }).waitFor();
+  const side = page.locator(".sidebar");
+  await drawerToggle(page).click();
+  for (const [code, label] of Object.entries(expected)) {
+    const control = side.getByRole("checkbox", { name: new RegExp(label) });
+    await control.waitFor();
+    assert.equal(await control.inputValue(), code);
+  }
+  await side.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page.getByRole("button", { name: "Сложный фильтр", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).selectOption("genre");
+  const value = dialog.getByRole("combobox", { name: "Значение", exact: true });
+  assert.deepEqual(await value.locator("option").evaluateAll((options) =>
+    Object.fromEntries(options.filter((option) => option.value).map((option) => [option.value, option.text]))), expected);
+  await value.selectOption({ label: expected.nonf_publicism });
+  await dialog.getByRole("button", { name: "Указать код жанра", exact: true }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "Значение", exact: true }).inputValue(), "nonf_publicism");
+  await dialog.getByRole("button", { name: "Выбрать жанр", exact: true }).click();
+  assert.equal(await value.inputValue(), "nonf_publicism");
+  const search = page.waitForRequest((request) => {
+    const query = new URL(request.url()).searchParams;
+    const rules = JSON.parse(query.get("rules") || "null");
+    return rules?.children?.some((condition) => condition.field === "genre" && condition.value === "nonf_publicism");
+  });
+  await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
+  await search;
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+});
+
 test("browser-20 Сложный фильтр показывает предварительную выдачу и сохраняется в умной полке", { timeout: 45000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

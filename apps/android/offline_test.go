@@ -48,7 +48,7 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 	defer session.local.reader.Close()
 
 	path := filepath.Join(t.TempDir(), "книга.fb2")
-	const fixture = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>sf</genre><book-title>Локальная книга</book-title><lang>ru</lang></title-info></description><body><section><p>Текст книги.</p></section></body></FictionBook>`
+	const fixture = `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>love_contemporary</genre><book-title>Локальная книга</book-title><lang>ru</lang></title-info></description><body><section><p>Текст книги.</p></section></body></FictionBook>`
 	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 		online                  bool
 		total                   int64
 		genre, language, format string
-	}{{true, 2, "history", "en", "epub"}, {false, 1, "sf", "ru", "fb2"}, {true, 2, "history", "en", "epub"}} {
+	}{{true, 2, "history", "en", "epub"}, {false, 1, "love_contemporary", "ru", "fb2"}, {true, 2, "history", "en", "epub"}} {
 		reachable.Store(want.online)
 		if err := session.probe(t.Context()); (err == nil) != want.online {
 			t.Fatalf("доступность сервера %t: %v", want.online, err)
@@ -69,6 +69,7 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 		session.ServeHTTP(w, httptest.NewRequest(http.MethodGet, session.androidOrigin()+facetsURL, nil))
 		type facetCount struct {
 			Value string
+			Label string
 			Count int64
 		}
 		var result struct {
@@ -87,8 +88,11 @@ func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
 			t.Fatalf("доступность сервера %t: %s", want.online, w.Body.String())
 		}
 		if !want.online {
+			if result.Genres[0].Label != "Современные любовные романы" {
+				t.Fatalf("название локального жанра: %q", result.Genres[0].Label)
+			}
 			books := httptest.NewRecorder()
-			session.ServeHTTP(books, httptest.NewRequest(http.MethodGet, session.androidOrigin()+"/api/v1/books?genre=sf&language=ru&format=fb2", nil))
+			session.ServeHTTP(books, httptest.NewRequest(http.MethodGet, session.androidOrigin()+"/api/v1/books?genre=love_contemporary&language=ru&format=fb2", nil))
 			if books.Code != http.StatusOK || !strings.Contains(books.Body.String(), id) {
 				t.Fatalf("фильтр локальной книги: %d, %s", books.Code, books.Body.String())
 			}
