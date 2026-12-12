@@ -100,7 +100,7 @@ func (l *localLibrary) discoveryBooks(ctx context.Context) ([]localDiscoveryBook
 		if key == "" {
 			key = book.ID
 		}
-		if existing, ok := selected[key]; ok && !preferredLocalCopy(book, existing) {
+		if existing, ok := selected[key]; ok && !preferredLocalCopy(book.localRecord, existing.localRecord) {
 			continue
 		}
 		selected[key] = book
@@ -112,7 +112,7 @@ func (l *localLibrary) discoveryBooks(ctx context.Context) ([]localDiscoveryBook
 	return books, nil
 }
 
-func preferredLocalCopy(a, b localDiscoveryBook) bool {
+func preferredLocalCopy(a, b localRecord) bool {
 	if a.DeviceBook != b.DeviceBook {
 		return a.DeviceBook
 	}

@@ -36,7 +36,8 @@ func TestBookFacetCountsUseCoveringIndexWithoutSorting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	rows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+bookFacetCountsSQL, "device")
+	query, args := restrictHiddenCopies(WithProfile(ctx, "device"), strings.TrimSuffix(bookFacetCountsSQL, bookFacetCountsGroup), []any{"device"}, false)
+	rows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query+bookFacetCountsGroup, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestBookFacetCountsUseCoveringIndexWithoutSorting(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(plan) != 1 || !strings.Contains(plan[0], "COVERING INDEX books_facet_values") {
+	if len(plan) == 0 || !strings.Contains(plan[0], "COVERING INDEX books_facet_values") || strings.Contains(strings.Join(plan, "\n"), "TEMP B-TREE") {
 		t.Fatalf("фильтры читают строки каталога или сортируют их: %v", plan)
 	}
 }

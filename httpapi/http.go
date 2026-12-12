@@ -69,6 +69,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool, checkR
 	mux.HandleFunc("GET /api/v1/text-search", h.textSearch)
 	mux.HandleFunc("GET /api/v1/books/{id}", h.book)
 	mux.HandleFunc("GET /api/v1/books/{id}/copies", h.bookCopies)
+	mux.HandleFunc("PUT /api/v1/books/{id}/copies/visibility", h.setCopyVisibility)
 	mux.HandleFunc("PATCH /api/v1/books/{id}/state", h.state)
 	mux.HandleFunc("PATCH /api/v1/books/{id}/metadata", h.metadata)
 	mux.HandleFunc("PUT /api/v1/books/{id}/metadata/cover", h.importCover)
@@ -387,6 +388,7 @@ func (h *handler) books(w http.ResponseWriter, r *http.Request) {
 				}
 				base.Limit = q.Limit
 				base.Offset = q.Offset
+				base.HiddenCopies = base.HiddenCopies || q.HiddenCopies
 				if q.Q != "" {
 					base.Q = strings.TrimSpace(base.Q + " " + q.Q)
 				}

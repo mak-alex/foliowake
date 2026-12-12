@@ -38,6 +38,9 @@ Book: `{id,source_id,key,metadata:{title,authors,language,genres,series,series_i
 
 Для TXT и TEXT `text_encoding` возвращается при наличии индивидуальной настройки.
 
+- `GET /books/{id}/copies` возвращает `items` с побайтовыми совпадениями, `possible` с совпадениями по метаданным и `hidden` с идентификаторами скрытых кандидатов. Флаги `incomplete` и `possible_incomplete` указывают на частичную проверку.
+- `PUT /books/{id}/copies/visibility` принимает `{hidden: true|false}` и возвращает `204`. Видимость меняется для текущего профиля. Параметр списка книг `hidden_copies=true` показывает скрытые записи.
+
 Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block 0-based; PDF page 1-based; fraction 0..1. Offset измеряется в Unicode code points, а не UTF-16 code units или байтах.
 
 ## Полнотекстовый индекс

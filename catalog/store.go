@@ -189,6 +189,7 @@ END;
 ` + readingStateSchema + `
 CREATE INDEX IF NOT EXISTS reading_status ON reading_states(account_id,status);
 CREATE INDEX IF NOT EXISTS reading_favorite ON reading_states(account_id,favorite,book_id);
+CREATE TABLE IF NOT EXISTS hidden_copies(account_id TEXT NOT NULL,book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,PRIMARY KEY(account_id,book_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS annotations(id TEXT PRIMARY KEY,account_id TEXT NOT NULL DEFAULT '',book_id TEXT NOT NULL REFERENCES books(id),kind TEXT NOT NULL,title TEXT NOT NULL,text TEXT NOT NULL,color TEXT NOT NULL,tags TEXT NOT NULL DEFAULT '[]',position TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS annotations_account ON annotations(account_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS annotations_book ON annotations(book_id,created_at);

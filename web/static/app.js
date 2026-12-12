@@ -1425,6 +1425,8 @@ function activeChips() {
     }
   if (S.filter.rules)
     chips.push(btn("remove-filter", tr("Сложное условие", "Advanced rules"), "close", "chip", 'data-key="rules"'));
+  if (S.filter.hidden_copies)
+    chips.push(btn("remove-filter", tr("Скрытые копии", "Hidden copies"), "close", "chip", 'data-key="hidden_copies"'));
   return chips.join("");
 }
 function catalogCoverSize() {
@@ -1739,8 +1741,8 @@ async function showBookExcerpt(id) {
   }
 }
 async function showBookCopies(id) {
-  showModal(tr("Точные копии", "Exact copies"), null,
-    `<div id="book-copies" class="stack file-copies" role="status"><p class="description">${esc(tr("Сравниваем локальные файлы с тем же названием, авторами и размером…", "Comparing local files with the same title, authors, and size…"))}</p></div>`,
+  showModal(tr("Копии книги", "Book copies"), null,
+    `<div id="book-copies" class="stack file-copies" role="status"><p class="description">${esc(tr("Ищем совпадения по файлам и метаданным…", "Looking for file and metadata matches…"))}</p></div>`,
     null, undefined, { onCancel: () => controllers.get("book-copies")?.abort() });
   const target = document.getElementById("book-copies");
   const signal = abort("book-copies");
@@ -1752,9 +1754,19 @@ async function showBookCopies(id) {
       ? tr("Файлы совпадают побайтово", "The files match byte for byte")
       : tr("Среди проверенных книг точных копий не найдено", "No exact copies among the checked books");
     const incomplete = result.incomplete ? `<p class="description">${esc(tr("Проверена часть подходящих файлов", "Some candidate files could not be compared"))}</p>` : "";
-    target.innerHTML = `<p class="description">${esc(note)}</p>${incomplete}${items.map((book) =>
-      btn("inspect-copy", localBookFile(book) || bookTitle(book), "file", "outline", `data-id="${esc(book.id)}"`)
-    ).join("")}`;
+    const possible = result.possible || [];
+    const possibleIncomplete = result.possible_incomplete ? `<p class="description">${esc(tr("Показана часть совпадений по метаданным", "Showing some of the metadata matches"))}</p>` : "";
+    const openCopy = (book) => {
+      const attrs = `data-id="${esc(book.id)}"`;
+      const hidden = result.hidden?.includes(book.id);
+      const change = androidClient ? "" : btn("copy-visibility", hidden ? tr("Вернуть в библиотеку", "Restore to library") : tr("Скрыть из библиотеки", "Hide from library"), hidden ? "refresh" : "close", "small ghost", `${attrs} data-origin="${esc(id)}" data-hidden="${!hidden}"`);
+      return `<div class="row wrap">${btn("inspect-copy", localBookFile(book) || bookTitle(book), "file", "outline", attrs)}${change}</div>`;
+    };
+    target.innerHTML = `<section class="stack" aria-label="${esc(tr("Точные копии", "Exact copies"))}"><p class="description">${esc(note)}</p>${incomplete}${items.map(openCopy).join("")}</section>${possible.length || possibleIncomplete ? `<section class="stack" aria-label="${esc(tr("Совпадения по метаданным", "Metadata matches"))}"><h3>${esc(tr("Возможные копии", "Possible copies"))}</h3>${possibleIncomplete}${possible.map((book) => {
+      const metadata = book.metadata || {};
+      const details = [S.sources.find((source) => source.id === book.source_id)?.name, book.format?.toUpperCase(), fileSize(book.size), metadata.series, metadata.series_number || metadata.series_index, metadata.publisher, metadata.year, metadata.isbn].filter(Boolean);
+      return `<div class="stack">${openCopy(book)}<small>${esc(details.join(" · "))}</small></div>`;
+    }).join("")}</section>` : ""}`;
   } catch (error) {
     if (!signal.aborted) target.textContent = `${tr("Не удалось сравнить файлы", "Could not compare the files")}. ${error.message}`;
   }
@@ -1804,7 +1816,7 @@ function inspectorHTML() {
     )
     .join(
       "",
-    )}<div class="meta-line"><span>${esc(tr("Источник", "Source"))}</span><span>${esc(S.sources.find((x) => x.id === b.source_id)?.name || b.source_id || "—")}</span></div>${metadataOrigin(b)}${localBookFile(b) && b.size > 0 ? btn("book-copies", tr("Найти точные копии", "Find exact copies"), "layers", "small ghost", `data-id="${esc(b.id)}"`) : ""}${metadataActions}</div></aside>`;
+    )}<div class="meta-line"><span>${esc(tr("Источник", "Source"))}</span><span>${esc(S.sources.find((x) => x.id === b.source_id)?.name || b.source_id || "—")}</span></div>${metadataOrigin(b)}${!S.lanReader && localBookFile(b) && b.size > 0 ? btn("book-copies", tr("Найти копии", "Find copies"), "layers", "small ghost", `data-id="${esc(b.id)}"`) : ""}${metadataActions}</div></aside>`;
 }
 let catalogRequests = 0;
 let catalogRefreshQueued = false;
@@ -7119,13 +7131,14 @@ async function filterForm(returnFocus) {
   }
   const group = (key, title, items) =>
     `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
+  const hiddenCopies = androidClient || S.lanReader ? "" : `<label class="check"><input type="checkbox" name="hidden_copies" ${S.filter.hidden_copies ? "checked" : ""}><span>${esc(tr("Скрытые копии", "Hidden copies"))}</span></label>`;
   showModal(
     tr("Найдите именно свою книгу", "Find exactly your book"),
     tr(
       "Значения внутри группы объединяются «ИЛИ», разные группы — «И».",
       "Values within a group use OR; different groups use AND.",
     ),
-    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label></div>`,
+    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label>${hiddenCopies}</div>`,
     (data) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
@@ -7133,6 +7146,7 @@ async function filterForm(returnFocus) {
         S.filter[k] = String(data.get(k) || "");
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
+      S.filter.hidden_copies = data.has("hidden_copies");
       S.librarySection = S.filter.device ? "device" : "all";
       closeCatalogFilterDialog();
       fire(applyCatalogFilter());
@@ -7737,6 +7751,7 @@ function bookMenu(id, anchor) {
         label: tr("Расположение файла", "File location"),
         attrs: attr,
       },
+      ...(!androidClient && !S.lanReader && S.filter.hidden_copies ? [{ action: "copy-visibility", icon: "refresh", label: tr("Вернуть в библиотеку", "Restore to library"), attrs: attr + ' data-hidden="false"' }] : []),
     ].filter((item) => !S.mobileAccess || !["edit-book-metadata", "enrich-book", "book-location"].includes(item.action)),
     anchor,
   );
@@ -8431,6 +8446,15 @@ async function action(name, el, event) {
       return showBookExcerpt(id);
     case "book-copies":
       return showBookCopies(id);
+    case "copy-visibility": {
+      const hidden = el.dataset.hidden === "true";
+      await api(`/books/${encodeURIComponent(id)}/copies/visibility`, { method: "PUT", body: { hidden } });
+      toast(hidden ? tr("Копия скрыта", "Copy hidden") : tr("Книга возвращена в библиотеку", "Book restored to the library"));
+      await loadBooks({ reset: true, background: true });
+      fire(refreshFacets());
+      if (el.dataset.origin && el.isConnected) await showBookCopies(el.dataset.origin);
+      return;
+    }
     case "inspect-copy":
       closeModal();
       return selectBook(id);
