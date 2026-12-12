@@ -15,6 +15,9 @@ TITLE = "Foliowake E2E Offline"
 MARKERS = ("The first offline page is visible.", "The second offline page is visible.")
 UI_DUMP = "/sdcard/foliowake-e2e-window.xml"
 FIXTURE = "foliowake-e2e-offline.epub"
+SHELF_CONTROL = "Foliowake Shelf Control"
+MANUAL_SHELF = "Offline Manual Shelf"
+SMART_SHELF = "Offline Smart Shelf"
 
 
 def make_book(path):
@@ -83,6 +86,51 @@ def run_smoke(args, report):
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions")
 
+    def check_airplane_mode():
+        assert adb("shell", "cmd", "connectivity", "airplane-mode").strip() == b"enabled"
+        for _ in range(15):
+            connectivity = adb("shell", "dumpsys", "connectivity").decode()
+            if re.search(r"^Active default network: none\s*$", connectivity, re.MULTILINE):
+                return
+            time.sleep(0.25)
+        raise AssertionError("Эмулятор сохранил активное подключение к сети")
+
+    def import_book(filename):
+        tap("Действия каталога", "Catalog actions")
+        tap("Выбрать файлы", "Choose files", "Добавить книгу", "Add book", class_name="android.view.MenuItem")
+        try:
+            tap(filename, wait=8)
+        except AssertionError:
+            tap("Show roots", "Показать корневые папки")
+            tap("Downloads", "Загрузки")
+            tap(filename)
+
+    def create_shelf(name, *, smart=False):
+        tap("Коллекции", "Collections", class_name="android.widget.Button")
+        tap("Создать коллекцию", "New collection", class_name="android.widget.Button")
+        tap("Название", "Name", class_name="android.widget.EditText")
+        adb("shell", "input", "text", name.replace(" ", "%s"))
+        input_method = adb("shell", "dumpsys", "input_method").decode()
+        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        if smart:
+            tap("Умная коллекция", "Smart collection")
+            tap("Поле", "Field", "Язык", "Language")
+            tap("Формат", "Format")
+            tap("Значение", "Value", "Выберите значение", "Choose a value")
+            tap("TXT")
+        tap("Сохранить", "Save", class_name="android.widget.Button")
+        find(name, class_name="android.widget.Button")
+
+    def check_shelf(name, expected, excluded):
+        tap("Коллекции", "Collections", class_name="android.widget.Button")
+        tap(name, class_name="android.widget.Button")
+        find("На устройстве", "On this device")
+        find(expected)
+        layout = ET.parse(args.artifacts / "last-window.xml")
+        assert all(excluded not in node.get(key, "") for node in layout.iter("node")
+                   for key in ("text", "content-desc")), f"Чужая книга на полке {name}: {excluded}"
+
     if not args.serial.startswith("emulator-") or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise ValueError("Требуется отдельный одноразовый Android emulator")
     try:
@@ -106,14 +154,7 @@ def run_smoke(args, report):
         adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
-        assert adb("shell", "cmd", "connectivity", "airplane-mode").strip() == b"enabled"
-        for _ in range(15):
-            connectivity = adb("shell", "dumpsys", "connectivity").decode()
-            if re.search(r"^Active default network: none\s*$", connectivity, re.MULTILINE):
-                break
-            time.sleep(0.25)
-        else:
-            raise AssertionError("Эмулятор сохранил активное подключение к сети")
+        check_airplane_mode()
         adb("install", str(args.apk), timeout=60)
         installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
         assert f"versionName={manifest['version']}\n" in installed
@@ -125,15 +166,11 @@ def run_smoke(args, report):
             make_book(fixture)
             adb("shell", "mkdir", "-p", "/sdcard/Download")
             adb("push", str(fixture), f"/sdcard/Download/{FIXTURE}")
+            other = Path(directory) / f"{SHELF_CONTROL}.txt"
+            other.write_text("A separate book for the smart shelf.", encoding="utf-8")
+            adb("push", str(other), f"/sdcard/Download/{other.name}")
         launch()
-        tap("Действия каталога", "Catalog actions")
-        tap("Выбрать файлы", "Choose files", "Добавить книгу", "Add book", class_name="android.view.MenuItem")
-        try:
-            tap(FIXTURE, wait=8)
-        except AssertionError:
-            tap("Show roots", "Показать корневые папки")
-            tap("Downloads", "Загрузки")
-            tap(FIXTURE)
+        import_book(FIXTURE)
         find(TITLE, class_name="android.widget.Image", part=True)
         tap("Начать чтение", "Start reading")
         find(MARKERS[0], part=True)
@@ -144,6 +181,16 @@ def run_smoke(args, report):
         tap("Поставить закладку", "Add bookmark")
         find("Закладка добавлена", "Bookmark added")
         tap("Вернуться в библиотеку", "Back to library")
+        create_shelf(MANUAL_SHELF)
+        tap("Библиотека", "Library", class_name="android.widget.Button")
+        tap("Действия с книгой", "Book actions", class_name="android.widget.Button")
+        tap("Добавить на полку", "Add to shelf", class_name="android.view.MenuItem")
+        tap("Добавить", "Add", class_name="android.widget.Button")
+        find("Книги добавлены на полку", "Books added to your shelf")
+        import_book(f"{SHELF_CONTROL}.txt")
+        find(SHELF_CONTROL, class_name="android.widget.Image", part=True)
+        create_shelf(SMART_SHELF, smart=True)
+        report["stage"] = "shelves_saved"
         adb("shell", "am", "force-stop", PACKAGE)
         launch()
         tap("Чтение", "Reading", class_name="android.widget.Button")
@@ -152,6 +199,16 @@ def run_smoke(args, report):
         tap("Закладки и заметки", "Bookmarks & notes")
         find("Изменить запись", "Edit annotation")
         report["stage"] = "restored_book_and_bookmark"
+        tap("Вернуться в библиотеку", "Back to library")
+        tap("Действия каталога", "Catalog actions")
+        tap("Список", "List", class_name="android.view.MenuItem")
+        find(TITLE)
+        find(SHELF_CONTROL)
+        check_shelf(MANUAL_SHELF, TITLE, SHELF_CONTROL)
+        report["stage"] = "restored_manual_shelf"
+        check_shelf(SMART_SHELF, SHELF_CONTROL, TITLE)
+        check_airplane_mode()
+        report["stage"] = "restored_book_bookmark_and_shelves"
     except Exception:
         for filename, command in (
             ("screenshot.png", ("exec-out", "screencap", "-p")),
