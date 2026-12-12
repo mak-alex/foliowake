@@ -526,6 +526,150 @@ test("browser-drawer Главная, шторка и быстрая смена �
   assert.equal(await drawer.isVisible(), false);
 });
 
+for (const mobile of [false, true]) {
+  test("browser-header-geometry " + (mobile ? "Android 360 px" : "настольный браузер"), { timeout: 35000 }, async (t) => {
+    const { page } = await openLibrary(t, mobile ? {
+      viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+    } : {});
+    const backend = new URL(page.url()).origin;
+    await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+    const id = await (await findBook(page, fixture)).getAttribute("data-book");
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    let pending = 1, online = false;
+    let delayedStatus;
+    if (mobile) {
+      const android = "http://reader.test.mygo.localhost";
+      await page.route(android + "/**", async (route) => {
+        const { pathname, search } = new URL(route.request().url());
+        if (pathname === "/android/status") {
+          if (online && delayedStatus) {
+            delayedStatus.started.resolve();
+            await delayedStatus.release.promise;
+          }
+          return route.fulfill({ json: { online, connected: true, pending } });
+        }
+        if (pathname === "/android/update") return route.fulfill({ status: 204 });
+        const headers = route.request().headers();
+        delete headers.origin;
+        return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+      });
+      await page.goto(android);
+    }
+    await page.route("**/api/v1/books/" + id + "/open", async (route) => {
+      requested.resolve();
+      await release.promise;
+      return route.fallback();
+    });
+    const nav = page.getByRole("navigation", { name: "Основные разделы" });
+    const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+    const header = page.locator(".topbar");
+    const iconPositions = () => page.evaluate(() => {
+      const element = document.querySelector(".topbar");
+      const icons = [...element.querySelectorAll("button:not(.notification-button)")].filter((button) => button.getClientRects().length);
+      return {
+        width: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        icons: icons.map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      };
+    });
+    if (mobile) {
+      await header.waitFor();
+      const offline = await iconPositions();
+      assert.equal(offline.scrollWidth, offline.width);
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      const status = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      delayedStatus = status;
+      online = true;
+      const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      try {
+        await refresh();
+        await status.started.promise;
+        assert.deepEqual(await iconPositions(), offline, "До ответа сервера шапка сохраняет координаты");
+      } finally {
+        delayedStatus = null;
+        status.release.resolve();
+      }
+      await bell.waitFor();
+      assert.deepEqual(await iconPositions(), offline, "После появления колокольчика иконки остаются на месте");
+      await openSettings(page);
+      await page.waitForURL(/#settings$/);
+      const settings = await iconPositions();
+      assert.deepEqual(settings, offline);
+      online = false;
+      await refresh();
+      await bell.waitFor({ state: "hidden" });
+      assert.equal(await page.locator("button.notification-button").count(), 0);
+      assert.deepEqual(await iconPositions(), settings, "В настройках пропажа колокольчика не сдвигает иконки");
+      online = true;
+      await refresh();
+      await bell.waitFor();
+      await nav.getByRole("button", { name: "Библиотека", exact: true }).tap();
+      assert.deepEqual(await iconPositions(), offline);
+    } else await bell.waitFor();
+    const readings = {};
+    t.after(() => t.diagnostic(JSON.stringify(readings)));
+    const measure = async (phase) => {
+      readings[phase] = await page.evaluate(() => {
+        const header = document.querySelector(".topbar").getBoundingClientRect();
+        const workspace = document.getElementById("workspace");
+        const content = workspace.firstElementChild;
+        const first = content.querySelector(":scope > :is(.catalog-toolbar, .reader-heading)") || content;
+        return {
+          header: header.height,
+          workspace: workspace.getBoundingClientRect().top,
+          first: first.getBoundingClientRect().top,
+        };
+      });
+    };
+    const book = await findBook(page, fixture);
+    if (mobile) await page.getByText("Синхронизация изменений", { exact: true }).waitFor();
+    await measure("library");
+    if (mobile) {
+      pending = 0;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.getByText("Синхронизация изменений", { exact: true }).waitFor({ state: "hidden" });
+      await measure("syncedLibrary");
+      pending = 1;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.getByText("Синхронизация изменений", { exact: true }).waitFor();
+    }
+    try {
+      if (mobile) {
+        await book.tap();
+        await page.getByRole("button", { name: "Начать чтение", exact: true }).tap();
+      } else await book.press("Enter");
+      await requested.promise;
+      await measure("opening");
+    } finally {
+      release.resolve();
+    }
+    await readText(page);
+    await measure("reader");
+    await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
+    await measure("theme");
+    await nav.getByRole("button", { name: "Заметки", exact: true }).click();
+    await page.waitForURL(/#notes$/);
+    await measure("notes");
+    await nav.getByRole("button", { name: "Коллекции", exact: true }).click();
+    await page.waitForURL(/#collections$/);
+    await measure("collections");
+    await page.getByRole("button", { name: "Создать коллекцию", exact: true }).click();
+    const modal = page.getByRole("dialog");
+    await modal.waitFor();
+    await modal.getByRole("button", { name: "Отмена", exact: true }).click();
+    await measure("closedDialog");
+    await nav.getByRole("button", { name: "Библиотека", exact: true }).click();
+    await page.waitForURL(/#library$/);
+    await measure("returned");
+    for (const [phase, bounds] of Object.entries(readings))
+      assert.deepEqual(bounds, readings.library, phase);
+  });
+}
+
 function fb2Book(title, chapters) {
   const sections = chapters.map((texts) => `<section>${texts.map((text) => `<p>${text}</p>`).join("")}</section>`);
   return `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>${title}</book-title><lang>ru</lang></title-info></description><body>${sections.join("")}</body></FictionBook>`;
@@ -1139,6 +1283,60 @@ test("browser-19 История метаданных показывает пра
   await modal.getByText("Отменено", { exact: true }).waitFor();
 });
 
+test("browser-genre-labels Каталог читает названия жанров и отправляет исходные коды", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const title = "Проверка названий жанров";
+  const expected = {
+    love_contemporary: "Современные любовные романы",
+    sf_action: "Боевая фантастика",
+    sci_history: "История",
+    nonf_publicism: "Публицистика",
+    extra_genre: "Extra genre",
+  };
+  const imported = await page.request.post(origin + "/api/v1/imports/books", {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "genres.fb2", mimeType: "application/xml", buffer: Buffer.from(
+      fb2Book(title, [["Текст проверочной книги."]]).replace("<title-info>", "<title-info>" +
+        Object.keys(expected).map((code) => `<genre>${code}</genre>`).join("")),
+    ) } },
+  });
+  assert.ok(imported.ok(), await imported.text());
+  await page.addInitScript(() => { Object.hasOwn = undefined; });
+  await page.reload();
+  const card = await findBook(page, title);
+  await card.getByText(title, { exact: true }).click();
+  await page.locator(".inspector .pill").getByText(expected.love_contemporary, { exact: true }).waitFor();
+  const side = page.locator(".sidebar");
+  await drawerToggle(page).click();
+  for (const [code, label] of Object.entries(expected)) {
+    const control = side.getByRole("checkbox", { name: new RegExp(label) });
+    await control.waitFor();
+    assert.equal(await control.inputValue(), code);
+  }
+  await side.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await page.getByRole("button", { name: "Сложный фильтр", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Поле", exact: true }).selectOption("genre");
+  const value = dialog.getByRole("combobox", { name: "Значение", exact: true });
+  assert.deepEqual(await value.locator("option").evaluateAll((options) =>
+    Object.fromEntries(options.filter((option) => option.value).map((option) => [option.value, option.text]))), expected);
+  await value.selectOption({ label: expected.nonf_publicism });
+  await dialog.getByRole("button", { name: "Указать код жанра", exact: true }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "Значение", exact: true }).inputValue(), "nonf_publicism");
+  await dialog.getByRole("button", { name: "Выбрать жанр", exact: true }).click();
+  assert.equal(await value.inputValue(), "nonf_publicism");
+  const search = page.waitForRequest((request) => {
+    const query = new URL(request.url()).searchParams;
+    const rules = JSON.parse(query.get("rules") || "null");
+    return rules?.children?.some((condition) => condition.field === "genre" && condition.value === "nonf_publicism");
+  });
+  await dialog.getByRole("button", { name: "Применить условие", exact: true }).click();
+  await search;
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+});
+
 test("browser-20 Сложный фильтр показывает предварительную выдачу и сохраняется в умной полке", { timeout: 45000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
@@ -1210,6 +1408,168 @@ test("browser-20 Сложный фильтр показывает предвар
   await page.getByRole("button", { name: "Только FB2 и TXT", exact: true }).click();
   await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
   assert.deepEqual((await page.locator(".book-card .pill").allTextContents()).sort(), formats.sort());
+});
+
+test("browser-shelf-removal Подтверждение, отказ и удаление полки не сбрасывают экран и книгу", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 580, height: 720 } });
+  const request = (path) => new URL("/api/v1" + path, page.url()).href;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const response = await page.request.post(request("/imports/books"), { headers, multipart: {
+    files: { name: "last-book.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book("Книга с полки", [["Текст книги должен сохраниться."]])) },
+  } });
+  assert.ok(response.ok(), await response.text());
+  const { items: [book] } = await (await page.request.get(request("/books"))).json();
+  const shelves = [];
+  for (const name of ["Альбомы", "Важная полка", "Документы", "История"]) {
+    const result = await page.request.post(request("/collections"), { headers, data: { name } });
+    assert.ok(result.ok(), await result.text());
+    shelves.push(await result.json());
+  }
+  const shelf = shelves[1];
+  const link = await page.request.post(request(`/collections/${shelf.id}/books`), { headers, data: { book_ids: [book.id] } });
+  assert.ok(link.ok(), await link.text());
+  const annotations = request(`/books/${book.id}/annotations`);
+  const note = await page.request.post(annotations, { headers, data: {
+    title: "Заметка к книге", kind: "bookmark", position: { content_id: "shelf-delete", chapter: 0, block: 0, offset: 3 },
+  } });
+  assert.ok(note.ok(), await note.text());
+  await page.goto(new URL("/#collections", page.url()).href);
+  const card = page.locator(".collection-card").filter({ has: page.getByRole("button", { name: shelf.name, exact: true }) });
+  const section = page.locator(".page");
+  await card.getByText("1 книг", { exact: true }).waitFor();
+  await section.evaluate((el) => { el.dataset.scrollMarker = "same"; el.scrollTop = 110; });
+  const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
+  const confirm = dialog.getByRole("button", { name: "Удалить полку", exact: true });
+  const open = async () => {
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Удалить полку", exact: true }).click();
+    await dialog.waitFor();
+  };
+  const refused = Promise.withResolvers(), permitRefusal = Promise.withResolvers();
+  const succeeded = Promise.withResolvers(), permitSuccess = Promise.withResolvers();
+  const refresh = Promise.withResolvers(), completeRefresh = Promise.withResolvers();
+  let calls = 0;
+  await page.route(request(`/collections/${shelf.id}`), async (route) => {
+    assert.equal(route.request().method(), "DELETE");
+    if (++calls === 1) {
+      refused.resolve();
+      await permitRefusal.promise;
+      return route.fulfill({ status: 409, json: { error: "Полку временно нельзя удалить" } });
+    }
+    succeeded.resolve();
+    await permitSuccess.promise;
+    return route.continue();
+  });
+  try {
+    await open();
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    assert.equal(calls, 0);
+    await card.getByText("1 книг", { exact: true }).waitFor();
+
+    await open();
+    await confirm.click();
+    await refused.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await card.getByRole("status").getByText("Удаляем…", { exact: true }).waitFor();
+    assert.equal(await card.getByText("1 книг", { exact: true }).count(), 1);
+    permitRefusal.resolve();
+    await page.getByRole("alert").getByText("Полку временно нельзя удалить", { exact: true }).waitFor();
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).waitFor();
+    assert.equal(await card.getByRole("status").count(), 0);
+
+    await page.route(request("/collections"), async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      refresh.resolve();
+      await completeRefresh.promise;
+      return route.fulfill({ status: 504, json: { error: "Полки временно недоступны" } }).catch(() => {});
+    });
+    await open();
+    const scroll = await section.evaluate((el) => el.scrollTop);
+    await confirm.click();
+    await succeeded.promise;
+    await card.getByText("Удаляем…", { exact: true }).waitFor();
+    permitSuccess.resolve();
+    await refresh.promise;
+    await card.waitFor({ state: "detached", timeout: 2000 });
+    assert.equal(await section.getAttribute("data-scroll-marker"), "same");
+    assert.equal(await section.evaluate((el) => el.scrollTop), scroll);
+    assert.equal(await page.locator(".collection-card").count(), 3);
+    const { items } = await (await page.request.get(request("/collections"))).json();
+    assert.ok(!items.some(({ id }) => id === shelf.id));
+    const bookResponse = await page.request.get(request(`/books/${book.id}/download`));
+    assert.ok(bookResponse.ok(), await bookResponse.text());
+    assert.match(await bookResponse.text(), /Текст книги должен сохраниться/u);
+    assert.deepEqual((await (await page.request.get(annotations)).json()).items.map(({ title }) => title), ["Заметка к книге"]);
+  } finally {
+    permitRefusal.resolve();
+    permitSuccess.resolve();
+    completeRefresh.resolve();
+  }
+});
+
+test("browser-android-shelf-removal Офлайн-удаление последней полки переживает переход на главную", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "1".repeat(32), name: "Последняя закреплённая полка", count: 1 };
+  const deleteStarted = Promise.withResolvers(), allowDelete = Promise.withResolvers();
+  const oldList = Promise.withResolvers(), allowOldList = Promise.withResolvers();
+  const staleDelivered = Promise.withResolvers();
+  let deleting = false, deleted = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected: true, downloaded: 1, pending: Number(deleted) } });
+    if (pathname === "/api/v1/settings") {
+      const settings = await (await route.fetch({ url: backend + pathname })).json();
+      settings.library.pinned_shelves = [shelf.id];
+      return route.fulfill({ json: settings });
+    }
+    if (pathname === `/api/v1/collections/${shelf.id}` && route.request().method() === "DELETE") {
+      deleting = true;
+      deleteStarted.resolve();
+      await allowDelete.promise;
+      deleted = true;
+      return route.fulfill({ json: { ...shelf, sync_pending: true } });
+    }
+    if (pathname === "/api/v1/collections") {
+      const items = deleted ? [] : [shelf];
+      if (deleting && !deleted) {
+        oldList.resolve();
+        await allowOldList.promise;
+        await route.fulfill({ json: { items } }).catch(() => {});
+        staleDelivered.resolve();
+        return;
+      }
+      return route.fulfill({ json: { items } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  try {
+    await page.goto(`${android}/#collections`);
+    const card = page.locator(".collection-card");
+    await card.getByText("1 книг", { exact: true }).waitFor();
+    await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Удалить полку", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
+    await dialog.getByRole("button", { name: "Удалить полку", exact: true }).tap();
+    await deleteStarted.promise;
+    await dialog.waitFor({ state: "hidden", timeout: 2000 });
+    await card.getByText("Удаляем…", { exact: true }).waitFor();
+    const header = page.getByRole("navigation", { name: "Основные разделы" });
+    await header.getByRole("button", { name: "Главная", exact: true }).tap();
+    await oldList.promise;
+    allowDelete.resolve();
+    await page.locator("#home-collections").getByText("Закрепите полку в разделе коллекций.", { exact: true }).waitFor();
+    allowOldList.resolve();
+    await staleDelivered.promise;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await page.getByRole("button", { name: shelf.name, exact: true }).count(), 0);
+    await header.getByRole("button", { name: "Коллекции", exact: true }).tap();
+    await page.getByRole("button", { name: "Создать первую полку", exact: true }).waitFor();
+    assert.equal(await card.count(), 0);
+  } finally {
+    allowDelete.resolve();
+    allowOldList.resolve();
+  }
 });
 
 test("browser-android-smart-shelf Предпросмотр и сохранённая полка доступны на устройстве", { timeout: 35000 }, async (t) => {
@@ -3081,7 +3441,7 @@ test("browser-mobile-apk-nearby Найденный сервер предлага
   await prompt.waitFor({ state: "hidden" });
 });
 
-test("browser-android-share Публичный QR сайта доступен офлайн и отделён от приглашения и книги", { timeout: 30000 }, async (t) => {
+test("browser-android-share Локальная книга и публичный QR сайта доступны офлайн", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
   const title = "The Geometry of Quiet";
@@ -3091,6 +3451,7 @@ test("browser-android-share Публичный QR сайта доступен о
   const address = "http://192.168.20.46:7410", website = "https://mak-alex.github.io/foliowake/?lang=auto";
   const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
   let online = true;
+  let bookQRs = 0;
   const sent = [];
   const fields = "invite=" + "A".repeat(43) + "&pin=" + "c".repeat(64) + "&server=https%3A%2F%2F192.168.20.46%3A7411";
   const invitation = address + "/connect/device#" + fields;
@@ -3112,6 +3473,7 @@ test("browser-android-share Публичный QR сайта доступен о
         const payload = request.postDataJSON();
         sent.push(payload);
         if (payload.kind === "device" && !payload.invitation) return route.fulfill({ json: { url: qrInvitation, qr: png, apk: installer } });
+        if (payload.kind === "book-file" && online) return route.fulfill({ status: 404, json: { code: "book_not_local" } });
         return route.fulfill({ status: 204 });
       }
       const kind = url.searchParams.get("kind");
@@ -3119,11 +3481,20 @@ test("browser-android-share Публичный QR сайта доступен о
         assert.equal(url.search, "?kind=app");
         return route.fulfill({ json: { url: website, qr: png } });
       }
-      if (kind === "book") assert.equal(url.searchParams.get("id"), id);
+      if (kind === "book") {
+        bookQRs++;
+        assert.equal(url.searchParams.get("id"), id);
+      }
       else assert.equal(kind, "apk");
       return route.fulfill({ json: { url: address + (kind === "apk" ? "/downloads/libreshelf.apk" : `/?book=${id}`), qr: png } });
     }
-    return route.fulfill({ response: await route.fetch({ url: backend + url.pathname + url.search }) });
+    const response = await route.fetch({ url: backend + url.pathname + url.search });
+    if (!online && url.pathname === "/api/v1/books") {
+      const result = await response.json();
+      result.items = result.items.map((book) => book.id === id ? { ...book, format: "cbr", downloaded: true, device_book: true } : book);
+      return route.fulfill({ response, json: result });
+    }
+    return route.fulfill({ response });
   });
   await page.goto(android);
   const actions = page.getByRole("button", { name: "Действия каталога", exact: true });
@@ -3176,9 +3547,17 @@ test("browser-android-share Публичный QR сайта доступен о
   assert.equal(await app.getByRole("textbox", { name: "Сайт Foliowake" }).inputValue(), website);
   await app.getByRole("button", { name: "Отправить ссылку" }).tap();
   await app.waitFor({ state: "hidden" });
+  await page.goto(android);
+  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  const file = page.waitForResponse((response) => response.url() === android + "/android/share" &&
+    response.request().postDataJSON()?.kind === "book-file");
+  await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
+  assert.equal((await file).status(), 204);
+  assert.equal(await book.count(), 0);
+  assert.equal(bookQRs, 1);
   assert.deepEqual(sent, [
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
-    { kind: "apk" }, { kind: "book", id }, { kind: "app" },
+    { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id },
   ]);
 });
 
@@ -3743,6 +4122,56 @@ test("browser-android-reading-state Офлайн-изменение сохран
   assert.equal((await (await sync).json()).reading, 0);
   assert.equal(await counter.textContent(), "0");
   assert.equal(await card.count(), 0);
+});
+
+test("browser-android-import-status Android объясняет отказ сервера и обновляет форматы после отправки", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const comic = { id: "0123456789abcdef0123456789abcdef", format: "cbr", availability: "present", downloaded: true,
+    metadata: { title: "Локальный комикс" }, metadata_state: "enriched" };
+  let uploaded = false, holdFacets = false;
+  const staleFacets = Promise.withResolvers(), releaseFacets = Promise.withResolvers();
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, downloaded: 1,
+      pending: 1, offline_writes: true, imports: uploaded ? { pending: 1, sent: 1 } : { pending: 1, rejected: 1 } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/books" || pathname === "/api/v1/facets") {
+      const device = searchParams.get("device") === "true";
+      const items = (uploaded || device) ? [comic] : [];
+      if (pathname.endsWith("/facets") && !device && holdFacets && !uploaded) {
+        staleFacets.resolve();
+        await releaseFacets.promise;
+      }
+      return route.fulfill({ json: pathname.endsWith("/books") ? { items, total: items.length } :
+        { total: items.length, genres: [], languages: [], formats: items.map(() => ({ value: "cbr", count: 1 })), offline: device } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  await page.goto(`${android}/#library`);
+  await page.getByRole("button", { name: "Есть неотправленные книги" }).tap();
+  await page.getByText("Книг ждут отправки · 1", { exact: true }).waitFor();
+  await page.getByText(/Сервер отклонил файлы/).waitFor();
+  try {
+    await page.goto(`${android}/#library`);
+    holdFacets = true;
+    await page.reload();
+    await page.getByRole("button", { name: "Есть неотправленные книги" }).waitFor();
+    await staleFacets.promise;
+    const refreshed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/v1/facets" && !url.searchParams.get("device") && response.ok();
+    });
+    uploaded = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const { formats } = await (await refreshed).json();
+    assert.equal(formats[0].value, "cbr");
+    await page.locator(`.book-card[data-book="${comic.id}"]`).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Есть неотправленные книги" }).count(), 0);
+  } finally {
+    releaseFacets.resolve();
+  }
 });
 
 test("browser-mobile-account Владелец с токеном может открыть вход в семейный профиль", { timeout: 30000 }, async (t) => {

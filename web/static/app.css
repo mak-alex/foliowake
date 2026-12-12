@@ -613,6 +613,9 @@ small,
   min-width: 138px;
   justify-content: flex-end;
 }
+.notification-placeholder {
+  visibility: hidden;
+}
 .notification-button {
   position: relative;
 }
@@ -3978,7 +3981,7 @@ img.cover-arrived {
     transition: none;
   }
 }
-.android-app:not(.reading-view) .topbar {
+.android-app .topbar {
   height: 48px;
   min-height: 48px;
 }
