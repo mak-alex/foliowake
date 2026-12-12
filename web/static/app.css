@@ -2994,6 +2994,11 @@ button.toc-item:hover {
   justify-content: center;
   gap: 10px;
 }
+.server-version-alert {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
 .shortcuts {
   display: grid;
   grid-template-columns: 1fr auto;
