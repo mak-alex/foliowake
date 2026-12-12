@@ -77,10 +77,11 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                 val activity = PluginHost.activity ?: return reply.failure(PluginFailure("Share", "Откройте LibreShelf, чтобы поделиться ссылкой"))
                 val address = args.optString("url")
                 val uri = Uri.parse(address)
-                val publicLink = address.length <= 240 && (uri.scheme == "http" || uri.scheme == "https") &&
+                val appSite = address == "https://mak-alex.github.io/foliowake/?lang=auto"
+                val publicLink = appSite || (address.length <= 240 && (uri.scheme == "http" || uri.scheme == "https") &&
                     uri.host != null && uri.userInfo == null && uri.encodedFragment == null &&
                     (uri.encodedPath == "/downloads/libreshelf.apk" && uri.encodedQuery == null ||
-                        uri.encodedPath == "/" && uri.encodedQuery?.matches(Regex("book=[0-9a-f]{32}")) == true)
+                        uri.encodedPath == "/" && uri.encodedQuery?.matches(Regex("book=[0-9a-f]{32}")) == true))
                 val text = if (method == "shareDeviceInvitation") {
                     val apk = args.optString("apk")
                     val download = Uri.parse(apk)
