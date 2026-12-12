@@ -701,6 +701,7 @@ test("browser-drawer Главная, шторка и быстрая смена �
 
 test("browser-theme-paper Переключатель оболочки сохраняет выбранную страницу", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { colorScheme: "dark" });
+  assert.equal(await page.locator('head meta[name="darkreader-lock"]').getAttribute("content"), "true");
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   await (await findBook(page, fixture)).press("Enter");
   await readText(page);
