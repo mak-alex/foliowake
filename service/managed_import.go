@@ -173,7 +173,7 @@ func (a *App) importPublication(ctx context.Context, filename string, handler fo
 		return ImportedBook{}, err
 	}
 	defer a.unlockManagedImport()
-	return a.publishPublication(ctx, file, handler.ID(), m, document, libraryID)
+	return a.publishPublication(ctx, file, handler, m, document, libraryID)
 }
 
 func flibustaFB2ID(address *url.URL) string {
@@ -249,7 +249,8 @@ func (a *App) lockManagedImport(ctx context.Context) error {
 
 func (a *App) unlockManagedImport() { <-a.managedImport }
 
-func (a *App) publishPublication(ctx context.Context, file importFile, formatID string, m book.Metadata, document *book.Document, libraryID string) (ImportedBook, error) {
+func (a *App) publishPublication(ctx context.Context, file importFile, handler format.Handler, m book.Metadata, document *book.Document, libraryID string) (ImportedBook, error) {
+	formatID := handler.ID()
 	dir := managedDirectory(a.DataDir)
 	profile := catalog.ProfileID(ctx)
 	sourceID := managedSource(ctx)
@@ -287,14 +288,12 @@ func (a *App) publishPublication(ctx context.Context, file importFile, formatID 
 			return ImportedBook{Record: duplicate, Duplicate: true}, nil
 		}
 	}
-	if formatID == "fb2" {
-		duplicate, err := a.findImportedFB2Edition(ctx, file, m)
-		if err != nil {
-			return ImportedBook{}, err
-		}
-		if duplicate.ID != "" {
-			return ImportedBook{Record: duplicate, Duplicate: true}, nil
-		}
+	duplicate, err := a.findImportedEdition(ctx, file, handler, m)
+	if err != nil {
+		return ImportedBook{}, err
+	}
+	if duplicate.ID != "" {
+		return ImportedBook{Record: duplicate, Duplicate: true}, nil
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return ImportedBook{}, err

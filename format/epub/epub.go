@@ -46,14 +46,22 @@ func (h *Handler) load(ctx context.Context, name string) (*container, error) {
 	if err != nil {
 		return nil, err
 	}
+	files, err := h.archiveEntries(raw)
+	if err != nil {
+		return nil, err
+	}
+	return h.loadContainer(ctx, raw, files)
+}
+
+func (h *Handler) archiveEntries(raw []byte) (map[string]*zip.File, error) {
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("%w: EPUB ZIP: %v", format.ErrMalformed, err)
 	}
-	files, err := content.ZIPEntries(z.File, h.options.MaxArchiveEntries)
-	if err != nil {
-		return nil, err
-	}
+	return content.ZIPEntries(z.File, h.options.MaxArchiveEntries)
+}
+
+func (h *Handler) loadContainer(ctx context.Context, raw []byte, files map[string]*zip.File) (*container, error) {
 	c := &container{ctx: ctx, options: h.options, raw: raw, files: files, cache: make(map[string][]byte), manifest: make(map[string]item)}
 	if _, ok := files["mimetype"]; ok {
 		b, e := c.read("mimetype", 256)
