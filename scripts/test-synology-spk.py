@@ -17,12 +17,12 @@ def add(archive, name, data, mode=0o644):
 
 
 def fixture(path, *, arch="v1000", version="0.3.5-1003005", machine=b"\x3e\x00",
-            wrong_digest=False, skip_hook=False, bad_path=False, privilege=b'{"defaults":{"run-as":"package"}}'):
+            wrong_digest=False, skip_hook=False, bad_path=None, privilege=b'{"defaults":{"run-as":"package"}}'):
     stream = BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as inner:
         add(inner, "bin/foliowake", b"\x7fELF\x02\x01\x01" + b"\0" * 11 + machine + b"\0" * 44, 0o755)
         if bad_path:
-            add(inner, "../outside", b"archive path")
+            add(inner, bad_path, b"archive path")
     payload = stream.getvalue()
     checksum = "0" * 32 if wrong_digest else md5(payload, usedforsecurity=False).hexdigest()
     info = f'package="Foliowake"\narch="{arch}"\nversion="{version}"\nchecksum="{checksum}"\n'.encode()
@@ -60,7 +60,8 @@ class SynologyPackageTest(unittest.TestCase):
                 ({"wrong_digest": True}, "Контрольная сумма"),
                 ({"skip_hook": True}, "scripts/preupgrade"),
                 ({"machine": b"\xb7\x00"}, "x86-64"),
-                ({"bad_path": True}, "Недопустимая запись"),
+                ({"bad_path": "../outside"}, "Недопустимая запись"),
+                ({"bad_path": "bin//foliowake"}, "Недопустимая запись"),
                 ({"privilege": b'{"defaults":{"run-as":"root"}}'}, "отдельного пользователя"),
             ]
             for options, message in errors:

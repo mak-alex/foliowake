@@ -20,7 +20,7 @@ def revision(version):
     # Начиная с миллиона, номера релизов отделены от номеров пробных пакетов.
     build = 1_000_000 + major * 1_000_000 + minor * 1000 + patch
     if build > 999_999_999:
-        raise ValueError("Номер релиза выходит за пределы номера сборки DSM.")
+        raise ValueError("Номер сборки выходит за пределы, поддерживаемые сборщиком SPK.")
     return build
 
 
@@ -32,7 +32,7 @@ def members(archive):
     entries = {}
     for item in archive:
         path = PurePosixPath(item.name)
-        if (path.is_absolute() or ".." in path.parts or item.name in entries
+        if (path.is_absolute() or ".." in path.parts or path.as_posix() != item.name or item.name in entries
                 or not (item.isdir() or item.isfile())):
             raise ValueError(f"Недопустимая запись архива: {item.name}")
         entries[item.name] = item

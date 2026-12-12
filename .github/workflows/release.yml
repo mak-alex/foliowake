@@ -95,31 +95,7 @@ jobs:
 
   synology:
     needs: metadata
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      GOTOOLCHAIN: local
-      GOWORK: 'off'
-      DSM_REVISION: ${{ needs.metadata.outputs.synology_revision }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-      - name: Build Synology DSM v1000 package
-        shell: bash
-        run: |
-          test "$(uname -m)" = x86_64
-          timestamp="$(git log -1 --format=%ct)"
-          TAR_OPTIONS="--sort=name --mtime=@$timestamp" bash scripts/build-synology-spk.sh "$RUNNER_TEMP/foliowake-synology" "$DSM_REVISION"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: foliowake-synology
-          path: ${{ runner.temp }}/foliowake-synology/*.spk
-          if-no-files-found: error
-          compression-level: 0
+    uses: ./.github/workflows/synology-package.yml
 
   release:
     needs: [metadata, checks, desktop, android, synology]
@@ -130,6 +106,7 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       DSM_REVISION: ${{ needs.metadata.outputs.synology_revision }}
+      DSM_SHA256: ${{ needs.synology.outputs.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -144,7 +121,7 @@ jobs:
           path: ${{ runner.temp }}/android
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: foliowake-synology
+          artifact-ids: ${{ needs.synology.outputs.artifact_id }}
           path: ${{ runner.temp }}/synology
       - name: Verify and assemble release assets
         shell: bash
@@ -176,6 +153,7 @@ jobs:
           cp "$apk" "$apk.json" "$release/"
 
           spk="$RUNNER_TEMP/synology/foliowake-$RELEASE_VERSION-$DSM_REVISION-dsm7-v1000.spk"
+          printf '%s  %s\n' "$DSM_SHA256" "$spk" | sha256sum --strict -c -
           python3 -B scripts/synology_spk.py "$RELEASE_VERSION" "$spk"
           cp "$spk" "$release/"
           (
