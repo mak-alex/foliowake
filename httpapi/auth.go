@@ -147,7 +147,7 @@ func memberRoute(pattern string) bool {
 		return false
 	}
 	switch pattern {
-	case "PUT /api/v1/books/{id}/text-encoding", sourceINPXRoute, sourceINPXSettingRoute, sourceINPXDownloadRoute:
+	case "PUT /api/v1/books/{id}/text-encoding", sourceINPXRoute, sourceINPXSettingRoute, sourceINPXDownloadRoute, sourceComicAliasesRoute, sourceComicScanRoute:
 		return false
 	default:
 		return true

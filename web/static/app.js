@@ -152,7 +152,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
   : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
-  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting",
+  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases",
   "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
@@ -3202,6 +3202,30 @@ async function saveSettings() {
   toast(tr("Настройки сохранены", "Settings saved"));
   await refreshOverview();
 }
+const comicAliasesLabel = () => tr("Варианты названий серий комиксов", "Comic series aliases");
+const comicAliasLines = (rules = []) => rules.map((rule) => rule.variant + " => " + rule.series).join("\n");
+function comicAliasesField(source) {
+  return field(comicAliasesLabel(), `<textarea name="comic_series_aliases" rows="3">${esc(comicAliasLines(source.comic_series_aliases || []))}</textarea>`,
+    tr("По одному соответствию на строке: вариант => точное название серии из каталога. Для применения к именам файлов обновите источник.", "One pair per line: alias => exact series name from the catalog. Rescan the source to apply rules to filenames."));
+}
+function parseComicAliasLines(text) {
+  return String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const separator = line.indexOf("=>");
+    return { variant: separator < 0 ? line : line.slice(0, separator).trim(), series: separator < 0 ? "" : line.slice(separator + 2).trim() };
+  });
+}
+function sourceComicAliasesForm(source) {
+  if (!source?.comic_alias_access) return;
+  const id = `data-id="${esc(source.id)}"`;
+  const scan = source.enabled ? btn("scan-source-comic-aliases", tr("Обновить по именам файлов", "Apply to filenames"), "refresh", "outline", id) : "";
+  showModal(comicAliasesLabel(), source.name, `<div class="stack">${comicAliasesField(source)}${scan}</div>`, async (data) => {
+    await api(`/sources/${encodeURIComponent(source.id)}/comic-aliases`, {
+      method: "PUT", body: { comic_series_aliases: parseComicAliasLines(data.get("comic_series_aliases")) },
+    });
+    await refreshOverview();
+    toast(tr("Варианты серий сохранены", "Series aliases saved"));
+  });
+}
 function sourceForm(source = {}) {
   let reviewed;
   const payloadFor = (data) => ({
@@ -3215,10 +3239,7 @@ function sourceForm(source = {}) {
     recursive: data.has("recursive"),
     include_deleted: data.has("include_deleted"),
     maintain_inpx: data.has("maintain_inpx"),
-    comic_series_aliases: String(data.get("comic_series_aliases") || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
-      const separator = line.indexOf("=>");
-      return { variant: separator < 0 ? line : line.slice(0, separator).trim(), series: separator < 0 ? "" : line.slice(separator + 2).trim() };
-    }),
+    comic_series_aliases: parseComicAliasLines(data.get("comic_series_aliases")),
     extensions: String(data.get("extensions") || "").split(/[,\s]+/).filter(Boolean).map((extension) => extension.replace(/^\./, "")),
     max_pages: Math.max(1, Number(data.get("max_pages")) || 10),
   });
@@ -3226,8 +3247,7 @@ function sourceForm(source = {}) {
   const maintainedIndexes = `<div class="full" data-source-files hidden>
     <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
     <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
-    ${field(tr("Варианты названий серий комиксов", "Comic series aliases"), `<textarea name="comic_series_aliases" rows="3">${esc((source.comic_series_aliases || []).map((rule) => rule.variant + " => " + rule.series).join("\n"))}</textarea>`,
-      tr("По одному соответствию на строке: вариант => точное название серии из каталога. Для применения к именам файлов обновите источник.", "One pair per line: alias => exact series name from the catalog. Rescan the source to apply rules to filenames."))}
+    ${comicAliasesField(source)}
   </div>`;
   showModal(
     source.id
@@ -3368,7 +3388,9 @@ function updateSourceFields() {
 function sourceCardActions(source) {
   const id = `data-id="${esc(source.id)}"`;
   if (!S.mobileAccess) return ib("source-menu", tr("Действия с источником", "Source actions"), "more", "", id);
-  return !androidClient && source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes"), "download", "", id) : "";
+  if (androidClient) return "";
+  return (source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes"), "download", "", id) : "") +
+    (source.comic_alias_access ? ib("source-comic-aliases", comicAliasesLabel(), "edit", "", id) : "");
 }
 function sourcesHTML() {
   return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div>${S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div>${S.jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`}</div></section>`;
@@ -3506,8 +3528,8 @@ async function loadJobs() {
     fire(loadBooks({ background: true }));
   }
 }
-async function startScan(id) {
-  await api(`/sources/${encodeURIComponent(id)}/scan`, {
+async function startScan(id, route = "scan") {
+  await api(`/sources/${encodeURIComponent(id)}/${route}`, {
     method: "POST",
     body: {},
   });
@@ -8387,6 +8409,24 @@ async function action(name, el, event) {
       return restoreBackupForm();
     case "edit-source":
       return sourceForm(S.sources.find((s) => s.id === id));
+    case "source-comic-aliases":
+      return sourceComicAliasesForm(S.sources.find((source) => source.id === id));
+    case "scan-source-comic-aliases": {
+      const source = S.sources.find((source) => source.id === id);
+      const form = el.closest("form");
+      if (!source?.comic_alias_access || !form) return;
+      const draft = parseComicAliasLines(new FormData(form).get("comic_series_aliases"));
+      if (comicAliasLines(draft) !== comicAliasLines(source.comic_series_aliases || []))
+        throw new Error(tr("Сохраните варианты серий перед обновлением.", "Save the series aliases before scanning."));
+      el.disabled = true;
+      try {
+        await startScan(id, "comic-aliases/scan");
+        if (form.isConnected) closeModal(false);
+      } finally {
+        el.disabled = false;
+      }
+      return;
+    }
     case "source-inpx":
       return showSourceINPX(id);
     case "source-inpx-setting": {

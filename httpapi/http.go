@@ -150,6 +150,8 @@ func newHandler(app *service.App, auth func() config.Server, mobile bool, checkR
 	mux.HandleFunc(sourceINPXRoute, h.sourceINPX)
 	mux.HandleFunc(sourceINPXSettingRoute, h.setSourceINPX)
 	mux.HandleFunc(sourceINPXDownloadRoute, h.downloadSourceINPX)
+	mux.HandleFunc(sourceComicAliasesRoute, h.setSourceComicAliases)
+	mux.HandleFunc(sourceComicScanRoute, h.scanSourceComicAliases)
 	mux.HandleFunc("POST /api/v1/sources", h.saveSource)
 	mux.HandleFunc("POST /api/v1/sources/preview", h.previewSource)
 	mux.HandleFunc("POST /api/v1/sources/{id}/rebind", h.rebindSource)
@@ -799,21 +801,26 @@ func (h *handler) addCollectionBooks(w http.ResponseWriter, r *http.Request) {
 func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		source.Definition
-		Health     string `json:"health"`
-		INPXAccess bool   `json:"inpx_access,omitempty"`
+		Health           string `json:"health"`
+		INPXAccess       bool   `json:"inpx_access,omitempty"`
+		ComicAliasAccess bool   `json:"comic_alias_access,omitempty"`
 	}
 	items := []view{}
 	profile := catalog.ProfileID(r.Context())
-	inpxAccess := h.canManageSourceINPX(r)
+	manage := h.canManageLocalSource(r)
 	for _, def := range h.app.SourceDefinitions() {
 		if profile != "" {
 			def.Path, def.ArchiveRoot = "", ""
-			def.ComicSeriesAliases = nil
 			if !source.IsDefaultOPDS(def) {
 				def.URL = ""
 			}
 		}
-		items = append(items, view{Definition: def, Health: h.app.SourceHealth(def.ID), INPXAccess: inpxAccess && def.Kind == "files"})
+		aliasAccess := manage && service.ComicAliasSource(def)
+		if profile != "" || h.mobile && !aliasAccess {
+			def.ComicSeriesAliases = nil
+		}
+		items = append(items, view{Definition: def, Health: h.app.SourceHealth(def.ID),
+			INPXAccess: manage && def.Kind == "files", ComicAliasAccess: aliasAccess})
 	}
 	if profile != "" {
 		items = append(items, view{Definition: source.Definition{ID: "managed-books-" + profile, Kind: "files", Name: "Личные книги", Enabled: true}, Health: "online"})
@@ -937,6 +944,11 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-LibreShelf-Access", "reader")
 		value.Server = config.Default().Server
 		value.LANReaderSources = nil
+		if !h.canManageLocalSource(r) {
+			for i := range value.Sources {
+				value.Sources[i].ComicSeriesAliases = nil
+			}
+		}
 	}
 	respond(w, value)
 }

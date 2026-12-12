@@ -1656,6 +1656,42 @@ for filename in sys.argv[1:]:
   assert.equal(exact.items[0].metadata.series_number, "02");
   await page.locator(".book-card").getByText(corrected.metadata.title, { exact: true }).waitFor();
   await anotherIssue.waitFor({ state: "detached" });
+
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "reader" } });
+  });
+  await page.goto(origin + "/#sources");
+  await page.reload();
+  const card = page.locator(".source-card").filter({ hasText: "Мои комиксы" });
+  const protectedEditor = card.getByRole("button", { name: "Варианты названий серий комиксов", exact: true });
+  await protectedEditor.click();
+  assert.equal(await card.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
+  assert.equal(await aliases.inputValue(), rule);
+  const newRule = "Quiet Inlet => Тихий порт";
+  await aliases.fill(newRule);
+  const apply = dialog.getByRole("button", { name: "Обновить по именам файлов", exact: true });
+  await apply.click();
+  await page.getByText("Сохраните варианты серий перед обновлением.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText("Варианты серий сохранены", { exact: true }).waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  await protectedEditor.click();
+  assert.equal(await aliases.inputValue(), newRule);
+  const rescan = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/comic-aliases/scan"));
+  await apply.click();
+  assert.ok((await rescan).ok());
+  await dialog.waitFor({ state: "hidden" });
+
+  await page.route("**/api/v1/sources", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    for (const source of payload.items) delete source.comic_alias_access;
+    return route.fulfill({ response, json: payload });
+  });
+  await page.reload();
+  await card.waitFor();
+  assert.equal(await protectedEditor.count(), 0);
 });
 
 test("browser-15 Предпросмотр перепривязки сохраняет книгу и закладку", { timeout: 45000 }, async (t) => {
