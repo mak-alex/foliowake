@@ -1226,18 +1226,20 @@ function sidebarFacetStatus() {
   if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…"))}</p>`;
   if (![S.facets.genres, S.facets.languages, S.facets.formats].some((items) => items.length))
     return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet"))}</p>`;
+  if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device"));
   return "";
 }
 function sidebar() {
   const online = serverVisible();
   const total = online && S.facets.offline === true ? S.stats.books : S.facets.total ?? S.stats.books;
+  const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
   const disconnected = androidClient && S.android?.connected && !online;
   const localSources = online || !opdsAvailable() ? [] : (offlineDiscoverySources || (onlineDiscoverySources ? [] : S.sources))
     .filter((source) => source.kind === "opds" && source.enabled);
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", total)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", S.android?.downloaded) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div><button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", total)}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading)}${androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", deviceTotal) : ""}${navItem("planned", tr("Планирую", "To read"), "calendar")}${navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished)}${navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites)}<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div><div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1635,6 +1637,7 @@ let catalogPageKey = "";
 const catalogConnection = () => JSON.stringify([S.android?.online, S.android?.connected, S.android?.auth_mode]);
 const catalogScope = (filter) => JSON.stringify([filter, catalogConnection(), authToken]);
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
+  if (androidClient && selectFacetScope()) fire(refreshFacets());
   if (background && catalogRequests) {
     catalogRefreshQueued = true;
     return;
@@ -1711,8 +1714,8 @@ let facetAccount, facetOnline, facetRequest, facetFailed = false;
 
 function selectFacetScope() {
   const account = JSON.stringify([discoveryAccount(), S.android?.connected, S.android?.auth_mode]);
-  const online = serverVisible();
-  if (account === facetAccount && online === facetOnline) return;
+  const online = serverVisible() && !(androidClient && S.filter.device);
+  if (account === facetAccount && online === facetOnline) return false;
   controllers.get("overview-facets")?.abort();
   facetRequest = null;
   if (account !== facetAccount) facetCache.clear();
@@ -1720,6 +1723,7 @@ function selectFacetScope() {
   facetOnline = online;
   S.facets = facetCache.get(online) || facetCache.get(false) || emptyFacets();
   facetFailed = false;
+  return true;
 }
 
 function refreshFacets() {
@@ -7158,7 +7162,10 @@ async function action(name, el, event) {
     case "report-crash":
       return showCrashReport();
     case "toggle-sidebar":
-      if (!S.sidebar) document.querySelector(".sidebar").outerHTML = sidebar();
+      if (!S.sidebar) {
+        if (androidClient && (selectFacetScope() || S.filter.device)) fire(refreshFacets());
+        document.querySelector(".sidebar").outerHTML = sidebar();
+      }
       setSidebar(!S.sidebar);
       if (S.sidebar && S.facets.total == null) fire(refreshOverview());
       return;
