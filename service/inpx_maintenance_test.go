@@ -1,0 +1,207 @@
+package service
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"libreshelf/book"
+	"libreshelf/catalog"
+	"libreshelf/source"
+	"libreshelf/source/inpx"
+)
+
+func TestMaintainINPXRefreshesReadOnlyFolderThroughRestart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dataDir, folder := t.TempDir(), t.TempDir()
+	writeBook := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name+".txt"), []byte("Тестовый текст"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBook("first")
+	writeINPXExportFixture(t, filepath.Join(folder, "issue.cbz"), "001.png", "comic page fixture")
+	setMode := func(mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(folder, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setMode(0500)
+	t.Cleanup(func() { _ = os.Chmod(folder, 0700) })
+	app, err := New(ctx, Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: folder, Enabled: true, MaintainINPX: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		job, err := app.ScanSource(def.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+			t.Fatalf("проверка папки: %+v %v", done, err)
+		}
+	}
+	scan()
+	books := waitMaintainedINPX(t, app, def, "books", 1)
+	comics := waitMaintainedINPX(t, app, def, "comics", 1)
+	scan()
+	waitINPXCheck(t)
+	assertINPXUnchanged(t, books, waitMaintainedINPX(t, app, def, "books", 1))
+	assertINPXUnchanged(t, comics, waitMaintainedINPX(t, app, def, "comics", 1))
+	setMode(0700)
+	writeBook("second")
+	setMode(0500)
+	scan()
+	books = waitMaintainedINPX(t, app, def, "books", 2)
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(ctx, Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = restarted
+	waitINPXCheck(t)
+	assertINPXUnchanged(t, books, waitMaintainedINPX(t, app, def, "books", 2))
+	assertINPXUnchanged(t, comics, waitMaintainedINPX(t, app, def, "comics", 1))
+	def.MaintainINPX = false
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	id := catalog.ID(def.ID, "file:first.txt")
+	if err := app.Catalog.SetMetadata(ctx, id, book.Metadata{Title: "Уточнённое название"}, true); err != nil {
+		t.Fatal(err)
+	}
+	waitINPXCheck(t)
+	index := filepath.Join(dataDir, "indices", source.StableKey(def.ID), "books.inpx")
+	info, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertINPXUnchanged(t, books, info)
+	offline := folder + "-offline"
+	if err := os.Rename(folder, offline); err != nil {
+		t.Fatal(err)
+	}
+	def.MaintainINPX = true
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	waitINPXCheck(t)
+	info, err = os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertINPXUnchanged(t, books, info)
+	if err := os.Rename(offline, folder); err != nil {
+		t.Fatal(err)
+	}
+	waitMaintainedINPX(t, app, def, "books", 2)
+	entryTitles := []string{}
+	if err := inpx.New().Scan(ctx, source.Definition{Path: index, ArchiveRoot: folder}, func(entry source.Entry) error {
+		entryTitles = append(entryTitles, entry.Metadata.Title)
+		return nil
+	}); err != nil || len(entryTitles) != 2 || entryTitles[0] != "Уточнённое название" {
+		t.Fatalf("правка метаданных не опубликована: %v, %v", entryTitles, err)
+	}
+	if contents, err := os.ReadDir(folder); err != nil || len(contents) != 3 {
+		t.Fatalf("индекс записан в папку оригиналов: %d записей, %v", len(contents), err)
+	}
+}
+
+func TestMaintainINPXIncludesSharedImportsOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	importBook := func(ctx context.Context, name string) {
+		t.Helper()
+		if _, err := app.ImportBook(ctx, name+".txt", strings.NewReader("Пример книги "+name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	importBook(ctx, "первая")
+	def, err := app.FindSource(managedSourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.MaintainINPX = true
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	first := waitMaintainedINPX(t, app, def, "books", 1)
+	importBook(catalog.WithProfile(ctx, catalog.NewID()), "личная")
+	waitINPXCheck(t)
+	assertINPXUnchanged(t, first, waitMaintainedINPX(t, app, def, "books", 1))
+	importBook(ctx, "другая")
+	waitMaintainedINPX(t, app, def, "books", 2)
+}
+
+func waitMaintainedINPX(t *testing.T, app *App, def source.Definition, kind string, count int) os.FileInfo {
+	t.Helper()
+	path := filepath.Join(app.DataDir, "indices", source.StableKey(def.ID), kind+".inpx")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		revisions, err := app.Catalog.INPXRevisions(ctx, def.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revision := revisions.Books
+		if kind == "comics" {
+			revision = revisions.Comics
+		}
+		if inpxPublishedCurrent(path, path+".json", def.Path, revision) {
+			read := 0
+			if err := inpx.New().Scan(ctx, source.Definition{Path: path, ArchiveRoot: def.Path}, func(source.Entry) error {
+				read++
+				return nil
+			}); err == nil && read == count {
+				if info, err := os.Stat(path); err == nil {
+					return info
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	t.Fatalf("индекс %s для %d книг не опубликован", kind, count)
+	return nil
+}
+
+func waitINPXCheck(t *testing.T) {
+	t.Helper()
+	timer := time.NewTimer(inpxCheckInterval + 150*time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+}
+
+func assertINPXUnchanged(t *testing.T, before, after os.FileInfo) {
+	t.Helper()
+	if !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+		t.Fatal("индекс без изменений был перезаписан")
+	}
+}
