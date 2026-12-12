@@ -455,6 +455,8 @@ func formatFor(mime, address string) string {
 		return "fb2"
 	case "application/vnd.comicbook-rar":
 		return "cbr"
+	case "application/vnd.comicbook+zip", "application/x-cbz":
+		return "cbz"
 	case "application/pdf":
 		return "pdf"
 	case "text/plain", "application/txt+zip":
@@ -469,7 +471,7 @@ func formatFor(mime, address string) string {
 
 func readableFormat(format string) string {
 	switch format {
-	case "fb2", "epub", "pdf", "txt", "cbr":
+	case "fb2", "epub", "pdf", "txt", "cbr", "cbz":
 		return format
 	case "mobi", "azw", "prc":
 		return "mobi"

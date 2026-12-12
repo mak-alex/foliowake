@@ -71,6 +71,7 @@ type Reader struct {
 	FullWidth        bool    `json:"full_width"`
 	Theme            string  `json:"theme"`
 	Flow             string  `json:"flow"`
+	ComicMode        string  `json:"comic_mode,omitempty"`
 	PDFDPI           int     `json:"pdf_dpi"`
 	RememberPosition bool    `json:"remember_position"`
 	TextEncoding     string  `json:"text_encoding"`
@@ -185,6 +186,7 @@ func (c Config) Validate() error {
 	check(slices.Contains([]string{"system", "dark", "paper", "sepia"}, c.Reader.Theme), "неподдерживаемая тема чтения")
 	check(slices.Contains([]string{"left", "center", "right", "justify"}, c.Reader.Alignment), "неподдерживаемое выравнивание текста")
 	check(slices.Contains([]string{"scroll", "pages"}, c.Reader.Flow), "режим чтения: scroll или pages")
+	check(slices.Contains([]string{"", "ltr", "rtl", "webtoon"}, c.Reader.ComicMode), "неподдерживаемый режим комиксов")
 	check(slices.Contains([]string{"auto", "utf-8", "windows-1251", "utf-16le", "utf-16be"}, c.Reader.TextEncoding), "неподдерживаемая кодировка TXT")
 	check(c.Appearance.UIScale >= 0.75 && c.Appearance.UIScale <= 2, "масштаб интерфейса должен находиться между 0.75 и 2")
 	check(c.Appearance.Language == "ru" || c.Appearance.Language == "en", "язык интерфейса: ru или en")
