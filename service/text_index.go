@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/format"
 	"libreshelf/jobs"
 	"libreshelf/source"
 	"strings"
@@ -30,7 +31,7 @@ func (a *App) textFormats() []string {
 	var formats []string
 	for _, handler := range a.Formats.Handlers() {
 		caps := handler.Capabilities()
-		if !caps.Text && (!caps.FixedLayout || handler.ID() == "cbr") {
+		if !caps.Text && (!caps.FixedLayout || format.IsComic(handler.ID())) {
 			continue
 		}
 		formats = append(formats, source.NormalizeFormat(handler.ID()))

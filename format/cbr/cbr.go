@@ -15,41 +15,52 @@ import (
 	"libreshelf/format/internal/content"
 )
 
-type Handler struct{ options format.Options }
+type Handler struct {
+	options format.Options
+	id      string
+}
 
-func New(options format.Options) *Handler { return &Handler{options: options.WithDefaults()} }
-func (*Handler) ID() string               { return "cbr" }
-func (*Handler) Extensions() []string     { return []string{".cbr"} }
+func New(options format.Options) *Handler    { return &Handler{options.WithDefaults(), "cbr"} }
+func NewCBZ(options format.Options) *Handler { return &Handler{options.WithDefaults(), "cbz"} }
+func (h *Handler) ID() string                { return h.id }
+func (h *Handler) Extensions() []string      { return []string{"." + h.id} }
 func (*Handler) Capabilities() book.Capabilities {
 	return book.Capabilities{Metadata: true, Images: true, FixedLayout: true, PageRendering: true}
 }
 
 func (h *Handler) Inspect(ctx context.Context, name string) (book.Metadata, error) {
-	a, err := openArchive(ctx, name, h.options)
+	a, err := h.openArchive(ctx, name)
 	if err != nil {
 		return book.Metadata{}, err
 	}
 	defer a.file.Close()
-	return book.Metadata{Title: content.FileTitle(name)}, ctx.Err()
+	metadata := a.readInfo(ctx, h.options).metadata()
+	if metadata.Title == "" {
+		metadata.Title = content.FileTitle(name)
+	}
+	return metadata, ctx.Err()
 }
 
-// InspectWithCover извлекает первую страницу без вычисления идентификатора всего архива.
+// InspectWithCover извлекает сведения и обложку без вычисления идентификатора архива.
 func (h *Handler) InspectWithCover(ctx context.Context, name string, limit int64) (book.Metadata, book.Resource, error) {
-	a, err := openArchive(ctx, name, h.options)
+	a, err := h.openArchive(ctx, name)
 	if err != nil {
 		return book.Metadata{}, book.Resource{}, err
 	}
 	defer a.file.Close()
+	info := a.readInfo(ctx, h.options)
 	opts := h.options
 	if limit > 0 {
 		opts.MaxResourceBytes = min(opts.MaxResourceBytes, limit)
 	}
-	cover, _ := a.image(ctx, a.pages[0], opts)
-	return book.Metadata{Title: content.FileTitle(name), CoverID: cover.ID}, cover, ctx.Err()
+	cover := a.cover(ctx, info, opts)
+	metadata := info.metadata()
+	metadata.CoverID = cover.ID
+	return metadata, cover, ctx.Err()
 }
 
 func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error) {
-	a, err := openArchive(ctx, name, h.options)
+	a, err := h.openArchive(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -62,20 +73,25 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if n != a.size {
 		return nil, fmt.Errorf("%w: размер архива изменился", format.ErrMalformed)
 	}
+	info := a.readInfo(ctx, h.options)
+	metadata := info.metadata()
+	if metadata.Title == "" {
+		metadata.Title = content.FileTitle(name)
+	}
 	doc := &book.Document{
-		Metadata: book.Metadata{Title: content.FileTitle(name)}, Format: h.ID(),
+		Metadata: metadata, Format: h.ID(),
 		ContentID: fmt.Sprintf("sha256:%x", digest.Sum(nil)), Capabilities: h.Capabilities(),
 		Pages: len(a.pages), Chapters: make([]book.Chapter, len(a.pages)),
 	}
 	for i := range doc.Chapters {
 		doc.Chapters[i] = book.Chapter{ID: fmt.Sprintf("page-%d", i+1), Title: fmt.Sprintf("Страница %d", i+1)}
 	}
-	cover, err := a.image(ctx, a.pages[0], h.options)
+	cover := a.cover(ctx, info, h.options)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err != nil {
-		doc.Warnings = []string{"Первая страница комикса недоступна как обложка."}
+	if cover.ID == "" {
+		doc.Warnings = []string{"В комиксе не найдена доступная обложка."}
 	} else {
 		doc.Metadata.CoverID = cover.ID
 		doc.Resources = map[string]book.Resource{cover.ID: cover}
@@ -87,7 +103,7 @@ func (h *Handler) RenderPage(ctx context.Context, name string, number, _ int) ([
 	if number < 1 {
 		return nil, "", errors.New("номер страницы комикса должен быть положительным")
 	}
-	a, err := openArchive(ctx, name, h.options)
+	a, err := h.openArchive(ctx, name)
 	if err != nil {
 		return nil, "", err
 	}
