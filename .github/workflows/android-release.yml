@@ -76,12 +76,24 @@ jobs:
           "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Build Android APK with ARM64 Phonon
+        shell: bash
         env:
           RUSTUP_TOOLCHAIN: '1.99.1'
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           phonon=$(sh scripts/build-phonon-android.sh "$RUNNER_TEMP/phonon-android")
-          make android ANDROID_MYGO_FLAGS= ANDROID_PHONON_ARCHIVE="$phonon" ANDROID_APK="$RUNNER_TEMP/build/foliowake.apk"
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/android-build-$attempt.log"
+            if make android ANDROID_MYGO_FLAGS= ANDROID_PHONON_ARCHIVE="$phonon" ANDROID_APK="$RUNNER_TEMP/build/foliowake.apk" 2>&1 | tee "$log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'https://repo\.maven\.apache\.org/maven2/.*status code 429' "$log"; then
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            printf 'Maven Central вернул HTTP 429. Повтор через %s с.\n' "$delay"
+            sleep "$delay"
+          done
       - name: Sign and verify APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
