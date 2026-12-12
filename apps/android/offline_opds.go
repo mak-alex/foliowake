@@ -167,7 +167,7 @@ func (s *readerSession) saveOPDSOnDevice(ctx context.Context, w http.ResponseWri
 		return
 	}
 	saved, _ := s.local.get(id)
-	offlineJSON(w, http.StatusOK, saved.Record)
+	offlineJSON(w, http.StatusOK, saved.Record.withSeriesGroup())
 }
 
 func (s *readerSession) acquireLocalOPDS(ctx context.Context, def source.Definition, entry source.Entry) (string, error) {

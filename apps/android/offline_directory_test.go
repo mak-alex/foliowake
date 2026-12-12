@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,9 +20,9 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.close()
-	write := func(id string, metadata book.Metadata) {
+	write := func(id, format string, metadata book.Metadata) {
 		t.Helper()
-		record := localRecord{ID: strings.Repeat(id, 32), Format: "txt", Metadata: metadata}
+		record := localRecord{ID: strings.Repeat(id, 32), Format: format, Metadata: metadata}
 		content := []byte("Книга")
 		if err := os.WriteFile(filepath.Join(s.local.bookDir(record), localBookName(record.ID, record.Format)), content, 0600); err != nil {
 			t.Fatal(err)
@@ -32,10 +33,10 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("a", book.Metadata{Title: "Январь", Authors: []string{"Лина Белая", "Роман Север", "Роман Север"}, Series: "Путешествия", SeriesIndex: 1, Language: "ru"})
-	write("b", book.Metadata{Title: "Апрель", Authors: []string{"Лина Белая", "Роман Север"}, Series: "Путешествия", SeriesIndex: 2, Language: "ru"})
-	write("c", book.Metadata{Title: "Other", Authors: []string{"Роман Север"}, Series: "Путешествия", SeriesIndex: 1, Language: "en"})
-	write("d", book.Metadata{Title: "Четвёртая", Authors: []string{"Другой автор"}, Series: "Путешествия", SeriesIndex: 1, Language: "ru"})
+	write("a", "txt", book.Metadata{Title: "Январь", Authors: []string{"Лина Белая", "Роман Север", "Роман Север"}, Series: "Путешествия", SeriesIndex: 1, Language: "ru"})
+	write("b", "txt", book.Metadata{Title: "Апрель", Authors: []string{"Лина Белая", "Роман Север"}, Series: "Путешествия", SeriesIndex: 2, Language: "ru"})
+	write("c", "txt", book.Metadata{Title: "Other", Authors: []string{"Роман Север"}, Series: "Путешествия", SeriesIndex: 1, Language: "en"})
+	write("d", "txt", book.Metadata{Title: "Четвёртая", Authors: []string{"Другой автор"}, Series: "Путешествия", SeriesIndex: 1, Language: "ru"})
 	get := func(path string, target any) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -77,5 +78,43 @@ func TestOfflineDirectoryFiltersAuthorsAndSeries(t *testing.T) {
 	if order.Total != 3 || len(order.Items) != 3 || order.Items[2].Metadata.SeriesIndex != 2 ||
 		order.Start == nil || order.Start.Metadata.SeriesIndex != 1 || len(order.RepeatedNumbers) != 1 || order.RepeatedNumbers[0] != 1 {
 		t.Fatalf("Каталожный порядок серии на устройстве: %+v", order)
+	}
+	for _, issue := range []struct{ id, format, volume, number string }{
+		{"e", "cbr", "0", "0"}, {"f", "cbz", "0", "002"}, {"9", "cbr", "0", "2A"}, {"8", "cbz", "1", "0"},
+	} {
+		write(issue.id, issue.format, book.Metadata{Title: "Выпуск " + issue.number, Series: "Звёзды", SeriesVolume: issue.volume,
+			SeriesNumber: issue.number, Authors: []string{"Автор " + issue.id}, Language: "ru"})
+	}
+	get("series?q="+url.QueryEscape("Звёзды"), &groups)
+	if groups.Total != 2 || groups.Items[0].Volume != "0" || groups.Items[0].Count != 3 {
+		t.Fatalf("Тома комиксов на устройстве: %+v", groups)
+	}
+	var card localRecord
+	get("books/"+strings.Repeat("f", 32), &card)
+	if card.SeriesGroup == "" || card.SeriesGroup != groups.Items[0].Group {
+		t.Fatalf("Группа выпуска в карточке: %+v", card)
+	}
+	get("series/order?series="+url.QueryEscape("Звёзды")+"&series_group="+groups.Items[0].Group, &order)
+	var issues []string
+	for _, item := range order.Items {
+		issues = append(issues, item.Metadata.SeriesNumber)
+	}
+	if order.Start == nil || order.Start.Metadata.SeriesNumber != "0" || !slices.Equal(issues, []string{"0", "002", "2A"}) {
+		t.Fatalf("Порядок выпусков на устройстве: %+v", order)
+	}
+	get("books/"+strings.Repeat("f", 32)+"/series/next", &next)
+	if next.Next == nil || next.Next.Metadata.SeriesNumber != "2A" {
+		t.Fatalf("Следующий выпуск на устройстве: %+v", next.Next)
+	}
+	write("7", "cbz", book.Metadata{Title: "Невидимый пленник", Series: "Injustice — Year Two", SeriesVolume: "2", SeriesNumber: "002"})
+	write("6", "cbr", book.Metadata{Title: "Другая подсерия", Series: "Injustice — Year Three", SeriesVolume: "2", SeriesNumber: "2"})
+	write("5", "cbz", book.Metadata{Title: "Другой том", Series: "Injustice — Year Two", SeriesVolume: "1", SeriesNumber: "2"})
+	get("books?search_scope=device&q="+url.QueryEscape("Injustice Year Two Vol 2 #2"), &books)
+	if books.Total != 1 || books.Items[0].Metadata.Title != "Невидимый пленник" || books.Items[0].Metadata.SeriesNumber != "002" {
+		t.Fatalf("Поиск выпуска на устройстве: %+v", books)
+	}
+	get("books?q="+url.QueryEscape("#2")+"&series="+url.QueryEscape("Звёзды")+"&series_group="+card.SeriesGroup, &books)
+	if books.Total != 1 || books.Items[0].ID != card.ID {
+		t.Fatalf("Поиск выпуска в открытом томе: %+v", books)
 	}
 }

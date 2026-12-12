@@ -1773,7 +1773,7 @@ function inspectorHTML() {
           )
           .join("")}</div>`
       : ""
-  }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(m)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
+  }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(b)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
     ["Язык", "Language", m.language],
     ["Издательство", "Publisher", m.publisher],
     ["Год", "Year", m.year],
@@ -3463,10 +3463,17 @@ async function startScan(id) {
 
 const textSearchPageSize = 30;
 const directoryPageSize = 30;
+const russianBookCount = new Intl.PluralRules("ru");
 function directoryHTML(view) {
   const directory = S[view];
   const tabs = `<div class="segmented">${["authors", "series"].map((name) => btn("navigate", viewLabel(name), "", name === view ? "active" : "ghost", `data-view="${name}" ${name === view ? 'aria-current="page"' : ""}`)).join("")}</div>`;
-  const list = directory.items.map((item, i) => `<article class="directory-row panel row wrap">${btn("directory-open", item.name, view === "authors" ? "user" : "book", "ghost", `data-index="${i}"`)}${view === "series" ? `<span>${esc(item.author)}${item.language ? ` · ${esc(item.language)}` : ""}</span>` : btn("directory-author-series", tr("Серии автора", "Author’s series"), "layers", "small outline", `data-index="${i}"`)}<span class="muted">${n(item.count)} ${esc(tr("книг", "books"))}</span></article>`).join("");
+  const list = directory.items.map((item, i) => {
+    const comic = isComicSeriesGroup(item.series_group);
+    const group = comic ? [comicVolumeLabel(item.volume), item.publisher, item.language, item.example_title].filter(Boolean).join(" · ")
+      : [item.author, item.language].filter(Boolean).join(" · ");
+    const issueCount = tr({ one: "выпуск", few: "выпуска" }[russianBookCount.select(item.count)] || "выпусков", item.count === 1 ? "issue" : "issues");
+    return `<article class="directory-row panel row wrap">${btn("directory-open", item.name, view === "authors" ? "user" : "book", "ghost", `data-index="${i}"`)}${view === "series" ? `<span>${esc(group)}</span>` : btn("directory-author-series", tr("Серии автора", "Author’s series"), "layers", "small outline", `data-index="${i}"`)}<span class="muted">${n(item.count)} ${esc(comic ? issueCount : tr("книг", "books"))}</span></article>`;
+  }).join("");
   return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel(view), "", tabs)}${directory.author ? `<div class="row wrap"><span>${esc(directory.author)}</span>${btn("directory-all-series", tr("Все серии", "All series"), "close", "small ghost")}</div>` : ""}<form class="row" id="directory-form"><input id="directory-query" class="grow" type="search" name="q" value="${esc(directory.draft ?? directory.query)}" aria-label="${esc(view === "authors" ? tr("Имя автора", "Author name") : tr("Название серии", "Series name"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search"))}</button></form>${S.config.library.languages?.length && (directory.allLanguages || (!list && !directory.loading && !directory.error)) ? `<div class="row wrap" style="margin:10px 0">${btn("directory-toggle-language", directory.allLanguages ? tr("Вернуть мои языки", "Use preferred languages") : tr("Показать все языки", "Show all languages"), "globe", "small outline")}</div>` : ""}${directory.error ? `<div class="error-box">${esc(directory.error)} ${btn("directory-retry", tr("Повторить", "Retry"))}</div>` : directory.loading ? `<p role="status">${esc(tr("Загрузка…", "Loading…"))}</p>` : `<div class="stack">${list || `<p>${esc(tr("Совпадений нет.", "No matches."))}</p>`}</div>`}${directory.total > directoryPageSize ? `<div class="pagination">${btn("directory-page", tr("Назад", "Previous"), "left", "small", directory.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(directory.offset + 1)}–${n(Math.min(directory.total, directory.offset + directoryPageSize))} / ${n(directory.total)}${btn("directory-page", tr("Далее", "Next"), "right", "small", directory.offset + directoryPageSize >= directory.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
 }
 
@@ -3493,15 +3500,29 @@ async function loadDirectory(view) {
 }
 
 const seriesOrderPageSize = 36;
+const isComicSeriesGroup = (group) => !!group && group !== "books";
+const comicVolumeLabel = (volume) => volume ? `${tr("Том", "Volume")} ${volume}` : tr("Том не указан", "No volume listed");
 
-function seriesOrderAttrs(metadata) {
-  return `data-series="${esc(metadata.series || "")}" data-author="${esc(metadata.authors?.[0] || "")}" data-language="${esc(metadata.language || "")}"`;
+function seriesScope(book) {
+  const metadata = book.metadata || {};
+  const group = book.series_group || (isComicFormat(book.format) ? "" : "books");
+  return { name: metadata.series || "", author: isComicSeriesGroup(group) ? "" : metadata.authors?.[0] || "", language: metadata.language || "",
+    group, volume: metadata.series_volume || "", publisher: metadata.publisher || "",
+    device: androidClient && !!book.device_book };
+}
+
+function seriesOrderAttrs(book, device) {
+  const scope = seriesScope(book);
+  return `data-series="${esc(scope.name)}" data-author="${esc(scope.author)}" data-language="${esc(scope.language)}" data-series-group="${esc(scope.group)}" data-volume="${esc(scope.volume)}" data-publisher="${esc(scope.publisher)}" data-discovery-device="${device ?? scope.device}"`;
 }
 
 function seriesOrderHash(scope) {
   const params = new URLSearchParams({ name: scope.name, author: scope.author, lang: scope.language });
-  if (scope.allAuthors) params.set("all_authors", "1");
+  if (scope.allAuthors && !isComicSeriesGroup(scope.group)) params.set("all_authors", "1");
   if (scope.device) params.set("device", "1");
+  if (scope.group) params.set("group", scope.group);
+  if (scope.volume) params.set("volume", scope.volume);
+  if (scope.publisher && isComicSeriesGroup(scope.group)) params.set("publisher", scope.publisher);
   return "#series-order?" + params;
 }
 
@@ -3511,6 +3532,7 @@ function seriesOrderFromHash(hash) {
   const name = params.get("name");
   if (!name?.trim() || name.length > 2048) return null;
   return { name, author: params.get("author") || "", language: params.get("lang") || "", allAuthors: params.get("all_authors") === "1",
+    group: params.get("group") || "", volume: params.get("volume") || "", publisher: params.get("publisher") || "",
     device: androidClient && params.get("device") === "1" };
 }
 
@@ -3531,7 +3553,8 @@ async function loadSeriesOrder(offset = S.seriesOrder?.offset || 0) {
   if (!order) return;
   const { scope } = order;
   const params = new URLSearchParams({ series: scope.name, limit: seriesOrderPageSize, offset });
-  if (!scope.allAuthors) params.set("series_author", scope.author);
+  if (scope.group) params.set("series_group", scope.group);
+  if (!scope.allAuthors && !isComicSeriesGroup(scope.group)) params.set("series_author", scope.author);
   if (scope.language) params.set("series_language", scope.language);
   const preferences = libraryPreferences(S.config.library);
   if (preferences.availability) params.set("availability", preferences.availability);
@@ -3566,13 +3589,14 @@ function seriesOrderHTML() {
   const order = S.seriesOrder;
   if (!order) return directoryHTML("series");
   const { scope, page } = order;
+  const comic = isComicSeriesGroup(scope.group);
   const back = order.back === "library" ? tr("К библиотеке", "Back to library") : tr("Все серии", "All series");
   const links = btn("navigate", back, "left", "outline", `data-view="${order.back}"`) +
-    (scope.author || !scope.allAuthors ? btn("series-order-authors", scope.allAuthors
+    (!comic && (scope.author || !scope.allAuthors) ? btn("series-order-authors", scope.allAuthors
       ? tr("Выбранный автор", "Selected author") : tr("Все авторы серии", "All authors in this series"), "user", "outline",
       `aria-pressed="${!!scope.allAuthors}"`) : "") +
     btn("series-order-library", tr("Открыть в библиотеке", "Open in library"), "book", "ghost");
-  const scopeLabel = [scope.device ? tr("На устройстве", "On this device") : "", scope.allAuthors ? tr("Все авторы", "All authors") : scope.author,
+  const scopeLabel = [scope.device ? tr("На устройстве", "On this device") : "", comic ? comicVolumeLabel(scope.volume) : scope.allAuthors ? tr("Все авторы", "All authors") : scope.author, comic ? scope.publisher : "",
     scope.language?.toUpperCase()].filter(Boolean).join(" · ");
   const header = sectionTitle(scope.name, scopeLabel, links);
   let body;
@@ -3625,7 +3649,8 @@ function seriesOrderHTML() {
 function openDirectoryBooks(view, item) {
   const language = S[view].allLanguages ? { language: [] } : {};
   return openCatalogScope(view === "authors" ? { ...language, author: item.name, sort: "title" }
-    : { ...language, series: item.name, series_author: item.author || "", series_language: item.language, sort: "series" });
+    : { ...language, series: item.name, series_group: item.series_group, series_language: item.language, sort: "series",
+      series_author: isComicSeriesGroup(item.series_group) ? undefined : item.author || "", ...(item.device ? { device: true } : {}) });
 }
 function openCatalogScope(scope) {
   S.filter = {
@@ -4206,7 +4231,9 @@ function discoveryEntries(lane) {
     for (const item of items) {
       const metadata = item.book.metadata || {};
       let key = discoveryBookKey(item.book);
-      if (lane.name !== "genres" && metadata.series) {
+      if (lane.name !== "genres" && item.book.series_group) {
+        key = item.book.series_group;
+      } else if (lane.name !== "genres" && metadata.series) {
         const localKey = JSON.stringify([metadata.series, metadata.language, metadata.authors?.[0] || ""]);
         key = device || entries.has(localKey) ? localKey : JSON.stringify([metadata.series, metadata.language]);
       }
@@ -4214,6 +4241,7 @@ function discoveryEntries(lane) {
       if (lane.name !== "next") continue;
       const { volumes } = entries.get(key);
       for (const book of item.books?.length ? item.books : [item.book]) {
+        if (item.book.series_group && book.series_group !== item.book.series_group) continue;
         if (!volumes.has(discoveryBookKey(book))) volumes.set(discoveryBookKey(book), { book, device });
       }
     }
@@ -4231,7 +4259,7 @@ function discoveryEntryHTML(lane, { item, index, device, volumes }) {
   const series = item.book.metadata?.series;
   const genre = genreLabel(item.genre, item.genre_label);
   if (lane.name === "genres") return discoveryCard(item.book, [bookAuthors(item.book), genre].filter(Boolean).join(" · "), device);
-  const seriesAttrs = `${seriesOrderAttrs(item.book.metadata || {})} data-all-authors="${!device}" data-discovery-device="${device}"`;
+  const seriesAttrs = `${seriesOrderAttrs(item.book, device)} data-all-authors="${!device}"`;
   if (lane.name === "series") return `<button type="button" class="discovery-card" data-action="open-series-order" ${seriesAttrs}>
     <img class="discovery-cover" src="${cover(item.book)}" alt="" loading="lazy" decoding="async">
     <strong>${esc(series || bookTitle(item.book))}</strong><small>${esc(genre || bookAuthors(item.book))}</small></button>`;
@@ -7375,7 +7403,10 @@ async function editMetadata(id) {
       });
       replaceBook(result);
       if (S.view === "metadata") await loadMetadataBooks();
-      else if (S.view === "series-order") await loadSeriesOrder(0);
+      else if (S.view === "series-order") {
+        if (result.series_group && result.series_group !== b.series_group) await openSeriesOrder(seriesScope(result));
+        else await loadSeriesOrder(0);
+      }
       else render();
       if (S.view === "library") fire(loadBooks({ background: true }));
       toast(tr("Сведения обновлены", "Book details updated"));
@@ -8050,12 +8081,14 @@ async function action(name, el, event) {
     case "directory-open": {
       const view = S.view;
       const item = S[view].items[Number(el.dataset.index)];
-      if (view === "series" && item) return openSeriesOrder({ name: item.name, author: item.author || "", language: item.language || "" });
+      if (view === "series" && item) return openSeriesOrder({ name: item.name, author: item.author || "", language: item.language || "",
+        group: item.series_group, volume: item.volume, publisher: item.publisher, device: androidClient && !S.android?.online });
       if (item) return openDirectoryBooks(view, item);
       return;
     }
     case "open-series-order":
       return openSeriesOrder({ name: el.dataset.series, author: el.dataset.author || "", language: el.dataset.language || "",
+        group: el.dataset.seriesGroup, volume: el.dataset.volume, publisher: el.dataset.publisher,
         allAuthors: el.dataset.allAuthors === "true", device: androidClient && el.dataset.discoveryDevice === "true" });
     case "series-order-authors": {
       const { scope } = S.seriesOrder;
@@ -8065,7 +8098,8 @@ async function action(name, el, event) {
       return loadSeriesOrder(Math.max(0, S.seriesOrder.offset + Number(el.dataset.delta) * seriesOrderPageSize));
     case "series-order-library": {
       const { scope } = S.seriesOrder;
-      return openCatalogScope({ language: [], series: scope.name, series_author: scope.allAuthors ? undefined : scope.author,
+      return openCatalogScope({ language: [], series: scope.name, series_group: scope.group,
+        series_author: scope.allAuthors || isComicSeriesGroup(scope.group) ? undefined : scope.author,
         series_language: scope.language, sort: "series", ...(scope.device ? { device: true } : {}) });
     }
     case "series-next": {
@@ -8129,6 +8163,7 @@ async function action(name, el, event) {
         S.filter[k] = (S.filter[k] || []).filter((v) => v !== el.dataset.value);
       else delete S.filter[k];
       if (k === "series") {
+        delete S.filter.series_group;
         delete S.filter.series_author;
         delete S.filter.series_language;
       }
@@ -8158,8 +8193,10 @@ async function action(name, el, event) {
     case "advanced-filter":
       return advancedFilterForm(el.id === "catalog-advanced-filter" ? el : undefined);
     case "search-series": {
-      const metadata = S.selected?.metadata;
-      if (metadata?.series) return openDirectoryBooks("series", { name: metadata.series, author: metadata.authors?.[0], language: metadata.language });
+      if (S.selected?.metadata?.series) {
+        const scope = seriesScope(S.selected);
+        return openDirectoryBooks("series", { ...scope, series_group: scope.group });
+      }
       return;
     }
     case "open-book":

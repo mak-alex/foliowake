@@ -89,7 +89,7 @@ func (l *localLibrary) discoveryBooks(ctx context.Context) ([]localDiscoveryBook
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		record := item.Record
+		record := item.Record.withSeriesGroup()
 		if record.IndexDeleted || l.localPath(item) == "" {
 			continue
 		}
@@ -205,6 +205,9 @@ func localDiscoveryRead(b localDiscoveryBook) bool {
 
 func localDiscoverySeries(b localDiscoveryBook) localSeriesEntry {
 	m := b.Metadata
+	if b.SeriesGroup != "" {
+		return localSeriesEntry{Name: m.Series, Group: b.SeriesGroup}
+	}
 	return localSeriesEntry{Name: m.Series, Author: leadLocalAuthor(m), Language: m.Language}
 }
 

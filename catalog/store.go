@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"libreshelf/book"
 	"libreshelf/source"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,6 +29,9 @@ type Store struct {
 
 // Open открывает каталог и применяет идемпотентную начальную схему.
 func Open(ctx context.Context, path string) (*Store, error) {
+	if err := registerComicQueries(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}

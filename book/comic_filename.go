@@ -2,9 +2,28 @@ package book
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
+
+var numberedComicIssue = regexp.MustCompile(`^([0-9]{1,16})(?:\.([0-9]{1,16}))?([\p{L}]{0,8})$`)
+
+// ComicIssueKey возвращает естественный порядок номера, сохраняя исходное обозначение в метаданных.
+func ComicIssueKey(number string, legacy float64) string {
+	number = strings.TrimSpace(number)
+	if number == "" && legacy > 0 {
+		number = strconv.FormatFloat(legacy, 'f', -1, 64)
+	}
+	number = strings.TrimSpace(strings.TrimLeft(number, "#№"))
+	m := numberedComicIssue.FindStringSubmatch(number)
+	if m == nil {
+		return ""
+	}
+	return strings.Repeat("0", 16-len(m[1])) + m[1] + "." + m[2] + strings.Repeat("0", 16-len(m[2])) + strings.ToLower(m[3])
+}
 
 const comicIssueToken = `[0-9]{1,6}(?:\.[0-9]{1,3})?\p{L}?`
 
@@ -91,14 +110,14 @@ func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (
 		}
 		leaf, parent = parent, ""
 	}
-	key := comicNameKey(prefix)
+	key := ComicSeriesNameKey(prefix)
 	matches := func(name string) bool {
-		return key != "" && (key == comicNameKey(name) || key == comicNameKey(comicFolderYear.ReplaceAllString(name, "")))
+		return key != "" && (key == ComicSeriesNameKey(name) || key == ComicSeriesNameKey(comicFolderYear.ReplaceAllString(name, "")))
 	}
-	if comicNameKey(leaf) != "" && (matches(leaf) || key == "" && (volume != "" || explicitVolume)) {
+	if ComicSeriesNameKey(leaf) != "" && (matches(leaf) || key == "" && (volume != "" || explicitVolume)) {
 		return leaf, volume
 	}
-	if comicNameKey(parent) != "" && comicNameKey(leaf) != "" {
+	if ComicSeriesNameKey(parent) != "" && ComicSeriesNameKey(leaf) != "" {
 		series := parent + " — " + leaf
 		if matches(series) {
 			if volume != "" && parentVolume != "" && volume != parentVolume {
@@ -113,12 +132,13 @@ func matchingComicFolder(prefix string, explicitVolume bool, folders []string) (
 	return "", ""
 }
 
-func comicNameKey(name string) string {
+// ComicSeriesNameKey выравнивает регистр и разделители, сохраняя границы слов полного названия.
+func ComicSeriesNameKey(name string) string {
 	normalized := strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return unicode.ToLower(r)
 		}
 		return ' '
-	}, name)
+	}, norm.NFC.String(name))
 	return strings.Join(strings.Fields(normalized), " ")
 }

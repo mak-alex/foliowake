@@ -954,6 +954,61 @@ test("browser-cbr Диалог импорта сохраняет комикс с
   assert.deepEqual(await cover.body(), Buffer.from(png, "base64"));
 });
 
+test("browser-comic-series Тома комиксов показывают порядок выпусков при смене автора", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const issues = [
+    ["Нулевой выпуск", "Первый автор", "0", "0", "cbr"],
+    ["Второй выпуск", "Другой автор", "0", "002", "cbz"],
+    ["Выпуск с буквой", "Третий автор", "0", "2A", "cbr"],
+    ["Десятый выпуск", "Другой автор", "0", "10", "cbz"],
+    ["Отдельный том", "Первый автор", "1", "001", "cbz"],
+  ];
+  const files = issues.map(([title, , , , format]) => join(temp, `${title}.${format}`));
+  await runCLI("python3", ["-c", `
+from base64 import b64decode
+from json import loads
+from sys import argv
+from xml.sax.saxutils import escape
+from zipfile import ZipFile
+for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2])):
+    with ZipFile(file, 'w') as archive:
+        archive.writestr('001.png', b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2aQAAAAASUVORK5CYII='))
+        archive.writestr('ComicInfo.xml', f'<ComicInfo><Title>{escape(title)}</Title><Series>Космический порт</Series><Volume>{volume}</Volume><Number>{number}</Number><Writer>{escape(writer)}</Writer><LanguageISO>ru</LanguageISO></ComicInfo>')`, JSON.stringify(files), JSON.stringify(issues)]);
+  const chooser = page.waitForEvent("filechooser");
+  const upload = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/imports/books"));
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  const imported = await (await upload).json();
+  assert.equal(imported.items.length, issues.length);
+  const seriesURL = new URL("/#series", page.url());
+  await page.goto(seriesURL.href);
+  const groups = page.locator(".directory-row").filter({ has: page.getByRole("button", { name: "Космический порт", exact: true }) });
+  const firstVolume = groups.filter({ hasText: "Том 0" });
+  await firstVolume.getByText("4 выпуска", { exact: true }).waitFor();
+  await groups.filter({ hasText: "Том 1" }).getByText("1 выпуск", { exact: true }).waitFor();
+  assert.equal(await groups.count(), 2);
+  await firstVolume.getByRole("button", { name: "Космический порт", exact: true }).click();
+  const entries = page.locator(".series-order-book h3");
+  await entries.getByText("Десятый выпуск", { exact: true }).waitFor();
+  assert.deepEqual(await entries.allTextContents(), issues.slice(0, 4).map(([title]) => title));
+  await page.locator(".series-order-start").getByText("Нулевой выпуск", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Все авторы серии", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Открыть в библиотеке", exact: true }).click();
+  await findBook(page, "Выпуск с буквой");
+  assert.equal(await page.locator(".book-card").getByText("Отдельный том", { exact: true }).count(), 0);
+  const query = "Космический порт Том 0 #2";
+  const searched = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("q") === query;
+  });
+  await page.locator("#catalog-search").fill(query);
+  const matches = await (await searched).json();
+  assert.equal(matches.total, 1);
+  assert.equal(matches.items[0].metadata.series_number, "002");
+  await page.locator(".book-card").getByText("Второй выпуск", { exact: true }).waitFor();
+  await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
+});
+
 test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "архив страниц.cbz");

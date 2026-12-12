@@ -265,6 +265,18 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	if len(metadata.Authors) == 0 {
 		metadata.Authors = opds.Authors
 	}
+	if format.IsComic(handler.ID()) {
+		inferred := book.InferComicFilename(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
+		if metadata.Series == "" {
+			metadata.Series = inferred.Series
+		}
+		if metadata.SeriesVolume == "" {
+			metadata.SeriesVolume = inferred.SeriesVolume
+		}
+		if metadata.SeriesNumber == "" && metadata.SeriesIndex <= 0 {
+			metadata.SeriesNumber, metadata.SeriesIndex = inferred.SeriesNumber, inferred.SeriesIndex
+		}
+	}
 	if metadata.Description == "" {
 		metadata.Description = opds.Description
 	}

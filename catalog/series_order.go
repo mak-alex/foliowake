@@ -30,7 +30,7 @@ func (s *Store) SeriesOrder(ctx context.Context, q Query) (SeriesOrderPage, erro
 	}
 
 	where, params, err := scopedWhere(ctx, Query{
-		Series: q.Series, SeriesAuthor: q.SeriesAuthor, SeriesLanguage: q.SeriesLanguage,
+		Series: q.Series, SeriesGroup: q.SeriesGroup, SeriesAuthor: q.SeriesAuthor, SeriesLanguage: q.SeriesLanguage,
 		IncludeDeleted: q.IncludeDeleted, Availability: q.Availability,
 	})
 	if err != nil {
@@ -38,6 +38,14 @@ func (s *Store) SeriesOrder(ctx context.Context, q Query) (SeriesOrderPage, erro
 	}
 	from := ` FROM books b INDEXED BY books_series_lookup`
 	number := seriesVolumeNumber("b")
+	order := seriesPosition("b")
+	numbered := number + `>0`
+	comic := q.SeriesGroup != "" && q.SeriesGroup != booksSeriesGroup
+	if comic {
+		number = comicIssue("b")
+		order = comicPosition("b")
+		numbered = number + `<>''`
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
@@ -47,28 +55,30 @@ func (s *Store) SeriesOrder(ctx context.Context, q Query) (SeriesOrderPage, erro
 	if err := tx.QueryRowContext(ctx, `SELECT count(*)`+from+where, params...).Scan(&out.Total); err != nil || out.Total == 0 {
 		return out, err
 	}
-	repeats, err := tx.QueryContext(ctx, `SELECT `+number+` AS volume`+from+where+`
+	if !comic {
+		repeats, err := tx.QueryContext(ctx, `SELECT `+number+` AS volume`+from+where+`
 		GROUP BY volume HAVING volume>0 AND count(*)>1 ORDER BY volume`, params...)
-	if err != nil {
-		return out, err
-	}
-	defer repeats.Close()
-	for repeats.Next() {
-		var volume float64
-		if err := repeats.Scan(&volume); err != nil {
+		if err != nil {
 			return out, err
 		}
-		out.RepeatedNumbers = append(out.RepeatedNumbers, volume)
+		defer repeats.Close()
+		for repeats.Next() {
+			var volume float64
+			if err := repeats.Scan(&volume); err != nil {
+				return out, err
+			}
+			out.RepeatedNumbers = append(out.RepeatedNumbers, volume)
+		}
+		if err := repeats.Err(); err != nil {
+			return out, err
+		}
+		repeats.Close()
 	}
-	if err := repeats.Err(); err != nil {
-		return out, err
-	}
-	repeats.Close()
 
 	withState := `SELECT ` + recordColumns + from + readingJoin + where
 	args := append([]any{ProfileID(ctx)}, params...)
 	first, err := scanRecord(tx.QueryRowContext(ctx, withState+
-		` AND b.index_present=1 AND b.index_deleted=0 AND b.availability IN ('present','unknown') AND `+number+`>0
+		` AND b.index_present=1 AND b.index_deleted=0 AND b.availability IN ('present','unknown') AND `+numbered+`
 		ORDER BY `+number+`,b.availability<>'present',`+cardHasDetails+` DESC,b.title_norm,b.id LIMIT 1`, args...))
 	if err == nil {
 		out.Start = &first
@@ -79,7 +89,7 @@ func (s *Store) SeriesOrder(ctx context.Context, q Query) (SeriesOrderPage, erro
 	if int64(out.Offset) >= out.Total {
 		return out, nil
 	}
-	rows, err := tx.QueryContext(ctx, withState+` ORDER BY `+seriesPosition("b")+
+	rows, err := tx.QueryContext(ctx, withState+` ORDER BY `+order+
 		` LIMIT ? OFFSET ?`, append(slices.Clone(args), out.Limit, out.Offset)...)
 	if err != nil {
 		return out, err

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"libreshelf/book"
 )
 
 const bibliographySchema = `
@@ -31,6 +33,7 @@ WHEN json_extract(old.metadata,'$.authors') IS NOT json_extract(new.metadata,'$.
  SELECT new.id,a.id FROM json_each(new.metadata,'$.authors') j JOIN bibliography_authors a ON a.name=j.value;
 END;
 CREATE INDEX IF NOT EXISTS books_series_lookup ON books(series,language,COALESCE(json_extract(metadata,'$.authors[0]'),'') ) WHERE series<>'';
+CREATE INDEX IF NOT EXISTS books_comic_issues ON books(format,series) WHERE format IN ('cbr','cbz');
 `
 
 func ensureBibliography(ctx context.Context, db *sql.DB) error {
@@ -59,12 +62,16 @@ type AuthorEntry struct {
 	Count int64  `json:"count"`
 }
 
-// SeriesEntry различает одноимённые серии по основному автору и языку книги.
+// SeriesEntry описывает отдельную группу каталога серий.
 type SeriesEntry struct {
-	Name     string `json:"name"`
-	Author   string `json:"author"`
-	Language string `json:"language"`
-	Count    int64  `json:"count"`
+	Name      string `json:"name"`
+	Author    string `json:"author"`
+	Language  string `json:"language"`
+	Group     string `json:"series_group"`
+	Volume    string `json:"volume,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	Example   string `json:"example_title,omitempty"`
+	Count     int64  `json:"count"`
 }
 
 func leadAuthor(alias string) string {
@@ -107,7 +114,7 @@ func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error)
 	})
 }
 
-// Series возвращает страницы реально обнаруженных серий с сохранением языка и основного автора.
+// Series возвращает книжные серии и отдельные тома комиксов.
 func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) {
 	name := q.Q
 	q.Q = ""
@@ -123,11 +130,16 @@ func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) 
 			where += ` AND 0=1`
 		}
 	}
-	grouped := `SELECT b.series AS name,` + leadAuthor("b") + ` AS author,b.language,count(*)` + recordFrom + where +
-		` AND b.series<>'' GROUP BY b.series,author,b.language`
-	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (SeriesEntry, error) {
+	comic := comicFormats("b")
+	grouped := `SELECT b.series AS name,CASE WHEN ` + comic + ` THEN '' ELSE ` + leadAuthor("b") + ` END AS author,b.language,
+		CASE WHEN ` + comic + ` THEN ` + comicGroup("b") + ` ELSE '` + booksSeriesGroup + `' END AS series_group,
+		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.series_volume'),'') ELSE '' END AS volume,
+		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.publisher'),'') ELSE '' END AS publisher,
+		CASE WHEN ` + comic + ` THEN min(b.title) ELSE '' END,count(*)` + recordFrom + where +
+		` AND b.series<>'' GROUP BY b.series,author,b.language,series_group,volume,publisher`
+	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language,volume='',CAST(volume AS INTEGER),publisher,series_group`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (SeriesEntry, error) {
 		var item SeriesEntry
-		err := rows.Scan(&item.Name, &item.Author, &item.Language, &item.Count)
+		err := rows.Scan(&item.Name, &item.Author, &item.Language, &item.Group, &item.Volume, &item.Publisher, &item.Example, &item.Count)
 		return item, err
 	})
 }
@@ -166,16 +178,33 @@ func (s *Store) NextInSeries(ctx context.Context, id string) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if origin.Metadata.SeriesIndex <= 0 || origin.Metadata.Series == "" {
+	if origin.Metadata.Series == "" {
 		return nil, nil
 	}
 	order := seriesPosition("b")
+	scope := `b.language=origin.language AND ` + leadAuthor("b") + `=` + leadAuthor("origin")
+	number := seriesVolumeNumber("b")
+	args := []any{ProfileID(ctx), id}
+	var after any = origin.Metadata.SeriesIndex
+	if origin.SeriesGroup != "" {
+		key := book.ComicIssueKey(origin.Metadata.SeriesNumber, origin.Metadata.SeriesIndex)
+		if key == "" {
+			return nil, nil
+		}
+		order, number, after = comicPosition("b"), comicIssue("b"), key
+		scope = comicFormats("b") + ` AND ` + comicGroup("b") + `=?`
+		args = append(args, origin.SeriesGroup)
+	} else if origin.Metadata.SeriesIndex <= 0 {
+		return nil, nil
+	} else {
+		scope += ` AND NOT (` + comicFormats("b") + `)`
+	}
 	query := `SELECT ` + recordColumns + recordFrom + `JOIN books origin ON origin.id=?
-		WHERE b.series<>'' AND b.series=origin.series AND b.language=origin.language AND ` + leadAuthor("b") + `=` + leadAuthor("origin") + `
+		WHERE b.series<>'' AND b.series=origin.series AND ` + scope + `
 		AND ` + bookVisibility + ` AND b.index_deleted=0 AND b.index_present=1 AND b.availability IN ('present','unknown')
-		AND ` + seriesVolumeNumber("b") + `>?
+		AND ` + number + `>?
 		ORDER BY ` + order + ` LIMIT 1`
-	value, err := scanRecord(s.db.QueryRowContext(ctx, query, ProfileID(ctx), id, ProfileID(ctx), origin.Metadata.SeriesIndex))
+	value, err := scanRecord(s.db.QueryRowContext(ctx, query, append(args, ProfileID(ctx), after)...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
