@@ -1242,6 +1242,46 @@ test("browser-03 Пользователь импортирует файл чер
   assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
 });
 
+test("browser-audiobook MP3 и M4B играют, главы и время сохраняются", { timeout: 40000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  const files = ["audiobook-sine.mp3", "audiobook-chapters.m4b"].map((name) =>
+    fileURLToPath(new URL("../../tests/testdata/" + name, import.meta.url)));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  const audio = page.locator(".audiobook audio");
+  const back = page.getByRole("button", { name: "Вернуться в библиотеку" });
+  const open = async (title) => {
+    await (await findBook(page, title)).press("Enter");
+    await audio.waitFor();
+    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
+  };
+  for (const title of ["audiobook-sine", "audiobook-chapters"]) {
+    await open(title);
+    await audio.evaluate((element) => {
+      element.muted = true;
+      return element.play();
+    });
+    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentTime > 0.1);
+    await audio.evaluate((element) => element.pause());
+    if (title === "audiobook-sine") await back.click();
+  }
+  await page.getByLabel("Скорость", { exact: true }).selectOption("1.5");
+  assert.equal(await audio.evaluate((element) => element.playbackRate), 1.5);
+  await page.getByLabel("Глава", { exact: true }).selectOption({ label: "Chapter Two" });
+  assert.ok(Math.abs(await audio.evaluate((element) => element.currentTime) - 1.6) < .05);
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" &&
+    /\/books\/[^/]+\/state$/.test(new URL(response.url()).pathname) &&
+    response.request().postDataJSON().position?.offset === 2400);
+  await audio.evaluate((element) => { element.currentTime = 2.4; });
+  assert.ok((await saved).ok());
+  await back.click();
+  await restart();
+  await open("audiobook-chapters");
+  await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
+  assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
+});
+
 test("browser-cbr Диалог импорта сохраняет комикс с обложкой без дубликатов", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const title = "Проверочный комикс";

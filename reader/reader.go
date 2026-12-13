@@ -828,6 +828,13 @@ func Search(ctx context.Context, doc *book.Document, query string, limit int) ([
 func Restore(doc *book.Document, p book.Position) (book.Position, bool) {
 	changed := p.ContentID != "" && p.ContentID != doc.ContentID
 	p.ContentID = doc.ContentID
+	if doc.Audio != nil {
+		// Смещение аудиопозиции хранится в миллисекундах от начала дорожки.
+		if changed || p.Chapter < 0 || p.Chapter >= len(doc.Audio.Chapters) || p.Offset < 0 {
+			p = book.Position{ContentID: doc.ContentID}
+		}
+		return p, changed
+	}
 	if changed && p.Quote != "" {
 		for ci, c := range doc.Chapters {
 			for bi, b := range c.Blocks {

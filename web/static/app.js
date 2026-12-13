@@ -1464,6 +1464,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   if (catalogScaleOpen) setCatalogScaleOpen(true);
   focusRestore(before);
   if (S.view === "reader" && S.reader?.chapterData) mountChapter();
+  if (S.view === "reader" && S.reader?.mode === "audio") mountAudiobook();
   if (S.view === "reader" && S.reader?.narration) paintNarration(S.reader);
   mountPDFReader();
   if (S.view === "library") {
@@ -3015,6 +3016,7 @@ async function navigate(view, record = true) {
   if (view !== "library") rememberLibrary();
   if (S.view === "reader" && view !== "reader") {
     const generation = readerGeneration;
+    S.reader?.audioPlayer?.pause();
     await stopNarration(S.reader);
     await saveReaderPosition();
     if (generation !== readerGeneration) return;
@@ -5894,6 +5896,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
   controllers.get("reader-ocr")?.abort();
   const previous = S.reader;
   if (previous?.session) {
+    previous.audioPlayer?.pause();
     await stopNarration(previous);
     await saveReaderPosition();
     // Пока сохранялась позиция, другой переход мог получить право менять ридер.
@@ -5992,7 +5995,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
         Math.max(0, (session.chapter_count || 1) - 1),
       ),
       page: clamp(pos.page || 1, 1, Math.max(1, session.pages || 1)),
-      mode: fixed && canRenderPages ? "pdf" : "text",
+      mode: session.audio ? "audio" : fixed && canRenderPages ? "pdf" : "text",
       comicMode: isComicFormat(book.format) ? S.config.reader.comic_mode || (book.format === "cbr" && mobileReader() ? "webtoon" : "ltr") : "",
       pdfTarget: annotation && !unresolved && (pos.quote || (region && canRenderPages)) ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), region, annotationID: region ? annotation.id : "", scroll: true } : null,
     });
@@ -6005,13 +6008,15 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
-    fire(loadReaderAnnotations());
-    void loadReaderOCR(opening);
-    if (supportsNarration(opening)) void loadNarrationVoices();
-    if (opening.mode === "text") await loadChapter(opening.chapter, pos);
-    else {
-      render();
-      queueSave();
+    if (opening.mode !== "audio") {
+      fire(loadReaderAnnotations());
+      void loadReaderOCR(opening);
+      if (supportsNarration(opening)) void loadNarrationVoices();
+      if (opening.mode === "text") await loadChapter(opening.chapter, pos);
+      else {
+        render();
+        queueSave();
+      }
     }
   } catch (e) {
     if (e.name === "AbortError") return;
@@ -6658,6 +6663,103 @@ async function changeComicMode(r, mode) {
   }
 }
 
+function audiobookHTML(r) {
+  const chapters = r.session.audio.chapters;
+  const options = chapters.map(({ title }, index) =>
+    `<option value="${index}">${esc(title || tr("Глава", "Chapter") + " " + (index + 1))}</option>`).join("");
+  const back = ib("navigate", tr("Вернуться в библиотеку", "Back to library"), "left", "", 'data-view="library"');
+  return `<section class="page audiobook stack">
+    <div class="row wrap">${back}<h1>${esc(bookTitle(r.book))}</h1></div>
+    <div id="audiobook-player"></div>
+    <div class="row wrap">
+      <label for="audiobook-chapter">${esc(tr("Глава", "Chapter"))}</label>
+      <select id="audiobook-chapter">${options}</select>
+      <label for="audiobook-speed">${esc(tr("Скорость", "Playback speed"))}</label>
+      <select id="audiobook-speed"><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select>
+    </div>
+    <p id="audiobook-error" role="status"></p><p id="reader-save-state" role="status">${esc(r.saveState)}</p>
+  </section>`;
+}
+
+function mountAudiobook() {
+  const r = S.reader, slot = document.getElementById("audiobook-player");
+  if (!slot) return;
+  const chapters = r.session.audio.chapters;
+  const chapterSelect = document.getElementById("audiobook-chapter");
+  const speedSelect = document.getElementById("audiobook-speed");
+  const active = () => S.reader === r && S.view === "reader";
+  const setError = (message) => {
+    r.audioError = message;
+    const label = active() && document.getElementById("audiobook-error");
+    if (label) label.textContent = message;
+  };
+  const selectChapter = (index, offset = chapters[index].start_ms) => {
+    const chapter = chapters[index], audio = r.audioPlayer;
+    r.chapter = index;
+    r.audioSeek = offset / 1000;
+    chapterSelect.value = index;
+    if (r.audioTrack !== chapter.track) {
+      r.audioTrack = chapter.track;
+      setError("");
+      audio.src = "/api/v1/reader/" + encodeURIComponent(r.session.id) + "/audio/" + chapter.track;
+    } else if (audio.readyState > 0) {
+      audio.currentTime = r.audioSeek;
+      r.audioSeek = null;
+    }
+  };
+  if (!r.audioPlayer) {
+    const audio = r.audioPlayer = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "metadata";
+    audio.setAttribute("aria-label", tr("Воспроизведение аудиокниги", "Audiobook playback"));
+    audio.addEventListener("loadedmetadata", () => {
+      if (r.audioSeek !== null) {
+        audio.currentTime = Number.isFinite(audio.duration) ? clamp(r.audioSeek, 0, audio.duration) : r.audioSeek;
+        r.audioSeek = null;
+      }
+    });
+    audio.addEventListener("error", () => setError(tr(
+      "Не удалось воспроизвести файл. Проверьте доступ и поддержку аудиоформата.",
+      "Could not play the file. Check access and audio format support.",
+    )));
+    audio.addEventListener("timeupdate", () => {
+      if (!active() || !readAudiobookPosition(r)) return;
+      if (Date.now() - (r.audioSavedAt || 0) > 5000) {
+        r.audioSavedAt = Date.now();
+        queueSave();
+      }
+    });
+    for (const event of ["seeked", "pause", "ended"]) {
+      audio.addEventListener(event, () => { if (active()) queueSave(); });
+    }
+    selectChapter(r.chapter, Math.max(r.position.offset, chapters[r.chapter].start_ms));
+  }
+  slot.append(r.audioPlayer);
+  chapterSelect.value = r.chapter;
+  speedSelect.value = r.audioPlayer.playbackRate;
+  setError(r.audioError || "");
+  chapterSelect.addEventListener("change", () => selectChapter(Number(chapterSelect.value)));
+  speedSelect.addEventListener("change", () => { r.audioPlayer.playbackRate = Number(speedSelect.value); });
+}
+
+function readAudiobookPosition(r) {
+  const audio = r.audioPlayer;
+  if (!audio || audio.readyState < 1 || r.audioSeek !== null) return false;
+  const offset = clamp(Math.round(audio.currentTime * 1000), 0, 2147483647);
+  const { tracks, chapters } = r.session.audio;
+  const chapter = chapters.findLastIndex((item) => item.track === r.audioTrack && item.start_ms <= offset);
+  if (chapter < 0) return false;
+  const select = document.getElementById("audiobook-chapter");
+  if (select && r.chapter !== chapter) select.value = chapter;
+  r.chapter = chapter;
+  const progress = audio.duration > 0 ? clamp(audio.currentTime / audio.duration, 0, 1) : 0;
+  const changed = r.position.offset !== offset || r.position.chapter !== chapter;
+  r.position = annotationPosition({
+    content_id: r.session.content_id, chapter, offset, fraction: (r.audioTrack + progress) / tracks.length,
+  });
+  return changed;
+}
+
 function readerHTML() {
   const r = S.reader;
   if (!r)
@@ -6666,6 +6768,7 @@ function readerHTML() {
     return `<section class="page">${noData("read", tr("Готовим книгу к чтению", "Preparing your book"), bookTitle(r.book), '<span class="spinner"></span>' + btn("cancel-open", tr("Отменить", "Cancel"), "close"))}</section>`;
   if (r.error)
     return `<section class="page">${noData("warning", tr("Не удалось открыть книгу", "Could not open this book"), r.error, btn("open-book", tr("Повторить", "Retry"), "refresh", "primary", `data-id="${esc(r.book.id)}"`) + textEncodingButton(r.book) + btn("navigate", tr("В библиотеку", "Back to library"), "left", "", 'data-view="library"'))}</section>`;
+  if (r.mode === "audio") return audiobookHTML(r);
   const session = r.session,
     pdf = r.mode === "pdf",
     text = readerTextAvailable(session),
@@ -7718,6 +7821,7 @@ function readerPositionLabel(r) {
 function readCurrentPosition() {
   const r = S.reader;
   if (!r?.session) return false;
+  if (r.mode === "audio") return readAudiobookPosition(r);
   let changed = false;
   if (r.mode === "pdf") {
     r.chapter = Math.max(0, r.page - 1);
@@ -7851,7 +7955,7 @@ async function loadReaderAnnotations() {
 }
 async function moveReader(delta) {
   const r = S.reader;
-  if (!r?.session) return;
+  if (!r?.session || r.mode === "audio") return;
   if (r.narration) {
     await stopNarration(r);
     if (S.reader !== r || S.view !== "reader") return;
@@ -9307,7 +9411,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -9325,7 +9429,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text|mp3|m4b)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -10960,7 +11064,7 @@ document.addEventListener("keydown", (e) => {
     removeSelectionBar();
   }
   if (S.view === "reader") {
-    handleReaderKey(e);
+    if (S.reader?.mode !== "audio") handleReaderKey(e);
     return;
   }
   const card = e.target.closest("[data-book]");
@@ -11000,7 +11104,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });

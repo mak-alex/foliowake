@@ -122,6 +122,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 	})
 	mux.HandleFunc("GET /api/v1/reader/{session}/chapters/{index}", h.chapter)
 	mux.HandleFunc("GET /api/v1/reader/{session}/resources/{resource}", h.resource)
+	mux.HandleFunc("GET /api/v1/reader/{session}/audio/{track}", h.audioTrack)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}", h.page)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)

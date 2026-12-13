@@ -19,6 +19,7 @@ var mobilePatterns = [...]string{
 	"GET /api/v1/books/{id}/cover", "GET /api/v1/books/{id}/excerpt", "GET /api/v1/books/{id}/download",
 	"PATCH /api/v1/books/{id}/state", "POST /api/v1/books/{id}/open", "PUT /api/v1/books/{id}/text-encoding",
 	"GET /api/v1/reader/{session}/chapters/{index}", "GET /api/v1/reader/{session}/resources/{resource}",
+	"GET /api/v1/reader/{session}/audio/{track}",
 	"GET /api/v1/reader/{session}/pages/{page}", "GET /api/v1/reader/{session}/pages/{page}/text",
 	"GET /api/v1/narration/voices", "POST /api/v1/reader/{session}/narration",
 	"GET /api/v1/reader/{session}/search", "POST /api/v1/reader/{session}/locate",

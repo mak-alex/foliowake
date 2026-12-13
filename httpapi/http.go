@@ -122,6 +122,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("GET /api/v1/narration/voices", h.narrationVoices)
 	mux.HandleFunc("POST /api/v1/reader/{session}/narration", h.synthesizeNarration)
 	mux.HandleFunc("GET /api/v1/reader/{session}/resources/{resource}", h.resource)
+	mux.HandleFunc("GET /api/v1/reader/{session}/audio/{track}", h.audioTrack)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}", h.page)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)
