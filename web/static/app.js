@@ -25,6 +25,20 @@ import {
   withRequestTimeout,
 } from "./core.js";
 
+// Safari может оставить временный слой Dark Reader даже при darkreader-lock.
+if (document.head.querySelector('meta[name="darkreader-lock"]')) {
+  const disableFallback = (node) => {
+    if (node.matches?.("style.darkreader.darkreader--fallback")) node.media = "not all";
+  };
+  const observer = new window.MutationObserver((changes) => {
+    for (const { addedNodes } of changes) for (const node of addedNodes) disableFallback(node);
+  });
+  for (const parent of [document.head, document.documentElement]) {
+    for (const node of parent.children) disableFallback(node);
+    observer.observe(parent, { childList: true });
+  }
+}
+
 const emptyFacets = () => ({ languages: [], genres: [], formats: [], sources: [] });
 
 // Состояние приложения содержит только ограниченную страницу каталога и открытую главу.

@@ -855,6 +855,18 @@ test("browser-drawer Главная, шторка и быстрая смена �
 
 test("browser-theme-paper Переключатель оболочки сохраняет выбранную страницу", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { colorScheme: "dark" });
+  const simulateFallback = async (colorScheme, parent) => {
+    await page.emulateMedia({ colorScheme });
+    assert.equal(await page.evaluate((mode) => matchMedia(`(prefers-color-scheme: ${mode})`).matches, colorScheme), true);
+    await page.evaluate((parent) => {
+      const style = document.createElement("style");
+      style.className = "darkreader darkreader--fallback";
+      style.media = "screen";
+      style.textContent = "html, body, body :not(iframe) { background-color: #181a1b !important; border-color: #776e62 !important; color: #e8e6e3 !important; }";
+      document[parent].append(style);
+      return new Promise((resolve) => requestAnimationFrame(resolve));
+    }, parent);
+  };
   assert.equal(await page.locator('head meta[name="darkreader-lock"]').getAttribute("content"), "true");
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   await (await findBook(page, fixture)).press("Enter");
@@ -867,9 +879,12 @@ test("browser-theme-paper Переключатель оболочки сохра
   await readText(page);
   const appearance = () => page.locator("#book-frame").evaluate((frame) => {
     const root = getComputedStyle(document.documentElement);
+    const body = getComputedStyle(document.body);
     const paper = frame.contentWindow.getComputedStyle(frame.contentDocument.documentElement);
     return {
-      shell: root.getPropertyValue("--bg").trim(),
+      shell: body.backgroundColor,
+      shellInk: body.color,
+      shellScheme: root.colorScheme,
       chrome: document.querySelector('meta[name="theme-color"]').content,
       paper: paper.backgroundColor,
       ink: paper.color,
@@ -877,8 +892,8 @@ test("browser-theme-paper Переключатель оболочки сохра
     };
   });
   const palette = { paper: "rgb(250, 250, 250)", ink: "rgb(39, 42, 46)", scheme: "light" };
-  const graphite = { shell: "#10151c", chrome: "#10151c", ...palette };
-  const sepia = { shell: "#eee5d6", chrome: "#eee5d6", ...palette };
+  const graphite = { shell: "rgb(16, 21, 28)", shellInk: "rgb(231, 237, 245)", shellScheme: "dark", chrome: "#10151c", ...palette };
+  const sepia = { shell: "rgb(238, 229, 214)", shellInk: "rgb(68, 59, 46)", shellScheme: "light", chrome: "#eee5d6", ...palette };
   assert.deepEqual(await appearance(), graphite);
   await page.getByRole("button", { name: "Дневной режим · сепия", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "sepia");
@@ -887,13 +902,23 @@ test("browser-theme-paper Переключатель оболочки сохра
   await page.locator(".app-shell.reader-focus").waitFor();
   await readText(page);
   assert.deepEqual(await appearance(), sepia);
-  await page.emulateMedia({ colorScheme: "light" });
+  await simulateFallback("light", "head");
+  assert.deepEqual(await appearance(), sepia);
   await page.reload();
   await readText(page);
   assert.deepEqual(await appearance(), sepia);
   await page.getByRole("button", { name: "Ночной режим · графит", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "graphite");
   assert.deepEqual(await appearance(), graphite);
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.className = "darkreader darkreader--test";
+    style.textContent = ":root { --test-theme-sentinel: 1; }";
+    document.head.append(style);
+  });
+  await simulateFallback("dark", "documentElement");
+  assert.deepEqual(await appearance(), graphite);
+  assert.equal(await page.locator("html").evaluate((root) => getComputedStyle(root).getPropertyValue("--test-theme-sentinel").trim()), "1");
 });
 
 for (const mobile of [false, true]) {
