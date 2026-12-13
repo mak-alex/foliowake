@@ -88,6 +88,7 @@ type Manager struct {
 	renderSlots   chan struct{}
 	pageTextSlot  chan struct{}
 	ocrSlot       chan struct{}
+	pdfExportSlot chan struct{}
 	openSlots     chan struct{}
 	inspectSlots  chan struct{}
 	metadataSlots chan struct{}
@@ -116,7 +117,8 @@ func New(registry *format.Registry, resolver source.Resolver, opts Options) (*Ma
 	return &Manager{registry: registry, resolver: resolver, options: opts,
 		sessions: map[string]*Session{}, leases: map[string]filePin{},
 		prepareSlots: make(chan struct{}, 3), renderSlots: make(chan struct{}, 2),
-		pageTextSlot: make(chan struct{}, 1), ocrSlot: make(chan struct{}, 1), openSlots: make(chan struct{}, 1), inspectSlots: make(chan struct{}, 1),
+		pageTextSlot: make(chan struct{}, 1), ocrSlot: make(chan struct{}, 1), pdfExportSlot: make(chan struct{}, 1),
+		openSlots: make(chan struct{}, 1), inspectSlots: make(chan struct{}, 1),
 		metadataSlots: make(chan struct{}, 3)}, nil
 }
 

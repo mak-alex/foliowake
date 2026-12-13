@@ -73,6 +73,7 @@ Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block
 - `PATCH /annotations/{id}/position`: `Position` → `{ok:true}`. Ручная перепривязка меняет только положение и время последнего изменения текстовой заметки. Область PDF открывается в той же версии файла и не переносится по цитате.
 - `DELETE /annotations/{id}`.
 - `GET /annotations/export?format=markdown|json`: файл.
+- `POST /reader/{session}/annotations/pdf`: `{ids:[...]}` → отдельный файл PDF с выбранными заметками и выделениями открытой книги текущего профиля. Сеанс сообщает доступность через `pdf_annotation_export`. Передаются от 1 до 128 идентификаторов заметок и выделений этой книги. При недоступной привязке, шифровании, версии ниже 1.4 или отмене файл не выдаётся.
 
 Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_at,updated_at}`.
 

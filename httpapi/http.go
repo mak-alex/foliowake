@@ -126,6 +126,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)
 	mux.HandleFunc("POST /api/v1/reader/{session}/locate", h.locateAnnotation)
+	mux.HandleFunc("POST /api/v1/reader/{session}/annotations/pdf", h.exportPDFAnnotations)
 	mux.HandleFunc("DELETE /api/v1/reader/{session}", h.closeReader)
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
 		value, err := app.Facets(r.Context())

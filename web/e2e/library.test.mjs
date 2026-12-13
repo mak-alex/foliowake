@@ -1944,6 +1944,99 @@ test("browser-pdf-region Комментарии к области сохраня
   assert.equal(await page.locator(".pdf-region-mark, .pdf-region-target").count(), 0);
 });
 
+test("browser-pdf-export Выбранные пометки скачиваются отдельной копией PDF", { timeout: 45000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  const origin = new URL(page.url()).origin;
+  const original = await readFile(new URL("../../tests/testdata/pdf-annotation-export.pdf", import.meta.url));
+  const title = "Мой PDF";
+  const path = join(temp, "annotation-export-mixed.pdf");
+  await writeFile(path, original);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(path);
+  const book = await findBook(page, "annotation-export-mixed");
+  const id = await book.getAttribute("data-book");
+  const headers = { "X-LibreShelf-Client": "test" };
+  const bookURL = `${origin}/api/v1/books/${id}`;
+  const open = await page.request.post(bookURL + "/open", { headers });
+  assert.ok(open.ok(), await open.text());
+  const { content_id } = await open.json();
+  const region = { x: .2, y: .26, width: .28, height: .29 };
+  const selected = [
+    { kind: "highlight", title: "Выбранная цитата", text: "Выбранная фраза — примечание", position: { content_id, chapter: 0, page: 1, quote: "Marked phrase" } },
+    { kind: "note", title: "Выбранный скан", text: "Комментарий к скану ☀", position: { content_id, chapter: 1, page: 2, region } },
+    { kind: "note", title: "Личная заметка", text: "Личная заметка", position: { content_id, chapter: 0, page: 1 } },
+    { kind: "note", title: "Устаревшая отметка", text: "Страница изменилась", position: { content_id: "stale", chapter: 1, page: 2, region } },
+  ];
+  const renamed = await page.request.patch(bookURL + "/metadata", { headers, data: { title } });
+  assert.ok(renamed.ok(), await renamed.text());
+  for (const item of selected) {
+    const response = await page.request.post(bookURL + "/annotations", { headers, data: item });
+    assert.ok(response.ok(), await response.text());
+  }
+  await page.goto(`${origin}/?book=${id}`);
+  const panel = page.locator(".reader-aside");
+  await page.locator("#pdf-page-image").waitFor();
+  if (!(await panel.isVisible())) {
+    await page.getByRole("button", { name: "Закладки и заметки", exact: true }).click();
+  }
+  await panel.getByRole("button", { name: "Заметки", exact: true }).click();
+  const action = panel.getByRole("button", { name: "Экспортировать PDF с пометками", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Экспорт PDF с пометками", exact: true });
+  const submit = dialog.getByRole("button", { name: "Скачать PDF", exact: true });
+  await action.click();
+  await dialog.getByText("Пометки, уже встроенные в исходный PDF, сохранятся в копии.", { exact: true }).waitFor();
+  await dialog.getByRole("checkbox", { name: /^Устаревшая отметка/ }).check();
+  await submit.click();
+  await dialog.getByText(/не привязана к текущей версии PDF/).waitFor();
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+
+  const routePattern = "**/api/v1/reader/*/annotations/pdf";
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const intercept = async route => {
+    await pending;
+    await route.abort().catch(() => {});
+  };
+  await page.route(routePattern, intercept);
+  await action.click();
+  await dialog.getByRole("checkbox", { name: /^Выбранный скан/ }).check();
+  const started = page.waitForRequest(request => request.url().endsWith("/annotations/pdf"));
+  const cancelled = page.waitForEvent("requestfailed", { predicate: request => request.url().endsWith("/annotations/pdf") });
+  await submit.click();
+  await started;
+  await dialog.getByRole("status").getByText("Подготавливаем копию PDF…").waitFor();
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  try {
+    assert.match((await cancelled).failure().errorText, /abort|cancel/i);
+  } finally {
+    finish();
+    await page.unroute(routePattern, intercept);
+  }
+
+  await action.click();
+  for (const item of selected.slice(0, -1)) {
+    await dialog.getByRole("checkbox", { name: new RegExp("^" + item.title) }).check();
+  }
+  const downloaded = page.waitForEvent("download");
+  await submit.click();
+  const copy = await downloaded;
+  assert.equal(copy.suggestedFilename().normalize(), title + " - Foliowake.pdf");
+  const data = await readFile(await copy.path());
+  assert.ok(data.length > original.length);
+  assert.deepEqual(data.subarray(0, original.length), original);
+  const binary = data.subarray(original.length).toString("latin1");
+  for (const subtype of ["Highlight", "Square", "Text"]) {
+    assert.match(binary, new RegExp("/Subtype\\s*/" + subtype));
+  }
+  const source = await page.request.get(bookURL + "/download");
+  assert.deepEqual(await source.body(), original);
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(downloads, 1);
+});
+
 test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

@@ -142,6 +142,21 @@ esac
 		t.Fatalf("повторное открытие потеряло OCR: %+v", reopened)
 	}
 	anchor := book.Position{ContentID: session.ContentID, Page: 1, Chapter: 0, Block: hits[0].Block, Offset: hits[0].Offset, Quote: "МАЯК"}
+	var note catalog.Annotation
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, path+"/annotations", catalog.Annotation{Kind: "highlight", Position: anchor}), &note)
+	export := func(status int) {
+		t.Helper()
+		resp := apiRequest(t, handler, http.MethodPost, "/api/v1/reader/"+session.ID+"/annotations/pdf", map[string][]string{"ids": {note.ID}})
+		if resp.Code != status {
+			t.Fatalf("экспорт распознанной цитаты: HTTP %d вместо %d, %s", resp.Code, status, resp.Body)
+		}
+		if status == http.StatusOK && (!bytes.HasPrefix(resp.Body.Bytes(), raw) || resp.Header().Get("Content-Type") != "application/pdf") {
+			t.Fatal("распознанная цитата не экспортирована в отдельную копию")
+		}
+		if status != http.StatusOK && resp.Header().Get("Content-Disposition") != "" {
+			t.Fatal("устаревшая цитата создала выдачу PDF")
+		}
+	}
 	locate := func(expected string, offset int) {
 		t.Helper()
 		var found reader.AnnotationLocation
@@ -151,8 +166,10 @@ esac
 		}
 	}
 	locate("exact", anchor.Offset)
+	export(http.StatusOK)
 	recognize("ru")
 	locate("reattached", 9)
+	export(http.StatusBadRequest)
 	recognize("en")
 	locate("unresolved", anchor.Offset)
 	original := apiRequest(t, handler, http.MethodGet, path+"/download", nil)
