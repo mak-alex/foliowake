@@ -897,7 +897,7 @@ for (const mobile of [false, true]) {
     if (mobile) {
       const android = "http://reader.test.mygo.localhost";
       await page.route(android + "/**", async (route) => {
-        const { pathname, search } = new URL(route.request().url());
+        const { pathname, search, searchParams } = new URL(route.request().url());
         if (pathname === "/android/status") {
           if (online && delayedStatus) {
             delayedStatus.started.resolve();
@@ -906,6 +906,8 @@ for (const mobile of [false, true]) {
           return route.fulfill({ json: { online, connected: true, pending } });
         }
         if (pathname === "/android/update") return route.fulfill({ status: 204 });
+        if (pathname === "/api/v1/books/" + id && searchParams.get("device") === "true")
+          return route.fulfill({ status: 404, json: { code: "book_not_local" } });
         const headers = route.request().headers();
         delete headers.origin;
         return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
