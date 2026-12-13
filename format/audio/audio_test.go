@@ -3,9 +3,46 @@ package audio
 import (
 	"bytes"
 	"encoding/binary"
+	"libreshelf/book"
+	"libreshelf/format"
 	"os"
+	"slices"
 	"testing"
 )
+
+func TestM4BQuickTimeChapters(t *testing.T) {
+	const path = "../../tests/testdata/audiobook-quicktime.m4b"
+	doc, err := NewM4B(format.Options{}).Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []book.AudioChapter{{Title: "First cue"}, {Title: "Second cue", StartMS: 1600}}
+	if !slices.Equal(doc.Audio.Chapters, want) {
+		t.Fatalf("главы QuickTime: %+v, нужны %+v", doc.Audio.Chapters, want)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, atom := range []string{"chap", "stco"} {
+		t.Run(atom, func(t *testing.T) {
+			altered := bytes.Clone(raw)
+			at := bytes.LastIndex(altered, []byte(atom))
+			if at < 0 || at+16 > len(altered) {
+				t.Fatalf("в тестовом файле нет %q", atom)
+			}
+			if atom == "chap" {
+				copy(altered[at:at+4], "free")
+			} else {
+				binary.BigEndian.PutUint32(altered[at+12:at+16], ^uint32(0))
+			}
+			details, err := inspectMP4(t.Context(), bytes.NewReader(altered), int64(len(altered)), 0)
+			if err != nil || len(details.chapters) != 0 || details.durationMS != 4000 {
+				t.Fatalf("повреждённая дорожка глав изменила аудио: %+v, %v", details, err)
+			}
+		})
+	}
+}
 
 func TestMP3DurationSkipsAPEv2AndID3v1(t *testing.T) {
 	raw, err := os.ReadFile("../../tests/testdata/audiobook-sine.mp3")

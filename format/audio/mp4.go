@@ -43,7 +43,8 @@ func readMP4Box(file io.ReaderAt, start, end int64) (mp4Box, error) {
 }
 
 func inspectMP4(ctx context.Context, file io.ReaderAt, size, coverLimit int64) (audioDetails, error) {
-	var ftyp, audio, data bool
+	var ftyp, audio bool
+	var media, tracks []mp4Box
 	var details audioDetails
 	budget := 4096
 	var inspect func(int64, int64, string, int) error
@@ -65,8 +66,13 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size, coverLimit int64) (
 			case "ftyp":
 				ftyp = ftyp || parent == "" && next-payload >= 8
 			case "mdat":
-				data = data || parent == "" && next > payload
+				if parent == "" && next > payload {
+					media = append(media, box)
+				}
 			case "moov", "trak", "mdia", "udta":
+				if kind == "trak" && parent == "moov" && depth == 1 {
+					tracks = append(tracks, box)
+				}
 				if err := inspect(payload, next, kind, depth+1); err != nil {
 					return err
 				}
@@ -110,11 +116,14 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size, coverLimit int64) (
 	if err := inspect(0, size, "", 0); err != nil {
 		return audioDetails{}, err
 	}
-	if !ftyp || !audio || !data {
+	if !ftyp || !audio || len(media) == 0 {
 		return audioDetails{}, fmt.Errorf("%w: не найдена аудиодорожка M4B", format.ErrMalformed)
 	}
 	if details.durationMS > 0 && len(details.chapters) != 0 && details.chapters[len(details.chapters)-1].StartMS >= details.durationMS {
 		details.chapters = nil
+	}
+	if len(details.chapters) == 0 {
+		details.chapters = quickTimeChapters(ctx, file, tracks, media, details.durationMS)
 	}
 	return details, ctx.Err()
 }
