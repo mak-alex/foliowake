@@ -609,7 +609,7 @@ func (s *Store) CheckArchive(ctx context.Context, sourceID, path, unavailable st
 	return s.CheckArchiveVersion(ctx, sourceID, path, unavailable, members, "")
 }
 
-// CheckArchiveVersion согласует доступность книг и версию полнотекстового индекса за одну фиксацию.
+// CheckArchiveVersion согласует доступность книг и состояние извлечённых сведений за одну фиксацию.
 func (s *Store) CheckArchiveVersion(ctx context.Context, sourceID, path, unavailable string, members map[string]bool, version string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -618,6 +618,16 @@ func (s *Store) CheckArchiveVersion(ctx context.Context, sourceID, path, unavail
 		return err
 	}
 	defer tx.Rollback()
+	var archiveChanged bool
+	if unavailable == "" && version != "" {
+		// После недоступности прежняя версия не подтверждена, повторное чтение остаётся отложенным.
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM text_archive_versions WHERE source_id=? AND path=? AND version<>?
+		)`, sourceID, path, version).Scan(&archiveChanged)
+		if err != nil {
+			return err
+		}
+	}
 	if err = recordArchiveTextVersion(ctx, tx, sourceID, path, version); err != nil {
 		return err
 	}
@@ -658,6 +668,16 @@ func (s *Store) CheckArchiveVersion(ctx context.Context, sourceID, path, unavail
 			state = "present"
 		}
 		if _, err = stmt.ExecContext(ctx, state, p.id, state); err != nil {
+			return err
+		}
+	}
+	if archiveChanged {
+		// Проверка INPX знает версию всего ZIP. Недостающие сведения прочитает очередь при просмотре книги.
+		_, err = tx.ExecContext(ctx, `UPDATE books INDEXED BY books_archive SET metadata_state='basic',updated_at=MAX(updated_at+1,?)
+			WHERE source_id=? AND archive=? AND availability='present' AND index_present=1 AND index_deleted=0
+			AND format='fb2' AND metadata_state IN ('basic','enriched') AND metadata_source IN ('catalog','embedded','`+MetadataOriginINPX+`')
+			AND (description='' OR cover_source='')`, time.Now().UnixMilli(), sourceID, path)
+		if err != nil {
 			return err
 		}
 	}
