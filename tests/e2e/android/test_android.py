@@ -233,18 +233,20 @@ def run_smoke(args, report):
         report["stage"] = "shelves_saved"
         adb("shell", "am", "force-stop", PACKAGE)
         launch()
-        tap("Чтение", "Reading", class_name="android.widget.Button")
+        tap("Действия каталога", "Catalog actions")
+        tap("Список", "List", class_name="android.view.MenuItem")
+        show_device_books()
+        find(SHELF_CONTROL, book_title=SHELF_CONTROL)
+        tap(TITLE, book_title=TITLE)
+        find(TITLE, class_name="android.widget.Image")
+        tap("Продолжить чтение", "Continue reading", "Начать чтение", "Start reading",
+            class_name="android.widget.Button")
         find(MARKERS[1], part=True)
         tap("Инструменты чтения", "Reading tools")
         tap("Закладки и заметки", "Bookmarks & notes")
         find("Изменить запись", "Edit annotation")
         report["stage"] = "restored_book_and_bookmark"
         tap("Вернуться в библиотеку", "Back to library")
-        tap("Действия каталога", "Catalog actions")
-        tap("Список", "List", class_name="android.view.MenuItem")
-        show_device_books()
-        find(TITLE, book_title=TITLE)
-        find(SHELF_CONTROL, book_title=SHELF_CONTROL)
         check_shelf(MANUAL_SHELF, TITLE, SHELF_CONTROL)
         report["stage"] = "restored_manual_shelf"
         check_shelf(SMART_SHELF, SHELF_CONTROL, TITLE)
