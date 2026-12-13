@@ -84,6 +84,7 @@ test("browser-server-upgrade Обновление интерфейса ждёт 
   const context = await browser.newContext();
   const page = await context.newPage();
   const saveGate = Promise.withResolvers();
+  const phaseWait = { timeout: 8000 };
   let server;
   t.after(async () => {
     saveGate.resolve();
@@ -108,8 +109,10 @@ test("browser-server-upgrade Обновление интерфейса ждёт 
   assert.ok((await page.request.put(origin + "/api/v1/settings", { headers: { "X-LibreShelf-Client": "web" }, data: config })).ok());
   const initialVersion = (await (await page.request.get(healthURL)).json()).version;
   await page.goto(origin + "/?book=" + book.id);
+  await page.bringToFront();
+  await page.waitForFunction(() => document.visibilityState === "visible", undefined, phaseWait);
   const chapter = page.frameLocator("#book-frame");
-  await chapter.getByText(/Абзац 1\./).first().waitFor();
+  await chapter.getByText(/Абзац 1\./).first().waitFor(phaseWait);
   await page.evaluate(() => { window.rolloutInitialDocument = true; });
   const refresh = page.getByRole("button", { name: "Обновить интерфейс", exact: true });
   const upgradeBinary = process.env.LIBRESHELF_E2E_UPGRADE_BINARY;
@@ -118,11 +121,11 @@ test("browser-server-upgrade Обновление интерфейса ждёт 
     server = undefined;
     await previous.stop();
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await page.getByText("Нет связи с приложением.", { exact: false }).waitFor();
+    await page.getByText("Нет связи с приложением.", { exact: false }).waitFor(phaseWait);
     server = await serve(profile, { executable: resolve(upgradeBinary), port: new URL(origin).port });
     assert.equal(server.origin, origin);
     assert.notEqual((await (await page.request.get(healthURL)).json()).version, initialVersion);
-    await refresh.waitFor();
+    await refresh.waitFor(phaseWait);
   } else {
     await page.route(healthURL, (route) => route.fulfill({ json: { ready: true, version: initialVersion + "-test" } }));
   }
@@ -130,49 +133,56 @@ test("browser-server-upgrade Обновление интерфейса ждёт 
   await delay(3100);
   let checks = 0;
   page.on("request", (request) => { if (request.url() === healthURL) checks++; });
-  const checked = page.waitForResponse((response) => response.url() === healthURL && response.ok());
-  await page.evaluate(() => {
-    document.dispatchEvent(new Event("visibilitychange"));
-    window.dispatchEvent(new Event("focus"));
-    window.dispatchEvent(new Event("online"));
-  });
-  await checked;
-  await refresh.waitFor();
+  await Promise.all([
+    page.waitForResponse((response) => response.url() === healthURL && response.ok(), phaseWait),
+    page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+    }),
+  ]).catch((cause) => { throw new Error("Нет ответа /health на события переподключения", { cause }); });
+  await refresh.waitFor(phaseWait);
   assert.equal(checks, 1, "одновременные события должны запускать одну проверку");
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.equal(await page.evaluate(() => window.rolloutInitialDocument), true, "страница не перезагружается сама");
 
-  await page.keyboard.press("Control+k");
+  await page.getByRole("button", { name: /^Командная палитра/ }).click(phaseWait);
   const dialog = page.getByRole("dialog");
-  await dialog.waitFor();
-  await refresh.evaluate((button) => button.click());
-  await page.getByText("Сначала завершите редактирование или закройте диалог.", { exact: true }).waitFor();
+  await dialog.waitFor(phaseWait);
+  await refresh.evaluate((button) => button.click(), undefined, phaseWait);
+  await page.getByText("Сначала завершите редактирование или закройте диалог.", { exact: true }).waitFor(phaseWait);
   assert.equal(await dialog.count(), 1);
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "detached" });
+  await dialog.waitFor({ state: "detached", ...phaseWait });
 
   const stateURL = origin + "/api/v1/books/" + book.id + "/state";
-  const saving = Promise.withResolvers();
+  const movedPosition = (request) => {
+    if (request.url() !== stateURL || request.method() !== "PATCH") return false;
+    const position = request.postDataJSON()?.position;
+    return position && (position.block > 0 || position.offset > 0);
+  };
   await page.route(stateURL, async (route) => {
-    if (route.request().method() !== "PATCH") return route.continue();
-    saving.resolve(route.request().postDataJSON().position);
-    await saveGate.promise;
+    if (movedPosition(route.request())) await saveGate.promise;
     await route.continue();
   });
-  await chapter.getByText(/Абзац 65\./).evaluate((paragraph) => paragraph.scrollIntoView({ block: "start" }));
-  await refresh.click();
-  const position = await saving.promise;
-  assert.ok(position.block > 0 || position.offset > 0);
+  const [saved] = await Promise.all([
+    page.waitForRequest(movedPosition, phaseWait),
+    chapter.getByText(/Абзац 65\./).evaluate((paragraph) => paragraph.scrollIntoView({ block: "start" }), undefined, phaseWait)
+      .then(() => refresh.click(phaseWait)),
+  ]).catch((cause) => { throw new Error("Нет сохранения новой позиции перед обновлением", { cause }); });
+  const position = saved.postDataJSON().position;
   assert.equal(await page.evaluate(() => window.rolloutInitialDocument), true, "ожидается подтверждение сохранения");
-  const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
+  const reloaded = page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame(), ...phaseWait });
   saveGate.resolve();
-  await reloaded;
-  await chapter.getByText(/Абзац 65\./).waitFor();
+  await reloaded.catch((cause) => { throw new Error("Нет перезагрузки после подтверждения сохранения", { cause }); });
+  await chapter.getByText(/Абзац 65\./).waitFor(phaseWait);
   assert.equal(await page.evaluate(() => window.rolloutInitialDocument), undefined);
   assert.equal(await refresh.count(), 0);
   const restored = await page.request.get(origin + "/api/v1/books/" + book.id).then((result) => result.json());
   assert.equal(restored.state.position.content_id, position.content_id);
   assert.equal(restored.state.position.block, position.block);
+  assert.equal(restored.state.position.offset, position.offset);
+  assert.equal(restored.state.position.fraction, position.fraction);
 });
 
 test("browser-server-upgrade-native Окно MyGo использует штатный механизм обновления", { timeout: 15000 }, async (t) => {
