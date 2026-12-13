@@ -1298,6 +1298,52 @@ test("browser-audiobook MP3 и M4B играют, глава и время дос
   assert.equal(await secondClient.getByLabel("Глава", { exact: true }).inputValue(), "1");
 });
 
+test("browser-audiobook-folder-preview Владелец видит порядок MP3 и подтверждает одну карточку", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Аудиокнига владельца";
+  const folder = join(temp, title);
+  await mkdir(folder);
+  const fixture = await readFile(new URL("../../tests/testdata/audiobook-sine.mp3", import.meta.url));
+  const tracks = ["02. Глава.mp3", "10. Глава.mp3"];
+  for (const file of tracks.toReversed()) await writeFile(join(folder, file), fixture);
+  const open = async () => {
+    const name = "Импортировать папку MP3";
+    await page.getByRole("button", { name, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    await dialog.getByRole("textbox", { name: "Путь к папке MP3" }).fill(folder);
+    return dialog;
+  };
+  const dialog = await open();
+  const preview = dialog.getByRole("button", { name: "Показать порядок", exact: true });
+  const confirm = dialog.getByRole("button", { name: "Импортировать аудиокнигу", exact: true });
+  assert.equal(await confirm.isDisabled(), true);
+  await preview.click();
+  const order = dialog.getByRole("list", { name: "Порядок дорожек", exact: true });
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  assert.deepEqual(await order.getByRole("listitem").allTextContents(), tracks);
+  const tag = Buffer.alloc(128);
+  tag.write("TAGChanged");
+  await writeFile(join(folder, tracks[1]), Buffer.concat([fixture, tag]));
+  await confirm.click();
+  await dialog.getByText(/состав или порядок папки изменился/i).waitFor();
+  assert.equal(await confirm.isDisabled(), true);
+  assert.equal(await page.locator(".book-card").count(), 0);
+  await writeFile(join(folder, tracks[1]), fixture);
+  await preview.click();
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  await confirm.click();
+  await dialog.waitFor({ state: "hidden" });
+  const item = await findBook(page, title);
+  const id = await item.getAttribute("data-book");
+  await open();
+  await preview.click();
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  await confirm.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await item.getAttribute("data-book"), id);
+  assert.equal(await page.locator(".book-card").count(), 1);
+});
+
 test("browser-audiobook-folder Подтверждённая папка MP3 открывается одной карточкой", { timeout: 40000 }, async (t) => {
   const { page, temp, whileStopped } = await openLibrary(t);
   const title = "Аудиокнига из папки";

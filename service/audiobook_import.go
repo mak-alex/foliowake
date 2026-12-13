@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"libreshelf/format/audio"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"libreshelf/format/audio"
 )
 
 // ImportAudiobookFolder возвращает предпросмотр и публикует только подтверждённый порядок.
@@ -16,6 +19,40 @@ func (a *App) ImportAudiobookFolder(ctx context.Context, directory, title, playl
 		return audio.FolderPlan{}, nil, err
 	}
 	defer root.Close()
+	return a.importAudiobookRoot(ctx, root, title, playlist, confirmation)
+}
+
+// ImportSourceAudiobookFolder работает внутри уже подключённого файлового источника.
+func (a *App) ImportSourceAudiobookFolder(ctx context.Context, sourceID, folder, title, playlist, confirmation string) (audio.FolderPlan, *ImportedBook, error) {
+	def, err := a.FindSource(sourceID)
+	if err != nil || def.Kind != "files" || !def.Enabled {
+		return audio.FolderPlan{}, nil, errors.New("выберите включённый файловый источник")
+	}
+	if folder == "" {
+		folder = "."
+	}
+	local := filepath.FromSlash(folder)
+	if !fs.ValidPath(folder) || !filepath.IsLocal(local) || strings.ContainsAny(folder, "\\\r\n\x00") {
+		return audio.FolderPlan{}, nil, errors.New("укажите относительный путь внутри источника")
+	}
+	sourceRoot, err := os.OpenRoot(def.Path)
+	if err != nil {
+		return audio.FolderPlan{}, nil, err
+	}
+	defer sourceRoot.Close()
+	root, err := sourceRoot.OpenRoot(local)
+	if err != nil {
+		return audio.FolderPlan{}, nil, err
+	}
+	defer root.Close()
+	return a.importAudiobookRoot(ctx, root, title, playlist, confirmation)
+}
+
+func (a *App) importAudiobookRoot(ctx context.Context, root *os.Root, title, playlist, confirmation string) (audio.FolderPlan, *ImportedBook, error) {
+	if !a.audiobookFolder.TryLock() {
+		return audio.FolderPlan{}, nil, errors.New("дождитесь окончания текущей проверки или импорта папки MP3")
+	}
+	defer a.audiobookFolder.Unlock()
 	limit := int64(a.Config().Storage.MaxBookMB) << 20
 	plan, err := audio.PlanFolder(ctx, root, title, playlist, limit)
 	if err != nil || confirmation == "" {

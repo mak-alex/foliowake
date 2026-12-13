@@ -74,6 +74,7 @@ const S = {
   offline: false,
   android: null,
   mobileAccess: false,
+  audiobookFolder: "",
   lanReader: false,
   releaseVersion: "",
   automaticReleaseCheck: false,
@@ -169,7 +170,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
   "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
-  "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
+  "favorite", "highlight", "import-audiobook-folder", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
 const actionAvailable = (name) => !S.lanReader || !lanUnavailableActions.has(name);
@@ -725,6 +726,7 @@ async function api(path, options = {}) {
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.metadataEdit = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Metadata-Edit") === "1";
+    S.audiobookFolder = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Audiobook-Folder") || "";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
     if (!androidClient && !canManageLocalServer()) browserServerVersion ||= S.releaseVersion;
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
@@ -1740,6 +1742,7 @@ function libraryHTML(keepCatalog = false) {
       <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
       ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
+      ${S.audiobookFolder && (S.facets.total || S.stats.books) ? ib("import-audiobook-folder", audiobookFolderLabel(), "folder", "catalog-wide-action") : ""}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
     </div>
@@ -1792,7 +1795,7 @@ function catalogEmptyHTML() {
   if (!exists && S.mobileAccess)
     return noData("book", tr("В библиотеке пока нет книг", "There are no books yet"), S.lanReader
       ? tr("Здесь появятся книги из доступных источников домашней библиотеки.", "Books from shared home library sources will appear here.")
-      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."));
+      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."), audiobookFolderButton());
   return exists
     ? noData(
         "search",
@@ -1826,7 +1829,7 @@ function catalogEmptyHTML() {
           "plus",
           "primary",
         ) +
-          btn("import-files", tr("Добавить файлы", "Add files"), "download") +
+          btn("import-files", tr("Добавить файлы", "Add files"), "download") + audiobookFolderButton() +
           btn(
             "demo",
             tr("Попробовать демоколлекцию", "Try demo library"),
@@ -9086,6 +9089,8 @@ function catalogActions(anchor) {
   );
   if (!S.mobileAccess)
     items.push({ action: "import-files", icon: "plus", label: tr("Импортировать файлы", "Import files") });
+  if (S.audiobookFolder)
+    items.push({ action: "import-audiobook-folder", icon: "folder", label: audiobookFolderLabel() });
   if (androidClient) items.push(
     { action: "library-section", icon: "download", label: tr("На устройстве", "On this device"), attrs: 'data-section="device"' },
     ...androidImportActions(),
@@ -9524,6 +9529,101 @@ function shortcutModal() {
     null,
   );
 }
+const audiobookFolderLabel = () => tr("Импортировать папку MP3", "Import MP3 folder");
+const audiobookFolderButton = () => S.audiobookFolder ? btn("import-audiobook-folder", audiobookFolderLabel(), "folder") : "";
+
+function showAudiobookFolder() {
+  if (!S.audiobookFolder) return;
+  const scoped = S.audiobookFolder === "source";
+  const sources = S.sources.filter((source) => source.enabled && source.kind === "files");
+  const key = "audiobook-folder", endpoint = "/imports/audiobook-folder";
+  const pathLabel = scoped ? tr("Подпапка MP3", "MP3 subfolder") : tr("Путь к папке MP3", "MP3 folder path");
+  const pathHint = scoped ? tr("Путь относительно источника. Пустое поле выбирает его корневую папку.", "Path relative to the source. Leave empty for its root folder.")
+    : tr("Абсолютный путь на компьютере, где запущен Foliowake.", "Absolute path on the computer running Foliowake.");
+  if (scoped && !sources.length) {
+    showModal(audiobookFolderLabel(), "", `<p>${esc(tr("Подключите файловый источник с аудиокнигами.", "Connect a file source containing audiobooks."))}</p>`, null);
+    return;
+  }
+  let reviewed;
+  showModal(audiobookFolderLabel(), "", `<div class="stack">
+    ${scoped ? field(tr("Источник", "Source"), `<select name="source_id">${sources.map((source) => option(source.id, source.name)).join("")}</select>`) : ""}
+    ${field(pathLabel, input("path", "", "text", scoped ? "" : "required"), pathHint)}
+    ${field(tr("Плейлист", "Playlist"), input("playlist", "", "text", 'placeholder="chapters.cue"'),
+      tr("Необязательно. Укажите относительный путь к M3U, M3U8 или CUE внутри папки MP3.", "Optional. Enter a path to an M3U, M3U8 or CUE file inside the MP3 folder."))}
+    <p role="status" data-audiobook-status></p>
+    <div data-audiobook-order></div>
+    ${btn("confirm-audiobook-folder", tr("Импортировать аудиокнигу", "Import audiobook"), "download", "primary", "disabled")}
+    </div>`, async (data, form) => {
+      const payload = Object.fromEntries(data);
+      resetPreview();
+      status.textContent = tr("Проверяем дорожки…", "Checking the tracks…");
+      const signal = abort(key);
+      try {
+        const { preview } = await api(endpoint, { method: "POST", body: payload, signal });
+        if (!form.isConnected || signal.aborted) return;
+        reviewed = { ...payload, confirmation: preview.confirmation };
+        const order = {
+          filename: tr("По названиям файлов", "By filename"),
+          tags: tr("По номерам дисков и дорожек", "By disc and track numbers"),
+          playlist: tr("По плейлисту", "From playlist"),
+          cue: tr("По разметке CUE", "From CUE sheet"),
+        };
+        output.innerHTML = `<h3>${esc(preview.title)}</h3>
+          <p>${esc(order[preview.order] || "")}</p>
+          <ol aria-label="${esc(tr("Порядок дорожек", "Track order"))}">${preview.tracks.map(({ path }) => `<li>${esc(path)}</li>`).join("")}</ol>
+          ${preview.chapters?.length ? `<ol aria-label="${esc(tr("Главы", "Chapters"))}">${preview.chapters.map((chapter) => {
+            const millis = chapter.start_ms % 1000;
+            const seconds = audiobookDuration(chapter.start_ms - millis) || "0:00";
+            const time = seconds + (millis ? "." + String(millis).padStart(3, "0") : "");
+            return `<li>${esc(chapter.title)} · ${esc(tr("Дорожка", "Track"))} ${n(chapter.track + 1)} · ${time}</li>`;
+          }).join("")}</ol>` : ""}`;
+        confirm.disabled = false;
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        if (!signal.aborted) status.textContent = "";
+      }
+    }, tr("Показать порядок", "Preview order"), { keepOpen: true, onCancel: () => controllers.get(key)?.abort() });
+
+  const form = layer.querySelector("form");
+  const status = form.querySelector("[data-audiobook-status]");
+  const output = form.querySelector("[data-audiobook-order]");
+  const confirm = form.querySelector('[data-action="confirm-audiobook-folder"]');
+  const fields = [...form.querySelectorAll("input, select, [type=submit]")];
+  function resetPreview() {
+    reviewed = null;
+    confirm.disabled = true;
+    output.replaceChildren();
+  }
+  form.addEventListener("input", () => {
+    controllers.get(key)?.abort();
+    resetPreview();
+    status.textContent = "";
+  });
+  confirm.addEventListener("click", async () => {
+    if (!reviewed) return;
+    const signal = abort(key), startingView = S.view;
+    confirm.disabled = true;
+    for (const field of fields) field.disabled = true;
+    status.textContent = tr("Копируем аудиокнигу…", "Importing the audiobook…");
+    try {
+      const { book } = await api(endpoint, { method: "POST", body: reviewed, signal });
+      if (!form.isConnected || signal.aborted) return;
+      closeModal(false);
+      receiveImportedBook(book, startingView);
+      fire(refreshOverview());
+      if (S.view === "library") fire(loadBooks({ reset: true }));
+    } catch (error) {
+      if (!signal.aborted) {
+        resetPreview();
+        status.textContent = error.message;
+      }
+    } finally {
+      for (const field of fields) field.disabled = false;
+    }
+  });
+}
+
 function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
@@ -10063,6 +10163,8 @@ async function action(name, el, event) {
       return loadJobs();
     case "add-source":
       return sourceForm();
+    case "import-audiobook-folder":
+      return showAudiobookFolder();
     case "import-files":
       return filePicker();
     case "import-cover":

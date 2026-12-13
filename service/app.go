@@ -76,6 +76,7 @@ type App struct {
 	facetLoads        map[facetCacheKey]*facetLoad
 	facetRevision     uint64
 	managedImport     chan struct{}
+	audiobookFolder   sync.Mutex
 	pdfOCR            pdfOCRState
 	closeOnce         sync.Once
 	closeErr          error

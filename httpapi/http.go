@@ -221,6 +221,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("POST /api/v1/demo", func(w http.ResponseWriter, r *http.Request) { value, err := app.CreateDemo(); result(w, value, err) })
 	mux.HandleFunc("POST /api/v1/imports", h.importFiles)
 	mux.HandleFunc("POST /api/v1/imports/books", h.importBooks)
+	mux.HandleFunc(audiobookFolderRoute, h.importAudiobookFolder)
 	mux.Handle("/", web.Handler())
 	return h.protect(mux)
 }
@@ -1028,6 +1029,13 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set(lanReaderPolicyFlag, "1")
 		w.Header().Set(opdsPublicationFlag, "1")
+	}
+	if h.canManageLocalSource(r) {
+		mode := "path"
+		if h.mobile {
+			mode = "source"
+		}
+		w.Header().Set(audiobookFolderFlag, mode)
 	}
 	if catalog.ProfileID(r.Context()) != "" {
 		w.Header().Set("X-LibreShelf-Access", "reader")
