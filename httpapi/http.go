@@ -374,6 +374,15 @@ func (h *handler) books(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	folder := values.Has("folder_id")
+	if folder {
+		var ok bool
+		r, ok = applySourceFolder(w, r, values, h.app.SourceDefinitions())
+		if !ok {
+			return
+		}
+	}
+	redact := folder && !h.canManageLocalSource(r)
 	if r.Header.Get(activityHeader) == "catalog" {
 		h.app.MarkArchiveActivity()
 	} else {
@@ -420,15 +429,24 @@ func (h *handler) books(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Pattern == "GET /api/v1/reading/continue" {
 		value, err := h.app.Catalog.ContinueReading(r.Context(), q)
+		if redact {
+			redactBookLocations(value.Items)
+		}
 		result(w, value, err)
 		return
 	}
 	if values.Get("count") == "false" {
 		items, err := h.app.Catalog.SearchItems(r.Context(), q)
+		if redact {
+			redactBookLocations(items)
+		}
 		result(w, map[string][]catalog.Record{"items": items}, err)
 		return
 	}
 	value, err := h.app.Catalog.Search(r.Context(), q)
+	if redact {
+		redactBookLocations(value.Items)
+	}
 	result(w, value, err)
 }
 func (h *handler) book(w http.ResponseWriter, r *http.Request) {
@@ -864,14 +882,16 @@ func (h *handler) addCollectionBooks(w http.ResponseWriter, r *http.Request) {
 func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		source.Definition
-		Health           string `json:"health"`
-		INPXAccess       bool   `json:"inpx_access,omitempty"`
-		ComicAliasAccess bool   `json:"comic_alias_access,omitempty"`
+		Health           string                `json:"health"`
+		INPXAccess       bool                  `json:"inpx_access,omitempty"`
+		ComicAliasAccess bool                  `json:"comic_alias_access,omitempty"`
+		Folders          []sourceFolderSummary `json:"folders,omitempty"`
 	}
 	items := []view{}
 	profile := catalog.ProfileID(r.Context())
 	manage := h.canManageLocalSource(r)
 	for _, def := range h.app.SourceDefinitions() {
+		folders := sourceFolderSummaries(def)
 		if profile != "" {
 			def.Path, def.ArchiveRoot = "", ""
 			if !source.IsDefaultOPDS(def) {
@@ -886,7 +906,7 @@ func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 			def.INPXFolders = nil
 		}
 		items = append(items, view{Definition: def, Health: h.app.SourceHealth(def.ID),
-			INPXAccess: manage && def.Kind == "files", ComicAliasAccess: aliasAccess})
+			INPXAccess: manage && def.Kind == "files", ComicAliasAccess: aliasAccess, Folders: folders})
 	}
 	if profile != "" {
 		items = append(items, view{Definition: source.Definition{ID: "managed-books-" + profile, Kind: "files", Name: "Личные книги", Enabled: true}, Health: "online"})

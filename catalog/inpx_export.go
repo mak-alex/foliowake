@@ -36,10 +36,8 @@ func inpxExportQuery(profile, sourceID, folder string, comics bool, visibility s
 	from := "books"
 	var args []any
 	if folder != "" {
-		const folderRange = `SELECT * FROM books WHERE source_id=? AND source_key>=? AND source_key<?`
-		from = "(" + folderRange + " UNION ALL " + folderRange + ")"
-		// Граница диапазона следует сразу за '/', исключая соседние папки.
-		args = []any{sourceID, "file:" + folder + "/", "file:" + folder + "0", sourceID, "zip:" + folder + "/", "zip:" + folder + "0"}
+		from = "(SELECT *" + folderBookRange + " UNION ALL SELECT *" + folderBookRange + ")"
+		args = folderBookRanges(sourceID, folder)
 	}
 	query := `SELECT b.id,b.library_id,b.metadata,b.location,b.format,b.size,b.added_at
 		FROM ` + from + ` b WHERE ` + inpxExportRow("b") + ` AND ` + visibility + ` AND ` + inpxComicRow("b") + `=?`

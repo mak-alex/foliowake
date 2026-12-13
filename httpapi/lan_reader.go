@@ -38,7 +38,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 	})
 	mux.HandleFunc("GET /api/v1/settings/schema", h.settingsSchema)
 	mux.HandleFunc("GET /api/v1/sources", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string][]source.Definition{"items": lanReaderScope(r).sources})
+		respond(w, map[string][]lanSourceView{"items": lanReaderScope(r).sources})
 	})
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
 		value, err := app.LANReaderFacets(r.Context(), lanReaderScope(r).revision)
@@ -55,15 +55,22 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 			failure(w, err)
 			return
 		}
+		if values.Has("folder_id") {
+			var ok bool
+			r, ok = applySourceFolder(w, r, values, lanReaderScope(r).definitions)
+			if !ok {
+				return
+			}
+		}
 		query.IncludeDeleted = false
 		if values.Get("count") == "false" {
 			items, err := app.Catalog.SearchItems(r.Context(), query)
-			redactLANBooks(items)
+			redactBookLocations(items)
 			result(w, map[string][]catalog.Record{"items": items}, err)
 			return
 		}
 		page, err := app.Catalog.Search(r.Context(), query)
-		redactLANBooks(page.Items)
+		redactBookLocations(page.Items)
 		result(w, page, err)
 	})
 	bookRoute := func(pattern string, action func(http.ResponseWriter, *http.Request, catalog.Record)) {
@@ -171,8 +178,13 @@ func lanReaderHeaders(r *http.Request, origin string) bool {
 
 type lanReaderScopeKey struct{}
 
+type lanSourceView struct {
+	source.Definition
+	Folders []sourceFolderSummary `json:"folders,omitempty"`
+}
+
 type lanScope struct {
-	sources     []source.Definition
+	sources     []lanSourceView
 	definitions []source.Definition
 	revision    string
 }
@@ -182,14 +194,14 @@ func lanReaderScope(r *http.Request) lanScope {
 }
 
 func publishedLANScope(app *service.App) lanScope {
-	scope := lanScope{sources: []source.Definition{}}
+	scope := lanScope{sources: []lanSourceView{}}
 	var locations []struct{ ID, Kind, Path, ArchiveRoot string }
 	cfg := app.Config()
 	for _, def := range cfg.Sources {
 		if !eligibleLANReaderSource(def) || cfg.LANReaderSources != nil && !slices.Contains(cfg.LANReaderSources, def.ID) {
 			continue
 		}
-		scope.sources = append(scope.sources, lanReaderSourceSummary(def))
+		scope.sources = append(scope.sources, lanSourceView{Definition: lanReaderSourceSummary(def), Folders: sourceFolderSummaries(def)})
 		scope.definitions = append(scope.definitions, def)
 		locations = append(locations, struct{ ID, Kind, Path, ArchiveRoot string }{def.ID, def.Kind, def.Path, def.ArchiveRoot})
 	}
@@ -213,7 +225,7 @@ func lanReaderSourceSummary(def source.Definition) source.Definition {
 	return source.Definition{ID: def.ID, Name: name, Kind: def.Kind, Enabled: true}
 }
 
-func redactLANBooks(items []catalog.Record) {
+func redactBookLocations(items []catalog.Record) {
 	for index := range items {
 		items[index].Key, items[index].Location = "", source.Locator{}
 	}

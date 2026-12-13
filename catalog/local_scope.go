@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +16,7 @@ type localSourceScope struct {
 }
 
 type localSourceScopeKey struct{}
+type localFolderScopeKey struct{}
 
 // WithLocalSourceScope ограничивает гостевое чтение текущими путями опубликованных источников.
 func WithLocalSourceScope(ctx context.Context, sources []source.Definition) context.Context {
@@ -37,10 +39,7 @@ func WithLocalSourceScope(ctx context.Context, sources []source.Definition) cont
 			continue
 		}
 		scope.sourceIDs = append(scope.sourceIDs, def.ID)
-		separator := string(filepath.Separator)
-		prefix := strings.TrimSuffix(root, separator)
-		// Диапазон с разделителем исключает соседние папки с общим началом имени.
-		lower, upper := prefix+separator, prefix+string(filepath.Separator+1)
+		lower, upper := localPathRange(root)
 		// Отдельные ветви для архивов используют индекс (source_id, archive).
 		if def.Kind == "files" {
 			choices = append(choices, `(b.source_id=? AND b.archive=?)`)
@@ -64,9 +63,43 @@ func WithLocalSourceScope(ctx context.Context, sources []source.Definition) cont
 	return context.WithValue(ctx, localSourceScopeKey{}, scope)
 }
 
+func localPathRange(root string) (string, string) {
+	separator := string(filepath.Separator)
+	prefix := strings.TrimSuffix(root, separator)
+	// Диапазон с разделителем исключает соседние папки с общим началом имени.
+	return prefix + separator, prefix + string(filepath.Separator+1)
+}
+
+const folderBookRange = ` FROM books WHERE source_id=? AND source_key>=? AND source_key<?`
+
+func folderBookRanges(sourceID, folder string) []any {
+	return []any{sourceID, "file:" + folder + "/", "file:" + folder + "0", sourceID, "zip:" + folder + "/", "zip:" + folder + "0"}
+}
+
+// WithLocalFolderScope сужает выборку до вложенной папки действующего источника.
+func WithLocalFolderScope(ctx context.Context, def source.Definition, folder string) (context.Context, error) {
+	if def.Kind != "files" || def.ID == "" || def.Path == "" {
+		return ctx, os.ErrInvalid
+	}
+	if err := source.ValidateINPXFolders([]string{folder}); err != nil {
+		return ctx, err
+	}
+	root, err := filepath.Abs(filepath.Join(def.Path, filepath.FromSlash(folder)))
+	if err != nil {
+		return ctx, err
+	}
+	lower, upper := localPathRange(root)
+	condition := ` AND b.rowid IN (SELECT rowid` + folderBookRange + ` UNION ALL SELECT rowid` + folderBookRange + `)
+		AND COALESCE(json_extract(b.location,'$.url'),'')=''
+		AND (b.archive>=? AND b.archive<? OR b.archive='' AND json_extract(b.location,'$.path')>=? AND json_extract(b.location,'$.path')<?)`
+	args := append(folderBookRanges(def.ID, folder), lower, upper, lower, upper)
+	return context.WithValue(ctx, localFolderScopeKey{}, localSourceScope{condition: condition, args: args}), nil
+}
+
 func restrictLocalBooks(ctx context.Context, query string, args []any) (string, []any) {
 	scope, _ := ctx.Value(localSourceScopeKey{}).(localSourceScope)
-	return query + scope.condition, append(args, scope.args...)
+	folder, _ := ctx.Value(localFolderScopeKey{}).(localSourceScope)
+	return query + scope.condition + folder.condition, append(append(args, scope.args...), folder.args...)
 }
 
 func indexLocalBookScope(ctx context.Context, query string) string {

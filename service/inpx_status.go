@@ -22,6 +22,7 @@ type SourceINPXView struct {
 type FolderINPXStatus struct {
 	ID    string       `json:"id"`
 	Path  string       `json:"path"`
+	Label string       `json:"label"`
 	Items []INPXStatus `json:"items"`
 }
 
@@ -84,7 +85,8 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 		return a.openMaintainedINPX(ctx, id, kind)
 	})
 	folders := make([]FolderINPXStatus, 0, len(def.INPXFolders))
-	for _, folder := range def.INPXFolders {
+	labels := source.INPXFolderLabels(def.INPXFolders)
+	for i, folder := range def.INPXFolders {
 		folderResult, checked := check.folders[folder]
 		if check.result == "offline" {
 			folderResult = "offline"
@@ -93,7 +95,7 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 		items := status(folderRoot, def.Enabled && def.Recursive, checked, true, folderResult, func(kind string) (*os.File, error) {
 			return a.openFolderINPX(ctx, def, folder, kind)
 		})
-		folders = append(folders, FolderINPXStatus{ID: source.StableKey(folder), Path: folder, Items: items})
+		folders = append(folders, FolderINPXStatus{ID: source.StableKey(folder), Path: folder, Label: labels[i], Items: items})
 	}
 	return SourceINPXView{MaintainINPX: def.MaintainINPX, Items: items, Folders: folders}, nil
 }
