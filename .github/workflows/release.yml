@@ -82,6 +82,46 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  windows-smoke:
+    needs: [metadata, desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: amd64
+            node-arch: x64
+          - runner: windows-2025
+            arch: '386'
+            node-arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+            node-arch: arm64
+    name: Windows release smoke ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+      RELEASE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          architecture: ${{ matrix['node-arch'] }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: foliowake-desktop
+          path: ${{ runner.temp }}/desktop
+      - run: npm --prefix web ci
+      - name: Open a book from the Windows release package
+        shell: pwsh
+        run: node web/e2e/windows-release.mjs (Join-Path $env:RUNNER_TEMP desktop) $env:RELEASE_VERSION $env:RELEASE_ARCH
+
   android:
     needs: metadata
     uses: ./.github/workflows/android-release.yml
@@ -98,7 +138,7 @@ jobs:
     uses: ./.github/workflows/synology-package.yml
 
   release:
-    needs: [metadata, checks, desktop, android, synology]
+    needs: [metadata, checks, desktop, windows-smoke, android, synology]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
