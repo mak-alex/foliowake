@@ -3369,9 +3369,15 @@ function paintNearbyProgress(section, job) {
 }
 function paintNearbyTransfer() {
   const job = nearbyJob();
+  const active = nearbyActive(job);
+  const summary = job ? `<p role="status">${esc(nearbyStatus(job))}</p>${job.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}` : "";
   const activity = document.getElementById("activity-nearby-transfer");
   if (activity) {
-    const markup = `<h3>${esc(nearbyTitle())}</h3>${job ? `<p>${esc(nearbyStatus(job))}</p>${nearbyProgressHTML(job)}` : ""}${btn("android-nearby", nearbyActive(job) ? tr("Открыть передачу", "Open transfer") : tr("Получить рядом", "Receive nearby"), "share", "outline small")}`;
+    const retry = job?.phase === "failed" && job.sending && job.source_book_id
+      ? btn("android-nearby", tr("Повторить отправку", "Retry sending"), "share", "outline small", `data-id="${esc(job.source_book_id)}"`)
+      : "";
+    const open = btn("android-nearby", active ? tr("Открыть передачу", "Open transfer") : tr("Получить рядом", "Receive nearby"), "share", "outline small");
+    const markup = `<h3>${esc(nearbyTitle())}</h3>${summary}${nearbyProgressHTML(job)}<div class="row wrap">${retry}${open}</div>`;
     if (activity.nearbyMarkup !== markup) {
       activity.nearbyMarkup = markup;
       activity.innerHTML = markup;
@@ -3380,13 +3386,11 @@ function paintNearbyTransfer() {
   }
   const panel = document.getElementById("nearby-transfer");
   if (!panel) return;
-  const active = nearbyActive(job);
   const key = JSON.stringify([job?.id, job?.phase, job?.title, job?.total, job?.qr, panel.nearbyAddresses]);
   if (panel.nearbyKey !== key) {
     panel.nearbyKey = key;
     const command = (name, label, style = "outline") => btn("android-nearby-control", label, "", style,
       `data-command="${name}"${active ? ` data-job="${esc(job.id)}"` : ""}`);
-    const summary = job ? `<p role="status">${esc(nearbyStatus(job))}</p>${job.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}` : "";
     if (active) {
       const qr = job.phase === "waiting" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(job.qr || "")
         ? `<img class="share-qr" src="${esc(job.qr)}" width="224" height="224" alt="${esc(tr("QR-код передачи книги", "Book transfer QR code"))}">

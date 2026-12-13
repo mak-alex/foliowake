@@ -5621,6 +5621,7 @@ test("browser-android-nearby QR, подтверждённые байты и от
   await page.addInitScript(() => { Object.hasOwn = undefined; });
   const address = "192.168.20.46";
   const link = "foliowake://transfer?test=one-time-invitation";
+  const retryLink = "foliowake://transfer?test=fresh-invitation";
   const qr = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a87sAAAAASUVORK5CYII=";
   const commands = [];
   const opened = [];
@@ -5637,7 +5638,9 @@ test("browser-android-nearby QR, подтверждённые байты и от
       const command = request.postDataJSON();
       commands.push(command);
       if (command.action === "host") {
-        job = command.book ? { id: "sender", phase: "waiting", sending: true, source_book_id: id, title, qr, link, bytes: 0, total }
+        const retry = job?.phase === "failed";
+        job = command.book ? { id: retry ? "sender-retry" : "sender", phase: "waiting", sending: true,
+          source_book_id: command.book, title, qr, link: retry ? retryLink : link, bytes: 0, total }
           : { id: "recipient", phase: "waiting", sending: false, qr, link, bytes: 0 };
       }
       else if (command.action === "cancel") job = { ...job, phase: "cancelled", qr: "", link: "" };
@@ -5673,6 +5676,18 @@ test("browser-android-nearby QR, подтверждённые байты и от
   await page.locator(".notification-button").tap();
   await page.locator("#activity-nearby-transfer").getByText(/^25%/).waitFor();
   await page.getByRole("button", { name: "Открыть передачу" }).tap();
+  await transfer.getByRole("button", { name: "Готово" }).tap();
+  const error = "Соединение для передачи книги прервалось.";
+  job = { ...job, phase: "failed", error };
+  await page.locator(".notification-button").tap();
+  const activity = page.locator("#activity-nearby-transfer");
+  await activity.getByRole("alert").filter({ hasText: error }).waitFor();
+  await activity.getByRole("button", { name: "Получить рядом" }).waitFor();
+  await activity.getByRole("button", { name: "Повторить отправку" }).tap();
+  assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
+  assert.equal(commands.length, 1);
+  await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
+  assert.equal(await transfer.getByRole("textbox", { name: "Одноразовое приглашение" }).inputValue(), retryLink);
   await transfer.getByRole("button", { name: "Отменить передачу" }).tap();
   await transfer.getByText("Передача отменена", { exact: true }).waitFor();
   assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
@@ -5696,7 +5711,8 @@ test("browser-android-nearby QR, подтверждённые байты и от
   await transfer.waitFor({ state: "hidden" });
   assert.deepEqual(opened.sort(), [["GET", `/api/v1/books/${id}`], ["POST", `/api/v1/books/${id}/open`]]);
   assert.deepEqual(commands, [
-    { action: "host", book: id, address }, { action: "cancel", job: "sender" },
+    { action: "host", book: id, address }, { action: "host", book: id, address },
+    { action: "cancel", job: "sender-retry" },
     { action: "host", book: "", address }, { action: "accept", job: "recipient" },
   ]);
 });
