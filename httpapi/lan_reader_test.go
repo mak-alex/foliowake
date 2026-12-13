@@ -136,6 +136,7 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"PATCH", "/api/v1/books/" + bookID + "/state"}, {"GET", "/api/v1/books/" + bookID + "/download"},
+		{"GET", "/api/v1/books/" + bookID + "/ocr"}, {"POST", "/api/v1/books/" + bookID + "/ocr"}, {"DELETE", "/api/v1/books/" + bookID + "/ocr"},
 		{"POST", "/api/v1/auth/login"}, {"POST", "/api/v1/auth/device-connect"}, {"GET", "/api/v1/auth/profile"},
 		{"POST", "/api/v1/imports/books"}, {"GET", "/api/v1/annotations"},
 		{"GET", "/api/v1/annotations/" + strings.Repeat("0", 32)}, {"PUT", "/api/v1/settings"}, {"GET", "/api/v1/jobs"},

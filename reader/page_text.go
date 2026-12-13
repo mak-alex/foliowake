@@ -13,6 +13,20 @@ const maxPageAnchorBytes = 512 << 10
 
 // PageText извлекает координаты независимо от очереди рендеринга и связывает их с каноническим текстом.
 func (m *Manager) PageText(ctx context.Context, id string, page int) (book.PageText, error) {
+	return m.pageText(ctx, id, page, "")
+}
+
+// EmbeddedPageText извлекает встроенный текст с координатами исходной страницы.
+func (m *Manager) EmbeddedPageText(ctx context.Context, id string, page int) (book.PageText, error) {
+	return m.pageText(ctx, id, page, "")
+}
+
+// PDFPageText добавляет координаты зафиксированной каталогом ревизии OCR.
+func (m *Manager) PDFPageText(ctx context.Context, id string, page int, revision string) (book.PageText, error) {
+	return m.pageText(ctx, id, page, revision)
+}
+
+func (m *Manager) pageText(ctx context.Context, id string, page int, revision string) (book.PageText, error) {
 	select {
 	case m.pageTextSlot <- struct{}{}:
 		defer func() { <-m.pageTextSlot }()
@@ -34,6 +48,15 @@ func (m *Manager) PageText(ctx context.Context, id string, page int) (book.PageT
 	layer, err := extractor.ExtractPageText(ctx, prepared.Path, page)
 	if ctx.Err() != nil {
 		return book.PageText{}, ctx.Err()
+	}
+	if revision != "" && session.Document.Format == "pdf" && len(layer.Words) == 0 {
+		recognized, found, loadErr := m.publishedOCRPage(ctx, session.Document, page, revision)
+		if loadErr != nil {
+			return book.PageText{}, loadErr
+		}
+		if found && len(recognized.Words) > 0 {
+			return recognized, nil
+		}
 	}
 	layer.Page, layer.Chapter = page, page-1
 	if err != nil {

@@ -119,6 +119,10 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 		authError(w, http.StatusForbidden, "device_profile", errors.New("двухфакторная защита доступна для учётных записей"))
 		return r, false
 	}
+	if strings.HasSuffix(pattern, "/ocr") && !secure {
+		authError(w, http.StatusForbidden, "ocr_requires_secure", errors.New("распознавание PDF доступно в защищённом подключении"))
+		return r, false
+	}
 	if pattern == releaseCheckRoute && (!identity.owner || !secure) {
 		authError(w, http.StatusForbidden, "release_check_owner", errors.New("проверка обновлений доступна владельцу в защищённом подключении"))
 		return r, false

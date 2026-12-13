@@ -22,6 +22,7 @@ var mobilePatterns = [...]string{
 	"GET /api/v1/reader/{session}/pages/{page}", "GET /api/v1/reader/{session}/pages/{page}/text",
 	"GET /api/v1/narration/voices", "POST /api/v1/reader/{session}/narration",
 	"GET /api/v1/reader/{session}/search", "POST /api/v1/reader/{session}/locate", "DELETE /api/v1/reader/{session}",
+	"GET /api/v1/books/{id}/ocr", "POST /api/v1/books/{id}/ocr", "DELETE /api/v1/books/{id}/ocr",
 	"GET /api/v1/books/{id}/annotations", "POST /api/v1/books/{id}/annotations",
 	"GET /api/v1/annotations", "GET /api/v1/annotations/export", "GET /api/v1/annotations/{id}", "PATCH /api/v1/annotations/{id}",
 	"PATCH /api/v1/annotations/{id}/position", "DELETE /api/v1/annotations/{id}",

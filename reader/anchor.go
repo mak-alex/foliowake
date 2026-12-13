@@ -3,6 +3,7 @@ package reader
 import (
 	"context"
 	"libreshelf/book"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,11 +16,39 @@ type AnnotationLocation struct {
 
 // LocateAnnotation переносит привязку между версиями только при единственном точном совпадении цитаты внутри блока.
 func LocateAnnotation(ctx context.Context, doc *book.Document, original book.Position) (AnnotationLocation, error) {
+	return locateAnnotation(ctx, doc, original, false)
+}
+
+// LocateAnnotationWithPDFOCR проверяет цитату OCR на исходной физической странице.
+func (m *Manager) LocateAnnotationWithPDFOCR(ctx context.Context, doc *book.Document, original book.Position, revision string) (AnnotationLocation, error) {
+	current, err := m.DocumentWithPDFOCR(ctx, doc, revision)
+	if err != nil {
+		return AnnotationLocation{}, err
+	}
+	chapter := original.Chapter
+	sameOCRPage := false
+	if doc.Format == "pdf" && original.ContentID != "" && original.ContentID == doc.ContentID &&
+		chapter >= 0 && chapter < len(doc.Chapters) && (original.Page == 0 || original.Page == chapter+1) &&
+		strings.TrimSpace(original.Quote) != "" && !hasChapterText(doc.Chapters[chapter]) {
+		sameOCRPage = hasChapterText(current.Chapters[chapter])
+		if !sameOCRPage {
+			// Повторное распознавание может не найти на странице ни одного слова.
+			_, sameOCRPage, err = m.publishedOCRPage(ctx, doc, chapter+1, revision)
+			if err != nil {
+				return AnnotationLocation{}, err
+			}
+		}
+	}
+	return locateAnnotation(ctx, current, original, sameOCRPage)
+}
+
+func locateAnnotation(ctx context.Context, doc *book.Document, original book.Position, sameOCRPage bool) (AnnotationLocation, error) {
 	if err := ctx.Err(); err != nil {
 		return AnnotationLocation{}, err
 	}
 	unresolved := AnnotationLocation{Status: "unresolved", Position: original}
-	if original.ContentID != "" && original.ContentID == doc.ContentID && validAnnotationPosition(doc, original) {
+	if original.ContentID != "" && original.ContentID == doc.ContentID && validAnnotationPosition(doc, original) &&
+		(!sameOCRPage || annotationQuoteAt(doc.Chapters[original.Chapter].Blocks, original)) {
 		if doc.Format == "pdf" && doc.Pages > 0 && original.Page == 0 {
 			original.Page = original.Chapter + 1
 		}
@@ -30,6 +59,9 @@ func LocateAnnotation(ctx context.Context, doc *book.Document, original book.Pos
 	}
 	located := unresolved
 	for chapter, section := range doc.Chapters {
+		if sameOCRPage && chapter != original.Chapter {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return AnnotationLocation{}, err
 		}
@@ -55,6 +87,16 @@ func LocateAnnotation(ctx context.Context, doc *book.Document, original book.Pos
 		}
 	}
 	return located, nil
+}
+
+func annotationQuoteAt(blocks []book.Block, p book.Position) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	text := []rune(blocks[p.Block].Text)
+	quote := []rune(p.Quote)
+	end := p.Offset + len(quote)
+	return end <= len(text) && slices.Equal(text[p.Offset:end], quote)
 }
 
 func validAnnotationPosition(doc *book.Document, p book.Position) bool {

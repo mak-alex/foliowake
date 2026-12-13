@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS text_archive_versions(source_id TEXT NOT NULL,path TE
 CREATE TABLE IF NOT EXISTS text_documents(
  book_id TEXT PRIMARY KEY REFERENCES books(id),source_version TEXT NOT NULL,archive_version TEXT NOT NULL,content_id TEXT NOT NULL,state TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pdf_ocr_publications(
+ book_id TEXT PRIMARY KEY REFERENCES text_documents(book_id) ON DELETE CASCADE,revision TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS text_parts(
  id INTEGER PRIMARY KEY,book_id TEXT NOT NULL REFERENCES text_documents(book_id) ON DELETE CASCADE,
  chapter INTEGER NOT NULL,block INTEGER NOT NULL,page INTEGER NOT NULL,offset INTEGER NOT NULL,body TEXT NOT NULL
@@ -50,6 +53,8 @@ type TextTarget struct {
 	TextEncoding   string
 	SourceVersion  string
 	ArchiveVersion string
+	OCRRevision    string
+	ocrContentID   string
 }
 
 // TextPart хранит ограниченный участок исходного блока с его смысловыми координатами.
@@ -127,8 +132,54 @@ func (s *Store) TextTargets(ctx context.Context, scope TextScope, ids, formats [
 	return out, rows.Err()
 }
 
+// PDFTextTarget фиксирует версию доступного PDF, включая уже проиндексированные книги.
+func (s *Store) PDFTextTarget(ctx context.Context, id string) (TextTarget, string, error) {
+	where, args, err := s.textScope(ctx, TextScope{}, []string{"pdf"}, true)
+	if err != nil {
+		return TextTarget{}, "", err
+	}
+	var location, indexedContent string
+	var target TextTarget
+	err = s.db.QueryRowContext(ctx, `SELECT b.id,b.location,b.format,b.text_encoding,`+textSourceVersion+
+		`,COALESCE(av.version,''),COALESCE(d.content_id,''),COALESCE(o.revision,'')`+currentTextDocuments+
+		` LEFT JOIN pdf_ocr_publications o ON o.book_id=d.book_id WHERE `+where+` AND b.id=?`, append(args, id)...).
+		Scan(&target.ID, &location, &target.Format, &target.TextEncoding, &target.SourceVersion, &target.ArchiveVersion, &indexedContent, &target.OCRRevision)
+	if err != nil {
+		return TextTarget{}, "", err
+	}
+	if err = json.Unmarshal([]byte(location), &target.Location); err != nil {
+		return TextTarget{}, "", err
+	}
+	target.ocrContentID = indexedContent
+	return target, indexedContent, nil
+}
+
+// PDFOCRRevision возвращает ревизию текущего PDF, доступного указанному профилю.
+func (s *Store) PDFOCRRevision(ctx context.Context, id, contentID string) (string, error) {
+	target, indexed, err := s.PDFTextTarget(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || contentID != indexed {
+		return "", err
+	}
+	return target.OCRRevision, nil
+}
+
 // SaveTextIndex заменяет индекс книги только при сохранении версии, взятой до разбора.
 func (s *Store) SaveTextIndex(ctx context.Context, target TextTarget, contentID string, parts []TextPart) (bool, error) {
+	return s.saveTextIndex(ctx, target, contentID, "", parts)
+}
+
+// SavePDFOCRIndex публикует ревизию распознавания и её текст одним коммитом.
+func (s *Store) SavePDFOCRIndex(ctx context.Context, target TextTarget, contentID, revision string, parts []TextPart) (bool, error) {
+	if revision == "" || len(parts) == 0 {
+		return false, errors.New("нет готового распознанного текста")
+	}
+	return s.saveTextIndex(ctx, target, contentID, revision, parts)
+}
+
+func (s *Store) saveTextIndex(ctx context.Context, target TextTarget, contentID, revision string, parts []TextPart) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -136,14 +187,16 @@ func (s *Store) SaveTextIndex(ctx context.Context, target TextTarget, contentID 
 		return false, err
 	}
 	defer tx.Rollback()
-	var version, archiveVersion string
-	err = tx.QueryRowContext(ctx, `SELECT `+textSourceVersion+`,COALESCE(av.version,'') FROM books b
-		LEFT JOIN text_archive_versions av ON av.source_id=b.source_id AND av.path=b.archive
-		WHERE b.id=? AND b.index_present=1 AND b.index_deleted=0 AND b.availability='present'`, target.ID).Scan(&version, &archiveVersion)
+	var version, archiveVersion, previousOCR, previousContent string
+	err = tx.QueryRowContext(ctx, `SELECT `+textSourceVersion+`,COALESCE(av.version,''),COALESCE(o.revision,''),COALESCE(d.content_id,'')`+
+		currentTextDocuments+` LEFT JOIN pdf_ocr_publications o ON o.book_id=d.book_id
+		WHERE b.id=? AND b.index_present=1 AND b.index_deleted=0 AND b.availability='present' AND `+bookVisibility,
+		target.ID, ProfileID(ctx)).Scan(&version, &archiveVersion, &previousOCR, &previousContent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil || version != target.SourceVersion || archiveVersion != target.ArchiveVersion {
+	if err != nil || version != target.SourceVersion || archiveVersion != target.ArchiveVersion ||
+		previousOCR != target.OCRRevision || previousOCR != "" && (revision == "" || previousContent != target.ocrContentID) {
 		return false, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM text_documents WHERE book_id=?`, target.ID); err != nil {
@@ -155,6 +208,11 @@ func (s *Store) SaveTextIndex(ctx context.Context, target TextTarget, contentID 
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO text_documents(book_id,source_version,archive_version,content_id,state) VALUES(?,?,?,?,?)`, target.ID, version, archiveVersion, contentID, state); err != nil {
 		return false, err
+	}
+	if revision != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO pdf_ocr_publications(book_id,revision) VALUES(?,?)`, target.ID, revision); err != nil {
+			return false, err
+		}
 	}
 	if len(parts) > 0 {
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO text_parts(book_id,chapter,block,page,offset,body) VALUES(?,?,?,?,?,?)`)

@@ -28,6 +28,7 @@ const (
 
 // Options ограничивает кэш и число одновременно удерживаемых документов.
 type Options struct {
+	PDFOCRDir     string
 	CacheDir      string
 	MaxFileBytes  int64
 	MaxCacheBytes int64
@@ -38,6 +39,7 @@ type Options struct {
 type Session struct {
 	ID        string
 	ProfileID string
+	BookID    string
 	Document  *book.Document
 	Path      string
 	Handler   format.Handler
@@ -85,6 +87,7 @@ type Manager struct {
 	prepareSlots  chan struct{}
 	renderSlots   chan struct{}
 	pageTextSlot  chan struct{}
+	ocrSlot       chan struct{}
 	openSlots     chan struct{}
 	inspectSlots  chan struct{}
 	metadataSlots chan struct{}
@@ -113,7 +116,7 @@ func New(registry *format.Registry, resolver source.Resolver, opts Options) (*Ma
 	return &Manager{registry: registry, resolver: resolver, options: opts,
 		sessions: map[string]*Session{}, leases: map[string]filePin{},
 		prepareSlots: make(chan struct{}, 3), renderSlots: make(chan struct{}, 2),
-		pageTextSlot: make(chan struct{}, 1), openSlots: make(chan struct{}, 1), inspectSlots: make(chan struct{}, 1),
+		pageTextSlot: make(chan struct{}, 1), ocrSlot: make(chan struct{}, 1), openSlots: make(chan struct{}, 1), inspectSlots: make(chan struct{}, 1),
 		metadataSlots: make(chan struct{}, 3)}, nil
 }
 
@@ -416,6 +419,11 @@ func (m *Manager) OpenWithTextEncoding(ctx context.Context, loc source.Locator, 
 
 // OpenForProfile создаёт отдельный сеанс владельца при совместном использовании документа в кэше.
 func (m *Manager) OpenForProfile(ctx context.Context, loc source.Locator, formatID, encoding, profile string) (*Session, error) {
+	return m.OpenForBook(ctx, loc, formatID, encoding, profile, "")
+}
+
+// OpenForBook связывает сеанс с конкретной записью каталога.
+func (m *Manager) OpenForBook(ctx context.Context, loc source.Locator, formatID, encoding, profile, bookID string) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -439,6 +447,7 @@ func (m *Manager) OpenForProfile(ctx context.Context, loc source.Locator, format
 		if session.Path == prepared.Path && session.encoding == encoding {
 			next := *session
 			next.ProfileID = profile
+			next.BookID = bookID
 			opened := m.newSessionLocked(next)
 			m.mu.Unlock()
 			return opened, nil
@@ -457,7 +466,7 @@ func (m *Manager) OpenForProfile(ctx context.Context, loc source.Locator, format
 	m.cacheMu.Lock()
 	m.mu.Lock()
 	pin := m.leases[prepared.Path]
-	session := m.newSessionLocked(Session{ProfileID: profile, Document: document, Path: prepared.Path, Handler: handler, fileBytes: pin.bytes, encoding: encoding})
+	session := m.newSessionLocked(Session{ProfileID: profile, BookID: bookID, Document: document, Path: prepared.Path, Handler: handler, fileBytes: pin.bytes, encoding: encoding})
 	m.mu.Unlock()
 	m.cacheMu.Unlock()
 	return session, nil

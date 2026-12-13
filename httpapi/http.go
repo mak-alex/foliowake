@@ -115,6 +115,9 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("POST /api/v1/books/{id}/text-encoding/preview", h.previewTextEncoding)
 	mux.HandleFunc("PUT /api/v1/books/{id}/text-encoding", h.setTextEncoding)
 	mux.HandleFunc("POST /api/v1/books/{id}/open", h.open)
+	mux.HandleFunc("GET /api/v1/books/{id}/ocr", h.pdfOCR)
+	mux.HandleFunc("POST /api/v1/books/{id}/ocr", h.pdfOCR)
+	mux.HandleFunc("DELETE /api/v1/books/{id}/ocr", h.pdfOCR)
 	mux.HandleFunc("GET /api/v1/reader/{session}/chapters/{index}", h.chapter)
 	mux.HandleFunc("GET /api/v1/narration/voices", h.narrationVoices)
 	mux.HandleFunc("POST /api/v1/reader/{session}/narration", h.synthesizeNarration)
@@ -607,6 +610,14 @@ func (h *handler) readerSession(r *http.Request) (*reader.Session, error) {
 	}
 	return session, err
 }
+
+func (h *handler) readerOCRRevision(r *http.Request, session *reader.Session) (string, error) {
+	if session.BookID == "" || session.Document.Format != "pdf" {
+		return "", nil
+	}
+	return h.app.Catalog.PDFOCRRevision(r.Context(), session.BookID, session.Document.ContentID)
+}
+
 func (h *handler) chapter(w http.ResponseWriter, r *http.Request) {
 	s, err := h.readerSession(r)
 	if err != nil {
@@ -651,7 +662,8 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 func (h *handler) pageText(w http.ResponseWriter, r *http.Request) {
-	if _, err := h.readerSession(r); err != nil {
+	session, err := h.readerSession(r)
+	if err != nil {
 		failure(w, err)
 		return
 	}
@@ -660,7 +672,15 @@ func (h *handler) pageText(w http.ResponseWriter, r *http.Request) {
 		failure(w, errors.New("ожидался положительный номер страницы"))
 		return
 	}
-	layer, err := h.app.Reader.PageText(r.Context(), r.PathValue("session"), page)
+	var revision string
+	if r.URL.Query().Get("ocr") == "true" {
+		revision, err = h.readerOCRRevision(r, session)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+	}
+	layer, err := h.app.Reader.PDFPageText(r.Context(), session.ID, page, revision)
 	result(w, layer, err)
 }
 func (h *handler) searchBook(w http.ResponseWriter, r *http.Request) {
@@ -671,7 +691,20 @@ func (h *handler) searchBook(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	h.noteSearchActivity(r, query.Get("q"))
-	items, total, err := reader.Search(r.Context(), s.Document, query.Get("q"), integer(query.Get("limit"), 100))
+	doc := s.Document
+	if query.Get("ocr") == "true" {
+		revision, err := h.readerOCRRevision(r, s)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		doc, err = h.app.Reader.DocumentWithPDFOCR(r.Context(), doc, revision)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+	}
+	items, total, err := reader.Search(r.Context(), doc, query.Get("q"), integer(query.Get("limit"), 100))
 	result(w, map[string]any{"items": items, "total": total}, err)
 }
 func (h *handler) annotations(w http.ResponseWriter, r *http.Request) {

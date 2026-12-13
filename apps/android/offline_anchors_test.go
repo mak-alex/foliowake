@@ -188,7 +188,7 @@ func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 	if opened.ContentID != localDoc.ContentID || opened.Position != localPosition {
 		t.Fatalf("читалка перескочила к первому повтору цитаты: %+v", opened)
 	}
-	if remote := s.remoteReader(t.Context(), opened.ID); remote.ID == "" || remote.ContentID != serverDoc.ContentID {
+	if remote := s.remoteReader(t.Context(), opened.ID, false); remote.ID == "" || remote.ContentID != serverDoc.ContentID {
 		t.Fatalf("серверная сессия не приняла доказанное соответствие: %+v", remote)
 	}
 	if doc, _, native := s.nativeReader(opened.ID); !native || doc.Document.ContentID != localDoc.ContentID {

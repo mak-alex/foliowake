@@ -32,6 +32,7 @@ type ReadingSession struct {
 	Pages            int               `json:"pages"`
 	Warnings         []string          `json:"warnings"`
 	ResolvedEncoding string            `json:"resolved_encoding,omitempty"`
+	OCRReady         bool              `json:"ocr_ready,omitempty"`
 	Position         book.Position     `json:"position"`
 }
 
@@ -58,7 +59,7 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 	if localOnly && record.Location.URL != "" {
 		return ReadingSession{}, errors.New("загрузите сетевую книгу на компьютере")
 	}
-	session, err := a.Reader.OpenForProfile(ctx, record.Location, record.Format, record.TextEncoding, catalog.ProfileID(ctx))
+	session, err := a.Reader.OpenForBook(ctx, record.Location, record.Format, record.TextEncoding, catalog.ProfileID(ctx), id)
 	if err != nil {
 		return ReadingSession{}, fmt.Errorf("не удалось открыть «%s»: %w", record.Metadata.Title, err)
 	}
@@ -81,7 +82,13 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 	if toc == nil {
 		toc = []book.TOCEntry{}
 	}
-	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata), Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages, Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding}, nil
+	var ocrReady bool
+	if doc.Format == "pdf" {
+		if revision, err := a.Catalog.PDFOCRRevision(ctx, id, doc.ContentID); err == nil {
+			ocrReady, _ = a.Reader.PDFOCRReady(ctx, doc.ContentID, revision)
+		}
+	}
+	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata), Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages, Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding, OCRReady: ocrReady}, nil
 }
 
 // EnrichBook извлекает сведения по явному действию, сохраняя ручные исправления.

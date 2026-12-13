@@ -259,18 +259,22 @@ func (w *output) Write(p []byte) (int, error) {
 	return int(remaining), format.ErrLimit
 }
 func (h *Handler) run(ctx context.Context, command string, args []string, limit int64) ([]byte, error) {
+	return runBoundedCommand(ctx, h.options.PDFTimeout, command, args, limit, nil)
+}
+
+func runBoundedCommand(ctx context.Context, timeout time.Duration, command string, args []string, limit int64, input io.Reader, env ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	processCtx, cancel := context.WithTimeout(ctx, h.options.PDFTimeout)
+	processCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stdout := &output{limit: limit, cancel: cancel}
 	stderr := &output{limit: 8192, discard: true}
 	cmd := exec.CommandContext(processCtx, command, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "LANG=C"), env...)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.Stdin = nil
+	cmd.Stdin = input
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {

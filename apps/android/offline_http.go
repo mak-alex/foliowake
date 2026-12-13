@@ -602,11 +602,13 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	nativePDF, pdf := opened.Handler.(*pdfandroid.Handler)
 	localText := pdf && nativePDF.SupportsLocalText(r.Context())
 	capabilities.Text = capabilities.Text || localText
-	if doc.Capabilities.Text && !doc.Capabilities.FixedLayout || s.pair.origin != nil && doc.Format == "pdf" && !b.Record.DeviceBook {
-		l.rememberRemoteReader(opened.ID, id, doc.ContentID)
+	pairedPDF := doc.Format == "pdf" && s.pair.origin != nil && validBookID(b.remoteID()) &&
+		(!b.Record.DeviceBook || b.ImportTarget == l.profileKey)
+	if doc.Capabilities.Text && !doc.Capabilities.FixedLayout || pairedPDF {
+		l.rememberRemoteReader(opened.ID, id, doc.ContentID, doc.Format == "pdf" && b.Record.DeviceBook)
 	}
 	if !localOnly && doc.Format == "pdf" && !b.Record.DeviceBook {
-		if upstream := s.remoteReader(r.Context(), opened.ID); upstream.ID != "" && upstream.Capabilities.Text {
+		if upstream := s.remoteReader(r.Context(), opened.ID, false); upstream.ID != "" && upstream.Capabilities.Text {
 			capabilities.Text = true
 			if len(upstream.TOC) > 0 {
 				toc = upstream.TOC
@@ -640,9 +642,13 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	nativePDF, pdf := opened.Handler.(*pdfandroid.Handler)
-	wantsText := r.PathValue("index") != "" || strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/text")
+	ocrRoute := r.Pattern == "GET /api/v1/reader/{session}/search" || r.Pattern == "GET /api/v1/reader/{session}/pages/{page}/text"
+	wantsText := r.PathValue("index") != "" || ocrRoute
+	if opened.Document.Format == "pdf" && ocrRoute && r.URL.Query().Get("ocr") == "true" && s.readRemotePDF(w, r, id, true, nil) {
+		return
+	}
 	localText := wantsText && pdf && nativePDF.SupportsLocalText(r.Context())
-	if !localText && opened.Document.Format == "pdf" && (r.PathValue("index") != "" || strings.HasSuffix(path, "/search") || strings.HasSuffix(path, "/text")) && s.readRemotePDF(w, r, id) {
+	if !localText && opened.Document.Format == "pdf" && wantsText && s.readRemotePDF(w, r, id, false, nil) {
 		return
 	}
 	switch {
@@ -702,11 +708,22 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 			offlineJSON(w, 200, map[string]any{"items": items, "total": total})
 			return
 		}
-	case strings.HasSuffix(path, "/locate"):
+	case r.Pattern == "POST /api/v1/reader/{session}/locate":
 		var pos book.Position
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&pos) == nil {
 			location, err := reader.LocateAnnotation(r.Context(), opened.Document, pos)
 			if err == nil {
+				if opened.Document.Format == "pdf" && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
+					needsOCR := location.Status == "unresolved"
+					if location.Status == "exact" && strings.TrimSpace(pos.Quote) != "" && len(opened.Document.Chapters[pos.Chapter].Blocks) == 0 {
+						// Пустая глава принимает нулевое смещение, не подтверждая цитату на странице.
+						layer, err := l.reader.PageText(r.Context(), id, pos.Chapter+1)
+						needsOCR = err == nil && len(layer.Words) == 0
+					}
+					if needsOCR && s.readRemotePDF(w, r, id, true, &pos) {
+						return
+					}
+				}
 				offlineJSON(w, 200, location)
 				return
 			}
