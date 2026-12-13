@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"libreshelf/book"
@@ -49,7 +50,23 @@ func TestOfflineAudiobookDownloadAndRestore(t *testing.T) {
 	}
 
 	owner := strings.Repeat("a", 43)
+	var stateMu sync.Mutex
+	var remote book.Position
+	writes := 0
+	reachable := true
+	albumRecord := func() map[string]any {
+		return map[string]any{
+			"id": albumID, "format": "audiobook", "size": album.Len(),
+			"state": map[string]any{"position": remote},
+		}
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		if !reachable {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -57,7 +74,17 @@ func TestOfflineAudiobookDownloadAndRestore(t *testing.T) {
 		case "/api/v1/books/" + soloID:
 			fmt.Fprintf(w, `{"id":%q,"format":"m4b","size":%d}`, soloID, len(m4b))
 		case "/api/v1/books/" + albumID:
-			fmt.Fprintf(w, `{"id":%q,"format":"audiobook","size":%d}`, albumID, album.Len())
+			json.NewEncoder(w).Encode(albumRecord())
+		case "/api/v1/books/" + albumID + "/state":
+			var patch localPatch
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.Position == nil ||
+				patch.Base != nil && *patch.Base != remote {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			writes++
+			remote = *patch.Position
+			json.NewEncoder(w).Encode(albumRecord())
 		case "/api/v1/books/" + soloID + "/download":
 			_, _ = w.Write(m4b)
 		case "/api/v1/books/" + albumID + "/download":
@@ -124,16 +151,29 @@ func TestOfflineAudiobookDownloadAndRestore(t *testing.T) {
 	if chapter < 1 || opened.Audio.Chapters[chapter].Track != 1 {
 		t.Fatalf("порядок глав альбома: %+v", opened.Audio.Chapters)
 	}
+	stateMu.Lock()
+	reachable = false
+	stateMu.Unlock()
 	request(http.MethodPatch, "/books/"+albumID+"/state",
 		fmt.Sprintf(`{"position":{"content_id":%q,"chapter":%d,"offset":1200,"fraction":0.75}}`, opened.ContentID, chapter), "", 200)
 
 	s.close()
-	server.Close()
 	s = start(pair)
 	open(soloID, "?device=true", 0, 1, "audio/mp4", m4b)
 	restored := open(albumID, "?device=true", 1, 2, "audio/mpeg", mp3)
 	if restored.Position.Chapter != chapter || restored.Position.Offset != 1200 || restored.Position.ContentID != opened.ContentID {
 		t.Fatalf("позиция после офлайн-перезапуска: %+v", restored.Position)
+	}
+	stateMu.Lock()
+	reachable = true
+	stateMu.Unlock()
+	s.syncOffline()
+	s.syncOffline()
+	stateMu.Lock()
+	syncedPosition, syncedWrites := remote, writes
+	stateMu.Unlock()
+	if syncedPosition != restored.Position || syncedWrites != 1 {
+		t.Fatalf("позиция на сервере: %+v, отправок: %d", syncedPosition, syncedWrites)
 	}
 	s.close()
 	pair.accountID = strings.Repeat("c", 32)
