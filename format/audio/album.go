@@ -112,8 +112,14 @@ func (a *Album) open(ctx context.Context, filename string, identity bool) (*book
 		} else if !strings.EqualFold(doc.Metadata.Narrator, details.narrator) {
 			uncertainNarrator = true
 		}
+		if len(manifest.Segments) != 0 {
+			continue
+		}
 		if len(details.chapters) == 0 {
 			details.chapters = []book.AudioChapter{{Title: title}}
+		}
+		if len(details.chapters) > a.options.MaxChapters-len(audio.Chapters) {
+			return nil, fmt.Errorf("%w: число глав аудиокниги", format.ErrLimit)
 		}
 		for _, chapter := range details.chapters {
 			chapter.Track = index

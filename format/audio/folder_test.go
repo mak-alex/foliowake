@@ -3,13 +3,16 @@ package audio
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"libreshelf/book"
 	"libreshelf/format"
 )
 
@@ -99,6 +102,68 @@ func TestFolderOrdersAndRejectsAmbiguousAlbums(t *testing.T) {
 		if _, err := PlanFolder(ctx, root, "", "invalid.m3u", limit); err == nil {
 			t.Fatalf("небезопасная ссылка принята: %q", ref)
 		}
+	}
+}
+
+func TestAlbumLimitsEmbeddedChaptersAndKeepsConfirmedCUE(t *testing.T) {
+	dir := t.TempDir()
+	raw, err := os.ReadFile("../../tests/testdata/audiobook-id3.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{
+		"01.mp3": raw,
+		"02.mp3": raw,
+		"chapters.cue": []byte("FILE \"01.mp3\" MP3\nTRACK 01 AUDIO\nTITLE \"First cue\"\nINDEX 01 00:00:00\n" +
+			"FILE \"02.mp3\" MP3\nTRACK 02 AUDIO\nTITLE \"Second cue\"\nINDEX 01 00:00:00\n"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	ctx := t.Context()
+	const limit = 1 << 20
+	build := func(playlist, path string) string {
+		t.Helper()
+		plan, err := PlanFolder(ctx, root, "Аудиокнига", playlist, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data bytes.Buffer
+		if err := WriteFolder(ctx, root, plan, &data, limit); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, path)
+		if err := os.WriteFile(file, data.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	album := build("", "embedded.audiobook")
+	if _, err := NewAlbum(format.Options{MaxChapters: 3}).Open(ctx, album); !errors.Is(err, format.ErrLimit) {
+		t.Fatalf("встроенные главы превысили лимит: %v", err)
+	}
+	standalone, err := NewMP3(format.Options{}).Open(ctx, filepath.Join(dir, "01.mp3"))
+	if err != nil || len(standalone.Audio.Chapters) != 2 {
+		t.Fatalf("ожидались две встроенные главы: %+v, %v", standalone, err)
+	}
+	want := append(slices.Clone(standalone.Audio.Chapters), standalone.Audio.Chapters...)
+	for i := 2; i < len(want); i++ {
+		want[i].Track = 1
+	}
+	embedded, err := NewAlbum(format.Options{MaxChapters: len(want)}).Open(ctx, album)
+	if err != nil || !slices.Equal(embedded.Audio.Chapters, want) {
+		t.Fatalf("при допустимом лимите изменилось встроенное оглавление: %+v, %v", embedded, err)
+	}
+	confirmed, err := NewAlbum(format.Options{MaxChapters: 2}).Open(ctx, build("chapters.cue", "confirmed.audiobook"))
+	if err != nil || !slices.Equal(confirmed.Audio.Chapters, []book.AudioChapter{{Title: "First cue"}, {Title: "Second cue", Track: 1}}) ||
+		confirmed.Metadata.DurationMS != embedded.Metadata.DurationMS || confirmed.Metadata.CoverID != standalone.Metadata.CoverID {
+		t.Fatalf("оглавление CUE, обложка или длительность потерялись: %+v, %v", confirmed, err)
 	}
 }
 
