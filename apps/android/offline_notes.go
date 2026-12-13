@@ -44,7 +44,8 @@ type localNoteChange struct {
 }
 
 type annotationPage struct {
-	Items []localAnnotation `json:"items"`
+	Items      []localAnnotation `json:"items"`
+	PendingIDs []string          `json:"pending_ids,omitempty"`
 }
 
 func localAnnotations(b localBook) []localAnnotation {
@@ -70,8 +71,9 @@ func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool
 		if r.Method == http.MethodPost {
 			return s.changeLocalNote(w, r, id, "")
 		}
-		if item.Record.DeviceBook || len(item.NoteChanges) != 0 || !s.online.Load() {
-			if item.AnchorEquivalence != nil && len(item.NoteChanges) == 0 && s.online.Load() {
+		pending, online := s.local.hasPendingNoteChanges(id), s.online.Load()
+		if item.Record.DeviceBook || pending || !online {
+			if item.AnchorEquivalence != nil && !pending && online {
 				s.saveBookNotes(r.Context(), item.remoteID())
 			}
 			s.listLocalNotes(w, r, id)
@@ -202,6 +204,33 @@ func (l *localLibrary) updateEquivalentNote(id string, serverNote *localAnnotati
 	return localAnnotation{}, false, nil
 }
 
+func (l *localLibrary) hasPendingNoteChanges(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.pendingNoteChangesLocked(id)) != 0
+}
+
+func (l *localLibrary) pendingNoteChangesLocked(id string) map[string]localNoteChange {
+	pending := map[string]localNoteChange{}
+	remoteID := ""
+	if selected, found := l.books[id]; found && (!selected.Record.DeviceBook || selected.ImportTarget == l.profileKey) {
+		remoteID = selected.remoteID()
+	}
+	// Правка может ожидать отправки на другой локальной копии той же книги.
+	for key, b := range l.books {
+		if id != "" && id != key && (remoteID == "" || b.remoteID() != remoteID ||
+			b.Record.DeviceBook && b.ImportTarget != l.profileKey) {
+			continue
+		}
+		for noteID, change := range b.NoteChanges {
+			if previous, ok := pending[noteID]; !ok || change.Revision > previous.Revision {
+				pending[noteID] = change
+			}
+		}
+	}
+	return pending
+}
+
 func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, id string) {
 	l := s.local
 	l.mu.Lock()
@@ -211,12 +240,19 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 		id = query.Get("book_id")
 	}
 	kind, term, tag := query.Get("kind"), strings.ToLower(query.Get("q")), strings.TrimSpace(query.Get("tag"))
+	var pending map[string]localNoteChange
+	if query.Get("notes_scope") == "device" || id != "" {
+		pending = l.pendingNoteChangesLocked(id)
+	}
 	items := []localAnnotation{}
 	for key, b := range l.books {
 		if id != "" && id != key {
 			continue
 		}
 		for _, note := range localAnnotations(b) {
+			if change, ok := pending[note.ID]; ok && (change.Delete || note.UpdatedAt != change.Revision) {
+				continue
+			}
 			if (kind == "" || note.Kind == kind) && (tag == "" || slices.ContainsFunc(note.Tags, func(value string) bool { return strings.EqualFold(tag, value) })) &&
 				strings.Contains(strings.ToLower(note.Title+" "+note.Text+" "+note.BookTitle+" "+strings.Join(note.Tags, " ")), term) {
 				items = append(items, note)
@@ -238,7 +274,7 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 		}
 		return
 	}
-	offlineJSON(w, 200, annotationPage{Items: items})
+	offlineJSON(w, 200, annotationPage{Items: items, PendingIDs: slices.Sorted(maps.Keys(pending))})
 }
 
 func localAnnotationMarkdown(r *http.Request, a localAnnotation, record localRecord) web.AnnotationMarkdown {
