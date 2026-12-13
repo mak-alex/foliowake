@@ -124,8 +124,19 @@ func (a *App) StartPDFOCR(ctx context.Context, id, contentID, language string) (
 	key := pdfOCRKey{catalog.ProfileID(ctx), id}
 	a.pdfOCR.mu.Lock()
 	defer a.pdfOCR.mu.Unlock()
-	if current, found := a.pdfOCRJobLocked(key, ""); found && pdfOCRActive(current) {
-		if a.pdfOCR.jobs[key].contentID != contentID {
+	for trackedKey, record := range a.pdfOCR.jobs {
+		current, err := a.Jobs.Get(record.id)
+		if err != nil {
+			delete(a.pdfOCR.jobs, trackedKey)
+			continue
+		}
+		if !pdfOCRActive(current) {
+			continue
+		}
+		if trackedKey != key {
+			return PDFOCRStatus{}, errors.New("на сервере уже распознаётся PDF. Дождитесь завершения и повторите запрос")
+		}
+		if record.contentID != contentID {
 			return PDFOCRStatus{}, errors.New("предыдущая версия PDF ещё распознаётся")
 		}
 		value.Job = &current
@@ -162,11 +173,6 @@ func (a *App) StartPDFOCR(ctx context.Context, id, contentID, language string) (
 	}
 	if a.pdfOCR.jobs == nil {
 		a.pdfOCR.jobs = make(map[pdfOCRKey]pdfOCRJob)
-	}
-	for old, record := range a.pdfOCR.jobs {
-		if _, err := a.Jobs.Get(record.id); err != nil {
-			delete(a.pdfOCR.jobs, old)
-		}
 	}
 	a.pdfOCR.jobs[key] = pdfOCRJob{contentID: contentID, id: job.ID}
 	value.Job = &job

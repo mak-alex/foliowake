@@ -31,11 +31,14 @@ func (ocrPDFTestHandler) Open(_ context.Context, path string) (*book.Document, e
 		return nil, err
 	}
 	return &book.Document{Format: "pdf", ContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(document)),
-		Capabilities: book.Capabilities{Text: true, FixedLayout: true}, Pages: 1,
-		Chapters: []book.Chapter{{Blocks: []book.Block{{Text: "Встроенный текст"}}}}}, nil
+		Capabilities: book.Capabilities{Text: true, FixedLayout: true}, Pages: 3,
+		Chapters: []book.Chapter{{Blocks: []book.Block{{Text: "Встроенный текст"}}}, {}, {}}}, nil
 }
 
-func (ocrPDFTestHandler) ExtractPageText(context.Context, string, int) (book.PageText, error) {
+func (ocrPDFTestHandler) ExtractPageText(_ context.Context, _ string, page int) (book.PageText, error) {
+	if page == 2 {
+		return book.PageText{}, nil
+	}
 	return book.PageText{Words: []book.PageTextWord{{Text: "Встроенный"}}}, nil
 }
 
@@ -52,8 +55,12 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 	sameVersion := atomic.Bool{}
 	sameVersion.Store(true)
 	ready := atomic.Bool{}
+	ambiguous := atomic.Bool{}
 	var jobs, cancelled, opens, explicitReads, locates atomic.Int32
 	ocrAnchor := book.Position{ContentID: contentID, Page: 1, Block: 1, Offset: 3, Quote: "Распознанный"}
+	firstWord := book.Position{ContentID: contentID, Chapter: 1, Page: 2, Quote: "Распознанный"}
+	movedWord := firstWord
+	movedWord.Offset = 4
 	remoteBook := "/api/v1/books/" + remoteID
 	remoteReader := "/api/v1/reader/remote-pdf-session"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,10 +109,18 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 		case remoteReader + "/locate":
 			var anchor book.Position
 			if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" ||
-				json.NewDecoder(r.Body).Decode(&anchor) != nil || anchor != ocrAnchor || !ready.Load() {
+				json.NewDecoder(r.Body).Decode(&anchor) != nil || (anchor != ocrAnchor && anchor != firstWord) || !ready.Load() {
 				t.Error("OCR получил неверную позицию или запрос до готовности")
 			}
 			locates.Add(1)
+			if anchor == firstWord {
+				if ambiguous.Load() {
+					offlineJSON(w, 200, reader.AnnotationLocation{Status: "unresolved", Position: anchor})
+					return
+				}
+				offlineJSON(w, 200, reader.AnnotationLocation{Status: "reattached", Position: movedWord})
+				return
+			}
 			offlineJSON(w, 200, reader.AnnotationLocation{Status: "exact", Position: anchor})
 		case remoteReader:
 			w.WriteHeader(http.StatusNoContent)
@@ -186,7 +201,11 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 		}
 		result := call(http.MethodPost, path+"/locate", string(body), 200)
 		var location reader.AnnotationLocation
-		if json.Unmarshal([]byte(result), &location) != nil || location.Status != status || location.Position != anchor {
+		expected := anchor
+		if status == "reattached" {
+			expected = movedWord
+		}
+		if json.Unmarshal([]byte(result), &location) != nil || location.Status != status || location.Position != expected {
 			t.Fatalf("позиция %s не восстановилась: %s", status, result)
 		}
 	}
@@ -207,6 +226,13 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 	}
 	ready.Store(true)
 	locate(path, ocrAnchor, "exact")
+	locate(path, firstWord, "reattached")
+	ambiguous.Store(true)
+	locate(path, firstWord, "unresolved")
+	bookmark := book.Position{ContentID: contentID, Chapter: 1, Page: 2}
+	locate(path, bookmark, "exact")
+	locate(path, book.Position{ContentID: contentID, Page: 1, Quote: "Встроенный"}, "exact")
+	locate(path, book.Position{ContentID: contentID, Chapter: 2, Page: 3, Quote: "Встроенный"}, "exact")
 	otherAnchor := ocrAnchor
 	otherAnchor.ContentID = otherVersion
 	locate(path, otherAnchor, "unresolved")
@@ -226,6 +252,7 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 
 	s.online.Store(false)
 	locate(path, ocrAnchor, "unresolved")
+	locate(path, firstWord, "exact")
 	embedded(path, "?ocr=true")
 	call(http.MethodGet, localBook+"/ocr"+statusQuery, "", 503)
 	s.online.Store(true)
@@ -246,7 +273,7 @@ func TestPairedPDFOCRUsesOnlyMatchingRemoteReader(t *testing.T) {
 	locate(otherProfile, ocrAnchor, "unresolved")
 	embedded(otherProfile, "?ocr=true")
 	call(http.MethodGet, localBook+"/ocr"+statusQuery, "", 404)
-	if opens.Load() != opened || locates.Load() != 1 {
+	if opens.Load() != opened || locates.Load() != 3 {
 		t.Fatal("локальный PDF связали с другим профилем или версией")
 	}
 }

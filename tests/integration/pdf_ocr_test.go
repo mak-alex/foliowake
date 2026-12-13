@@ -2,6 +2,9 @@ package integration
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"fmt"
 	"libreshelf/book"
 	"libreshelf/catalog"
 	"libreshelf/httpapi"
@@ -15,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -154,5 +158,60 @@ esac
 	original := apiRequest(t, handler, http.MethodGet, path+"/download", nil)
 	if original.Code != http.StatusOK || !bytes.Equal(raw, original.Body.Bytes()) {
 		t.Fatalf("исходный PDF был изменён или недоступен: HTTP %d", original.Code)
+	}
+}
+
+func TestPDFOCRReservesOneJobAcrossProfiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("тестовый Tesseract запускается через локальный shell")
+	}
+	tools := t.TempDir()
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(tools, "tesseract"), []byte("#!/bin/sh\nprintf 'rus\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := newApp(t, t.TempDir())
+	owner := t.Context()
+	member := catalog.WithProfile(owner, strings.Repeat("a", 32))
+	add := func(ctx context.Context, name string, data []byte) (string, string) {
+		t.Helper()
+		value, err := app.ImportBook(ctx, name, bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.ID, fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	}
+	firstBook, firstHash := add(owner, "shared.pdf", corpusPDF(true))
+	secondBook, secondHash := add(member, "member.pdf", corpusPDF(false))
+	for range app.Config().Indexing.Workers {
+		if _, err := app.Jobs.Submit("fixture", "Ожидание", "", func(ctx context.Context, _ *jobs.Progress) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := app.StartPDFOCR(owner, firstBook, firstHash, "ru")
+	if err != nil || first.Job == nil || first.Job.State != "queued" {
+		t.Fatalf("первое задание: %+v, %v", first, err)
+	}
+	if err := app.Jobs.Control(first.Job.ID, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := app.StartPDFOCR(owner, firstBook, firstHash, "ru")
+	if err != nil || repeated.Job == nil || repeated.Job.ID != first.Job.ID || repeated.Job.State != "paused" {
+		t.Fatalf("повтор потерял исходное задание: %+v, %v", repeated, err)
+	}
+	if other, err := app.StartPDFOCR(member, secondBook, secondHash, "ru"); err == nil || other.Job != nil || strings.Contains(err.Error(), first.Job.ID) {
+		t.Fatalf("второе задание заняло очередь или получило чужой идентификатор: %+v, %v", other, err)
+	}
+	if other, err := app.CancelPDFOCR(member, firstBook, firstHash); err != nil || other.Job != nil {
+		t.Fatalf("другой профиль получил чужое задание: %+v, %v", other, err)
+	}
+	if cancelled, err := app.CancelPDFOCR(owner, firstBook, firstHash); err != nil || cancelled.Job == nil || cancelled.Job.State != "cancelled" {
+		t.Fatalf("отмена не освободила очередь: %+v, %v", cancelled, err)
+	}
+	if second, err := app.StartPDFOCR(member, secondBook, secondHash, "ru"); err != nil || second.Job == nil || second.Job.State != "queued" {
+		t.Fatalf("повтор после освобождения очереди: %+v, %v", second, err)
 	}
 }

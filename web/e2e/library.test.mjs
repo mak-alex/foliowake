@@ -3142,12 +3142,22 @@ test("browser-pdf-ocr Запускает и возобновляет OCR, зат
   await card.press("Enter");
   await page.locator('button[data-action="reader-ocr"]').click();
   const ocr = page.locator("#reader-ocr");
-  await ocr.getByRole("combobox", { name: "Язык распознавания" }).selectOption("ru+en");
+  const language = ocr.getByRole("combobox", { name: "Язык распознавания" });
+  assert.equal(await language.inputValue(), "ru");
+  const reopenOCR = async () => {
+    await page.getByRole("button", { name: "Вернуться в библиотеку", exact: true }).click();
+    await card.press("Enter");
+    await page.locator('button[data-action="reader-ocr"]').click();
+  };
+  await language.selectOption("ru+en");
   await ocr.getByRole("button", { name: "Распознать скан" }).click();
   await ocr.getByText("1 / 2", { exact: true }).waitFor();
   await ocr.getByRole("button", { name: "Отменить распознавание" }).click();
   await ocr.getByText("Распознавание отменено", { exact: true }).waitFor();
   assert.equal(cancelled, true);
+  await reopenOCR();
+  await ocr.getByText("Распознавание отменено", { exact: true }).waitFor();
+  assert.equal(await language.inputValue(), "ru+en");
   await ocr.getByRole("button", { name: "Продолжить распознавание" }).click();
   await ocr.getByText("1 / 2", { exact: true }).waitFor();
   assert.deepEqual(starts, ["ru+en", "ru+en"]);
@@ -3159,7 +3169,7 @@ test("browser-pdf-ocr Запускает и возобновляет OCR, зат
   await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
   await page.locator(".pdf-word.pdf-search-hit").getByText("Маяк", { exact: true }).waitFor();
 
-  await ocr.getByRole("combobox", { name: "Язык распознавания" }).selectOption("ru");
+  await language.selectOption("ru");
   await ocr.getByRole("button", { name: "Распознать скан" }).click();
   await ocr.getByText("1 / 2", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Закладки и заметки", exact: true }).click();
@@ -3169,6 +3179,10 @@ test("browser-pdf-ocr Запускает и возобновляет OCR, зат
   await searchRefreshed;
   await ocr.waitFor({ state: "hidden" });
   assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+
+  languages.splice(0, languages.length, "en");
+  await reopenOCR();
+  assert.equal(await language.inputValue(), "en");
 
   guest = true;
   await page.route("**/api/v1/settings", async (route) => {

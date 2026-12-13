@@ -7692,9 +7692,13 @@ function showReaderSearch(r) {
   }
 }
 
+const readerOCRPreferenceKey = (r) => "libreshelf.ocrLanguage." + r.book.id;
+
 function readerOCRHTML(r) {
   if (!canRequestReaderOCR(r) || !r.ocr?.languages.length) return "";
   const { job, languages, ready } = r.ocr;
+  const saved = readLocalJSON(readerOCRPreferenceKey(r));
+  const selected = r.ocrLanguage || (saved?.content_id === r.session.content_id ? saved.language : "");
   const labels = {
     ru: tr("Русский", "Russian"), en: tr("Английский", "English"),
     "ru+en": tr("Русский и английский", "Russian and English"),
@@ -7711,7 +7715,7 @@ function readerOCRHTML(r) {
   return `<section id="reader-ocr" class="panel stack">
     ${status ? `<p role="status">${esc(status)}</p>` : ""}${progress}${job?.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}
     ${active ? btn("reader-ocr-cancel", tr("Отменить распознавание", "Cancel recognition"), "close", "small ghost", busy)
-      : field(tr("Язык распознавания", "Recognition language"), `<select id="reader-ocr-language" ${busy}>${languages.filter((value) => Object.hasOwn(labels, value)).map((value) => option(value, labels[value], r.ocrLanguage)).join("")}</select>`) +
+      : field(tr("Язык распознавания", "Recognition language"), `<select id="reader-ocr-language" ${busy}>${languages.filter((value) => Object.hasOwn(labels, value)).map((value) => option(value, labels[value], selected)).join("")}</select>`) +
         btn("reader-ocr-start", job && job.state !== "completed" ? tr("Продолжить распознавание", "Resume recognition") : tr("Распознать скан", "Recognize scanned pages"), "file", "small outline", busy)}
   </section>`;
 }
@@ -7734,6 +7738,12 @@ async function loadReaderOCR(r, method = "GET", language) {
     const body = method === "POST" ? { language, content_id: r.session.content_id } : undefined;
     const result = await api(path, { method, body, signal, reauthenticate: false, trackConnection: false });
     if (!current() || !Array.isArray(result?.languages)) return;
+    if (method === "POST" && result.job && result.languages.includes(language)) {
+      r.ocrLanguage = language;
+      try {
+        localStorage.setItem(readerOCRPreferenceKey(r), JSON.stringify({ content_id: r.session.content_id, language }));
+      } catch {}
+    }
     const previous = r.ocr;
     const wasReady = readerOCRReady(r);
     r.ocr = result;
@@ -10046,7 +10056,6 @@ async function action(name, el, event) {
     case "reader-ocr-start": {
       const language = document.getElementById("reader-ocr-language")?.value;
       if (!language) return;
-      S.reader.ocrLanguage = language;
       return loadReaderOCR(S.reader, "POST", language);
     }
     case "reader-ocr-cancel":

@@ -713,10 +713,16 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&pos) == nil {
 			location, err := reader.LocateAnnotation(r.Context(), opened.Document, pos)
 			if err == nil {
-				if location.Status == "unresolved" && opened.Document.Format == "pdf" &&
-					validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID &&
-					s.readRemotePDF(w, r, id, true, &pos) {
-					return
+				if opened.Document.Format == "pdf" && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
+					needsOCR := location.Status == "unresolved"
+					if location.Status == "exact" && strings.TrimSpace(pos.Quote) != "" && len(opened.Document.Chapters[pos.Chapter].Blocks) == 0 {
+						// Пустая глава принимает нулевое смещение, не подтверждая цитату на странице.
+						layer, err := l.reader.PageText(r.Context(), id, pos.Chapter+1)
+						needsOCR = err == nil && len(layer.Words) == 0
+					}
+					if needsOCR && s.readRemotePDF(w, r, id, true, &pos) {
+						return
+					}
 				}
 				offlineJSON(w, 200, location)
 				return

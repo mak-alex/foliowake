@@ -184,11 +184,16 @@ func (s *readerSession) readRemotePDF(w http.ResponseWriter, r *http.Request, lo
 		data, err := io.ReadAll(io.LimitReader(response.Body, maxRequestBody+1))
 		var location reader.AnnotationLocation
 		if err != nil || len(data) > maxRequestBody || json.Unmarshal(data, &location) != nil ||
-			location.Position.ContentID != remote.ContentID || location.Status != "exact" && location.Status != "reattached" {
+			location.Position.ContentID != remote.ContentID {
 			return false
 		}
-		offlineJSON(w, http.StatusOK, location)
-		return true
+		switch location.Status {
+		case "exact", "reattached", "unresolved":
+			offlineJSON(w, http.StatusOK, location)
+			return true
+		default:
+			return false
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = io.Copy(w, response.Body)
