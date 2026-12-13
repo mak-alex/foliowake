@@ -7571,7 +7571,7 @@ async function saveReaderPosition(keepalive = false) {
     return;
   }
   const storageKey = "libreshelf.pendingPosition." + r.book.id;
-  const draft = JSON.stringify({ position: payload, base: r.confirmedPosition, inflight: r.inflightPosition });
+  const draft = JSON.stringify({ position: payload, base: r.confirmedPosition, inflight: r.inflightPosition || payload });
   localStorage.setItem(storageKey, draft);
   if (r.positionUpdate) {
     if (keepalive) return;

@@ -167,10 +167,13 @@ test("browser-server-upgrade Обновление интерфейса ждёт 
   });
   const [saved] = await Promise.all([
     page.waitForRequest(movedPosition, phaseWait),
-    chapter.getByText(/Абзац 65\./).evaluate((paragraph) => paragraph.scrollIntoView({ block: "start" }), undefined, phaseWait)
-      .then(() => refresh.click(phaseWait)),
+    chapter.getByText(/Абзац 65\./).evaluate((paragraph) => paragraph.scrollIntoView({ block: "start" }), undefined, phaseWait),
   ]).catch((cause) => { throw new Error("Нет сохранения новой позиции перед обновлением", { cause }); });
   const position = saved.postDataJSON().position;
+  // Обновление повторно сохраняет ту же позицию, пока первый запрос ждёт ответа.
+  await refresh.click(phaseWait);
+  const storageKey = "libreshelf.pendingPosition." + book.id;
+  await page.waitForFunction((key) => Boolean(JSON.parse(localStorage.getItem(key))?.inflight), storageKey, phaseWait);
   assert.equal(await page.evaluate(() => window.rolloutInitialDocument), true, "ожидается подтверждение сохранения");
   const reloaded = page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame(), ...phaseWait });
   saveGate.resolve();
