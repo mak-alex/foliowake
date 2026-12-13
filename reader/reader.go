@@ -677,7 +677,11 @@ func (m *Manager) RenderPage(ctx context.Context, id string, page, dpi int) ([]b
 	if dpi < 72 || dpi > 240 {
 		dpi = 120
 	}
-	path := filepath.Join(m.options.CacheDir, fmt.Sprintf("page-%s-%d-%d.png", strings.TrimPrefix(session.Document.ContentID, "sha256:"), page, dpi))
+	prefix := "page"
+	if session.Document.Format == "pdf" {
+		prefix = "page-cropbox"
+	}
+	path := filepath.Join(m.options.CacheDir, fmt.Sprintf("%s-%s-%d-%d.png", prefix, strings.TrimPrefix(session.Document.ContentID, "sha256:"), page, dpi))
 	if data, ok, err := m.cachedPage(ctx, path); ok || err != nil {
 		return data, "image/png", err
 	}

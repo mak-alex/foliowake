@@ -337,13 +337,14 @@ func (b backupPayload) validate(ctx context.Context) error {
 	if err := b.Settings.Validate(); err != nil {
 		return err
 	}
-	books := make(map[string]bool, len(b.Catalog.Books))
+	books := make(map[string]string, len(b.Catalog.Books))
 	for _, record := range b.Catalog.Books {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		_, duplicate := books[record.ID]
 		if !backupID(record.ID) || record.SourceID == "" || record.Key == "" ||
-			record.ID != catalog.ID(record.SourceID, record.Key) || books[record.ID] ||
+			record.ID != catalog.ID(record.SourceID, record.Key) || duplicate ||
 			record.State.Rating < 0 || record.State.Rating > 5 || !backupPosition(record.State.Position) {
 			return errors.New("резервная копия содержит неверную книжную запись")
 		}
@@ -360,14 +361,16 @@ func (b backupPayload) validate(ctx context.Context) error {
 		default:
 			return errors.New("резервная копия содержит неверный статус чтения")
 		}
-		books[record.ID] = true
+		books[record.ID] = record.Format
 	}
 	notes := make(map[string]bool, len(b.Catalog.Annotations))
 	for _, note := range b.Catalog.Annotations {
-		if !backupID(note.ID) || notes[note.ID] || !books[note.BookID] ||
+		format, exists := books[note.BookID]
+		if !backupID(note.ID) || notes[note.ID] || !exists ||
 			len(note.Title) > 4096 || len(note.Text) > 1<<20 ||
 			note.Position.Page < 0 || note.Position.Chapter < 0 || note.Position.Block < 0 ||
-			note.Position.Fraction < 0 || note.Position.Fraction > 1 {
+			note.Position.Fraction < 0 || note.Position.Fraction > 1 ||
+			(note.Position.HasPageRegion() && (note.Kind != "note" || format != "pdf" || !note.Position.ValidPageRegion())) {
 			return errors.New("резервная копия содержит неверную заметку")
 		}
 		switch note.Kind {
@@ -393,14 +396,14 @@ func (b backupPayload) validate(ctx context.Context) error {
 	}
 	members := make(map[catalog.Membership]bool, len(b.Catalog.Members))
 	for _, member := range b.Catalog.Members {
-		if !books[member.BookID] || !collections[member.CollectionID] || members[member] {
+		if _, exists := books[member.BookID]; !exists || !collections[member.CollectionID] || members[member] {
 			return errors.New("резервная копия содержит неверную связь коллекции")
 		}
 		members[member] = true
 	}
 	covers := make(map[string]bool, len(b.Covers))
 	for _, cover := range b.Covers {
-		if !books[cover.BookID] || covers[cover.BookID] || cover.Source == "" || len(cover.Data) == 0 ||
+		if _, exists := books[cover.BookID]; !exists || covers[cover.BookID] || cover.Source == "" || len(cover.Data) == 0 ||
 			len(cover.Data) > maxBackupCoverBytes || http.DetectContentType(cover.Data) != cover.MIME {
 			return errors.New("резервная копия содержит неверную обложку")
 		}

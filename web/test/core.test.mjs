@@ -12,6 +12,15 @@ import {
   runeLength,
   utf16Offset,
 } from "../static/core.js";
+import { pdfPagePoint } from "../static/reading-layout.js";
+
+test("область PDF привязана к странице при любом повороте читалки", () => {
+  const bounds = { left: 30, top: 50, width: 400, height: 200 };
+  const coordinates = [[0, [.25, .125]], [90, [.125, .75]], [180, [.75, .875]], [270, [.875, .25]]];
+  for (const [rotation, expected] of coordinates)
+    assert.deepEqual(pdfPagePoint(bounds, rotation, 130, 75), expected);
+  assert.deepEqual(pdfPagePoint(bounds, 90, 500, 0), [0, 0]);
+});
 
 test("пользовательский текст не превращается в разметку", () => {
   assert.equal(

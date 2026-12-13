@@ -79,6 +79,12 @@ func (s *Store) UpdateAnnotation(ctx context.Context, id string, a Annotation) (
 // ErrAnnotationConflict означает, что заметка обновилась на другом устройстве.
 var ErrAnnotationConflict = errors.New("заметка уже изменена в другом сеансе")
 
+var errAnnotationRegion = errors.New("область заметки должна находиться на странице этой версии PDF")
+
+func validAnnotationRegion(a Annotation, format string) bool {
+	return !a.Position.HasPageRegion() || (a.Kind == "note" && format == "pdf" && a.Position.ValidPageRegion())
+}
+
 // UpdateAnnotationCompare сохраняет запись только для совпадающей версии синхронизации.
 func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annotation, base *int64) (Annotation, error) {
 	switch a.Kind {
@@ -97,9 +103,20 @@ func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annota
 		return a, err
 	}
 	tagData, _ := json.Marshal(tags)
-	p, _ := json.Marshal(a.Position)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	current, err := s.GetAnnotation(ctx, id)
+	if err != nil {
+		return a, err
+	}
+	// Старые клиенты правят комментарий, не передавая геометрию.
+	if current.Position.HasPageRegion() && !a.Position.HasPageRegion() {
+		a.Position = current.Position
+	}
+	if !validAnnotationRegion(a, current.BookFormat) {
+		return a, errAnnotationRegion
+	}
+	p, _ := json.Marshal(a.Position)
 	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET kind=?,title=?,text=?,color=?,tags=?,position=?,updated_at=MAX(updated_at+1,?)
 		WHERE id=? AND account_id=? AND (? IS NULL OR updated_at=?)`, a.Kind, a.Title, a.Text, a.Color,
 		string(tagData), string(p), time.Now().UnixMilli(), id, ProfileID(ctx), base, base)
@@ -110,7 +127,7 @@ func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annota
 	if err != nil {
 		return a, err
 	}
-	current, err := s.GetAnnotation(ctx, id)
+	current, err = s.GetAnnotation(ctx, id)
 	if err == nil && n == 0 {
 		err = ErrAnnotationConflict
 	}
@@ -128,6 +145,13 @@ func (s *Store) SetAnnotationPosition(ctx context.Context, id string, position b
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	current, err := s.GetAnnotation(ctx, id)
+	if err != nil {
+		return err
+	}
+	if current.Position.HasPageRegion() || position.HasPageRegion() {
+		return errAnnotationRegion
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET position=?,updated_at=MAX(updated_at+1,?) WHERE id=? AND account_id=?`, string(p), time.Now().UnixMilli(), id, ProfileID(ctx))
 	if err != nil {
 		return err
@@ -217,6 +241,9 @@ func (s *Store) AddAnnotation(ctx context.Context, id string, a Annotation) (Ann
 	r, err := s.Get(ctx, id)
 	if err != nil {
 		return a, err
+	}
+	if !validAnnotationRegion(a, r.Format) {
+		return a, errAnnotationRegion
 	}
 	if a.ID == "" {
 		a.ID = NewID()

@@ -108,6 +108,7 @@ export function annotationPosition(position = {}) {
     page: Math.max(0, Number(position.page) || 0),
     fraction: clamp(position.fraction, 0, 1),
     quote: String(position.quote || ""),
+    ...(position.region ? { region: position.region } : {}),
   };
 }
 export function defaultConfig() {

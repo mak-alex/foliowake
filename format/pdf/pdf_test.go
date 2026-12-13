@@ -147,7 +147,7 @@ func TestPDFTextCoordinatesMatchRotatedPNG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layer.Width != 400 || layer.Height != 300 || len(layer.Words) != 2 || layer.Words[0].Text != "Rotated" {
+	if layer.Width != 320 || layer.Height != 260 || image.Bounds().Dx() != 320 || image.Bounds().Dy() != 260 || len(layer.Words) != 2 || layer.Words[0].Text != "Rotated" {
 		t.Fatalf("геометрия повёрнутой страницы: %+v, PNG %v", layer, image.Bounds())
 	}
 	for _, word := range layer.Words {
