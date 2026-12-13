@@ -34,6 +34,8 @@ type ReadingSession struct {
 	ResolvedEncoding string            `json:"resolved_encoding,omitempty"`
 	OCRReady         bool              `json:"ocr_ready,omitempty"`
 	Position         book.Position     `json:"position"`
+
+	PDFAnnotationExport bool `json:"pdf_annotation_export,omitempty"`
 }
 
 // OpenBook открывает только выбранный ресурс независимо от очереди индексации.
@@ -88,7 +90,10 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 			ocrReady, _ = a.Reader.PDFOCRReady(ctx, doc.ContentID, revision)
 		}
 	}
-	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata), Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages, Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding, OCRReady: ocrReady}, nil
+	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata),
+		Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages,
+		Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding, OCRReady: ocrReady,
+		PDFAnnotationExport: doc.Format == "pdf" && !readOnly}, nil
 }
 
 // EnrichBook извлекает сведения по явному действию, сохраняя ручные исправления.

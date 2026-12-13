@@ -1,0 +1,54 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [-10 5 300 420] /CropBox [20 50 270 370] /Rotate 90 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R /Annots [9 0 R] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /CropBox [25 35 275 365] /Rotate 270 /Resources << /XObject << /Scan 8 0 R >> >> /Contents 7 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Length 98  >>
+stream
+BT /F1 14 Tf 55 315 Td (Marked phrase stays selectable) Tj 0 -21 Td (Unselected second line) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Length 33  >>
+stream
+q 200 0 0 280 50 55 cm /Scan Do Q
+endstream
+endobj
+8 0 obj
+<< /Length 241 /Type /XObject /Subtype /Image /Width 10 /Height 12 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode >>
+stream
+2d405366798c9fb2c5d83a4d60738699acbfd2e5475a6d8093a6b9ccdff254677a8da0b3c6d9ec376174879aadc0d3e631446e8194a7bacde0f33e517b8ea1b4c7daed384b5e889baec1d4e73245586b95a8bbcee1f43f526578a2b5c8dbee394c5f7285afc2d5e83346596c7f92bccfe22d405366798c9f>
+endstream
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [44 65 60 81] /F 4 /NM (original-mark) /Contents (Original source note) >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000183 00000 n 
+0000000301 00000 n 
+0000000445 00000 n 
+0000000515 00000 n 
+0000000664 00000 n 
+0000000748 00000 n 
+0000001160 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1296
+%%EOF

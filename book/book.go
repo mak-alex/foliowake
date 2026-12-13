@@ -129,8 +129,10 @@ func (p Position) HasPageRegion() bool { return p.Region != (PageRegion{}) }
 
 // ValidPageRegion допускает пустую область для текста и требует версию и физическую страницу для прямоугольника.
 func (p Position) ValidPageRegion() bool {
-	r := p.Region
 	return !p.HasPageRegion() || (p.ContentID != "" && p.Page > 0 && p.Chapter == p.Page-1 &&
-		p.Block == 0 && p.Offset == 0 && p.Quote == "" &&
-		r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.X+r.Width <= 1 && r.Y+r.Height <= 1)
+		p.Block == 0 && p.Offset == 0 && p.Quote == "" && p.Region.Valid())
+}
+
+func (r PageRegion) Valid() bool {
+	return r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.X+r.Width <= 1 && r.Y+r.Height <= 1
 }

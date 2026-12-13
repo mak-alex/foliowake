@@ -662,9 +662,9 @@ function abort(key) {
   return c.signal;
 }
 async function api(path, options = {}) {
-  const { method = "GET", body, signal, keepalive = false, activity, audio = false, anonymous = false } = options;
+  const { method = "GET", body, signal, keepalive = false, activity, audio = false, fileType, anonymous = false } = options;
   const rawBody = body instanceof FormData || body instanceof Blob;
-  const headers = { Accept: audio ? `${document.createElement("audio").canPlayType('audio/ogg; codecs="opus"') ? "audio/ogg, " : ""}audio/wav, application/json` : "application/json" };
+  const headers = { Accept: fileType ? `${fileType}, application/json` : audio ? `${document.createElement("audio").canPlayType('audio/ogg; codecs="opus"') ? "audio/ogg, " : ""}audio/wav, application/json` : "application/json" };
   if (activity) headers["X-LibreShelf-Activity"] = activity;
   if (authToken && !anonymous && !S.lanReader) headers.Authorization = "Bearer " + authToken;
   if (method !== "GET") {
@@ -705,6 +705,7 @@ async function api(path, options = {}) {
   if (response.status === 204 && !audio) return null;
   const type = response.headers.get("content-type") || "";
   if (audio && response.ok && type.startsWith("audio/")) return response.blob();
+  if (fileType && response.ok && type.split(";")[0] === fileType) return response;
   const value = type.includes("application/json")
     ? await response.json()
     : await response.text();
@@ -718,6 +719,7 @@ async function api(path, options = {}) {
     throw e;
   }
   if (audio) throw new Error(tr("Сервер не вернул аудио", "The server did not return audio"));
+  if (fileType) throw new Error(tr("Сервер не вернул запрошенный файл", "The server did not return the requested file"));
   if (method === "GET" && path === "/settings") {
     const access = response.headers.get("X-LibreShelf-Access");
     S.lanReader = !androidClient && access === "lan-reader";
@@ -7041,7 +7043,47 @@ function readerAside() {
           .map((a) => annotationHTML(a, true))
           .join("") ||
         `<div class="center muted" style="padding:35px 10px;font-size:12px;line-height:1.7">${icon(r.tab === "bookmark" ? "bookmark" : "notes")}<p style="margin-top:12px">${esc(r.tab === "bookmark" ? tr("Место, к которому хочется вернуться. Поставьте первую закладку.", "A place worth returning to. Add your first bookmark.") : tr("Выделите фрагмент или запишите мысль о прочитанном.", "Select a passage or capture a thought about your reading."))}</p></div>`
-  }${r.session.warnings?.length ? `<div class="info-box" style="font-size:11px">${icon("info")}<span>${r.session.warnings.map(esc).join("<br>")}</span></div>` : ""}</div><div class="reader-aside-foot">${btn(r.tab === "bookmark" ? "reader-bookmark" : "new-note", r.tab === "bookmark" ? tr("Добавить закладку", "Add bookmark") : tr("Новая заметка", "New note"), r.tab === "bookmark" ? "bookmark" : "edit", "outline wide")}</div></aside>`;
+  }${r.session.warnings?.length ? `<div class="info-box" style="font-size:11px">${icon("info")}<span>${r.session.warnings.map(esc).join("<br>")}</span></div>` : ""}</div><div class="reader-aside-foot">${btn(r.tab === "bookmark" ? "reader-bookmark" : "new-note", r.tab === "bookmark" ? tr("Добавить закладку", "Add bookmark") : tr("Новая заметка", "New note"), r.tab === "bookmark" ? "bookmark" : "edit", "outline wide")}${r.tab === "note" && canExportPDFAnnotations(r) ? btn("pdf-annotation-export", tr("Экспортировать PDF с пометками", "Export annotated PDF"), "download", "outline wide") : ""}</div></aside>`;
+}
+function canExportPDFAnnotations(r) {
+  return !androidClient && !S.lanReader && r?.session?.pdf_annotation_export && r.annotations.some(a => a.kind === "note" || a.kind === "highlight");
+}
+function exportPDFAnnotations() {
+  const r = S.reader;
+  if (!canExportPDFAnnotations(r)) return;
+  const profile = discoveryAccount();
+  const controller = new AbortController();
+  const rows = r.annotations.filter(a => a.kind === "note" || a.kind === "highlight");
+  showModal(
+    tr("Экспорт PDF с пометками", "Export annotated PDF"),
+    bookTitle(r.book),
+    `<fieldset class="stack"><legend>${esc(tr("Выберите заметки и выделения для отдельной копии", "Choose notes and highlights for a separate copy"))}</legend>${rows.map(a => {
+      const preview = (a.title || a.position?.quote || a.text || tr("Без названия", "Untitled")).slice(0, 160);
+      const page = a.position?.page || (Number.isInteger(a.position?.chapter) ? a.position.chapter + 1 : "");
+      return `<label class="check"><input type="checkbox" name="ids" value="${esc(a.id)}"><span>${esc(preview)}${page ? ` <small>· ${esc(tr("Страница", "Page"))} ${page}</small>` : ""}</span></label>`;
+    }).join("")}</fieldset><p role="status" id="pdf-annotation-export-status"></p>`,
+    async (form) => {
+      const ids = form.getAll("ids");
+      if (!ids.length || ids.length > 128) throw new Error(tr("Выберите от 1 до 128 аннотаций", "Select 1 to 128 annotations"));
+      const status = document.getElementById("pdf-annotation-export-status");
+      status.textContent = tr("Подготавливаем копию PDF…", "Preparing the PDF copy…");
+      try {
+        const response = await api(`/reader/${encodeURIComponent(r.session.id)}/annotations/pdf`, {
+          method: "POST", body: { ids }, signal: controller.signal, fileType: "application/pdf",
+        });
+        const file = await response.blob();
+        if (controller.signal.aborted || r !== S.reader || S.view !== "reader" || profile !== discoveryAccount()) return;
+        const disposition = response.headers.get("content-disposition") || "";
+        const encoded = disposition.match(/filename\*=utf-8''([^;]+)/i);
+        const name = encoded ? decodeURIComponent(encoded[1]) : disposition.match(/filename="?([^";]+)/i)?.[1];
+        saveDownload(file, name || "Foliowake.pdf");
+      } finally {
+        status.textContent = "";
+      }
+    },
+    tr("Скачать PDF", "Download PDF"),
+    { onCancel: () => controller.abort() },
+  );
 }
 function readerSearchHTML() {
   const r = S.reader;
@@ -9013,32 +9055,30 @@ function confirmAction(
     label,
   );
 }
-async function download(path, fetchFirst = false) {
+function saveDownload(file, name) {
+  const url = URL.createObjectURL(file);
+  clickDownload(url, name);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function clickDownload(href, name) {
   const a = document.createElement("a");
-  let objectURL;
-  if (authToken || fetchFirst) {
-    const response = await rawAPI("/api/v1" + path);
-    objectURL = URL.createObjectURL(await response.blob());
-    a.href = objectURL;
-    const disposition = response.headers.get("content-disposition") || "";
-    const match = disposition.match(/filename=\"?([^\";]+)/i);
-    a.download =
-      match?.[1] ||
-      "libreshelf-export." +
-        (path.includes("markdown")
-          ? "md"
-          : path.includes("json")
-            ? "json"
-            : "bin");
-  } else {
-    a.href = "/api/v1" + path;
-    a.download = "";
-  }
+  a.href = href;
+  a.download = name;
   a.rel = "noopener";
   document.body.append(a);
   a.click();
   a.remove();
-  if (objectURL) setTimeout(() => URL.revokeObjectURL(objectURL), 60000);
+}
+async function download(path, fetchFirst = false) {
+  if (!authToken && !fetchFirst) {
+    clickDownload("/api/v1" + path, "");
+    return;
+  }
+  const response = await rawAPI("/api/v1" + path);
+  const disposition = response.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="?([^";]+)/i);
+  const name = match?.[1] || "libreshelf-export." + (path.includes("markdown") ? "md" : path.includes("json") ? "json" : "bin");
+  saveDownload(await response.blob(), name);
 }
 function commandPalette() {
   const actions = [
@@ -10287,6 +10327,8 @@ async function action(name, el, event) {
         : gotoPage(S.reader.page);
     case "reader-focus":
       return toggleReaderFocus();
+    case "pdf-annotation-export":
+      return exportPDFAnnotations();
     case "reader-bookmark":
       S.reader.selection = null;
       return createAnnotation("bookmark");
