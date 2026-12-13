@@ -12,9 +12,9 @@ const previews = {
 };
 const media = new Set(Object.values(previews).flatMap(([poster, clip]) => [poster, clip]));
 const wikiPages = {
-  en: { guide: "EN-Home", installation: "EN-Installation" },
-  ru: { guide: "Home", installation: "Установка-и-первый-запуск" },
-  kk: { guide: "KK-Home", installation: "KK-Installation" },
+  en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android" },
+  ru: { guide: "Home", installation: "Установка-и-первый-запуск", desktop: "Библиотека-и-поиск", web: "Домашний-сервер", android: "Чтение-на-Android" },
+  kk: { guide: "KK-Home", installation: "KK-Installation", desktop: "KK-Library", web: "KK-Home-Server", android: "KK-Android" },
 };
 const roadmap = repository + "/issues/13";
 const arrows = {
@@ -45,6 +45,7 @@ function render(t, locale, release) {
     return `<article class="demo-card">
           <div class="demo-card-copy"><p class="eyebrow">${esc(demo.label)}</p>
             <h3>${esc(demo.title)}</h3><p>${esc(demo.description)}</p>
+            <a class="text-link" href="${wiki + encodeURIComponent(wikiPages[locale][type])}">${esc(demo.guide)}${icon("right")}</a>
           </div>
           <div class="demo-visual demo-visual-${type}">
             <img id="demo-${type}" src="${asset(poster)}" width="${width}" height="${height}" alt="${esc(demo.alt)}" loading="lazy" decoding="async">

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Foliowake · Ebook library, reader and text-to-speech",
-    "description": "Organize your ebook library, read and listen from the same position, and take books offline on Android. Available for desktop, web, and Android."
+    "title": "Foliowake · Offline ebook and comics reader",
+    "description": "Read EPUB, FB2, PDF, and comics on desktop or Android. Connect folders and ZIP + INPX collections, or host your library on Synology."
   },
   "nav": {
     "skip": "Skip to content",
@@ -12,45 +12,48 @@
     "repository": "GitHub repository"
   },
   "hero": {
-    "eyebrow": "Desktop · Web · Android",
-    "title": "Your library.",
-    "accent": "Read. Listen.",
-    "description": "Build a home library on your computer, open it in your browser, and take saved books with you on Android.",
+    "eyebrow": "Desktop · Android · Synology",
+    "title": "Your books.",
+    "accent": "Ready to read offline.",
+    "description": "Read EPUB, FB2, PDF, and comics on desktop or Android. Open existing folders and ZIP + INPX archives on your computer, or run your home library on Synology.",
     "download": "Download Foliowake",
     "showcase": "See it in action",
     "previewAlt": "Foliowake desktop library with book covers, filters, and details for the selected book"
   },
   "experiences": {
-    "title": "One library, three ways to use it",
-    "description": "See how the desktop app, browser, and Android fit into your reading routine.",
+    "title": "Start with the books you have",
+    "description": "Choose a local collection, a home server, or books already on your Android device.",
     "desktop": {
       "label": "Desktop",
-      "title": "Organize your books",
-      "description": "Add folders, ZIP archives, or INPX collections. Browse by author, genre, or series, and group books into regular or smart collections.",
+      "title": "Connect an existing collection",
+      "description": "Use your existing folders and ZIP + INPX archives as sources. Open books on demand and browse by author, genre, or series.",
       "alt": "Desktop catalog with book covers, filters, and a book details panel",
       "play": "Play desktop demo",
-      "stop": "Stop demo"
+      "stop": "Stop demo",
+      "guide": "Connect a library"
     },
     "web": {
       "label": "Browser",
-      "title": "Read and listen in the browser",
-      "description": "Open your home library in a browser. Follow the highlighted text during narration and keep notes and bookmarks in the reader.",
+      "title": "Open your home library in a browser",
+      "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network.",
       "alt": "Foliowake web reader with the current passage highlighted",
       "play": "Play browser demo",
-      "stop": "Stop demo"
+      "stop": "Stop demo",
+      "guide": "Set up a home server"
     },
     "android": {
       "label": "Android",
-      "title": "Take your books offline",
-      "description": "Import files from your phone or download books from your home library. Open saved books even in airplane mode.",
+      "title": "Read on Android in airplane mode",
+      "description": "Import books from your phone and read them offline. Connect a home server later to sync reading positions, notes, and collections.",
       "alt": "Android reader displaying a saved ebook and its reading progress",
       "play": "Play Android demo",
-      "stop": "Stop demo"
+      "stop": "Stop demo",
+      "guide": "Set up offline reading"
     }
   },
   "features": {
     "title": "Reading, offline access, and sync",
-    "description": "Open EPUB, FB2, MOBI, TXT, and PDF. Adjust the reading layout, add notes, and switch to an E‑Ink theme.",
+    "description": "Open EPUB, FB2, MOBI, PDF, CBR, and CBZ. Add notes, adjust typography, and choose a layout for your screen.",
     "reading": {
       "title": "One position for reading and listening",
       "description": "Switch between text and narration at the same spot in supported text formats. Choose a voice and playback speed."
