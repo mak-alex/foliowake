@@ -21,6 +21,7 @@ import (
 	"libreshelf/jobs"
 	"libreshelf/service"
 	"libreshelf/source"
+	"libreshelf/source/inpx"
 )
 
 func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
@@ -288,8 +289,13 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	comics := t.TempDir()
+	const folder = "Подборки/Первый том"
+	collectionFolder := filepath.Join(comics, filepath.FromSlash(folder))
+	if err := os.MkdirAll(collectionFolder, 0700); err != nil {
+		t.Fatal(err)
+	}
 	const filename = "Night Coast 007.cbr"
-	original := filepath.Join(comics, filename)
+	original := filepath.Join(collectionFolder, filename)
 	if err := os.WriteFile(original, archive, 0400); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +310,7 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
 		t.Fatalf("первичный обход CBR: %+v %v", done, err)
 	}
-	comicID := catalog.ID(comicSource.ID, "file:"+filename)
+	comicID := catalog.ID(comicSource.ID, "file:"+folder+"/"+filename)
 	secure(http.MethodPost, "/api/v1/books/"+comicID+"/open", owner, "", "{}", http.StatusOK)
 	before, err := app.Catalog.Get(ctx, comicID)
 	if err != nil || before.Format != "cbr" || before.Metadata.Series != "" || before.CoverSource != "embedded" {
@@ -362,4 +368,114 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	if unchanged, err := os.ReadFile(original); err != nil || !bytes.Equal(unchanged, archive) {
 		t.Fatalf("обход или ручная правка изменили оригинал CBR: %v", err)
 	}
+
+	folderRoute := "/api/v1/sources/" + comicSource.ID + "/inpx"
+	folderID := source.StableKey(folder)
+	folderDownload := folderRoute + "/comics?folder=" + folderID
+	const selectFolder = `{"maintain_inpx":false,"inpx_folders":["` + folder + `"]}`
+	for _, input := range []string{
+		`{"maintain_inpx":false,"inpx_folders":["../outside"]}`,
+		`{"maintain_inpx":false,"inpx_folders":["несуществующая папка"]}`,
+	} {
+		secure(http.MethodPut, folderRoute, owner, "", input, http.StatusBadRequest)
+	}
+	for _, token := range []string{device.Token, family.Token} {
+		secure(http.MethodPut, folderRoute, token, "", selectFolder, http.StatusForbidden)
+		secure(http.MethodGet, folderDownload, token, "", "", http.StatusForbidden)
+	}
+	secure(http.MethodPut, folderRoute, owner, "", selectFolder, http.StatusOK)
+	folderStatus := func() service.SourceINPXView {
+		t.Helper()
+		var view service.SourceINPXView
+		if err := json.Unmarshal(secure(http.MethodGet, folderRoute, owner, "", "", http.StatusOK), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	waitForFolder := func(state string) {
+		t.Helper()
+		timer := time.NewTimer(14 * time.Second)
+		defer timer.Stop()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			view := folderStatus()
+			if view.MaintainINPX || len(view.Items) != 2 || view.Items[1].State != "disabled" || len(view.Folders) != 1 ||
+				view.Folders[0].ID != folderID || view.Folders[0].Path != folder || len(view.Folders[0].Items) != 2 {
+				t.Fatalf("ошибка настройки отдельной подпапки: %+v", view)
+			}
+			if item := view.Folders[0].Items[1]; item.Kind == "comics" && item.State == state && item.PublishedAt > 0 {
+				return
+			}
+			select {
+			case <-timer.C:
+				t.Fatalf("состояние отдельного индекса не стало %s: %+v", state, view.Folders[0])
+			case <-tick.C:
+			}
+		}
+	}
+	waitForFolder("ready")
+	for _, invalid := range []string{"", source.StableKey("Другая папка"), folderID + "&folder=" + folderID} {
+		secure(http.MethodGet, folderRoute+"/comics?folder="+invalid, owner, "", "", http.StatusNotFound)
+	}
+	if list := secure(http.MethodGet, "/api/v1/sources", device.Token, "", "", http.StatusOK); bytes.Contains(list, []byte(folder)) {
+		t.Fatal("список источников раскрыл подпапку другому профилю")
+	}
+	index := filepath.Join(t.TempDir(), "folder.inpx")
+	indexBytes := secure(http.MethodGet, folderDownload, owner, "", "", http.StatusOK)
+	if err := os.WriteFile(index, indexBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries := 0
+	if err := inpx.New().Scan(ctx, source.Definition{Path: index, ArchiveRoot: collectionFolder}, func(entry source.Entry) error {
+		entries++
+		if entry.Format != "cbr" || entry.Location.Path != original || entry.Metadata.Title != edited.Metadata.Title || entry.Metadata.SeriesNumber != "7A" {
+			t.Fatalf("отдельный индекс изменил путь или не сохранил правку: %+v", entry)
+		}
+		return nil
+	}); err != nil || entries != 1 {
+		t.Fatalf("отдельный индекс должен содержать один выпуск: %d %v", entries, err)
+	}
+	offlineFolder := collectionFolder + "-offline"
+	if err := os.Rename(collectionFolder, offlineFolder); err != nil {
+		t.Fatal(err)
+	}
+	waitForFolder("offline")
+	if downloaded := secure(http.MethodGet, folderDownload, owner, "", "", http.StatusOK); !bytes.Equal(downloaded, indexBytes) {
+		t.Fatal("при отключении подпапки изменился последний рабочий индекс")
+	}
+	if err := os.Rename(offlineFolder, collectionFolder); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(collectionFolder, "Night Coast 008.cbr")
+	if err := os.WriteFile(second, archive, 0400); err != nil {
+		t.Fatal(err)
+	}
+	job, err = app.ScanSource(comicSource.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := app.Jobs.Wait(ctx, job.ID); err != nil || done.State != "completed" {
+		t.Fatalf("повторный обход CBR: %+v %v", done, err)
+	}
+	waitForFolder("ready")
+	if err := os.WriteFile(index, secure(http.MethodGet, folderDownload, owner, "", "", http.StatusOK), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var nextPaths []string
+	if err := inpx.New().Scan(ctx, source.Definition{Path: index, ArchiveRoot: collectionFolder}, func(entry source.Entry) error {
+		nextPaths = append(nextPaths, entry.Location.Path)
+		return nil
+	}); err != nil || !reflect.DeepEqual(nextPaths, []string{original, second}) {
+		t.Fatalf("после обхода отдельный индекс не добавил следующий выпуск: %v %v", nextPaths, err)
+	}
+	secure(http.MethodPut, folderRoute, owner, "", enable, http.StatusOK)
+	if view := folderStatus(); len(view.Folders) != 1 || view.Folders[0].ID != folderID {
+		t.Fatalf("старый запрос без списка потерял подпапку: %+v", view)
+	}
+	secure(http.MethodPut, folderRoute, owner, "", `{"maintain_inpx":false,"inpx_folders":[]}`, http.StatusOK)
+	if view := folderStatus(); len(view.Folders) != 0 {
+		t.Fatalf("пустой список не убрал подпапку: %+v", view)
+	}
+	secure(http.MethodGet, folderDownload, owner, "", "", http.StatusNotFound)
 }

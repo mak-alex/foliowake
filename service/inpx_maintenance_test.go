@@ -16,6 +16,55 @@ import (
 	"libreshelf/source/inpx"
 )
 
+func TestSelectINPXFolderRejectsAliasesOfActualSpelling(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const parent, decomposed, composed = "Comics", "Cafe\u0301", "Caf\u00e9"
+	if err := os.MkdirAll(filepath.Join(root, parent, decomposed), 0700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, parent))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("содержимое папки: %v, %v", entries, err)
+	}
+	actual := parent + "/" + entries[0].Name()
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetSourceINPXWithFolders(ctx, def.ID, false, []string{actual}); err != nil {
+		t.Fatal(err)
+	}
+	alternate := composed
+	if entries[0].Name() == composed {
+		alternate = decomposed
+	}
+	for _, alias := range []string{"COMICS/" + entries[0].Name(), parent + "/" + alternate} {
+		err := app.SetSourceINPXWithFolders(ctx, def.ID, false, []string{alias})
+		if !errors.Is(err, source.ErrINPXFolders) {
+			t.Errorf("другое написание %q принято: %v", alias, err)
+		}
+		aliasRoot := filepath.Join(root, filepath.FromSlash(alias))
+		if _, statErr := os.Stat(aliasRoot); statErr == nil {
+			if !errors.Is(err, errINPXFolderSpelling) {
+				t.Errorf("для %q нет подсказки о точном написании: %v", alias, err)
+			}
+			if publishErr := app.refreshINPXScope(ctx, def, aliasRoot, alias); !errors.Is(publishErr, errINPXFolderSpelling) {
+				t.Errorf("публикация приняла другое написание %q: %v", alias, publishErr)
+			}
+		}
+	}
+	saved, err := app.FindSource(def.ID)
+	if err != nil || len(saved.INPXFolders) != 1 || saved.INPXFolders[0] != actual {
+		t.Fatalf("после отказа изменился сохранённый путь: %v, %v", saved.INPXFolders, err)
+	}
+}
+
 func TestMaintainINPXRefreshesReadOnlyFolderThroughRestart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

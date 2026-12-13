@@ -10,7 +10,18 @@ import (
 
 // EnumerateINPX читает согласованную выборку физического каталога и сводит одну книгу по её местоположению.
 func (s *Store) EnumerateINPX(ctx context.Context, sourceID string, comics bool, yield func(source.Entry) error) error {
-	return s.enumerateINPX(ctx, sourceID, comics, bookVisibility, yield)
+	return s.enumerateINPX(ctx, sourceID, "", comics, bookVisibility, yield)
+}
+
+// EnumerateFolderINPX выбирает книги из вложенной папки действующего источника.
+func (s *Store) EnumerateFolderINPX(ctx context.Context, sourceID, folder string, comics bool, yield func(source.Entry) error) error {
+	if sourceID == "" {
+		return os.ErrInvalid
+	}
+	if err := source.ValidateINPXFolders([]string{folder}); err != nil {
+		return err
+	}
+	return s.enumerateINPX(ctx, sourceID, folder, comics, bookVisibility, yield)
 }
 
 // EnumeratePrivateINPX ограничивает экспорт собственными книгами проверенного профиля.
@@ -18,18 +29,31 @@ func (s *Store) EnumeratePrivateINPX(ctx context.Context, sourceID string, comic
 	if !ValidProfileID(ProfileID(ctx)) || sourceID == "" {
 		return os.ErrPermission
 	}
-	return s.enumerateINPX(ctx, sourceID, comics, `b.account_id=?`, yield)
+	return s.enumerateINPX(ctx, sourceID, "", comics, `b.account_id=?`, yield)
 }
 
-func (s *Store) enumerateINPX(ctx context.Context, sourceID string, comics bool, visibility string, yield func(source.Entry) error) error {
+func inpxExportQuery(profile, sourceID, folder string, comics bool, visibility string) (string, []any) {
+	from := "books"
+	var args []any
+	if folder != "" {
+		const folderRange = `SELECT * FROM books WHERE source_id=? AND source_key>=? AND source_key<?`
+		from = "(" + folderRange + " UNION ALL " + folderRange + ")"
+		// Граница диапазона следует сразу за '/', исключая соседние папки.
+		args = []any{sourceID, "file:" + folder + "/", "file:" + folder + "0", sourceID, "zip:" + folder + "/", "zip:" + folder + "0"}
+	}
 	query := `SELECT b.id,b.library_id,b.metadata,b.location,b.format,b.size,b.added_at
-		FROM books b WHERE ` + inpxExportRow("b") + ` AND ` + visibility + ` AND ` + inpxComicRow("b") + `=?`
-	args := []any{ProfileID(ctx), comics}
-	if sourceID != "" {
+		FROM ` + from + ` b WHERE ` + inpxExportRow("b") + ` AND ` + visibility + ` AND ` + inpxComicRow("b") + `=?`
+	args = append(args, profile, comics)
+	if folder == "" && sourceID != "" {
 		query += ` AND b.source_id=?`
 		args = append(args, sourceID)
 	}
 	query += ` ORDER BY b.archive,b.member,json_extract(b.location,'$.path'),` + inpxMetadataOrder("b") + `,b.id`
+	return query, args
+}
+
+func (s *Store) enumerateINPX(ctx context.Context, sourceID, folder string, comics bool, visibility string, yield func(source.Entry) error) error {
+	query, args := inpxExportQuery(ProfileID(ctx), sourceID, folder, comics, visibility)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err

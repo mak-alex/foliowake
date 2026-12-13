@@ -8775,10 +8775,24 @@ function bookMenu(id, anchor) {
     anchor,
   );
 }
-async function showSourceINPX(id) {
+async function withSourceINPXControls(form, action) {
+  const controls = form?.querySelectorAll(':is([data-action="source-inpx"], [data-action="source-inpx-setting"], [type="submit"]):enabled') || [];
+  for (const button of controls) button.disabled = true;
+  try {
+    return await action();
+  } finally {
+    for (const button of controls) button.disabled = false;
+  }
+}
+async function showSourceINPX(id, previousForm, keepDraft = true) {
   const source = S.sources.find((source) => source.id === id);
   if (!source?.inpx_access) return;
-  const { items, maintain_inpx } = await api(`/sources/${encodeURIComponent(id)}/inpx`);
+  const path = `/sources/${encodeURIComponent(id)}/inpx`;
+  const { items, maintain_inpx, folders } = await api(path);
+  if (previousForm && !previousForm.isConnected) return;
+  const previousField = previousForm?.elements.inpx_folders;
+  const canEditFolders = Array.isArray(folders);
+  const draft = canEditFolders && keepDraft && previousField && previousField.value !== previousField.defaultValue ? previousField.value : undefined;
   const autoUpdate = maintain_inpx ? tr("Выключить автообновление", "Turn off automatic updates") : tr("Включить автообновление", "Turn on automatic updates");
   const labels = {
     pending: tr("Ожидает обновления", "Waiting for an update"),
@@ -8787,14 +8801,36 @@ async function showSourceINPX(id) {
     disabled: tr("Автообновление выключено", "Automatic updates off"),
     error: tr("Ошибка обновления. Проверьте журнал сервера.", "Update failed. Check the server log."),
   };
-  showModal(tr("Индексы INPX", "INPX indexes"), source.name,
-    `<div class="stack">${items.map((item) => `<div class="row between wrap"><div>
+  const indexRows = (entries, folder) => entries.map((item) => {
+    const label = item.kind === "books" ? tr("Скачать индекс книг", "Download book index") : tr("Скачать индекс комиксов", "Download comics index");
+    const folderAttrs = folder ? ` data-folder="${esc(folder.id)}" aria-label="${esc(label + " · " + folder.path)}"` : "";
+    return `<div class="row between wrap"><div>
       <strong>${esc(item.kind)}.inpx</strong><p>${esc(labels[item.state] || labels.pending)}</p>
       ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(S.config.appearance.language))}</small>` : ""}</div>
-      ${item.published_at ? btn("download-inpx", item.kind === "books" ? tr("Скачать индекс книг", "Download book index") : tr("Скачать индекс комиксов", "Download comics index"), "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"`) : ""}</div>`).join("")}
-      <div class="row wrap">${btn("source-inpx", tr("Обновить статус", "Refresh status"), "refresh", "outline", `data-id="${esc(id)}"`)}
-      ${btn("source-inpx-setting", autoUpdate, "", "outline", `data-id="${esc(id)}" data-maintain="${!maintain_inpx}"`)}</div></div>`,
-    null, undefined, { cancelText: tr("Закрыть", "Close") });
+      ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
+  }).join("");
+  const grouped = (folders || []).map((folder) => `<div class="stack" role="group" aria-label="${esc(folder.path)}"><strong>${esc(folder.path)}</strong>${indexRows(folder.items, folder)}</div>`).join("");
+  const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders"))}</summary>
+    ${field(tr("Папки для отдельных индексов", "Folders for separate indexes"),
+      `<textarea name="inpx_folders" rows="3" spellcheck="false">${esc(folders.map((folder) => folder.path).join("\n"))}</textarea>`,
+      tr("Укажите по одному пути относительно источника на строку. Сохраните точное написание названий папок.", "Enter one path relative to the source per line. Use the exact folder names."))}
+    </details>` : "";
+  showModal(tr("Индексы INPX", "INPX indexes"), source.name,
+    `<div class="stack">
+      <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source"))}">
+        ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source"))}</strong>` : ""}
+        ${indexRows(items)}
+        ${btn("source-inpx-setting", autoUpdate, "", "outline", `data-id="${esc(id)}" data-maintain="${!maintain_inpx}"`)}
+      </div>
+      ${grouped}${editor}
+      ${btn("source-inpx", tr("Обновить статус", "Refresh status"), "refresh", "outline", `data-id="${esc(id)}"`)}
+    </div>`,
+    canEditFolders ? (data, form) => withSourceINPXControls(form, async () => {
+      const inpx_folders = data.get("inpx_folders").split(/\r?\n/).filter(Boolean);
+      await api(path, { method: "PUT", body: { maintain_inpx, inpx_folders } });
+      await showSourceINPX(id, form, false);
+    }) : null, tr("Сохранить папки", "Save folders"), { cancelText: tr("Закрыть", "Close") });
+  if (draft !== undefined) document.getElementById("modal-form").elements.inpx_folders.value = draft;
 }
 function sourceMenu(id, anchor) {
   const s = S.sources.find((x) => x.id === id);
@@ -9563,26 +9599,24 @@ async function action(name, el, event) {
       return;
     }
     case "source-inpx":
-      return showSourceINPX(id);
+      return withSourceINPXControls(el.form, () => showSourceINPX(id, el.form));
     case "source-inpx-setting": {
       const source = S.sources.find((source) => source.id === id);
       if (!source?.inpx_access) return;
-      el.disabled = true;
-      try {
+      return withSourceINPXControls(el.form, async () => {
         const saved = await api(`/sources/${encodeURIComponent(id)}/inpx`, {
           method: "PUT", body: { maintain_inpx: el.dataset.maintain === "true" },
         });
         source.maintain_inpx = saved.maintain_inpx;
-        return await showSourceINPX(id);
-      } finally {
-        el.disabled = false;
-      }
+        return showSourceINPX(id, el.form);
+      });
     }
     case "download-inpx": {
       const kind = el.dataset.kind;
       if (kind !== "books" && kind !== "comics") return;
       const path = id ? `/sources/${encodeURIComponent(id)}/inpx` : "/profile/inpx";
-      return download(`${path}/${kind}`, !id);
+      const folder = id && el.dataset.folder ? `?folder=${encodeURIComponent(el.dataset.folder)}` : "";
+      return download(`${path}/${kind}${folder}`, !id);
     }
     case "scan-source":
       return startScan(id);

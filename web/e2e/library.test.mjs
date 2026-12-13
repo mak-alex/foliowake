@@ -2249,11 +2249,19 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
-test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 45000 }, async (t) => {
+test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const folder = join(temp, "Папка INPX");
   await mkdir(folder);
   await writeFile(join(folder, "Книга.txt"), "Текст книги для индекса.");
+  const separateFolders = ["Bubble", " Star Wars & Comics/Canon"];
+  const issues = ["Звёздный маяк #001.cbz", "Лунные карты #002.cbz"];
+  for (const subfolder of separateFolders) await mkdir(join(folder, subfolder), { recursive: true });
+  await runCLI("python3", ["-c", `import base64, sys, zipfile
+for filename in sys.argv[1:]:
+    with zipfile.ZipFile(filename, "w") as archive:
+        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQ4cAAAAASUVORK5CYII="))`,
+    ...separateFolders.map((name, i) => join(folder, name, issues[i]))]);
   const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
     headers: { "X-LibreShelf-Client": "test" },
     data: { id: "folder-inpx", kind: "files", name: "INPX источник", path: folder, enabled: true },
@@ -2265,16 +2273,21 @@ test("browser-inpx-owner Владелец включает, исправляет
   });
   assert.ok(scan.ok());
   const statusURL = new URL("/api/v1/sources/folder-inpx/inpx", page.url()).href;
-  async function waitForIndexes(state) {
-    const deadline = Date.now() + 10000;
+  async function waitForIndexes(state, expectedFolders = []) {
+    // Фоновая публикация ждёт до 8 секунд после действий в библиотеке и проверяет каталог каждые 3 секунды.
+    const deadline = Date.now() + 15000;
+    let status;
     while (Date.now() < deadline) {
       const response = await page.request.get(statusURL);
       assert.ok(response.ok());
-      const { items } = await response.json();
-      if (items.length === 2 && items.every((index) => index.state === state)) return;
+      status = await response.json();
+      const { items, folders } = status;
+      const isCurrent = (entries) => entries.length === 2 && entries.every((index) => index.state === state);
+      if (isCurrent(items) && folders.length === expectedFolders.length &&
+          folders.every((entry) => expectedFolders.includes(entry.path) && isCurrent(entry.items))) return folders;
       await delay(100);
     }
-    assert.fail(`Индексы не перешли в состояние ${state}`);
+    assert.fail(`Индексы не перешли в состояние ${state}: ${JSON.stringify(status)}`);
   }
   await waitForIndexes("disabled");
   await drawerToggle(page).click();
@@ -2304,6 +2317,42 @@ test("browser-inpx-owner Владелец включает, исправляет
   await protectedINPX.click();
   await enable.click();
   await disable.waitFor();
+  await waitForIndexes("ready");
+
+  await dialog.getByText("Отдельные индексы для папок", { exact: true }).click();
+  const foldersField = dialog.locator('textarea[name="inpx_folders"]');
+  const saveFolders = dialog.getByRole("button", { name: "Сохранить папки", exact: true });
+  await foldersField.fill("../другая папка");
+  await saveFolders.click();
+  await dialog.locator("#modal-error").waitFor({ state: "visible" });
+  assert.equal(await foldersField.inputValue(), "../другая папка");
+  await foldersField.fill(separateFolders.join("\n"));
+  await saveFolders.click();
+  const group = dialog.getByRole("group", { name: separateFolders[1], exact: true });
+  await group.waitFor();
+  const publications = await waitForIndexes("ready", separateFolders);
+  await disable.click();
+  await enable.waitFor();
+  assert.equal(await foldersField.inputValue(), separateFolders.join("\n"));
+  await group.getByText("Готов", { exact: true }).first().waitFor();
+  const [folderDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    group.getByRole("button", { name: "Скачать индекс комиксов · " + separateFolders[1], exact: true }).click(),
+  ]);
+  const destination = publications.find((publication) => publication.path === separateFolders[1]);
+  assert.equal(new URL(folderDownload.url()).searchParams.get("folder"), destination.id);
+  const branchIndex = join(temp, "subfolder-comics.inpx"), branchCatalog = join(temp, "subfolder-roundtrip");
+  await writeFile(branchIndex, await readFile(await folderDownload.path()));
+  await runCLI(binary, ["import", "--data", branchCatalog, "--kind", "inpx", "--path", branchIndex, "--archive-root", join(folder, separateFolders[1])]);
+  const branchRows = JSON.parse((await runCLI(binary, ["list", "--data", branchCatalog])).stdout).items;
+  assert.equal(branchRows.length, 1);
+  assert.equal(branchRows[0].location.path, join(folder, separateFolders[1], issues[1]));
+
+  await enable.click();
+  await disable.waitFor();
+  await foldersField.fill("");
+  await saveFolders.click();
+  await group.waitFor({ state: "detached" });
   await waitForIndexes("ready");
 
   await page.keyboard.press("Escape");
