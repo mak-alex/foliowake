@@ -88,6 +88,8 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 	}
 	if auth.AllowRemote && bearer && len(auth.Token) >= 24 && subtle.ConstantTimeCompare([]byte(token), []byte(auth.Token)) == 1 {
 		identity.owner = true
+	} else if pattern == audioTrackRoute && auth.AllowRemote && r.Header.Get("Authorization") == "" && h.ownerAudioAllowed(r, auth.Token) {
+		identity.owner = true
 	} else if token != "" && secure {
 		p, err := h.app.Catalog.SessionProfile(r.Context(), token)
 		if err == nil {

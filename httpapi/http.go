@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,7 @@ func NewMobile(app *service.App, token string) http.Handler {
 }
 
 func newHandler(app *service.App, auth func() config.Server, mobile, desktop bool, checkRelease releaseChecker) http.Handler {
-	h := &handler{app: app, auth: auth, mobile: mobile, desktop: desktop, checkRelease: checkRelease}
+	h := &handler{app: app, auth: auth, mobile: mobile, desktop: desktop, checkRelease: checkRelease, audioCookieKey: rand.Text()}
 	mux := http.NewServeMux()
 	h.registerAuth(mux)
 	mux.HandleFunc("GET /api/v1/profile/inpx/{kind}", h.downloadProfileINPX)
@@ -122,7 +123,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("GET /api/v1/narration/voices", h.narrationVoices)
 	mux.HandleFunc("POST /api/v1/reader/{session}/narration", h.synthesizeNarration)
 	mux.HandleFunc("GET /api/v1/reader/{session}/resources/{resource}", h.resource)
-	mux.HandleFunc("GET /api/v1/reader/{session}/audio/{track}", h.audioTrack)
+	mux.HandleFunc(audioTrackRoute, h.audioTrack)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}", h.page)
 	mux.HandleFunc("GET /api/v1/reader/{session}/pages/{page}/text", h.pageText)
 	mux.HandleFunc("GET /api/v1/reader/{session}/search", h.searchBook)
@@ -231,6 +232,7 @@ type handler struct {
 	auth           func() config.Server
 	mobile         bool
 	desktop        bool
+	audioCookieKey string
 	throttle       profileThrottle
 	checkRelease   releaseChecker
 	releaseCheckMu sync.Mutex
@@ -590,12 +592,14 @@ func (h *handler) enrichBook(w http.ResponseWriter, r *http.Request) {
 }
 func (h *handler) open(w http.ResponseWriter, r *http.Request) {
 	h.app.MarkArchiveActivity()
+	open := h.app.OpenBook
 	if h.mobile {
-		value, err := h.app.OpenLocalBook(r.Context(), r.PathValue("id"))
-		result(w, value, err)
-		return
+		open = h.app.OpenLocalBook
 	}
-	value, err := h.app.OpenBook(r.Context(), r.PathValue("id"))
+	value, err := open(r.Context(), r.PathValue("id"))
+	if err == nil && value.Audio != nil {
+		h.setOwnerAudioCookie(w, r, value.ID)
+	}
 	result(w, value, err)
 }
 func (h *handler) download(w http.ResponseWriter, r *http.Request) {
