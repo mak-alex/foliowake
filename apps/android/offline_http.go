@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -619,9 +620,13 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	if toc == nil {
 		toc = []book.TOCEntry{}
 	}
-	offlineJSON(w, 200, map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
+	result := map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
 		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
-		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText})
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText}
+	if doc.Audio != nil {
+		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
+	}
+	offlineJSON(w, 200, result)
 	return true
 }
 
@@ -652,6 +657,17 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Pattern == audioTrackRoute:
+		index, err := strconv.Atoi(r.PathValue("track"))
+		if err == nil && index >= 0 {
+			err = l.reader.WithAudioTrack(r.Context(), id, index, func(mime string, track *io.SectionReader) {
+				w.Header().Set("Content-Type", mime)
+				http.ServeContent(w, r, "", time.Time{}, track)
+			})
+			if err == nil {
+				return
+			}
+		}
 	case r.PathValue("index") != "":
 		index, err := strconv.Atoi(r.PathValue("index"))
 		if err == nil && index >= 0 && index < len(opened.Document.Chapters) {

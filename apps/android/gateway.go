@@ -22,7 +22,8 @@ import (
 )
 
 const (
-	maxRequestBody = 2 << 20
+	maxRequestBody  = 2 << 20
+	audioTrackRoute = "GET /api/v1/reader/{session}/audio/{track}"
 )
 
 func lanClient() *http.Client {
@@ -243,7 +244,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") {
+	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") && r.Pattern != audioTrackRoute {
 		timeout := 5 * time.Second
 		if r.Pattern == "GET /api/v1/facets" {
 			timeout = 15 * time.Second
