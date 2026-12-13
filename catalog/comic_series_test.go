@@ -138,3 +138,28 @@ func TestComicIssueSearchMatchesNumberSeriesAndVolume(t *testing.T) {
 		})
 	}
 }
+
+func TestGuestComicIssueSearchWithoutSourceFilter(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	db, err := Open(ctx, filepath.Join(root, "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	shared := filepath.Join(root, "comics")
+	entry := source.Entry{Key: "published", SourceID: "comics", Format: "cbr",
+		Location: source.Locator{Path: filepath.Join(shared, "issue.cbr")},
+		Metadata: book.Metadata{Title: "Выпуск 002", Series: "Injustice — Year Three", SeriesNumber: "002"}}
+	hidden := entry
+	hidden.Key, hidden.Location.Path = "unpublished", filepath.Join(root, "comics-old", "issue.cbr")
+	if err := db.UpsertBatch(ctx, []source.Entry{entry, hidden}, 1); err != nil {
+		t.Fatal(err)
+	}
+	guest := WithLocalSourceScope(ctx, []source.Definition{{ID: entry.SourceID, Kind: "files", Path: shared}})
+	page, err := db.Search(guest, Query{Q: "Injustice Year Three #2", Limit: 1})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != ID(entry.SourceID, entry.Key) {
+		t.Fatalf("поиск выпуска в гостевом каталоге: %+v, %v", page, err)
+	}
+}

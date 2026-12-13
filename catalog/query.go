@@ -122,7 +122,7 @@ func (s *Store) search(ctx context.Context, q Query, preferDetails, count bool) 
 	}
 	if ftsScan && !aliasRows {
 		countFrom = strings.Replace(countFrom, "FROM books b ", "FROM books b NOT INDEXED ", 1)
-	} else if !aliasRows && q.SourceID == "" && q.Series == "" && !stateRequired {
+	} else if !aliasRows && !issueSearch && q.SourceID == "" && q.Series == "" && !stateRequired {
 		countFrom = indexLocalBookScope(ctx, countFrom)
 	}
 	if count {
