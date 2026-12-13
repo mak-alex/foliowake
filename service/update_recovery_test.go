@@ -14,10 +14,10 @@ import (
 )
 
 func TestUpdateRecoverySnapshotIncludesWALWithoutChangingProfile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("в Windows снимок готовится вместе с установкой")
-	}
 	profile := updateRecoveryFixture(t)
+	if _, err := UpdateRecoveryParent(profile, filepath.Join(profile, "keys")); err == nil {
+		t.Fatal("место подготовки внутри профиля принято")
+	}
 	database := filepath.Join(profile, "catalog.sqlite")
 	fixture, err := sql.Open("sqlite", database)
 	if err != nil {
@@ -94,9 +94,6 @@ func TestUpdateRecoverySnapshotRejectsBusyAndCleansUpPartialCopy(t *testing.T) {
 	}
 	if !bytes.Equal(readUpdateRecoveryTestFile(t, filepath.Join(profile, "settings.json")), settings) {
 		t.Fatal("после сбоя изменились настройки профиля")
-	}
-	if _, err := UpdateRecoveryParent(profile, filepath.Join(profile, "keys")); err == nil {
-		t.Fatal("место подготовки внутри профиля принято")
 	}
 	if err := os.Remove(filepath.Join(profile, "instance.lock")); err != nil {
 		t.Fatal(err)
