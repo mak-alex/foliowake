@@ -5835,6 +5835,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
   const generation = ++readerGeneration;
   const signal = abort("reader-open");
   controllers.get("annotation-location")?.abort();
+  controllers.get("reader-ocr")?.abort();
   const previous = S.reader;
   if (previous?.session) {
     await stopNarration(previous);
@@ -5944,6 +5945,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
     localStorage.setItem("libreshelf.lastBook", id);
     render();
     fire(loadReaderAnnotations());
+    void loadReaderOCR(opening);
     if (supportsNarration(opening)) void loadNarrationVoices();
     if (opening.mode === "text") await loadChapter(opening.chapter, pos);
     else {
@@ -5966,6 +5968,12 @@ const compactReader = () => window.innerWidth <= 1080;
 const mobileReader = () => touchLayout() || androidClient || (S.mobileAccess && window.innerWidth <= 600);
 const readerTextAvailable = (session) => hasCapability(session, "text") &&
   (!hasCapability(session, "fixed_layout") || session.local_text || serverVisible());
+const canRequestReaderOCR = (r) => !S.lanReader && !S.offline && serverVisible() &&
+  r?.book.format === "pdf" && !!r.session?.content_id && hasCapability(r.session, "page_rendering");
+const readerOCRActive = (r) => ["queued", "running", "paused"].includes(r?.ocr?.job?.state);
+const readerOCRReady = (r) => !S.offline && serverVisible() &&
+  (r.ocr?.ready ?? r.session?.ocr_ready) === true;
+const readerSearchAvailable = (r) => readerTextAvailable(r.session) || readerOCRReady(r);
 let androidImmersive;
 let androidImmersiveRequest = Promise.resolve();
 function syncAndroidImmersive(active) {
@@ -6599,7 +6607,11 @@ function readerHTML() {
     return `<section class="page">${noData("warning", tr("Не удалось открыть книгу", "Could not open this book"), r.error, btn("open-book", tr("Повторить", "Retry"), "refresh", "primary", `data-id="${esc(r.book.id)}"`) + textEncodingButton(r.book) + btn("navigate", tr("В библиотеку", "Back to library"), "left", "", 'data-view="library"'))}</section>`;
   const session = r.session,
     pdf = r.mode === "pdf",
-    text = readerTextAvailable(session);
+    text = readerTextAvailable(session),
+    searchable = readerSearchAvailable(r);
+  const ocr = canRequestReaderOCR(r) && r.ocr?.languages.length
+    ? btn("reader-ocr", tr("Распознать скан", "Recognize scanned pages"), "file", "small ghost", 'aria-controls="reader-aside"')
+    : "";
   const chapterTitle =
     r.chapterData?.title ||
     session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title ||
@@ -6613,10 +6625,10 @@ function readerHTML() {
   const back = ib("navigate", tr("Вернуться в библиотеку", "Back to library"), "left", "", 'data-view="library"');
   const title = esc(bookTitle(r.book));
   const searchLabel = tr("Поиск в книге", "Search in this book");
-  const searchBox = text || serverVisible() ? `<div class="searchbox">${icon("search")}<input id="reader-search" type="search" value="${esc(r.searchQuery)}" placeholder="${esc(text ? searchLabel : tr("Текстовый слой недоступен", "Text layer unavailable"))}" aria-label="${esc(searchLabel)}" ${text ? "" : "disabled"}><kbd class="keyhint">⌘ F</kbd></div>` : "";
+  const searchBox = searchable || serverVisible() ? `<div class="searchbox">${icon("search")}<input id="reader-search" type="search" value="${esc(r.searchQuery)}" placeholder="${esc(searchable ? searchLabel : tr("Текстовый слой недоступен", "Text layer unavailable"))}" aria-label="${esc(searchLabel)}" ${searchable ? "" : "disabled"}><kbd class="keyhint">⌘ F</kbd></div>` : "";
   const searchToggleLabel = r.searchOpen ? tr("Скрыть поиск в книге", "Hide search in book") : tr("Открыть поиск в книге", "Open search in book");
   const searchToggleAttrs = `aria-expanded="${!!r.searchOpen}" aria-controls="reader-search"`;
-  const searchToggle = text ? ib("reader-search-toggle", searchToggleLabel, "search", "reader-mobile-search", searchToggleAttrs) : "";
+  const searchToggle = searchable ? ib("reader-search-toggle", searchToggleLabel, "search", "reader-mobile-search", searchToggleAttrs) : "";
   const tocLabel = tr("Оглавление", "Contents");
   const toc = ib("reader-toc", tocLabel, "sidebar", "", 'aria-controls="reader-toc"');
   const annotationsLabel = tr("Закладки и заметки", "Bookmarks & notes");
@@ -6630,7 +6642,8 @@ function readerHTML() {
     <details class="reader-tools"><summary class="icon-btn" aria-label="${toolsLabel}" title="${toolsLabel}">${icon("more")}</summary>
       <div class="panel reader-tools-panel">
         ${btn("reader-toc", pdf && !session.toc?.length ? tr("Страницы", "Pages") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
-        ${text ? btn("reader-search-toggle", searchToggleLabel, "search", "ghost", searchToggleAttrs) : ""}
+        ${searchable ? btn("reader-search-toggle", searchToggleLabel, "search", "ghost", searchToggleAttrs) : ""}
+        ${ocr}
         ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
         ${mode()}${textEncodingButton(r.book)}
         ${btn("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "ghost")}
@@ -6647,7 +6660,7 @@ function readerHTML() {
   const nextDisabled = pdf ? r.page + (r.spread && !continuousPages(r) ? 1 : 0) >= session.pages : S.config.reader.flow !== "pages" && r.chapter === session.chapter_count - 1;
   const firstTurn = turn(rtl, (rtl ? nextDisabled : previousDisabled) ? "disabled" : "");
   const lastTurn = turn(!rtl, (rtl ? previousDisabled : nextDisabled) ? "disabled" : "");
-  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${searchBox}${searchToggle}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "reader-wide")}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
+  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${searchBox}${searchToggle}${ocr}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "reader-wide")}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
   return `<section class="reader-shell ${pdf ? "pdf-reader" : ""} ${mobile ? "touch-reader" : ""}">${mobileToolbar}${desktopToolbar}${review}<div class="reader-body ${!r.focus && r.compactPanel ? "compact-panel-open" : ""}">${r.toc || r.compactPanel === "toc" ? readerToc() : ""}<div class="reading-surface">${pdf ? pdfHTML() : r.chapterLoading ? `<div class="reader-fail"><span class="spinner"></span></div>` : r.chapterError ? `<div class="reader-fail">${noData("warning", tr("Глава недоступна", "Chapter unavailable"), r.chapterError, btn("reload-chapter", tr("Повторить", "Retry"), "refresh", "primary"))}</div>` : !text ? noData("file", tr("В этой книге нет текстового слоя", "No text layer in this book"), tr("Графическое представление доступно, если настроен обработчик PDF. Поиск и выделение требуют текста.", "Use page rendering when a PDF renderer is configured. Search and text selection require a text layer."), hasCapability(session, "page_rendering") ? btn("reader-mode", tr("Показать страницы", "Show pages"), "image", "primary", 'data-mode="pdf"') : "") : '<iframe id="book-frame" class="book-frame" sandbox="allow-same-origin allow-scripts" title="' + esc(tr("Текст книги", "Book text")) + '"></iframe>'}</div>${r.aside || r.compactPanel === "aside" ? readerAside() : ""}</div><footer class="reader-footer">${turn(rtl)}<div class="reader-location"><span class="position">${esc(readerPositionLabel(r))}</span>${!pdf && S.config.reader.flow === "pages" ? '<span id="reader-screen-pages"></span>' : ""}</div><input type="range" id="reader-progress" min="0" max="1000" value="${Math.round((r.position?.fraction || 0) * 1000)}" aria-label="${esc(tr("Позиция чтения", "Reading position"))}">${pdf ? `<input type="number" id="pdf-page" class="pdf-page-number" min="1" max="${session.pages}" value="${r.page}" aria-label="${esc(tr("Номер страницы", "Page number"))}">` : ""}<span id="reader-save-state" class="save-state">${esc(r.saveState || tr("Сохраняется автоматически", "Saves automatically"))}</span>${turn(!rtl)}</footer>${exitFocus}</section>`;
 }
 function readerToc() {
@@ -6693,7 +6706,7 @@ function pdfSheetHTML(r, page, id = "", width = "") {
   const dpi = clamp(S.config.reader.pdf_dpi || 120, 72, 240);
   const continuous = continuousPages(r);
   const aspect = continuous && r.pdfSizes?.get(page);
-  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page"))} ${page}">${readerTextAvailable(r.session) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page"))} ${page}</div>` : ""}</div>`;
+  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page"))} ${page}">${readerSearchAvailable(r) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page"))} ${page}</div>` : ""}</div>`;
 }
 function pdfWindow(r, active = r.page) {
   const first = Math.max(1, active - 1);
@@ -6795,9 +6808,10 @@ function mountPDFText() {
   if (!r?.session || (!r.pdfText && r.mode !== "pdf")) return;
   const layers = [...document.querySelectorAll(".pdf-text-layer")];
   const visible = new Set(layers.map((layer) => Number(layer.dataset.pdfPage)));
+  const ocr = readerOCRReady(r);
   r.pdfText ??= new Map();
   for (const [page, entry] of r.pdfText) {
-    if (visible.has(page)) continue;
+    if (visible.has(page) && entry.ocr === ocr) continue;
     entry.controller.abort();
     r.pdfText.delete(page);
   }
@@ -6807,8 +6821,9 @@ function mountPDFText() {
     const page = Number(layer.dataset.pdfPage);
     if (!r.pdfText.has(page)) {
       const controller = new AbortController();
-      const promise = api(`/reader/${encodeURIComponent(r.session.id)}/pages/${page}/text`, { signal: controller.signal }).catch(() => null);
-      r.pdfText.set(page, { controller, promise });
+      const path = `/reader/${encodeURIComponent(r.session.id)}/pages/${page}/text${ocr ? "?ocr=true" : ""}`;
+      const promise = api(path, { signal: controller.signal }).catch(() => null);
+      r.pdfText.set(page, { controller, promise, ocr });
     }
     r.pdfText.get(page).promise.then((data) => {
       if (!layer.isConnected || !data?.words?.length) return;
@@ -6856,14 +6871,14 @@ function readerAside() {
     ["note", "notes", tr("Заметки", "Notes")],
     ["search", "search", tr("Поиск", "Search")],
   ]
-    .filter(([tab]) => tab === "search" ? readerTextAvailable(r.session) || serverVisible() : !S.lanReader)
+    .filter(([tab]) => tab === "search" ? readerSearchAvailable(r) || serverVisible() : !S.lanReader)
     .map(
       ([v, ic, label]) =>
         `<button data-action="reader-tab" data-tab="${v}" class="${r.tab === v ? "active" : ""}" aria-pressed="${r.tab === v}">${icon(ic)}<span>${esc(label)}</span></button>`,
     )
     .join("")}${ib("reader-aside", tr("Вернуться к тексту", "Back to book text"), "close", "reader-panel-close compact-only")}</div><div class="reader-aside-content">${
     r.tab === "search"
-      ? readerSearchHTML()
+      ? readerOCRHTML(r) + readerSearchHTML()
       : r.annotations
           .filter((a) =>
             r.tab === "bookmark"
@@ -6877,6 +6892,7 @@ function readerAside() {
 }
 function readerSearchHTML() {
   const r = S.reader;
+  if (!readerSearchAvailable(r)) return "";
   if (r.searchLoading)
     return '<div class="center" style="padding:35px"><span class="spinner"></span></div>';
   if (!r.searchQuery)
@@ -6888,7 +6904,7 @@ function readerSearchHTML() {
     (r.searchResults
       .map(
         (x, i) =>
-          `<button class="reader-search-result" data-action="reader-result" data-index="${i}"><strong>${esc(r.session.capabilities?.fixed_layout ? tr("Страница", "Page") : tr("Глава", "Chapter"))} ${x.chapter + 1}</strong>${esc(x.text)}</button>`,
+          `<button class="reader-search-result" data-action="reader-result" data-index="${i}"><strong>${esc(r.session.capabilities?.fixed_layout ? tr("Страница", "Page") : tr("Глава", "Chapter"))} ${x.page || x.chapter + 1}</strong>${esc(x.text)}</button>`,
       )
       .join("") ||
       `<p class="muted">${esc(tr("Совпадений нет.", "No matches found."))}</p>`)
@@ -7658,6 +7674,7 @@ async function gotoPage(page, target = null) {
   if (!r?.session) return;
   await saveReaderPosition();
   if (S.reader !== r || S.view !== "reader") return;
+  r.mode = "pdf";
   r.page = clamp(page, 1, Math.max(1, r.session.pages || 1));
   r.pdfPan = null;
   r.pdfTarget = target ? { ...target, page: r.page, scroll: true } : null;
@@ -7665,9 +7682,7 @@ async function gotoPage(page, target = null) {
   render();
   queueSave();
 }
-async function searchReader() {
-  const r = S.reader;
-  if (!r?.session || !readerTextAvailable(r.session)) return;
+function showReaderSearch(r) {
   r.tab = "search";
   if (compactReader()) {
     r.compactPanel = "aside";
@@ -7675,22 +7690,96 @@ async function searchReader() {
   } else {
     r.aside = true;
   }
-  r.searchLoading = !!r.searchQuery;
+}
+
+function readerOCRHTML(r) {
+  if (!canRequestReaderOCR(r) || !r.ocr?.languages.length) return "";
+  const { job, languages, ready } = r.ocr;
+  const labels = {
+    ru: tr("Русский", "Russian"), en: tr("Английский", "English"),
+    "ru+en": tr("Русский и английский", "Russian and English"),
+  };
+  const busy = r.ocrChanging ? "disabled" : "";
+  const active = readerOCRActive(r);
+  const status = job?.state === "queued" ? tr("Распознавание в очереди", "Recognition queued")
+    : job?.state === "paused" ? tr("Распознавание приостановлено", "Recognition paused")
+    : active ? tr("Распознаём страницы…", "Recognizing pages…")
+    : job?.state === "cancelled" ? tr("Распознавание отменено", "Recognition canceled")
+    : job?.phase === "pdf-ocr-no-text" ? tr("Распознано 0 слов", "No words recognized")
+    : ready ? tr("Распознанный текст доступен в поиске", "Recognized text is searchable") : "";
+  const progress = active && job.total > 0 ? `<progress value="${Number(job.processed)}" max="${Number(job.total)}" aria-label="${esc(tr("Распознанные страницы", "Recognized pages"))}"></progress><small>${n(job.processed)} / ${n(job.total)}</small>` : "";
+  return `<section id="reader-ocr" class="panel stack">
+    ${status ? `<p role="status">${esc(status)}</p>` : ""}${progress}${job?.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}
+    ${active ? btn("reader-ocr-cancel", tr("Отменить распознавание", "Cancel recognition"), "close", "small ghost", busy)
+      : field(tr("Язык распознавания", "Recognition language"), `<select id="reader-ocr-language" ${busy}>${languages.filter((value) => Object.hasOwn(labels, value)).map((value) => option(value, labels[value], r.ocrLanguage)).join("")}</select>`) +
+        btn("reader-ocr-start", job && job.state !== "completed" ? tr("Продолжить распознавание", "Resume recognition") : tr("Распознать скан", "Recognize scanned pages"), "file", "small outline", busy)}
+  </section>`;
+}
+
+async function loadReaderOCR(r, method = "GET", language) {
+  const changing = method !== "GET";
+  if (S.view !== "reader" || S.reader !== r || !canRequestReaderOCR(r) ||
+      r.ocrChanging || (!changing && r.ocrRequest)) return;
+  const signal = abort("reader-ocr");
+  r.ocrRequest = signal;
+  r.ocrChanging = changing;
+  const current = () => S.view === "reader" && S.reader === r && !signal.aborted;
+  const paint = () => {
+    const section = document.getElementById("reader-ocr");
+    if (section && current()) section.outerHTML = readerOCRHTML(r);
+  };
+  if (changing) paint();
+  try {
+    const path = `/books/${encodeURIComponent(r.book.id)}/ocr?content_id=${encodeURIComponent(r.session.content_id)}`;
+    const body = method === "POST" ? { language, content_id: r.session.content_id } : undefined;
+    const result = await api(path, { method, body, signal, reauthenticate: false, trackConnection: false });
+    if (!current() || !Array.isArray(result?.languages)) return;
+    const previous = r.ocr;
+    const wasReady = readerOCRReady(r);
+    r.ocr = result;
+    const refreshed = readerOCRReady(r) !== wasReady ||
+      result.ready && result.job?.state === "completed" && previous?.job?.state !== "completed";
+    if (refreshed) {
+      for (const { controller } of r.pdfText?.values() || []) controller.abort();
+      r.pdfText?.clear();
+      if (r.searchQuery && readerSearchAvailable(r)) void searchReader(false);
+      else render();
+    } else if (Boolean(previous?.languages.length) !== Boolean(result.languages.length)) render();
+    else if (JSON.stringify(previous) !== JSON.stringify(result)) paint();
+  } catch (e) {
+    if (changing && current()) toast(e.message, "error");
+  } finally {
+    if (r.ocrRequest === signal) {
+      r.ocrRequest = null;
+      r.ocrChanging = false;
+      if (changing) paint();
+    }
+  }
+}
+
+async function searchReader(reveal = true) {
+  const r = S.reader;
+  if (!r?.session || !readerSearchAvailable(r)) return;
+  if (reveal) showReaderSearch(r);
+  const query = r.searchQuery;
+  const signal = abort("reader-search");
+  const current = () => S.reader === r && S.view === "reader" && r.searchQuery === query && !signal.aborted;
+  r.searchLoading = !!query;
   r.searchResults = [];
   r.searchError = "";
   render();
-  if (!r.searchQuery) return;
+  if (!query) return;
   try {
     const result = await api(
-      `/reader/${encodeURIComponent(r.session.id)}/search?q=${encodeURIComponent(r.searchQuery)}&limit=100`,
-      { signal: abort("reader-search") },
+      `/reader/${encodeURIComponent(r.session.id)}/search?q=${encodeURIComponent(query)}&limit=100${readerOCRReady(r) ? "&ocr=true" : ""}`,
+      { signal },
     );
-    if (S.reader !== r) return;
+    if (!current()) return;
     r.searchResults = result.items || [];
     r.searchLoading = false;
     render();
   } catch (e) {
-    if (e.name === "AbortError") return;
+    if (e.name === "AbortError" || !current()) return;
     r.searchError = e.message;
     r.searchLoading = false;
     render();
@@ -9950,6 +10039,18 @@ async function action(name, el, event) {
       return stopListening();
     case "reader-aside":
       return toggleReaderPanel("aside");
+    case "reader-ocr":
+      showReaderSearch(S.reader);
+      render();
+      return document.getElementById("reader-ocr-language")?.focus();
+    case "reader-ocr-start": {
+      const language = document.getElementById("reader-ocr-language")?.value;
+      if (!language) return;
+      S.reader.ocrLanguage = language;
+      return loadReaderOCR(S.reader, "POST", language);
+    }
+    case "reader-ocr-cancel":
+      return loadReaderOCR(S.reader, "DELETE");
     case "reader-search-toggle":
       if (!S.reader.searchOpen) return focusReaderSearch();
       S.reader.searchOpen = false;
@@ -10007,7 +10108,7 @@ async function action(name, el, event) {
       if (compactReader()) S.reader.compactPanel = "";
       S.reader.searchOpen = false;
       S.reader.restore = { ...S.reader.position, ...result };
-      if (S.reader.mode === "pdf")
+      if (S.reader.mode === "pdf" || readerOCRReady(S.reader))
         return gotoPage(result.page || result.chapter + 1, { ...result, length: runeLength(S.reader.searchQuery.trim()) });
       return loadChapter(result.chapter, { ...S.reader.position, ...result });
     }
@@ -10682,7 +10783,11 @@ async function refreshAndroidStatus(checkNow = false) {
     clearFailedImages();
     if (previous.online !== next.online) {
       controllers.get("books")?.abort();
-      if (S.view === "reader" && supportsNarration(S.reader)) void loadNarrationVoices();
+      if (S.view === "reader") {
+        if (supportsNarration(S.reader)) void loadNarrationVoices();
+        if (next.online) void loadReaderOCR(S.reader);
+        else controllers.get("reader-ocr")?.abort();
+      }
       if (!next.online) {
         if (!pairingChanged) void resetAndroidInspector(true);
         S.selectedIDs.clear();
@@ -10873,6 +10978,7 @@ async function pollJobs() {
   try {
     if (document.visibilityState !== "hidden") {
       if (androidClient && !S.android?.online) return;
+      if (readerOCRActive(S.reader)) void loadReaderOCR(S.reader);
       await loadJobs();
       await refreshVisibleCovers();
       refreshEvictedCovers();

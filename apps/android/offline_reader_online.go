@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"libreshelf/book"
+	"libreshelf/reader"
 )
 
 type onlineReader struct {
@@ -19,10 +22,11 @@ type onlineReader struct {
 	TOC            []book.TOCEntry   `json:"toc"`
 	localBookID    string
 	localContentID string
+	ocrOnly        bool
 	lastUsed       time.Time
 }
 
-func (l *localLibrary) rememberRemoteReader(localID, bookID, contentID string) {
+func (l *localLibrary) rememberRemoteReader(localID, bookID, contentID string, ocrOnly bool) {
 	l.remoteMu.Lock()
 	defer l.remoteMu.Unlock()
 	if len(l.readers) >= 128 {
@@ -35,10 +39,10 @@ func (l *localLibrary) rememberRemoteReader(localID, bookID, contentID string) {
 		}
 		delete(l.readers, oldestID)
 	}
-	l.readers[localID] = onlineReader{localBookID: bookID, localContentID: contentID, lastUsed: time.Now()}
+	l.readers[localID] = onlineReader{localBookID: bookID, localContentID: contentID, ocrOnly: ocrOnly, lastUsed: time.Now()}
 }
 
-func (s *readerSession) remoteReader(ctx context.Context, localID string) onlineReader {
+func (s *readerSession) remoteReader(ctx context.Context, localID string, ocr bool) onlineReader {
 	if !s.online.Load() {
 		return onlineReader{}
 	}
@@ -46,16 +50,24 @@ func (s *readerSession) remoteReader(ctx context.Context, localID string) online
 	l.remoteMu.Lock()
 	defer l.remoteMu.Unlock()
 	state, ok := l.readers[localID]
-	if !ok {
+	if !ok || state.ocrOnly && !ocr {
 		return onlineReader{}
 	}
 	state.lastUsed = time.Now()
 	l.readers[localID] = state
 	if state.ID != "" {
+		if ocr {
+			item, exists := l.get(state.localBookID)
+			if !exists || state.BookID != item.remoteID() || state.ContentID != state.localContentID ||
+				item.Record.DeviceBook && item.ImportTarget != l.profileKey {
+				return onlineReader{}
+			}
+		}
 		return state
 	}
 	item, exists := l.get(state.localBookID)
-	if !exists || !validBookID(item.remoteID()) || state.localContentID == "" {
+	if !exists || !validBookID(item.remoteID()) || state.localContentID == "" ||
+		ocr && item.Record.DeviceBook && item.ImportTarget != l.profileKey {
 		return onlineReader{}
 	}
 	bookID := item.remoteID()
@@ -71,11 +83,12 @@ func (s *readerSession) remoteReader(ctx context.Context, localID string) online
 		return onlineReader{}
 	}
 	expected := item.serverAnchor(book.Position{ContentID: state.localContentID}).ContentID
-	if result.BookID != bookID || (result.ContentID != state.localContentID && result.ContentID != expected) {
+	if result.BookID != bookID || result.ContentID != state.localContentID && (ocr || result.ContentID != expected) {
 		s.deleteRemoteReader(ctx, result.ID)
 		return onlineReader{}
 	}
 	result.localBookID, result.localContentID, result.lastUsed = state.localBookID, state.localContentID, time.Now()
+	result.ocrOnly = state.ocrOnly
 	l.readers[localID] = result
 	return result
 }
@@ -122,16 +135,41 @@ func (l *localLibrary) forgetRemoteReader(localID, remoteID string) {
 	}
 }
 
-func (s *readerSession) readRemotePDF(w http.ResponseWriter, r *http.Request, localID string) bool {
-	remote := s.remoteReader(r.Context(), localID)
-	if remote.ID == "" || !remote.Capabilities.Text {
+func (s *readerSession) readRemotePDF(w http.ResponseWriter, r *http.Request, localID string, ocr bool, anchor *book.Position) bool {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	remote := s.remoteReader(ctx, localID, ocr)
+	if remote.ID == "" || !ocr && !remote.Capabilities.Text {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
+	query := r.URL.RawQuery
+	if ocr {
+		var status struct {
+			Ready bool `json:"ready"`
+		}
+		version := url.Values{"content_id": {remote.ContentID}}.Encode()
+		if err := s.fetchJSON(ctx, "/api/v1/books/"+remote.BookID+"/ocr", version, &status); err != nil || !status.Ready {
+			return false
+		}
+	} else if values := r.URL.Query(); values.Has("ocr") {
+		values.Del("ocr")
+		query = values.Encode()
+	}
+	var body io.Reader
+	if anchor != nil {
+		data, err := json.Marshal(anchor)
+		if err != nil || len(data) > maxRequestBody {
+			return false
+		}
+		body = bytes.NewReader(data)
+	}
+	ctx, done := context.WithTimeout(ctx, 5*time.Second)
+	defer done()
 	prefix := "/api/v1/reader/" + localID
 	upstreamPath := "/api/v1/reader/" + remote.ID + strings.TrimPrefix(r.URL.Path, prefix)
-	response, err := s.upstream(ctx, r.Method, upstreamPath, r.URL.RawQuery, nil)
+	response, err := s.upstream(ctx, r.Method, upstreamPath, query, body)
 	if err != nil {
 		return false
 	}
@@ -141,6 +179,16 @@ func (s *readerSession) readRemotePDF(w http.ResponseWriter, r *http.Request, lo
 			s.local.forgetRemoteReader(localID, remote.ID)
 		}
 		return false
+	}
+	if anchor != nil {
+		data, err := io.ReadAll(io.LimitReader(response.Body, maxRequestBody+1))
+		var location reader.AnnotationLocation
+		if err != nil || len(data) > maxRequestBody || json.Unmarshal(data, &location) != nil ||
+			location.Position.ContentID != remote.ContentID || location.Status != "exact" && location.Status != "reattached" {
+			return false
+		}
+		offlineJSON(w, http.StatusOK, location)
+		return true
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = io.Copy(w, response.Body)

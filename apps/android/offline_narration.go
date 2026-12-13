@@ -55,7 +55,7 @@ func (s *readerSession) requestNarration(ctx context.Context, id string, local b
 	for attempt := 0; attempt < 2; attempt++ {
 		remoteID := id
 		if local {
-			remote := s.remoteReader(ctx, id)
+			remote := s.remoteReader(ctx, id, false)
 			if remote.ID == "" || !remote.Capabilities.Text || remote.Capabilities.FixedLayout {
 				return nil, 409, errors.New("для озвучки нужна та же редакция книги на домашнем сервере")
 			}

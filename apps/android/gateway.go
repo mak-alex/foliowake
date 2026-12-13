@@ -203,6 +203,13 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 			return nil
 		}
 	}
+	bookOCR := s.local != nil && strings.HasSuffix(r.Pattern, " /api/v1/books/{id}/ocr")
+	if bookOCR {
+		r = s.bookOCRRequest(w, r)
+		if r == nil {
+			return nil
+		}
+	}
 	query := r.URL.RawQuery
 	scope := ""
 	switch r.Pattern {
@@ -221,7 +228,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		values.Del(scope)
 		query = values.Encode()
 	}
-	if !serverOnly && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+	if !bookOCR && !serverOnly && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
 		return nil
 	}
 	if r.ContentLength > maxRequestBody {

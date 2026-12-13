@@ -3090,6 +3090,108 @@ test("browser-06 Заметки после замены книги сохран�
   assert.equal(manual.text, privateText);
 });
 
+test("browser-pdf-ocr Запускает и возобновляет OCR, затем открывает найденное слово", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const languages = ["ru", "en", "ru+en"];
+  const starts = [];
+  let bookID, contentID, job, cancelled = false, ready = false;
+  let guest = false, guestOCRRequests = 0;
+  await page.route(/\/api\/v1\/books\/[^/]+\/ocr\?/, async (route) => {
+    if (guest) {
+      guestOCRRequests++;
+      return route.fulfill({ status: 403 });
+    }
+    const request = route.request();
+    const url = new URL(request.url());
+    assert.equal(url.pathname, `/api/v1/books/${bookID}/ocr`);
+    contentID ||= url.searchParams.get("content_id");
+    assert.match(contentID, /^sha256:[a-f0-9]{64}$/);
+    assert.equal(url.searchParams.get("content_id"), contentID);
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      assert.equal(body.content_id, contentID);
+      starts.push(body.language);
+      job = { id: String(starts.length), state: "running", processed: 1, total: 2 };
+    } else if (request.method() === "DELETE") {
+      assert.equal(job.state, "running");
+      job.state = "cancelled";
+      cancelled = true;
+    }
+    await route.fulfill({ json: { languages, job, ready } });
+  });
+  await page.route("**/api/v1/reader/*/search?*", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    assert.equal(query.get("ocr"), ready ? "true" : null);
+    return route.fulfill({ json: { items: ready && query.get("q") === "Маяк"
+      ? [{ chapter: 1, block: 0, offset: 0, text: "Маяк над морем" }] : [] } });
+  });
+  await page.route(/\/api\/v1\/reader\/[^/]+\/pages\/2\/text(?:\?|$)/, (route) => {
+    assert.equal(new URL(route.request().url()).searchParams.get("ocr"), ready ? "true" : null);
+    return route.fulfill({
+      json: ready ? { page: 2, chapter: 1, width: 200, height: 300, blocks: ["Маяк над морем"], words: [
+        { text: "Маяк", x_min: 20, x_max: 60, y_min: 20, y_max: 30, block: 0, offset: 0 },
+      ] } : { words: [] },
+    });
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(fileURLToPath(new URL("../../tests/testdata/scanned-two-pages.pdf", import.meta.url)));
+  const card = page.locator(".book-card").first();
+  await card.waitFor();
+  bookID = await card.getAttribute("data-book");
+  await card.press("Enter");
+  await page.locator('button[data-action="reader-ocr"]').click();
+  const ocr = page.locator("#reader-ocr");
+  await ocr.getByRole("combobox", { name: "Язык распознавания" }).selectOption("ru+en");
+  await ocr.getByRole("button", { name: "Распознать скан" }).click();
+  await ocr.getByText("1 / 2", { exact: true }).waitFor();
+  await ocr.getByRole("button", { name: "Отменить распознавание" }).click();
+  await ocr.getByText("Распознавание отменено", { exact: true }).waitFor();
+  assert.equal(cancelled, true);
+  await ocr.getByRole("button", { name: "Продолжить распознавание" }).click();
+  await ocr.getByText("1 / 2", { exact: true }).waitFor();
+  assert.deepEqual(starts, ["ru+en", "ru+en"]);
+  job = { ...job, state: "completed", processed: 2 };
+  ready = true;
+  await ocr.getByText("Распознанный текст доступен в поиске", { exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).fill("Маяк");
+  await page.getByRole("button", { name: /Страница 2.*Маяк над морем/u }).click();
+  await page.locator("#pdf-page-image[alt='Страница 2']").waitFor();
+  await page.locator(".pdf-word.pdf-search-hit").getByText("Маяк", { exact: true }).waitFor();
+
+  await ocr.getByRole("combobox", { name: "Язык распознавания" }).selectOption("ru");
+  await ocr.getByRole("button", { name: "Распознать скан" }).click();
+  await ocr.getByText("1 / 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Закладки и заметки", exact: true }).click();
+  await ocr.waitFor({ state: "hidden" });
+  const searchRefreshed = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/search"));
+  job = { ...job, state: "completed", processed: 2 };
+  await searchRefreshed;
+  await ocr.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+
+  guest = true;
+  await page.route("**/api/v1/settings", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "lan-reader" } });
+  });
+  await page.route(`**/api/v1/books/${bookID}/open`, async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({ response, json: { ...await response.json(), ocr_ready: true } });
+  });
+  const guestReader = new URL(page.url());
+  guestReader.searchParams.set("book", bookID);
+  guestReader.searchParams.set("page", "1");
+  await page.goto(guestReader.href);
+  await page.getByRole("searchbox", { name: "Поиск в книге", exact: true }).fill("Маяк");
+  await page.getByRole("button", { name: /Страница 2.*Маяк над морем/u }).click();
+  await page.locator(".pdf-word.pdf-search-hit").getByText("Маяк", { exact: true }).waitFor();
+  assert.equal(await page.locator("#pdf-page-image").getAttribute("alt"), "Страница 2");
+  assert.equal(await page.locator('[data-action="reader-mode"][data-mode="text"]').isDisabled(), true);
+  assert.equal(await page.locator("#reader-ocr,[data-action=reader-ocr]").count(), 0);
+  assert.equal(guestOCRRequests, 0);
+});
+
 test("browser-10 Прямая ссылка открывает физическую страницу скана", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   const chooser = page.waitForEvent("filechooser");

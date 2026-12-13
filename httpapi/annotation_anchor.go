@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"libreshelf/book"
-	"libreshelf/reader"
 	"net/http"
 )
 
@@ -17,7 +16,12 @@ func (h *handler) locateAnnotation(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	location, err := reader.LocateAnnotation(r.Context(), session.Document, position)
+	revision, err := h.readerOCRRevision(r, session)
+	if err != nil {
+		failure(w, err)
+		return
+	}
+	location, err := h.app.Reader.LocateAnnotationWithPDFOCR(r.Context(), session.Document, position, revision)
 	result(w, location, err)
 }
 
