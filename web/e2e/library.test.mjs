@@ -469,8 +469,11 @@ test("browser-global-search-opds Общий поиск обращается к O
   const slowQuery = "Предыдущий запрос";
   const title = "Маяк на острове";
   const name = "Книжный OPDS";
+  const recoveredTitle = "Остров из восстановленного OPDS";
+  const finishRetry = Promise.withResolvers();
+  let unavailableRequests = 0;
   const visits = [];
-  const catalog = createServer((request, response) => {
+  const catalog = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
     visits.push(url.pathname + url.search);
     response.setHeader("Content-Type", "application/atom+xml; charset=utf-8");
@@ -479,6 +482,15 @@ test("browser-global-search-opds Общий поиск обращается к O
     }
     if (url.pathname === "/search" && url.searchParams.get("q") === query) {
       return response.end(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Результаты</title><entry><id>urn:book:1</id><title>${title}</title><author><name>Автор OPDS</name></author><summary>Аннотация из каталога</summary><link rel="http://opds-spec.org/acquisition" href="/book.fb2" type="application/x-fictionbook+xml"/></entry></feed>`);
+    }
+    if (url.pathname === "/unavailable") {
+      if (++unavailableRequests === 1) return response.writeHead(504).end();
+      return response.end('<feed xmlns="http://www.w3.org/2005/Atom"><title>Восстановленный каталог</title><link rel="search" href="/recovered?q={searchTerms}" type="application/atom+xml"/></feed>');
+    }
+    if (url.pathname === "/recovered" && url.searchParams.get("q") === query) {
+      catalog.emit("opds-retry-started");
+      await finishRetry.promise;
+      return response.end(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Результаты</title><entry><id>urn:book:2</id><title>${recoveredTitle}</title><link rel="http://opds-spec.org/acquisition" href="/book.fb2" type="application/x-fictionbook+xml"/></entry></feed>`);
     }
     if (url.pathname === "/search" && url.searchParams.get("q") === slowQuery) {
       catalog.emit("slow-search", response);
@@ -548,6 +560,23 @@ test("browser-global-search-opds Общий поиск обращается к O
   await preview.getByText(title, { exact: true }).waitFor();
   assert.ok(visits.includes("/book.fb2"));
   await preview.getByRole("button", { name: "Отмена", exact: true }).click();
+
+  const opdsResults = page.locator(".library-opds");
+  try {
+    await Promise.all([
+      once(catalog, "opds-retry-started", { signal: AbortSignal.timeout(5000) }),
+      opdsResults.getByRole("button", { name: "Повторить", exact: true }).click(),
+    ]);
+    assert.equal(await opdsResults.getByRole("heading", { name: title, exact: true }).isVisible(), true,
+      "Успешный результат должен оставаться видимым во время повтора");
+  } finally {
+    finishRetry.resolve();
+  }
+  await opdsResults.getByRole("heading", { name: recoveredTitle, exact: true }).waitFor();
+  assert.equal(await opdsResults.getByRole("heading", { name: title, exact: true }).isVisible(), true);
+  assert.equal(unavailableRequests, 2);
+  assert.equal(visits.filter((path) => path.startsWith("/search?")).length, 1, "Повтор перезапросил уже доступный OPDS");
+  assert.equal(browses.length, 3, "Повтор должен загрузить только сбойный источник");
 
   const [[slowResponse]] = await Promise.all([
     once(catalog, "slow-search"),
