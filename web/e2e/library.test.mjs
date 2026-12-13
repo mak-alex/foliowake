@@ -19,9 +19,15 @@ const fixture = "Океан подо льдом";
 const runCLI = promisify(execFile);
 const coveragePath = process.env.LIBRESHELF_BROWSER_COVERAGE;
 const scriptCoverage = new Map();
+const defaultOPDS = createServer((_, response) => {
+  response.setHeader("Content-Type", "application/atom+xml");
+  response.end('<feed xmlns="http://www.w3.org/2005/Atom"><title>Flibusta OPDS</title><link rel="search" type="application/atom+xml" href="/opds?q={searchTerms}"/></feed>');
+});
 let browser;
 
 before(async () => {
+  defaultOPDS.listen(0, "127.0.0.1");
+  await once(defaultOPDS, "listening");
   browser = await chromium.launch({
     executablePath: process.env.LIBRESHELF_CHROME_EXECUTABLE,
     // Chromium использует системную локаль при выборе файлов с именами Unicode.
@@ -608,7 +614,11 @@ after(async () => {
       await writeFile(coveragePath, JSON.stringify(result, null, 2) + "\n");
     }
   } finally {
-    await browser?.close();
+    try {
+      await browser?.close();
+    } finally {
+      if (defaultOPDS.listening) await new Promise((done) => defaultOPDS.close(done));
+    }
   }
 });
 
@@ -705,7 +715,12 @@ async function openLibrary(t, { listDefault = false, ...options } = {}) {
     if (location.protocol.startsWith("http") && !localStorage.getItem("libreshelf.view"))
       localStorage.setItem("libreshelf.view", "grid");
   });
-  await page.route("**/api/v1/sources/flibusta-opds/browse?*", (route) => route.fulfill({ json: { entries: [], links: [] } }));
+  // Перенаправление Android через route.fetch обходит заглушки страницы.
+  await mkdir(profile);
+  await writeFile(join(profile, "settings.json"), JSON.stringify({ sources: [
+    { id: "flibusta-opds", kind: "opds", name: "Flibusta OPDS", enabled: true,
+      url: `http://127.0.0.1:${defaultOPDS.address().port}/opds` },
+  ] }));
   if (coveragePath) await page.coverage.startJSCoverage({ resetOnNavigation: false });
   page.setDefaultTimeout(10000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -5682,7 +5697,6 @@ test("browser-android-share Локальная книга и публичный 
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 1, auth_mode: "token", device_invites: true } });
     if (url.pathname === "/android/update") return route.fulfill({ status: 204 });
-    if (url.pathname === "/api/v1/sources/flibusta-opds/browse") return route.fulfill({ json: { entries: [], links: [] } });
     if (url.pathname === "/android/share") {
       if (request.method() === "POST") {
         assert.equal(request.headers()["x-libreshelf-client"], "android");
