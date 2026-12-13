@@ -1282,6 +1282,66 @@ test("browser-audiobook MP3 и M4B играют, главы и время сох
   assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
 });
 
+test("browser-audiobook-folder Подтверждённая папка MP3 открывается одной карточкой", { timeout: 40000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t);
+  const title = "Аудиокнига из папки";
+  const folder = join(temp, title);
+  await mkdir(join(folder, "Disc 2"), { recursive: true });
+  const fixture = await readFile(new URL("../../tests/testdata/audiobook-sine.mp3", import.meta.url));
+  const withTag = (text) => {
+    const tag = Buffer.alloc(128);
+    tag.write("TAG" + text);
+    return Buffer.concat([fixture, tag]);
+  };
+  const filenames = ["00 Пролог.mp3", "02. Часть.mp3", "Disc 2/03 Эпилог.mp3"];
+  for (const file of [filenames[1], filenames[2], filenames[0]])
+    await writeFile(join(folder, file), withTag(file));
+  const importFolder = (profile, ...args) => runCLI(binary, ["import", "--data", profile, "--path", folder, "--kind", "audiobook", ...args])
+    .then(({ stdout }) => JSON.parse(stdout));
+  await whileStopped(async (profile) => {
+    const preview = await importFolder(profile, "--preview");
+    assert.deepEqual(preview.tracks.map((track) => track.path), filenames);
+    const first = await importFolder(profile, "--confirm-order", preview.confirmation);
+    const repeated = await importFolder(profile, "--confirm-order", preview.confirmation);
+    assert.equal(repeated.id, first.id);
+    assert.equal(repeated.duplicate, true);
+    await writeFile(join(folder, filenames[2]), withTag("changed"));
+    await assert.rejects(importFolder(profile, "--confirm-order", preview.confirmation), /состав или порядок папки изменился/);
+    await writeFile(join(folder, filenames[2]), withTag(filenames[2]));
+  });
+  const audio = page.locator(".audiobook audio");
+  const chapters = page.getByLabel("Глава", { exact: true });
+  const open = async () => {
+    await (await findBook(page, title)).press("Enter");
+    await audio.waitFor();
+    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
+  };
+  await open();
+  assert.deepEqual(await chapters.locator("option").allTextContents(), ["00 Пролог", "02. Часть", "03 Эпилог"]);
+  await page.getByLabel("Скорость", { exact: true }).selectOption("1.5");
+  await audio.evaluate((player) => {
+    player.currentTime = player.duration - .15;
+    player.muted = true;
+    return player.play();
+  });
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentSrc.endsWith("/audio/1"));
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentTime > .1);
+  assert.equal(await audio.evaluate((element) => element.playbackRate), 1.5);
+  await audio.evaluate((player) => player.pause());
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" &&
+    /\/books\/[^/]+\/state$/.test(new URL(response.url()).pathname) &&
+    response.request().postDataJSON().position?.chapter === 1 &&
+    response.request().postDataJSON().position?.offset === 1200);
+  await audio.evaluate((player) => { player.currentTime = 1.2; });
+  assert.ok((await saved).ok());
+  await whileStopped((profile) => runCLI(binary, ["scan", "--data", profile, "--id", "managed-books"]));
+  await open();
+  await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 1.2) < .05);
+  assert.equal(await chapters.inputValue(), "1");
+  assert.match(await audio.evaluate((element) => element.currentSrc), /\/audio\/1$/);
+  for (const file of filenames) assert.deepEqual(await readFile(join(folder, file)), withTag(file));
+});
+
 test("browser-cbr Диалог импорта сохраняет комикс с обложкой без дубликатов", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const title = "Проверочный комикс";

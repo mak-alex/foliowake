@@ -59,6 +59,8 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			return err
 		}
 		defer a.unlockManagedImport()
+		// Скан управляемого архива сохраняет аудиокниги, импортированные явно.
+		def.Extensions = append(files.SelectedFormats(def), "mp3", "m4b", "audiobook")
 	}
 	previousHealth := a.SourceHealth(def.ID)
 	a.setHealth(def.ID, "scanning")

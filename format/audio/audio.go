@@ -74,16 +74,20 @@ func (h *Handler) open(ctx context.Context, name string, identity bool) (*book.D
 	if !identity {
 		return doc, ctx.Err()
 	}
+	doc.ContentID, err = audioContentID(ctx, f, track.Size)
+	return doc, err
+}
+
+func audioContentID(ctx context.Context, file io.Reader, bytes int64) (string, error) {
 	hash := sha256.New()
-	size, err := io.Copy(hash, io.LimitReader(content.Reader{Context: ctx, Source: f}, track.Size+1))
+	size, err := io.Copy(hash, io.LimitReader(content.Reader{Context: ctx, Source: file}, bytes+1))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if size != track.Size {
-		return nil, fmt.Errorf("%w: аудиофайл изменился при чтении", format.ErrMalformed)
+	if size != bytes {
+		return "", fmt.Errorf("%w: аудиофайл изменился при чтении", format.ErrMalformed)
 	}
-	doc.ContentID = fmt.Sprintf("sha256:%x", hash.Sum(nil))
-	return doc, ctx.Err()
+	return fmt.Sprintf("sha256:%x", hash.Sum(nil)), ctx.Err()
 }
 
 func validMP3(r io.ReaderAt, size int64) bool {
@@ -96,11 +100,9 @@ func validMP3(r io.ReaderAt, size int64) bool {
 		if tag[3] < 2 || tag[3] > 4 {
 			return false
 		}
-		for _, digit := range tag[6:] {
-			if digit > 127 {
-				return false
-			}
-			offset = offset*128 + int64(digit)
+		offset = syncsafe(tag[6:])
+		if offset < 0 {
+			return false
 		}
 		offset += 10
 		if tag[3] == 4 && tag[5]&16 != 0 {

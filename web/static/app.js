@@ -6697,11 +6697,14 @@ function mountAudiobook() {
     const chapter = chapters[index], audio = r.audioPlayer;
     r.chapter = index;
     r.audioSeek = offset / 1000;
-    chapterSelect.value = index;
+    const visibleChapter = active() && document.getElementById("audiobook-chapter");
+    if (visibleChapter) visibleChapter.value = index;
     if (r.audioTrack !== chapter.track) {
+      const playing = !audio.paused && !audio.ended;
       r.audioTrack = chapter.track;
       setError("");
       audio.src = "/api/v1/reader/" + encodeURIComponent(r.session.id) + "/audio/" + chapter.track;
+      if (playing) void audio.play().catch(() => {});
     } else if (audio.readyState > 0) {
       audio.currentTime = r.audioSeek;
       r.audioSeek = null;
@@ -6729,9 +6732,16 @@ function mountAudiobook() {
         queueSave();
       }
     });
-    for (const event of ["seeked", "pause", "ended"]) {
+    for (const event of ["seeked", "pause"]) {
       audio.addEventListener(event, () => { if (active()) queueSave(); });
     }
+    audio.addEventListener("ended", () => {
+      if (!active()) return;
+      const next = chapters.findIndex((chapter) => chapter.track > r.audioTrack);
+      if (next < 0) return queueSave();
+      selectChapter(next);
+      void audio.play().catch(() => {});
+    });
     selectChapter(r.chapter, Math.max(r.position.offset, chapters[r.chapter].start_ms));
   }
   slot.append(r.audioPlayer);
@@ -6739,7 +6749,11 @@ function mountAudiobook() {
   speedSelect.value = r.audioPlayer.playbackRate;
   setError(r.audioError || "");
   chapterSelect.addEventListener("change", () => selectChapter(Number(chapterSelect.value)));
-  speedSelect.addEventListener("change", () => { r.audioPlayer.playbackRate = Number(speedSelect.value); });
+  speedSelect.addEventListener("change", () => {
+    const rate = Number(speedSelect.value);
+    r.audioPlayer.defaultPlaybackRate = rate;
+    r.audioPlayer.playbackRate = rate;
+  });
 }
 
 function readAudiobookPosition(r) {
