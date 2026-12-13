@@ -354,7 +354,7 @@ const upsertSQL = `INSERT INTO books(id,account_id,source_id,source_key,library_
  availability=CASE WHEN excluded.availability='unknown' AND books.location=excluded.location THEN books.availability ELSE excluded.availability END,
  index_deleted=excluded.index_deleted,index_present=1,source_sig=excluded.source_sig,seen_generation=excluded.seen_generation,
  updated_at=CASE WHEN ` + backfillComicSeries + ` THEN MAX(books.updated_at+1,excluded.updated_at)
-   WHEN books.source_sig!=excluded.source_sig THEN excluded.updated_at ELSE books.updated_at END`
+   WHEN books.source_sig!=excluded.source_sig THEN MAX(books.updated_at+1,excluded.updated_at) ELSE books.updated_at END`
 
 // CompleteScan отмечает отсутствие в индексе только после успешного полного обхода.
 func (s *Store) CompleteScan(ctx context.Context, sourceID string, generation int64, complete bool) error {
@@ -495,6 +495,7 @@ func (s *Store) changeDetails(ctx context.Context, id string, prepare func(Recor
 func (s *Store) ApplyObservedDetails(ctx context.Context, observed Record, change DetailsChange) error {
 	_, err := s.ChangeDetails(ctx, observed.ID, func(current Record) DetailsChange {
 		if current.UpdatedAt != observed.UpdatedAt || current.Location != observed.Location || current.TextEncoding != observed.TextEncoding ||
+			current.IndexPresent != observed.IndexPresent || current.IndexDeleted != observed.IndexDeleted || current.Availability != observed.Availability ||
 			current.MetadataState != observed.MetadataState || current.MetadataSource != observed.MetadataSource ||
 			current.CoverPath != observed.CoverPath || current.CoverMIME != observed.CoverMIME || current.CoverSource != observed.CoverSource ||
 			!reflect.DeepEqual(current.Metadata, observed.Metadata) {
