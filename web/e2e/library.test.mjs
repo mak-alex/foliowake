@@ -2249,7 +2249,7 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
-test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 45000 }, async (t) => {
+test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const folder = join(temp, "Папка INPX");
   await mkdir(folder);
@@ -2274,17 +2274,20 @@ for filename in sys.argv[1:]:
   assert.ok(scan.ok());
   const statusURL = new URL("/api/v1/sources/folder-inpx/inpx", page.url()).href;
   async function waitForIndexes(state, expectedFolders = []) {
-    const deadline = Date.now() + 10000;
+    // Фоновая публикация ждёт до 8 секунд после действий в библиотеке и проверяет каталог каждые 3 секунды.
+    const deadline = Date.now() + 15000;
+    let status;
     while (Date.now() < deadline) {
       const response = await page.request.get(statusURL);
       assert.ok(response.ok());
-      const { items, folders } = await response.json();
+      status = await response.json();
+      const { items, folders } = status;
       const isCurrent = (entries) => entries.length === 2 && entries.every((index) => index.state === state);
       if (isCurrent(items) && folders.length === expectedFolders.length &&
           folders.every((entry) => expectedFolders.includes(entry.path) && isCurrent(entry.items))) return folders;
       await delay(100);
     }
-    assert.fail(`Индексы не перешли в состояние ${state}`);
+    assert.fail(`Индексы не перешли в состояние ${state}: ${JSON.stringify(status)}`);
   }
   await waitForIndexes("disabled");
   await drawerToggle(page).click();
