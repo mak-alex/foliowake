@@ -159,19 +159,36 @@ func validAlbumChapters(chapters []book.AudioChapter, tracks []book.AudioTrack) 
 
 func albumTrackName(index int) string { return "tracks/" + strconv.Itoa(index) + ".mp3" }
 
-// WriteFolder собирает воспроизводимый пакет и проверяет каждый файл перед публикацией.
-func WriteFolder(ctx context.Context, root *os.Root, plan FolderPlan, dst io.Writer, maxBytes int64) error {
+// FolderArchiveSize возвращает верхнюю границу размера сборника с заголовками ZIP.
+func FolderArchiveSize(plan FolderPlan) (int64, error) {
+	_, size, err := folderArchiveDetails(plan)
+	return size, err
+}
+
+func folderArchiveDetails(plan FolderPlan) ([]byte, int64, error) {
 	manifest := albumManifest{Version: 1, Title: plan.Title, Segments: plan.Chapters}
-	remaining := maxBytes - int64(len(plan.Tracks)+1)*256
+	size := int64(len(plan.Tracks)+1) * 256
 	for _, track := range plan.Tracks {
 		manifest.Chapters = append(manifest.Chapters, track.Title)
-		remaining -= track.Size
+		size += track.Size
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
+		return nil, 0, err
+	}
+	if len(raw) > 128<<10 {
+		return nil, 0, fmt.Errorf("%w: размер сборника MP3", format.ErrLimit)
+	}
+	return raw, size + int64(len(raw)), nil
+}
+
+// WriteFolder собирает воспроизводимый пакет и проверяет каждый файл перед публикацией.
+func WriteFolder(ctx context.Context, root *os.Root, plan FolderPlan, dst io.Writer, maxBytes int64) error {
+	raw, size, err := folderArchiveDetails(plan)
+	if err != nil {
 		return err
 	}
-	if int64(len(raw)) > remaining || len(raw) > 128<<10 {
+	if size > maxBytes {
 		return fmt.Errorf("%w: размер сборника MP3", format.ErrLimit)
 	}
 	archive := zip.NewWriter(dst)

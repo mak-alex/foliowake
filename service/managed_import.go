@@ -325,7 +325,7 @@ func (a *App) publishPublication(ctx context.Context, file importFile, handler f
 	if len(m.Authors) > 0 {
 		author = m.Authors[0]
 	}
-	member := managedMemberPart(author, "Без автора", 48) + "/" + managedMemberPart(m.Title, "Книга", 64) + "--" + hex.EncodeToString(file.digest[:12]) + "." + formatID
+	member := managedMemberName(author, m.Title, hex.EncodeToString(file.digest[:12]), formatID)
 	archive, staged, err := prepareManagedZIP(ctx, dir, file.path, member, file.size, managedZIPLimit, a.Config().Storage.MaxArchiveEntries)
 	if err != nil {
 		return ImportedBook{}, err
