@@ -9950,9 +9950,7 @@ async function action(name, el, event) {
     case "opds-retry":
       return browseOPDS(S.opds.source.id, S.opds.request, S.opds.history);
     case "opds-search-retry":
-      if (groupedOPDS()) return searchLibraryOPDS(true);
-      stopLibraryOPDS();
-      return searchLibraryOPDS();
+      return searchLibraryOPDS(true);
     case "opds-shelf-root":
       return followShelfOPDS(el);
     case "opds-shelf-retry":
