@@ -91,6 +91,7 @@ func TestProfileScopeMigratesExistingOwnerData(t *testing.T) {
 		DROP TRIGGER inpx_export_books_update;
 		DROP TRIGGER inpx_export_books_delete;
 		DROP TABLE inpx_export_revisions;
+		DROP TABLE inpx_export_folder_revisions;
 		ALTER TABLE books DROP COLUMN account_id;
 		ALTER TABLE annotations DROP COLUMN account_id;
 		ALTER TABLE collections DROP COLUMN account_id;

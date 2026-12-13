@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,126 @@ import (
 	"libreshelf/source"
 	"libreshelf/source/inpx"
 )
+
+func TestMaintainedFolderINPXLeavesSiblingBytesUnchanged(t *testing.T) {
+	ctx := t.Context()
+	parent := t.TempDir()
+	root := filepath.Join(parent, "исходный каталог")
+	for _, folder := range []string{"Север", "Юг"} {
+		path := filepath.Join(root, folder)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeINPXExportFixture(t, filepath.Join(path, "Первый выпуск.cbz"), "1.png", "synthetic page")
+	}
+	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	def, err := app.SaveSource(source.Definition{Kind: "files", Path: root, Enabled: true, Recursive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetSourceINPXWithFolders(ctx, def.ID, false, []string{"Север", "Юг"}); err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		job, err := app.ScanSource(def.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finished, err := app.Jobs.Wait(ctx, job.ID); err != nil || finished.State != "completed" {
+			t.Fatalf("обход каталога: %+v %v", finished, err)
+		}
+	}
+	refresh := func() {
+		t.Helper()
+		if err := app.refreshINPX(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func(folder string, expected int) []byte {
+		t.Helper()
+		index, err := app.OpenSourceFolderINPX(ctx, def.ID, source.StableKey(folder), "comics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		def := source.Definition{Path: index.Name(), ArchiveRoot: filepath.Join(root, folder)}
+		if err := inpx.New().Scan(ctx, def, func(source.Entry) error { count++; return nil }); err != nil || count != expected {
+			t.Fatalf("публикация %q: %d строк, ожидается %d, ошибка %v", folder, count, expected, err)
+		}
+		data, err := io.ReadAll(index)
+		if err := errors.Join(err, index.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	scan()
+	refresh()
+	north, south := snapshot("Север", 1), snapshot("Юг", 1)
+	southIndex := filepath.Join(app.DataDir, "indices", folderINPXIndexKey(def.ID, filepath.Join(root, "Юг")), "comics.inpx")
+	before, err := os.Stat(southIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(root, "Север", "Второй выпуск.cbz")
+	writeINPXExportFixture(t, extra, "1.png", "synthetic page 2")
+	scan()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := app.refreshINPX(cancelled); !errors.Is(err, context.Canceled) || !bytes.Equal(north, snapshot("Север", 1)) {
+		t.Fatalf("отмена потеряла предыдущую публикацию: %v", err)
+	}
+	refresh()
+	if bytes.Equal(north, snapshot("Север", 2)) || !bytes.Equal(south, snapshot("Юг", 1)) {
+		t.Fatal("добавление выпуска должно обновить только индекс его папки")
+	}
+	north = snapshot("Север", 2)
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	refresh()
+	if bytes.Equal(north, snapshot("Север", 1)) || !bytes.Equal(south, snapshot("Юг", 1)) {
+		t.Fatal("удаление выпуска должно обновить только индекс его папки")
+	}
+	after, err := os.Stat(southIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertINPXUnchanged(t, before, after)
+	id := catalog.ID(def.ID, "file:Север/Первый выпуск.cbz")
+	if _, err := app.Catalog.PatchState(ctx, id, catalog.StatePatch{Position: &book.Position{Fraction: .5}}); err != nil {
+		t.Fatal(err)
+	}
+	newRoot := filepath.Join(parent, "новый каталог")
+	if err := os.Rename(root, newRoot); err != nil {
+		t.Fatal(err)
+	}
+	def.Path, root = newRoot, newRoot
+	if _, err := app.SaveSource(def); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetSourceINPXWithFolders(ctx, def.ID, false, []string{"Север", "Юг"}); err != nil {
+		t.Fatal(err)
+	}
+	if previous, err := app.OpenSourceFolderINPX(ctx, def.ID, source.StableKey("Север"), "comics"); !errors.Is(err, os.ErrNotExist) {
+		if previous != nil {
+			previous.Close()
+		}
+		t.Fatalf("старый корень доступен после перепривязки: %v", err)
+	}
+	scan()
+	refresh()
+	snapshot("Север", 1)
+	item, err := app.Catalog.Get(ctx, id)
+	if err != nil || item.Location.Path != filepath.Join(root, "Север", "Первый выпуск.cbz") || item.State.Position.Fraction != .5 {
+		t.Fatalf("перепривязка потеряла книгу или позицию: %+v %v", item, err)
+	}
+}
 
 func TestSelectINPXFolderRejectsAliasesOfActualSpelling(t *testing.T) {
 	ctx := t.Context()

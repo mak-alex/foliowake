@@ -55,8 +55,15 @@ func (a *App) maintainINPX() {
 }
 
 func (a *App) refreshINPX(ctx context.Context) error {
+	if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
+		return ctx.Err()
+	}
+	sources := a.Config().Sources
+	if err := a.Catalog.SyncINPXFolderRevisions(ctx, sources); err != nil {
+		return err
+	}
 	var failures error
-	for _, def := range a.Config().Sources {
+	for _, def := range sources {
 		if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
 			break
 		}
@@ -274,7 +281,18 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 }
 
 func (a *App) refreshINPXScope(ctx context.Context, def source.Definition, root, folder string) error {
-	revisions, err := a.Catalog.INPXRevisions(ctx, def.ID)
+	var revisions catalog.INPXRevisions
+	var err error
+	if folder == "" {
+		revisions, err = a.Catalog.INPXRevisions(ctx, def.ID)
+	} else {
+		revisions, err = a.Catalog.INPXFolderRevisions(ctx, def.ID, folder)
+		if catalog.IsNotFound(err) {
+			if _, rootErr := folderINPXRoot(ctx, def, folder, true); rootErr != nil {
+				return rootErr
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
