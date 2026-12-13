@@ -94,6 +94,14 @@ func managedMemberPart(value, fallback string, limit int) string {
 	return strings.TrimSpace(string(letters[:min(len(letters), limit)]))
 }
 
+func managedMemberName(author, title, digest, formatID string) string {
+	return managedMemberPart(author, "Без автора", 48) + "/" + managedMemberPart(title, "Книга", 64) + "--" + digest + "." + formatID
+}
+
+func managedZIPEntry(writer *zip.Writer, member string) (io.Writer, error) {
+	return writer.CreateHeader(&zip.FileHeader{Name: member, Method: zip.Deflate, Modified: time.Now()})
+}
+
 // prepareManagedZIP сохраняет предыдущий ZIP доступным для чтения до завершения новой версии.
 func prepareManagedZIP(ctx context.Context, dir, input, member string, size, limit int64, maxEntries int) (archive, staged string, err error) {
 	files, err := os.ReadDir(dir)
@@ -187,8 +195,7 @@ func stageArchive(ctx context.Context, dir string, previous *zip.ReadCloser, inp
 		return "", err
 	}
 	defer file.Close()
-	header := &zip.FileHeader{Name: member, Method: zip.Deflate, Modified: time.Now()}
-	out, err := writer.CreateHeader(header)
+	out, err := managedZIPEntry(writer, member)
 	if err != nil {
 		return "", err
 	}

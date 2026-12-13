@@ -64,7 +64,7 @@ func run() error {
 		flags.StringVar(&webCert, "web-cert", "", "файл сертификата и цепочки браузерного HTTPS")
 		flags.StringVar(&webKey, "web-key", "", "файл закрытого ключа браузерного HTTPS")
 	}
-	kind := flags.String("kind", "", "files, inpx или opds")
+	kind := flags.String("kind", "", "files, inpx, opds или audiobook")
 	path := flags.String("path", "", "путь к файлу или папке")
 	archiveRoot := flags.String("archive-root", "", "каталог файлов книг и ZIP для INPX")
 	remoteURL := flags.String("url", "", "адрес OPDS")
@@ -81,8 +81,11 @@ func run() error {
 	restoreMode := flags.String("mode", "new", "режим восстановления: new, merge или replace")
 	maxPages := flags.Int("max-pages", 1, "число последовательных страниц OPDS при сканировании")
 	var registerOnly, scanAtStart bool
+	var playlist, confirmOrder string
 	if command == "import" {
 		flags.BoolVar(&registerOnly, "register-only", false, "сохранить источник без индексирования и копирования книг")
+		flags.StringVar(&playlist, "playlist", "", "имя локального M3U, M3U8 или CUE внутри папки MP3")
+		flags.StringVar(&confirmOrder, "confirm-order", "", "значение confirmation из предпросмотра папки MP3")
 	}
 	if command == "serve" || command == "serve-mobile" {
 		flags.BoolVar(&scanAtStart, "scan-sources", false, "проверить включённые локальные источники в фоне")
@@ -240,6 +243,28 @@ func run() error {
 			if err != nil {
 				return err
 			}
+		}
+		if *kind == "audiobook" {
+			if registerOnly || *id != "" || *archiveRoot != "" {
+				return errors.New("импорт аудиокниги создаёт одну запись, поэтому --register-only, --id и --archive-root здесь неприменимы")
+			}
+			if !*preview && confirmOrder == "" {
+				return errors.New("сначала проверьте порядок через --preview, затем передайте --confirm-order")
+			}
+			if *preview {
+				confirmOrder = ""
+			}
+			plan, imported, err := app.ImportAudiobookFolder(ctx, *path, *name, playlist, confirmOrder)
+			if err != nil {
+				return err
+			}
+			if imported == nil {
+				return writeJSON(plan, *output)
+			}
+			return writeJSON(imported, *output)
+		}
+		if playlist != "" || confirmOrder != "" {
+			return errors.New("--playlist и --confirm-order относятся к --kind audiobook")
 		}
 		if *archiveRoot != "" {
 			*archiveRoot, err = filepath.Abs(*archiveRoot)

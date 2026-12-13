@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -96,7 +98,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -164,9 +166,6 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 	}
 	if id == "" {
 		return false
-	}
-	if path == "/api/v1/books/"+id+"/open" {
-		return s.openLocal(w, r, id)
 	}
 	if s.deviceNotes(w, r) {
 		return true
@@ -550,7 +549,7 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 	offlineJSON(w, 200, out)
 }
 
-func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) bool {
+func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) (handled, remoteAudio bool) {
 	l := s.local
 	localOnly := r.URL.Query().Get("device") == "true"
 	var b localBook
@@ -560,25 +559,30 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 		b, saved = l.get(id)
 		if !saved || l.localPath(b) == "" {
 			offlineError(w, http.StatusNotFound, "book_not_local", "Книга ещё не сохранена на устройстве")
-			return true
+			return true, false
 		}
 	} else {
 		b, err = s.obtainBook(r.Context(), id, nil)
 	}
 	if err != nil {
 		if s.online.Load() && validBookID(id) {
-			return false
+			return false, errors.Is(err, errOpenRemoteAudiobook)
 		}
 		offlineError(w, 503, "offline_book", err.Error())
-		return true
+		return true, false
 	}
-	opened, err := l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
+	var opened *reader.Session
+	if format.IsAudio(b.Record.Format) {
+		opened, err = l.reader.OpenLocalAudio(r.Context(), l.localPath(b), b.Record.Format)
+	} else {
+		opened, err = l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
+	}
 	if err != nil {
 		if !localOnly && s.online.Load() && !b.Record.DeviceBook {
-			return false
+			return false, format.IsAudio(b.Record.Format)
 		}
 		offlineError(w, 400, "invalid_book", err.Error())
-		return true
+		return true, false
 	}
 	doc := opened.Document
 	l.mu.Lock()
@@ -593,7 +597,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	if err != nil {
 		l.reader.CloseSession(opened.ID)
 		offlineError(w, 500, "storage", "Не удалось записать состояние чтения")
-		return true
+		return true, false
 	}
 	s.wakeOffline()
 	position, _ := reader.Restore(doc, b.Record.State.Position)
@@ -619,10 +623,14 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	if toc == nil {
 		toc = []book.TOCEntry{}
 	}
-	offlineJSON(w, 200, map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
+	result := map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
 		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
-		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText})
-	return true
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText}
+	if doc.Audio != nil {
+		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
+	}
+	offlineJSON(w, 200, result)
+	return true, false
 }
 
 func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
@@ -652,6 +660,17 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Pattern == audioTrackRoute:
+		index, err := strconv.Atoi(r.PathValue("track"))
+		if err == nil && index >= 0 {
+			err = l.reader.WithAudioTrack(r.Context(), id, index, func(mime string, track *io.SectionReader) {
+				w.Header().Set("Content-Type", mime)
+				http.ServeContent(w, r, "", time.Time{}, track)
+			})
+			if err == nil {
+				return
+			}
+		}
 	case r.PathValue("index") != "":
 		index, err := strconv.Atoi(r.PathValue("index"))
 		if err == nil && index >= 0 && index < len(opened.Document.Chapters) {

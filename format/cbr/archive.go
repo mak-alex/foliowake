@@ -3,7 +3,6 @@ package cbr
 import (
 	"archive/zip"
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,7 +89,7 @@ func (a *archive) index(ctx context.Context, options format.Options, zipOnly boo
 		return fmt.Errorf("%w: число страниц комикса", format.ErrLimit)
 	}
 	slices.SortFunc(a.pages, func(left, right pageEntry) int {
-		if result := comparePageNames(left.sortName, right.sortName); result != 0 {
+		if result := content.CompareNaturalNames(left.sortName, right.sortName); result != 0 {
 			return result
 		}
 		return strings.Compare(left.name, right.name)
@@ -283,34 +282,4 @@ func (r rarArchiveReader) Seek(offset int64, whence int) (int64, error) {
 		return 0, io.ErrUnexpectedEOF
 	}
 	return position, err
-}
-
-func comparePageNames(left, right string) int {
-	for len(left) != 0 && len(right) != 0 {
-		a, b := digitPrefix(left), digitPrefix(right)
-		if a > 0 && b > 0 {
-			numberA, numberB := strings.TrimLeft(left[:a], "0"), strings.TrimLeft(right[:b], "0")
-			if diff := cmp.Compare(len(numberA), len(numberB)); diff != 0 {
-				return diff
-			}
-			if diff := strings.Compare(numberA, numberB); diff != 0 {
-				return diff
-			}
-			left, right = left[a:], right[b:]
-			continue
-		}
-		if diff := cmp.Compare(left[0], right[0]); diff != 0 {
-			return diff
-		}
-		left, right = left[1:], right[1:]
-	}
-	return cmp.Compare(len(left), len(right))
-}
-
-func digitPrefix(value string) int {
-	n := 0
-	for n < len(value) && value[n] >= '0' && value[n] <= '9' {
-		n++
-	}
-	return n
 }

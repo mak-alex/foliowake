@@ -2320,6 +2320,16 @@ img.cover-arrived {
   align-items: center;
   flex-wrap: wrap;
 }
+.audiobook #audiobook-player {
+  width: min(100%, 36rem);
+}
+.audiobook audio {
+  width: 100%;
+}
+.audiobook [role="status"]:empty {
+  display: none;
+}
+
 .reader-body {
   display: flex;
   gap: 13px;

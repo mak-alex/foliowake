@@ -1242,6 +1242,185 @@ test("browser-03 Пользователь импортирует файл чер
   assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
 });
 
+test("browser-audiobook MP3 и M4B играют, глава и время доступны другому клиенту", { timeout: 40000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  const files = ["audiobook-sine.mp3", "audiobook-chapters.m4b"].map((name) =>
+    fileURLToPath(new URL("../../tests/testdata/" + name, import.meta.url)));
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+  await (await chooser).setFiles(files);
+  const audio = page.locator(".audiobook audio");
+  const back = page.getByRole("button", { name: "Вернуться в библиотеку" });
+  const open = async (title, client = page) => {
+    const card = await findBook(client, title);
+    if (title === "Fixture audiobook") {
+      await card.getByText("Читает Synthetic Speaker · 0:04", { exact: true }).waitFor();
+      await client.waitForFunction((id) => document.querySelector(`#${id} .cover-wrap img`)?.naturalWidth === 2,
+        await card.getAttribute("id"));
+    }
+    await card.press("Enter");
+    await client.locator(".audiobook audio").waitFor();
+    await client.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
+  };
+  for (const title of ["audiobook-sine", "Fixture audiobook"]) {
+    await open(title);
+    await audio.evaluate((element) => {
+      element.muted = true;
+      return element.play();
+    });
+    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentTime > 0.1);
+    await audio.evaluate((element) => element.pause());
+    if (title === "audiobook-sine") await back.click();
+  }
+  await page.getByLabel("Скорость", { exact: true }).selectOption("1.5");
+  assert.equal(await audio.evaluate((element) => element.playbackRate), 1.5);
+  await page.getByLabel("Глава", { exact: true }).selectOption({ label: "Chapter Two" });
+  assert.ok(Math.abs(await audio.evaluate((element) => element.currentTime) - 1.6) < .05);
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" &&
+    /\/books\/[^/]+\/state$/.test(new URL(response.url()).pathname) &&
+    response.request().postDataJSON().position?.offset === 2400);
+  await audio.evaluate((element) => { element.currentTime = 2.4; });
+  assert.ok((await saved).ok());
+  await back.click();
+  await restart();
+  await open("Fixture audiobook");
+  await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
+  assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
+
+  const secondContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  t.after(() => secondContext.close());
+  const secondClient = await secondContext.newPage();
+  secondClient.setDefaultTimeout(10000);
+  await secondClient.addInitScript(() => localStorage.setItem("libreshelf.view", "grid"));
+  await secondClient.goto(new URL(page.url()).origin);
+  await open("Fixture audiobook", secondClient);
+  await secondClient.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
+  assert.equal(await secondClient.getByLabel("Глава", { exact: true }).inputValue(), "1");
+});
+
+test("browser-audiobook-folder-preview Владелец видит порядок MP3 и подтверждает одну карточку", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const title = "Аудиокнига владельца";
+  const folder = join(temp, title);
+  await mkdir(folder);
+  const fixture = await readFile(new URL("../../tests/testdata/audiobook-sine.mp3", import.meta.url));
+  const tracks = ["02. Глава.mp3", "10. Глава.mp3"];
+  for (const file of tracks.toReversed()) await writeFile(join(folder, file), fixture);
+  const open = async () => {
+    const name = "Импортировать папку MP3";
+    await page.getByRole("button", { name, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    await dialog.getByRole("textbox", { name: "Путь к папке MP3" }).fill(folder);
+    return dialog;
+  };
+  const dialog = await open();
+  const preview = dialog.getByRole("button", { name: "Показать порядок", exact: true });
+  const confirm = dialog.getByRole("button", { name: "Импортировать аудиокнигу", exact: true });
+  assert.equal(await confirm.isDisabled(), true);
+  await preview.click();
+  const order = dialog.getByRole("list", { name: "Порядок дорожек", exact: true });
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  assert.deepEqual(await order.getByRole("listitem").allTextContents(), tracks);
+  const tag = Buffer.alloc(128);
+  tag.write("TAGChanged");
+  await writeFile(join(folder, tracks[1]), Buffer.concat([fixture, tag]));
+  await confirm.click();
+  await dialog.getByText(/состав или порядок папки изменился/i).waitFor();
+  assert.equal(await confirm.isDisabled(), true);
+  assert.equal(await page.locator(".book-card").count(), 0);
+  await writeFile(join(folder, tracks[1]), fixture);
+  await preview.click();
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  await confirm.click();
+  await dialog.waitFor({ state: "hidden" });
+  const item = await findBook(page, title);
+  const id = await item.getAttribute("data-book");
+  await open();
+  await preview.click();
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  await confirm.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await item.getAttribute("data-book"), id);
+  assert.equal(await page.locator(".book-card").count(), 1);
+});
+
+test("browser-audiobook-folder Подтверждённая папка MP3 открывается одной карточкой", { timeout: 40000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t);
+  const title = "Аудиокнига из папки";
+  const folder = join(temp, title);
+  await mkdir(join(folder, "Disc 2"), { recursive: true });
+  const fixture = await readFile(new URL("../../tests/testdata/audiobook-sine.mp3", import.meta.url));
+  const withTag = (text) => {
+    const tag = Buffer.alloc(128);
+    tag.write("TAG" + text);
+    return Buffer.concat([fixture, tag]);
+  };
+  const filenames = ["00 Пролог.mp3", "02. Часть.mp3", "Disc 2/03 Эпилог.mp3"];
+  for (const file of [filenames[1], filenames[2], filenames[0]])
+    await writeFile(join(folder, file), withTag(file));
+  await writeFile(join(folder, "sections.cue"), [
+    'TITLE "Аудиокнига с CUE"', `FILE "${filenames[0]}" MP3`, "  TRACK 01 AUDIO",
+    '    TITLE "Введение"', "    INDEX 01 00:00:00", "  TRACK 02 AUDIO",
+    '    TITLE "Продолжение"', "    INDEX 01 00:01:15", "",
+  ].join("\n"));
+  const importFolder = (profile, ...args) => runCLI(binary, ["import", "--data", profile, "--path", folder, "--kind", "audiobook", ...args])
+    .then(({ stdout }) => JSON.parse(stdout));
+  await whileStopped(async (profile) => {
+    const preview = await importFolder(profile, "--preview");
+    assert.deepEqual(preview.tracks.map((track) => track.path), filenames);
+    const first = await importFolder(profile, "--confirm-order", preview.confirmation);
+    const repeated = await importFolder(profile, "--confirm-order", preview.confirmation);
+    assert.equal(repeated.id, first.id);
+    assert.equal(repeated.duplicate, true);
+    await writeFile(join(folder, filenames[2]), withTag("changed"));
+    await assert.rejects(importFolder(profile, "--confirm-order", preview.confirmation), /состав или порядок папки изменился/);
+    await writeFile(join(folder, filenames[2]), withTag(filenames[2]));
+    const cue = await importFolder(profile, "--playlist", "sections.cue", "--preview");
+    assert.equal(cue.tracks.length, 1);
+    assert.deepEqual(cue.chapters.map(({ start_ms }) => start_ms), [0, 1200]);
+    await importFolder(profile, "--playlist", "sections.cue", "--confirm-order", cue.confirmation);
+  });
+  const audio = page.locator(".audiobook audio");
+  const chapters = page.getByLabel("Глава", { exact: true });
+  const open = async () => {
+    await (await findBook(page, title)).press("Enter");
+    await audio.waitFor();
+    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
+  };
+  await open();
+  assert.deepEqual(await chapters.locator("option").allTextContents(), ["00 Пролог", "02. Часть", "03 Эпилог"]);
+  await page.getByLabel("Скорость", { exact: true }).selectOption("1.5");
+  await audio.evaluate((player) => {
+    player.currentTime = player.duration - .15;
+    player.muted = true;
+    return player.play();
+  });
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentSrc.endsWith("/audio/1"));
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.currentTime > .1);
+  assert.equal(await audio.evaluate((element) => element.playbackRate), 1.5);
+  await audio.evaluate((player) => player.pause());
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" &&
+    /\/books\/[^/]+\/state$/.test(new URL(response.url()).pathname) &&
+    response.request().postDataJSON().position?.chapter === 1 &&
+    response.request().postDataJSON().position?.offset === 1200);
+  await audio.evaluate((player) => { player.currentTime = 1.2; });
+  assert.ok((await saved).ok());
+  await whileStopped((profile) => runCLI(binary, ["scan", "--data", profile, "--id", "managed-books"]));
+  await open();
+  await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 1.2) < .05);
+  assert.equal(await chapters.inputValue(), "1");
+  assert.match(await audio.evaluate((element) => element.currentSrc), /\/audio\/1$/);
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+  await (await findBook(page, "Аудиокнига с CUE")).press("Enter");
+  await audio.waitFor();
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.readyState > 0);
+  const source = await audio.evaluate((player) => player.currentSrc);
+  await chapters.selectOption({ label: "Продолжение" });
+  assert.equal(await audio.evaluate((player) => player.currentSrc), source);
+  assert.ok(Math.abs(await audio.evaluate((player) => player.currentTime) - 1.2) < .05);
+  for (const file of filenames) assert.deepEqual(await readFile(join(folder, file)), withTag(file));
+});
+
 test("browser-cbr Диалог импорта сохраняет комикс с обложкой без дубликатов", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const title = "Проверочный комикс";
@@ -4619,6 +4798,73 @@ test("browser-mobile-text-swipe Свайп перелистывает корот
   await content.locator("body").tap();
   await page.locator(".reader-toolbar").waitFor();
   await content.getByText(markers[0], { exact: true }).waitFor();
+});
+
+test("browser-android-audiobook-download Сохранение аудиокниги показывает ход, отмену и повтор", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const megabyte = 1024 * 1024;
+  const book = {
+    id: "a".repeat(32), format: "m4b", availability: "present", size: 457 * megabyte,
+    metadata: { title: "Дежурный маяк" },
+  };
+  const bookPath = `/api/v1/books/${book.id}`;
+  let capability = false, download = null, starts = 0, cancels = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") {
+      return route.fulfill({ json: {
+        online: true, connected: true, audiobook_downloads: capability, downloaded: Number(download?.state === "ready"),
+      } });
+    }
+    if (pathname === bookPath) {
+      if (searchParams.get("device") === "true" && download?.state !== "ready") return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({ json: book });
+    }
+    if (pathname === `/android/audiobook-download/${book.id}`) {
+      switch (route.request().method()) {
+        case "POST":
+          if (!download || download.state === "cancelled") {
+            starts++;
+            download = { book_id: book.id, state: "downloading", bytes: 16 * megabyte, total: book.size };
+          }
+          return route.fulfill({ status: 202, json: download });
+        case "DELETE":
+          cancels++;
+          download.state = "cancelling";
+          return route.fulfill({ status: 202, json: download });
+        default:
+          if (download.state === "cancelling") download.state = "cancelled";
+          return route.fulfill({ json: download });
+      }
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const inspector = page.getByRole("complementary", { name: "Сведения о книге" });
+  const save = inspector.getByRole("button", { name: "Сохранить офлайн", exact: true });
+  await page.goto(`${android}/?details=${book.id}`);
+  await inspector.getByRole("heading", { name: book.metadata.title }).waitFor();
+  assert.equal(await save.count(), 0);
+  capability = true;
+  await page.goto(`${android}/?details=${book.id}`);
+  await save.tap();
+  const dialog = page.getByRole("dialog", { name: "Скачивание аудиокниги" });
+  const bar = dialog.getByRole("progressbar");
+  await bar.waitFor();
+  assert.equal(await bar.getAttribute("value"), String(16 * megabyte));
+  assert.equal(await bar.getAttribute("max"), String(book.size));
+  await dialog.locator(".modal-footer").getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await save.tap();
+  await dialog.getByRole("button", { name: "Отменить скачивание", exact: true }).tap();
+  await dialog.getByText("Скачивание отменено", { exact: true }).waitFor();
+  assert.equal(starts, 1);
+  assert.equal(cancels, 1);
+  await dialog.getByRole("button", { name: "Повторить", exact: true }).tap();
+  await bar.waitFor();
+  download.state = "ready";
+  await dialog.getByText("Сохранено на устройстве", { exact: true }).waitFor();
+  await inspector.getByText("Сохранено на устройстве", { exact: true }).waitFor();
+  assert.equal(starts, 2);
 });
 
 test("browser-mobile-apk Офлайн-старт и импорт ведут к библиотеке, сервер открывается из настроек", { timeout: 30000 }, async (t) => {

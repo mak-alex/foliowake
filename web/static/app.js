@@ -74,6 +74,7 @@ const S = {
   offline: false,
   android: null,
   mobileAccess: false,
+  audiobookFolder: "",
   lanReader: false,
   releaseVersion: "",
   automaticReleaseCheck: false,
@@ -169,7 +170,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
   "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
-  "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
+  "favorite", "highlight", "import-audiobook-folder", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
 const actionAvailable = (name) => !S.lanReader || !lanUnavailableActions.has(name);
@@ -725,6 +726,7 @@ async function api(path, options = {}) {
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.metadataEdit = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Metadata-Edit") === "1";
+    S.audiobookFolder = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Audiobook-Folder") || "";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
     if (!androidClient && !canManageLocalServer()) browserServerVersion ||= S.releaseVersion;
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
@@ -1464,6 +1466,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   if (catalogScaleOpen) setCatalogScaleOpen(true);
   focusRestore(before);
   if (S.view === "reader" && S.reader?.chapterData) mountChapter();
+  if (S.view === "reader" && S.reader?.mode === "audio") mountAudiobook();
   if (S.view === "reader" && S.reader?.narration) paintNarration(S.reader);
   mountPDFReader();
   if (S.view === "library") {
@@ -1739,6 +1742,7 @@ function libraryHTML(keepCatalog = false) {
       <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
       ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
       ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
+      ${S.audiobookFolder && (S.facets.total || S.stats.books) ? ib("import-audiobook-folder", audiobookFolderLabel(), "folder", "catalog-wide-action") : ""}
       ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
     </div>
@@ -1791,7 +1795,7 @@ function catalogEmptyHTML() {
   if (!exists && S.mobileAccess)
     return noData("book", tr("В библиотеке пока нет книг", "There are no books yet"), S.lanReader
       ? tr("Здесь появятся книги из доступных источников домашней библиотеки.", "Books from shared home library sources will appear here.")
-      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."));
+      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."), audiobookFolderButton());
   return exists
     ? noData(
         "search",
@@ -1825,7 +1829,7 @@ function catalogEmptyHTML() {
           "plus",
           "primary",
         ) +
-          btn("import-files", tr("Добавить файлы", "Add files"), "download") +
+          btn("import-files", tr("Добавить файлы", "Add files"), "download") + audiobookFolderButton() +
           btn(
             "demo",
             tr("Попробовать демоколлекцию", "Try demo library"),
@@ -2001,12 +2005,24 @@ function comicSeriesText(book) {
   const metadata = book.metadata || {};
   return [metadata.series, ...comicSeriesParts(metadata)].filter(Boolean).join(" · ");
 }
+function audiobookDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const seconds = Math.round(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const clock = (value) => String(value).padStart(2, "0");
+  return hours ? `${hours}:${clock(minutes)}:${clock(seconds % 60)}` : `${minutes}:${clock(seconds % 60)}`;
+}
+function audiobookDetails(book) {
+  const { narrator, duration_ms } = book.metadata || {};
+  return [narrator && `${tr("Читает", "Narrated by")} ${narrator}`, audiobookDuration(duration_ms)].filter(Boolean).join(" · ");
+}
 function bookCard(b) {
   const p = progress(b),
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
   const saving = !!bookStateChange(b.id)?.writing;
-  const comicSeries = comicSeriesText(b);
-  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${comicSeries ? `<div class="book-author" title="${esc(comicSeries)}">${esc(comicSeries)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  const detail = comicSeriesText(b) || audiobookDetails(b);
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${detail ? `<div class="book-author" title="${esc(detail)}">${esc(detail)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
@@ -2030,7 +2046,7 @@ function bookTable(books, loading = false) {
   return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function bookRow(b, columns) {
-  const comicSeries = comicSeriesText(b);
+  const detail = comicSeriesText(b) || audiobookDetails(b);
   const cells = {
     language: esc(b.metadata?.language || "—"),
     format: `<span class="pill">${esc((b.format || "").toUpperCase())}</span>`,
@@ -2039,7 +2055,7 @@ function bookRow(b, columns) {
     source: esc(S.sources.find((source) => source.id === b.source_id)?.name || b.source_id || "—"),
   };
   const details = columns.filter(({ key }) => key !== "title").map(({ key }) => `<span>${cells[key]}</span>`).join("");
-  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${comicSeries ? `<small class="list-author truncate" title="${esc(comicSeries)}">${esc(comicSeries)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
+  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${detail ? `<small class="list-author truncate" title="${esc(detail)}">${esc(detail)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
   return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
@@ -2152,6 +2168,90 @@ function inspectorDeviceBook() {
     return androidInspection.book;
 }
 
+function audiobookOfflineAction(book) {
+  if (!androidClient || !S.android?.audiobook_downloads || !["mp3", "m4b", "audiobook"].includes(book.format)) return "";
+  if (inspectorDeviceBook() || S.filter.device)
+    return `<p class="muted">${esc(tr("Сохранено на устройстве", "Saved on this device"))}</p>`;
+  if (!S.android.online || book.index_deleted ||
+      ["missing", "error", "corrupt", "offline", "unavailable", "remote"].includes(book.availability)) return "";
+  return btn("save-audiobook-offline", tr("Сохранить офлайн", "Save offline"), "download", "outline",
+    `data-id="${esc(book.id)}"`);
+}
+function showAudiobookDownload(book) {
+  const path = "/android/audiobook-download/" + encodeURIComponent(book.id);
+  const account = androidSearchAccount(), inspection = androidInspection;
+  const label = tr("Скачивание аудиокниги", "Audiobook download");
+  let timer, busy = false;
+  showModal(label, bookTitle(book), `<div class="stack" id="audiobook-download">
+    <p role="status"></p>
+    <progress aria-label="${esc(label)}" hidden></progress><small hidden></small>
+    <div class="row wrap">
+      <button type="button" class="btn outline" data-download-cancel hidden>${esc(tr("Отменить скачивание", "Cancel download"))}</button>
+      <button type="button" class="btn outline" data-download-retry hidden>${esc(tr("Повторить", "Retry"))}</button>
+    </div>
+  </div>`, null, undefined, { cancelText: tr("Закрыть", "Close"), onCancel: () => clearTimeout(timer) });
+  const panel = layer.querySelector("#audiobook-download");
+  const status = panel.querySelector("[role=status]"), bar = panel.querySelector("progress"), size = panel.querySelector("small");
+  const cancel = panel.querySelector("[data-download-cancel]"), retry = panel.querySelector("[data-download-retry]");
+  const live = () => panel.isConnected && account === androidSearchAccount();
+  async function request(method) {
+    if (busy || !live()) return;
+    clearTimeout(timer);
+    busy = true;
+    cancel.disabled = retry.disabled = true;
+    if (method === "POST") status.textContent = tr("Подготавливаем скачивание…", "Preparing the download…");
+    try {
+      const result = await withRequestTimeout(6000, (signal) => fetch(path, { method, signal, cache: "no-store" }));
+      const download = await result.json().catch(() => null);
+      if (!live()) return;
+      const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook");
+      if (!result.ok || method === "POST" && !download) throw new Error(download?.error || errorMessage);
+      const state = download?.state;
+      const active = state === "downloading" || state === "cancelling";
+      const message = ({
+        downloading: tr("Скачиваем на устройство…", "Saving to this device…"),
+        cancelling: tr("Отменяем скачивание…", "Cancelling the download…"),
+        ready: tr("Сохранено на устройстве", "Saved on this device"),
+        failed: download?.error || errorMessage,
+      })[state] || tr("Скачивание отменено", "Download cancelled");
+      if (status.textContent !== message) status.textContent = message;
+      bar.hidden = size.hidden = !active || !(download?.total > 0);
+      if (!bar.hidden) {
+        bar.max = download.total;
+        bar.value = download.bytes;
+        size.textContent = `${fileSize(download.bytes)} / ${fileSize(download.total)}`;
+      }
+      cancel.hidden = state !== "downloading";
+      retry.hidden = active || state === "ready";
+      if (active) timer = setTimeout(() => void request("GET"), 1000);
+      if (state === "ready") {
+        void refreshAndroidStatus();
+        if (inspection?.id === book.id) {
+          const local = await api(`/books/${encodeURIComponent(book.id)}?device=true`, {
+            reauthenticate: false, trackConnection: false,
+          }).catch(() => null);
+          if (local?.id === book.id && inspection === androidInspection && S.selected?.id === book.id) {
+            inspection.book = local;
+            updateInspector();
+          }
+        }
+      }
+    } catch (error) {
+      if (!live()) return;
+      status.textContent = error.name === "AbortError"
+        ? tr("Устройство не ответило. Попробуйте ещё раз.", "The device did not respond. Try again.")
+        : error.message;
+      cancel.hidden = bar.hidden = size.hidden = true;
+      retry.hidden = false;
+    } finally {
+      busy = cancel.disabled = retry.disabled = false;
+    }
+  }
+  cancel.addEventListener("click", () => void request("DELETE"));
+  retry.addEventListener("click", () => void request("POST"));
+  void request("POST");
+}
+
 function inspectorHTML() {
   const b = visibleBookState(S.selected);
   if (!b)
@@ -2173,7 +2273,7 @@ function inspectorHTML() {
     )
     .join(
       "",
-    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
+    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
       ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
@@ -2185,6 +2285,8 @@ function inspectorHTML() {
       : ""
   }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(b)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
     ["Язык", "Language", m.language],
+    ["Длительность", "Duration", audiobookDuration(m.duration_ms)],
+    ["Диктор", "Narrator", m.narrator],
     ["Издательство", "Publisher", m.publisher],
     ["Год", "Year", m.year],
     ["ISBN", "ISBN", m.isbn],
@@ -3015,6 +3117,7 @@ async function navigate(view, record = true) {
   if (view !== "library") rememberLibrary();
   if (S.view === "reader" && view !== "reader") {
     const generation = readerGeneration;
+    S.reader?.audioPlayer?.pause();
     await stopNarration(S.reader);
     await saveReaderPosition();
     if (generation !== readerGeneration) return;
@@ -5894,6 +5997,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
   controllers.get("reader-ocr")?.abort();
   const previous = S.reader;
   if (previous?.session) {
+    previous.audioPlayer?.pause();
     await stopNarration(previous);
     await saveReaderPosition();
     // Пока сохранялась позиция, другой переход мог получить право менять ридер.
@@ -5992,7 +6096,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
         Math.max(0, (session.chapter_count || 1) - 1),
       ),
       page: clamp(pos.page || 1, 1, Math.max(1, session.pages || 1)),
-      mode: fixed && canRenderPages ? "pdf" : "text",
+      mode: session.audio ? "audio" : fixed && canRenderPages ? "pdf" : "text",
       comicMode: isComicFormat(book.format) ? S.config.reader.comic_mode || (book.format === "cbr" && mobileReader() ? "webtoon" : "ltr") : "",
       pdfTarget: annotation && !unresolved && (pos.quote || (region && canRenderPages)) ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), region, annotationID: region ? annotation.id : "", scroll: true } : null,
     });
@@ -6005,13 +6109,15 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
-    fire(loadReaderAnnotations());
-    void loadReaderOCR(opening);
-    if (supportsNarration(opening)) void loadNarrationVoices();
-    if (opening.mode === "text") await loadChapter(opening.chapter, pos);
-    else {
-      render();
-      queueSave();
+    if (opening.mode !== "audio") {
+      fire(loadReaderAnnotations());
+      void loadReaderOCR(opening);
+      if (supportsNarration(opening)) void loadNarrationVoices();
+      if (opening.mode === "text") await loadChapter(opening.chapter, pos);
+      else {
+        render();
+        queueSave();
+      }
     }
   } catch (e) {
     if (e.name === "AbortError") return;
@@ -6658,6 +6764,122 @@ async function changeComicMode(r, mode) {
   }
 }
 
+function audiobookHTML(r) {
+  const chapters = r.session.audio.chapters;
+  const options = chapters.map(({ title }, index) =>
+    `<option value="${index}">${esc(title || tr("Глава", "Chapter") + " " + (index + 1))}</option>`).join("");
+  const back = ib("navigate", tr("Вернуться в библиотеку", "Back to library"), "left", "", 'data-view="library"');
+  return `<section class="page audiobook stack">
+    <div class="row wrap">${back}<h1>${esc(bookTitle(r.book))}</h1></div>
+    <div id="audiobook-player"></div>
+    <div class="row wrap">
+      <label for="audiobook-chapter">${esc(tr("Глава", "Chapter"))}</label>
+      <select id="audiobook-chapter">${options}</select>
+      <label for="audiobook-speed">${esc(tr("Скорость", "Playback speed"))}</label>
+      <select id="audiobook-speed"><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select>
+    </div>
+    <p id="audiobook-error" role="status"></p><p id="reader-save-state" role="status">${esc(r.saveState)}</p>
+  </section>`;
+}
+
+function mountAudiobook() {
+  const r = S.reader, slot = document.getElementById("audiobook-player");
+  if (!slot) return;
+  const chapters = r.session.audio.chapters;
+  const chapterSelect = document.getElementById("audiobook-chapter");
+  const speedSelect = document.getElementById("audiobook-speed");
+  const active = () => S.reader === r && S.view === "reader";
+  const setError = (message) => {
+    r.audioError = message;
+    const label = active() && document.getElementById("audiobook-error");
+    if (label) label.textContent = message;
+  };
+  const selectChapter = (index, offset = chapters[index].start_ms) => {
+    const chapter = chapters[index], audio = r.audioPlayer;
+    r.chapter = index;
+    r.audioSeek = offset / 1000;
+    const visibleChapter = active() && document.getElementById("audiobook-chapter");
+    if (visibleChapter) visibleChapter.value = index;
+    if (r.audioTrack !== chapter.track) {
+      const playing = !audio.paused && !audio.ended;
+      r.audioTrack = chapter.track;
+      setError("");
+      audio.src = "/api/v1/reader/" + encodeURIComponent(r.session.id) + "/audio/" + chapter.track;
+      if (playing) void audio.play().catch(() => {});
+    } else if (audio.readyState > 0) {
+      audio.currentTime = r.audioSeek;
+      r.audioSeek = null;
+    }
+  };
+  if (!r.audioPlayer) {
+    const audio = r.audioPlayer = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "metadata";
+    audio.setAttribute("aria-label", tr("Воспроизведение аудиокниги", "Audiobook playback"));
+    audio.addEventListener("loadedmetadata", () => {
+      if (r.audioSeek !== null) {
+        audio.currentTime = Number.isFinite(audio.duration) ? clamp(r.audioSeek, 0, audio.duration) : r.audioSeek;
+        r.audioSeek = null;
+      }
+    });
+    audio.addEventListener("error", () => setError(tr(
+      "Не удалось воспроизвести файл. Проверьте доступ и поддержку аудиоформата.",
+      "Could not play the file. Check access and audio format support.",
+    )));
+    audio.addEventListener("timeupdate", () => {
+      if (!active() || !readAudiobookPosition(r)) return;
+      if (Date.now() - (r.audioSavedAt || 0) > 5000) {
+        r.audioSavedAt = Date.now();
+        queueSave();
+      }
+    });
+    for (const event of ["seeked", "pause"]) {
+      audio.addEventListener(event, () => { if (active()) queueSave(); });
+    }
+    audio.addEventListener("ended", () => {
+      if (!active()) return;
+      const next = chapters.findIndex((chapter) => chapter.track > r.audioTrack);
+      if (next < 0) return queueSave();
+      selectChapter(next);
+      void audio.play().catch(() => {});
+    });
+    selectChapter(r.chapter, Math.max(r.position.offset, chapters[r.chapter].start_ms));
+  }
+  slot.append(r.audioPlayer);
+  chapterSelect.value = r.chapter;
+  speedSelect.value = r.audioPlayer.playbackRate;
+  setError(r.audioError || "");
+  chapterSelect.addEventListener("change", () => selectChapter(Number(chapterSelect.value)));
+  speedSelect.addEventListener("change", () => {
+    const rate = Number(speedSelect.value);
+    r.audioPlayer.defaultPlaybackRate = rate;
+    r.audioPlayer.playbackRate = rate;
+  });
+}
+
+function readAudiobookPosition(r) {
+  const audio = r.audioPlayer;
+  if (!audio || audio.readyState < 1 || r.audioSeek !== null) return false;
+  const offset = clamp(Math.round(audio.currentTime * 1000), 0, 2147483647);
+  const { tracks, chapters } = r.session.audio;
+  const chapter = chapters.findLastIndex((item) => item.track === r.audioTrack && item.start_ms <= offset);
+  if (chapter < 0) return false;
+  const select = document.getElementById("audiobook-chapter");
+  if (select && r.chapter !== chapter) select.value = chapter;
+  r.chapter = chapter;
+  const withinTrack = audio.duration > 0 ? clamp(audio.currentTime / audio.duration, 0, 1) : 0;
+  const durations = tracks.map((track) => track.duration_ms || 0);
+  const fraction = durations.every(Boolean)
+    ? (durations.slice(0, r.audioTrack).reduce((sum, duration) => sum + duration, 0) + withinTrack * durations[r.audioTrack])
+      / durations.reduce((sum, duration) => sum + duration, 0)
+    : (r.audioTrack + withinTrack) / tracks.length;
+  const changed = r.position.offset !== offset || r.position.chapter !== chapter;
+  r.position = annotationPosition({
+    content_id: r.session.content_id, chapter, offset, fraction,
+  });
+  return changed;
+}
+
 function readerHTML() {
   const r = S.reader;
   if (!r)
@@ -6666,6 +6888,7 @@ function readerHTML() {
     return `<section class="page">${noData("read", tr("Готовим книгу к чтению", "Preparing your book"), bookTitle(r.book), '<span class="spinner"></span>' + btn("cancel-open", tr("Отменить", "Cancel"), "close"))}</section>`;
   if (r.error)
     return `<section class="page">${noData("warning", tr("Не удалось открыть книгу", "Could not open this book"), r.error, btn("open-book", tr("Повторить", "Retry"), "refresh", "primary", `data-id="${esc(r.book.id)}"`) + textEncodingButton(r.book) + btn("navigate", tr("В библиотеку", "Back to library"), "left", "", 'data-view="library"'))}</section>`;
+  if (r.mode === "audio") return audiobookHTML(r);
   const session = r.session,
     pdf = r.mode === "pdf",
     text = readerTextAvailable(session),
@@ -7718,6 +7941,7 @@ function readerPositionLabel(r) {
 function readCurrentPosition() {
   const r = S.reader;
   if (!r?.session) return false;
+  if (r.mode === "audio") return readAudiobookPosition(r);
   let changed = false;
   if (r.mode === "pdf") {
     r.chapter = Math.max(0, r.page - 1);
@@ -7851,7 +8075,7 @@ async function loadReaderAnnotations() {
 }
 async function moveReader(delta) {
   const r = S.reader;
-  if (!r?.session) return;
+  if (!r?.session || r.mode === "audio") return;
   if (r.narration) {
     await stopNarration(r);
     if (S.reader !== r || S.view !== "reader") return;
@@ -8865,6 +9089,8 @@ function catalogActions(anchor) {
   );
   if (!S.mobileAccess)
     items.push({ action: "import-files", icon: "plus", label: tr("Импортировать файлы", "Import files") });
+  if (S.audiobookFolder)
+    items.push({ action: "import-audiobook-folder", icon: "folder", label: audiobookFolderLabel() });
   if (androidClient) items.push(
     { action: "library-section", icon: "download", label: tr("На устройстве", "On this device"), attrs: 'data-section="device"' },
     ...androidImportActions(),
@@ -9303,11 +9529,106 @@ function shortcutModal() {
     null,
   );
 }
+const audiobookFolderLabel = () => tr("Импортировать папку MP3", "Import MP3 folder");
+const audiobookFolderButton = () => S.audiobookFolder ? btn("import-audiobook-folder", audiobookFolderLabel(), "folder") : "";
+
+function showAudiobookFolder() {
+  if (!S.audiobookFolder) return;
+  const scoped = S.audiobookFolder === "source";
+  const sources = S.sources.filter((source) => source.enabled && source.kind === "files");
+  const key = "audiobook-folder", endpoint = "/imports/audiobook-folder";
+  const pathLabel = scoped ? tr("Подпапка MP3", "MP3 subfolder") : tr("Путь к папке MP3", "MP3 folder path");
+  const pathHint = scoped ? tr("Путь относительно источника. Пустое поле выбирает его корневую папку.", "Path relative to the source. Leave empty for its root folder.")
+    : tr("Абсолютный путь на компьютере, где запущен Foliowake.", "Absolute path on the computer running Foliowake.");
+  if (scoped && !sources.length) {
+    showModal(audiobookFolderLabel(), "", `<p>${esc(tr("Подключите файловый источник с аудиокнигами.", "Connect a file source containing audiobooks."))}</p>`, null);
+    return;
+  }
+  let reviewed;
+  showModal(audiobookFolderLabel(), "", `<div class="stack">
+    ${scoped ? field(tr("Источник", "Source"), `<select name="source_id">${sources.map((source) => option(source.id, source.name)).join("")}</select>`) : ""}
+    ${field(pathLabel, input("path", "", "text", scoped ? "" : "required"), pathHint)}
+    ${field(tr("Плейлист", "Playlist"), input("playlist", "", "text", 'placeholder="chapters.cue"'),
+      tr("Необязательно. Укажите относительный путь к M3U, M3U8 или CUE внутри папки MP3.", "Optional. Enter a path to an M3U, M3U8 or CUE file inside the MP3 folder."))}
+    <p role="status" data-audiobook-status></p>
+    <div data-audiobook-order></div>
+    ${btn("confirm-audiobook-folder", tr("Импортировать аудиокнигу", "Import audiobook"), "download", "primary", "disabled")}
+    </div>`, async (data, form) => {
+      const payload = Object.fromEntries(data);
+      resetPreview();
+      status.textContent = tr("Проверяем дорожки…", "Checking the tracks…");
+      const signal = abort(key);
+      try {
+        const { preview } = await api(endpoint, { method: "POST", body: payload, signal });
+        if (!form.isConnected || signal.aborted) return;
+        reviewed = { ...payload, confirmation: preview.confirmation };
+        const order = {
+          filename: tr("По названиям файлов", "By filename"),
+          tags: tr("По номерам дисков и дорожек", "By disc and track numbers"),
+          playlist: tr("По плейлисту", "From playlist"),
+          cue: tr("По разметке CUE", "From CUE sheet"),
+        };
+        output.innerHTML = `<h3>${esc(preview.title)}</h3>
+          <p>${esc(order[preview.order] || "")}</p>
+          <ol aria-label="${esc(tr("Порядок дорожек", "Track order"))}">${preview.tracks.map(({ path }) => `<li>${esc(path)}</li>`).join("")}</ol>
+          ${preview.chapters?.length ? `<ol aria-label="${esc(tr("Главы", "Chapters"))}">${preview.chapters.map((chapter) => {
+            const millis = chapter.start_ms % 1000;
+            const seconds = audiobookDuration(chapter.start_ms - millis) || "0:00";
+            const time = seconds + (millis ? "." + String(millis).padStart(3, "0") : "");
+            return `<li>${esc(chapter.title)} · ${esc(tr("Дорожка", "Track"))} ${n(chapter.track + 1)} · ${time}</li>`;
+          }).join("")}</ol>` : ""}`;
+        confirm.disabled = false;
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        if (!signal.aborted) status.textContent = "";
+      }
+    }, tr("Показать порядок", "Preview order"), { keepOpen: true, onCancel: () => controllers.get(key)?.abort() });
+
+  const form = layer.querySelector("form");
+  const status = form.querySelector("[data-audiobook-status]");
+  const output = form.querySelector("[data-audiobook-order]");
+  const confirm = form.querySelector('[data-action="confirm-audiobook-folder"]');
+  const fields = [...form.querySelectorAll("input, select, [type=submit]")];
+  function resetPreview() {
+    reviewed = null;
+    confirm.disabled = true;
+    output.replaceChildren();
+  }
+  form.addEventListener("input", () => {
+    controllers.get(key)?.abort();
+    resetPreview();
+    status.textContent = "";
+  });
+  confirm.addEventListener("click", async () => {
+    if (!reviewed) return;
+    const signal = abort(key), startingView = S.view;
+    confirm.disabled = true;
+    for (const field of fields) field.disabled = true;
+    status.textContent = tr("Копируем аудиокнигу…", "Importing the audiobook…");
+    try {
+      const { book } = await api(endpoint, { method: "POST", body: reviewed, signal });
+      if (!form.isConnected || signal.aborted) return;
+      closeModal(false);
+      receiveImportedBook(book, startingView);
+      fire(refreshOverview());
+      if (S.view === "library") fire(loadBooks({ reset: true }));
+    } catch (error) {
+      if (!signal.aborted) {
+        resetPreview();
+        status.textContent = error.message;
+      }
+    } finally {
+      for (const field of fields) field.disabled = false;
+    }
+  });
+}
+
 function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
@@ -9325,7 +9646,7 @@ async function importFiles(files) {
   const importView = S.view;
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
-  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text)$/i.test(file.name));
+  const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text|mp3|m4b)$/i.test(file.name));
   const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
   let result;
   try {
@@ -9763,6 +10084,9 @@ async function action(name, el, event) {
       );
       return;
     }
+    case "save-audiobook-offline":
+      if (S.selected?.id === id && S.android?.audiobook_downloads) showAudiobookDownload(S.selected);
+      return;
     case "download-book":
       download(`/books/${encodeURIComponent(id || S.selected.id)}/download`);
       return;
@@ -9839,6 +10163,8 @@ async function action(name, el, event) {
       return loadJobs();
     case "add-source":
       return sourceForm();
+    case "import-audiobook-folder":
+      return showAudiobookFolder();
     case "import-files":
       return filePicker();
     case "import-cover":
@@ -10960,7 +11286,7 @@ document.addEventListener("keydown", (e) => {
     removeSelectionBar();
   }
   if (S.view === "reader") {
-    handleReaderKey(e);
+    if (S.reader?.mode !== "audio") handleReaderKey(e);
     return;
   }
   const card = e.target.closest("[data-book]");
@@ -11000,7 +11326,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
     document.body.append(el);
   }
 });

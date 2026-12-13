@@ -22,6 +22,8 @@ type Metadata struct {
 	Year         string   `json:"year,omitempty"`
 	ISBN         string   `json:"isbn,omitempty"`
 	CoverID      string   `json:"cover_id,omitempty"`
+	Narrator     string   `json:"narrator,omitempty"`
+	DurationMS   int64    `json:"duration_ms,omitempty"`
 }
 
 // NormalizeSeriesVolume различает неизвестный том и допустимый том 0.
@@ -86,6 +88,26 @@ type TOCEntry struct {
 	Group   bool   `json:"group,omitempty"`
 }
 
+// AudioTrack указывает байтовый диапазон дорожки в неизменяемом файле издания.
+type AudioTrack struct {
+	MIME       string `json:"mime"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Offset     int64  `json:"-"`
+	Size       int64  `json:"-"`
+}
+
+// AudioChapter задаёт позицию начала главы внутри дорожки.
+type AudioChapter struct {
+	Title   string `json:"title"`
+	Track   int    `json:"track"`
+	StartMS int64  `json:"start_ms"`
+}
+
+type AudioBook struct {
+	Tracks   []AudioTrack   `json:"tracks"`
+	Chapters []AudioChapter `json:"chapters"`
+}
+
 // Document является результатом открытия публикации; ресурсы доступны по идентификаторам.
 type Document struct {
 	Metadata         Metadata            `json:"metadata"`
@@ -102,6 +124,7 @@ type Document struct {
 	DecodedSample    string              `json:"-"`
 	SampleLimited    bool                `json:"-"`
 	TextError        error               `json:"-"`
+	Audio            *AudioBook          `json:"audio,omitempty"`
 }
 
 // PageRegion задаёт доли видимой области физической страницы PDF от левого верхнего угла.

@@ -37,15 +37,16 @@ type Options struct {
 
 // Session объединяет неизменяемый документ с подготовленным физическим файлом.
 type Session struct {
-	ID        string
-	ProfileID string
-	BookID    string
-	Document  *book.Document
-	Path      string
-	Handler   format.Handler
-	LastUsed  time.Time
-	fileBytes int64
-	encoding  string
+	ID             string
+	ProfileID      string
+	BookID         string
+	Document       *book.Document
+	Path           string
+	Handler        format.Handler
+	LastUsed       time.Time
+	fileBytes      int64
+	encoding       string
+	localAudioFile os.FileInfo
 }
 
 // PreparedFile закрепляет конкретный файл; значение нельзя копировать после использования.
@@ -293,7 +294,9 @@ func (m *Manager) pinLocked(path string, size int64, evictSessions bool) error {
 	}
 	if !evictSessions {
 		for _, session := range m.sessions {
-			paths[session.Path] = max(paths[session.Path], session.fileBytes)
+			if session.localAudioFile == nil {
+				paths[session.Path] = max(paths[session.Path], session.fileBytes)
+			}
 		}
 	}
 	var total int64
@@ -344,7 +347,9 @@ func (m *Manager) trimSessionsLocked(keepPath string, keepDocument *book.Documen
 			paths[path] = pin.bytes
 		}
 		for _, session := range m.sessions {
-			paths[session.Path] = max(paths[session.Path], session.fileBytes)
+			if session.localAudioFile == nil {
+				paths[session.Path] = max(paths[session.Path], session.fileBytes)
+			}
 			last := documents[session.Document]
 			if last == nil || last.LastUsed.Before(session.LastUsed) {
 				documents[session.Document] = session
@@ -828,6 +833,13 @@ func Search(ctx context.Context, doc *book.Document, query string, limit int) ([
 func Restore(doc *book.Document, p book.Position) (book.Position, bool) {
 	changed := p.ContentID != "" && p.ContentID != doc.ContentID
 	p.ContentID = doc.ContentID
+	if doc.Audio != nil {
+		// Смещение аудиопозиции хранится в миллисекундах от начала дорожки.
+		if changed || p.Chapter < 0 || p.Chapter >= len(doc.Audio.Chapters) || p.Offset < 0 {
+			p = book.Position{ContentID: doc.ContentID}
+		}
+		return p, changed
+	}
 	if changed && p.Quote != "" {
 		for ci, c := range doc.Chapters {
 			for bi, b := range c.Blocks {

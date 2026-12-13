@@ -34,6 +34,7 @@ type ReadingSession struct {
 	ResolvedEncoding string            `json:"resolved_encoding,omitempty"`
 	OCRReady         bool              `json:"ocr_ready,omitempty"`
 	Position         book.Position     `json:"position"`
+	Audio            *book.AudioBook   `json:"audio,omitempty"`
 
 	PDFAnnotationExport bool `json:"pdf_annotation_export,omitempty"`
 }
@@ -69,7 +70,11 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 	position, changed := reader.Restore(doc, record.State.Position)
 	warnings := append([]string{}, doc.Warnings...)
 	if changed {
-		warnings = append(warnings, "Версия текста изменилась. Позиция восстановлена по доступному контексту.")
+		if doc.Audio != nil {
+			warnings = append(warnings, "Аудиофайл изменился. Воспроизведение начнётся с начала.")
+		} else {
+			warnings = append(warnings, "Версия текста изменилась. Позиция восстановлена по доступному контексту.")
+		}
 	}
 	if !readOnly {
 		if err = a.storeDocumentMetadata(ctx, record, doc); err != nil {
@@ -90,9 +95,13 @@ func (a *App) openBook(ctx context.Context, id string, localOnly, readOnly bool)
 			ocrReady, _ = a.Reader.PDFOCRReady(ctx, doc.ContentID, revision)
 		}
 	}
+	count := len(doc.Chapters)
+	if doc.Audio != nil {
+		count = len(doc.Audio.Chapters)
+	}
 	return ReadingSession{ID: session.ID, BookID: id, ContentID: doc.ContentID, Metadata: a.documentMetadata(record, doc.Metadata),
-		Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: len(doc.Chapters), TOC: toc, Pages: doc.Pages,
-		Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding, OCRReady: ocrReady,
+		Format: doc.Format, Capabilities: doc.Capabilities, ChapterCount: count, TOC: toc, Pages: doc.Pages,
+		Warnings: warnings, Position: position, ResolvedEncoding: doc.ResolvedEncoding, OCRReady: ocrReady, Audio: doc.Audio,
 		PDFAnnotationExport: doc.Format == "pdf" && !readOnly}, nil
 }
 
@@ -366,6 +375,12 @@ func mergeMetadata(base, found book.Metadata, preferFound bool) book.Metadata {
 	}
 	if found.CoverID != "" {
 		base.CoverID = found.CoverID
+	}
+	if found.Narrator != "" && (base.Narrator == "" || preferFound) {
+		base.Narrator = found.Narrator
+	}
+	if found.DurationMS > 0 {
+		base.DurationMS = found.DurationMS
 	}
 	if base.Authors == nil {
 		base.Authors = []string{}

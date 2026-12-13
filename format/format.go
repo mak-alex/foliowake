@@ -29,6 +29,9 @@ type PageTextExtractor interface {
 // IsComic распознаёт форматы архивов с графическими страницами.
 func IsComic(id string) bool { return id == "cbr" || id == "cbz" }
 
+// IsAudio распознаёт самостоятельные издания аудиокниг.
+func IsAudio(id string) bool { return id == "mp3" || id == "m4b" || id == "audiobook" }
+
 // TextEncodingHandler создаёт неизменяемый обработчик с выбранной кодировкой.
 type TextEncodingHandler interface {
 	WithTextEncoding(string) (Handler, error)
