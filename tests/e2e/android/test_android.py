@@ -145,7 +145,7 @@ def run_smoke(args, report):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
         if smart:
             tap("Умная коллекция", "Smart collection", class_name="android.widget.RadioButton")
-            tap("Поле", "Field", "Язык", "Language")
+            tap("Поле", "Field", "Жанр", "Genre", "Код жанра", "Genre code")
             tap("Формат", "Format")
             tap("Значение", "Value", "Выберите значение", "Choose a value")
             tap("TXT")
@@ -158,8 +158,7 @@ def run_smoke(args, report):
         find("На устройстве", "On this device")
         find(expected, book_title=expected)
         layout = ET.parse(args.artifacts / "last-window.xml")
-        assert all(excluded not in node.get(key, "") for node in layout.iter("node")
-                   for key in ("text", "content-desc")), f"Чужая книга на полке {name}: {excluded}"
+        assert next(catalog_book_nodes(layout, excluded), None) is None, f"Чужая книга на полке {name}: {excluded}"
 
     if not args.serial.startswith("emulator-") or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise ValueError("Требуется отдельный одноразовый Android emulator")
@@ -219,7 +218,8 @@ def run_smoke(args, report):
         tap("Добавить", "Add", class_name="android.widget.Button")
         find("Книги добавлены на полку", "Books added to your shelf")
         import_book(f"{SHELF_CONTROL}.txt")
-        find(SHELF_CONTROL)
+        find(SHELF_CONTROL, class_name="android.widget.Image")
+        tap("Закрыть сведения", "Close details", class_name="android.widget.Button")
         create_shelf(SMART_SHELF, smart=True)
         report["stage"] = "shelves_saved"
         adb("shell", "am", "force-stop", PACKAGE)

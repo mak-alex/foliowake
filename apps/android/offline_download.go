@@ -271,8 +271,8 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	if err != nil {
 		return "", false, err
 	}
-	if opds.Title != "" && handler.ID() == "txt" {
-		metadata.Title = opds.Title
+	if handler.ID() == "txt" {
+		metadata.Title = cmp.Or(opds.Title, strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
 	}
 	if metadata.Title == "" {
 		metadata.Title = name

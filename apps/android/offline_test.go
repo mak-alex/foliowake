@@ -328,3 +328,33 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineTXTImportUsesOriginalTitle(t *testing.T) {
+	const original = "Дневник. Том 2.TXT"
+	for _, tc := range []struct{ name, opdsTitle, title string }{
+		{name: "файл устройства", title: "Дневник. Том 2"},
+		{name: "OPDS", opdsTitle: "Название из каталога", title: "Название из каталога"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, err := newOfflineSession(t.Context(), pairing{}, nil, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.close()
+			staged := filepath.Join(t.TempDir(), "0-"+original)
+			if err := os.WriteFile(staged, []byte("Текст проверочной книги."), 0600); err != nil {
+				t.Fatal(err)
+			}
+			id, duplicate, err := session.importLocalBook(t.Context(), staged, original, book.Metadata{Title: tc.opdsTitle}, false)
+			if err != nil || duplicate || id == "" {
+				t.Fatalf("первый импорт: id %q, дубль %t, ошибка %v", id, duplicate, err)
+			}
+			if found, duplicate, err := session.importLocalBook(t.Context(), staged, "Копия.txt", book.Metadata{}, false); err != nil || !duplicate || found != id {
+				t.Fatalf("повторный импорт: id %q, дубль %t, ошибка %v", found, duplicate, err)
+			}
+			if saved, ok := session.local.get(id); !ok || saved.ImportName != original || saved.Record.Metadata.Title != tc.title {
+				t.Fatalf("сохранённое имя %q и название %q, ожидается %q", saved.ImportName, saved.Record.Metadata.Title, tc.title)
+			}
+		})
+	}
+}
