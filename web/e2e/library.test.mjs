@@ -2073,7 +2073,7 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
-test("browser-inpx-owner Владелец включает INPX и скачивает его при отключённой папке", { timeout: 30000 }, async (t) => {
+test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 45000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const folder = join(temp, "Папка INPX");
   await mkdir(folder);
@@ -2111,9 +2111,12 @@ test("browser-inpx-owner Владелец включает INPX и скачив�
   const disable = dialog.getByRole("button", { name: "Выключить автообновление", exact: true });
   await enable.waitFor();
 
+  let metadataEdit = true;
   await page.route("**/api/v1/settings", async (route) => {
     const response = await route.fetch();
-    return route.fulfill({ response, headers: { ...response.headers(), "X-LibreShelf-Access": "reader" } });
+    const headers = { ...response.headers(), "x-libreshelf-access": "reader" };
+    if (metadataEdit) headers["x-libreshelf-metadata-edit"] = "1";
+    return route.fulfill({ response, headers });
   });
   await page.reload();
   const card = page.locator(".source-card").filter({ hasText: "INPX источник" });
@@ -2126,6 +2129,38 @@ test("browser-inpx-owner Владелец включает INPX и скачив�
   await enable.click();
   await disable.waitFor();
   await waitForIndexes("ready");
+
+  await page.keyboard.press("Escape");
+  await card.getByRole("button", { name: "Показать книги", exact: true }).click();
+  await (await findBook(page, "Книга")).click();
+  const inspector = page.locator(".inspector");
+  await inspector.getByRole("button", { name: "Изменить сведения", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Сведения о книге", exact: true });
+  assert.equal(await details.getByRole("button", { name: "Найти обложку и описание", exact: true }).count(), 0);
+  const editedTitle = "Проверенное название книги";
+  await details.getByRole("textbox", { name: "Название", exact: true }).fill(editedTitle);
+  await details.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await inspector.getByRole("heading", { name: editedTitle, exact: true }).waitFor();
+  await waitForIndexes("ready");
+  const snapshot = await page.request.get(statusURL + "/books");
+  assert.ok(snapshot.ok());
+  const snapshotFile = join(temp, "published-books.inpx"), roundtrip = join(temp, "roundtrip");
+  await writeFile(snapshotFile, await snapshot.body());
+  await runCLI(binary, ["import", "--data", roundtrip, "--kind", "inpx", "--path", snapshotFile, "--archive-root", folder]);
+  const listing = await runCLI(binary, ["list", "--data", roundtrip]);
+  const { items: [restored] } = JSON.parse(listing.stdout);
+  assert.equal(restored.metadata.title, editedTitle);
+  assert.equal(await readFile(restored.location.path, "utf8"), "Текст книги для индекса.");
+
+  metadataEdit = false;
+  await page.reload();
+  await (await findBook(page, editedTitle)).click();
+  await inspector.getByRole("heading", { name: editedTitle, exact: true }).waitFor();
+  assert.equal(await inspector.getByRole("button", { name: "Изменить сведения", exact: true }).count(), 0);
+  metadataEdit = true;
+  await drawerToggle(page).click();
+  await page.getByRole("button", { name: "Управление источниками", exact: true }).click();
+  await protectedINPX.click();
   await dialog.getByRole("button", { name: "Обновить статус", exact: true }).click();
   const books = dialog.getByRole("button", { name: "Скачать индекс книг", exact: true });
   const comics = dialog.getByRole("button", { name: "Скачать индекс комиксов", exact: true });

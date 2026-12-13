@@ -708,6 +708,7 @@ async function api(path, options = {}) {
     const access = response.headers.get("X-LibreShelf-Access");
     S.lanReader = !androidClient && access === "lan-reader";
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
+    S.metadataEdit = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Metadata-Edit") === "1";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
     if (!androidClient && !canManageLocalServer()) browserServerVersion ||= S.releaseVersion;
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
@@ -2030,7 +2031,9 @@ function inspectorHTML() {
     p = progress(b);
   const isComic = isComicFormat(b.format);
   const seriesLabel = isComic ? comicSeriesParts(m).join(" · ") : m.series_index || m.series_number || "";
-  const metadataActions = S.mobileAccess ? "" : `${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "small ghost", `data-id="${esc(b.id)}"`)}${btn("edit-metadata", tr("Изменить сведения", "Edit metadata"), "edit", "small ghost")}${btn("metadata-history", tr("История метаданных", "Metadata history"), "clock", "small ghost", `data-id="${esc(b.id)}"`)}`;
+  const detailsEdit = !S.mobileAccess || S.metadataEdit
+    ? btn("edit-metadata", tr("Изменить сведения", "Edit metadata"), "edit", "small ghost") : "";
+  const metadataActions = S.mobileAccess ? detailsEdit : `${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "small ghost", `data-id="${esc(b.id)}"`)}${detailsEdit}${btn("metadata-history", tr("История метаданных", "Metadata history"), "clock", "small ghost", `data-id="${esc(b.id)}"`)}`;
   return `<aside class="inspector ${S.inspector ? "drawer-open" : ""}" aria-label="${esc(tr("Сведения о книге", "Book information"))}"><div class="row between" style="margin-bottom:13px"><span class="caps">${esc(tr("В вашей библиотеке", "In your library"))}</span>${ib("close-inspector", tr("Закрыть сведения", "Close details"), "close", "drawer-close")}</div>${importPreview?.id === b.id ? `<section class="info-card" aria-label="${esc(tr("Предпросмотр импорта", "Import preview"))}">${importPreviewActions(b, importPreview)}</section>` : ""}<div class="inspect-hero"><img class="inspect-cover" src="${cover(b)}" alt="${esc(bookTitle(b))}"><div class="grow"><h2>${esc(bookTitle(b))}</h2><div class="inspect-author">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div><div class="inspect-formats">${(
     m.genres || []
   )
@@ -8106,7 +8109,7 @@ async function editMetadata(id, sourcePreviewButton = null) {
       "Ручные исправления сохраняются при обновлении индекса. Исходный файл не меняется.",
       "Manual corrections survive reindexing. The original file is not modified.",
     ),
-    `<div class="metadata-form-banner">${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series"), input("series", m.series || ""))}${seriesFields}${field(tr("Издательство", "Publisher"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
+    `<div class="metadata-form-banner">${S.mobileAccess ? "" : btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series"), input("series", m.series || ""))}${seriesFields}${field(tr("Издательство", "Publisher"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
     async (data) => {
       const payload = Object.fromEntries(data);
       payload.authors = String(data.get("authors") || "")

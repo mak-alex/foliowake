@@ -151,12 +151,14 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	const enable = `{"maintain_inpx":true}`
 	const aliasPayload = `{"comic_series_aliases":[{"variant":"Night Coast","series":"Берег"}]}`
 	aliasPath := "/api/v1/sources/" + def.ID + "/comic-aliases"
+	metadataPath := "/api/v1/books/" + catalog.ID(def.ID, "file:Первая книга.txt") + "/metadata"
 	requests := []struct{ method, endpoint, body string }{
 		{http.MethodGet, path, ""},
 		{http.MethodGet, path + "/books", ""},
 		{http.MethodPut, path, enable},
 		{http.MethodPut, aliasPath, aliasPayload},
 		{http.MethodPost, aliasPath + "/scan", "{}"},
+		{http.MethodPatch, metadataPath, `{"title":"Чужое изменение"}`},
 	}
 	for _, call := range requests {
 		req := httptest.NewRequestWithContext(ctx, call.method, "http://"+guestAddress+call.endpoint, strings.NewReader(call.body))
@@ -200,6 +202,9 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer response.Body.Close()
+		if endpoint == "/api/v1/settings" && (response.Header.Get(bookMetadataEditFlag) == "1") != (bearer == owner) {
+			t.Fatal("настройки неверно объявили право правки сведений")
+		}
 		body, err := io.ReadAll(response.Body)
 		if err != nil || response.StatusCode != want {
 			t.Fatalf("HTTPS %s %s: HTTP %d вместо %d (%v): %s", method, endpoint, response.StatusCode, want, err, body)
@@ -233,6 +238,9 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	list(owner, "", true)
 	list(device.Token, "", false)
 	list("", family.Token, false)
+	secure(http.MethodGet, "/api/v1/settings", owner, "", "", http.StatusOK)
+	secure(http.MethodGet, "/api/v1/settings", device.Token, "", "", http.StatusOK)
+	secure(http.MethodGet, "/api/v1/settings", "", family.Token, "", http.StatusOK)
 	for _, call := range requests {
 		secure(call.method, call.endpoint, "", "", call.body, http.StatusUnauthorized)
 		secure(call.method, call.endpoint, device.Token, "", call.body, http.StatusForbidden)
@@ -343,7 +351,15 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 	if !bytes.HasPrefix(page, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("после обхода читалка не вернула страницу CBR")
 	}
+	comicMetadata := "/api/v1/books/" + comicID + "/metadata"
+	secure(http.MethodPatch, comicMetadata, owner, "", `{"location":{"path":"/other"}}`, http.StatusBadRequest)
+	var edited catalog.Record
+	if err := json.Unmarshal(secure(http.MethodPatch, comicMetadata, owner, "", `{"title":"Уточнённый выпуск","series_volume":"2","series_number":"7A"}`, http.StatusOK), &edited); err != nil ||
+		edited.Metadata.Title != "Уточнённый выпуск" || edited.Metadata.SeriesVolume != "2" || edited.Metadata.SeriesNumber != "7A" ||
+		edited.MetadataState != "manual" || edited.Location != before.Location {
+		t.Fatalf("защищённая правка не сохранила запись CBR: %+v %v", edited, err)
+	}
 	if unchanged, err := os.ReadFile(original); err != nil || !bytes.Equal(unchanged, archive) {
-		t.Fatalf("обход изменил оригинал CBR: %v", err)
+		t.Fatalf("обход или ручная правка изменили оригинал CBR: %v", err)
 	}
 }
