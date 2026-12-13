@@ -1455,6 +1455,7 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
     for (const [track, left] of discoveryScroll) track.scrollLeft = left;
     mountLibraryDiscovery();
   }
+  if (androidClient) mountAndroidRecommendations();
   if (imageCache.size || S.view === "library") scheduleImageObservation();
 }
 function topbar() {
@@ -1751,7 +1752,7 @@ function catalogContent(books, total) {
       ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
       : bookTable(books)) +
     `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
-    (S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
+    (!androidClient && S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
   );
 }
 function catalogEmptyHTML() {
@@ -1813,55 +1814,157 @@ function catalogEmptyHTML() {
       );
 }
 
-let recommendations = [];
-let recommendationBasis = "";
-function recommendationsHTML() {
-  if (!recommendations.length) return "";
-  const heading = tr("Что почитать дальше", "What to read next");
-  return `<section class="reading-recommendations" aria-label="${esc(heading)}"><h2>${esc(heading)}</h2><div class="recommendation-list">${recommendations.map(({ book, reason }) => `<button class="recommendation-book" data-action="${touchLayout() ? "inspect-book" : "open-book"}" data-id="${esc(book.id)}"><img src="${cover(book)}" alt="" loading="lazy"><span><strong>${esc(bookTitle(book))}</strong><small>${esc(bookAuthors(book))}</small><small>${esc(reason)}</small></span></button>`).join("")}</div></section>`;
-}
+let recommendations = [], recommendationBasis = "";
+let androidRecommendations;
 
-async function loadRecommendations() {
-  const anchors = S.view === "library" && S.librarySection === "reading" ?
-    S.books.slice().sort((a, b) => (b.state?.updated_at || 0) - (a.state?.updated_at || 0)).slice(0, 4) : [];
-  const languages = S.filter.language?.length ? S.filter.language : [...new Set(anchors.map((book) => book.metadata?.language).filter((value) => value && value !== "und"))];
-  const key = anchors.length ? JSON.stringify([anchors.map((book) => [book.id, book.updated_at]), languages]) : "";
-  if (key === recommendationBasis) return;
-  recommendationBasis = key;
-  const signal = abort("reading-recommendations");
-  recommendations = [];
-  const refresh = () => {
-    const panel = document.getElementById("reading-recommendations");
-    if (panel && !signal.aborted) panel.innerHTML = recommendationsHTML();
-  };
-  refresh();
-  if (!anchors.length) return;
-  const seen = new Set(S.books.map(bookTitle).map((title) => title.toLocaleLowerCase()));
+function recommendationCards(items, local = false) {
+  return `<div class="recommendation-list">${items.map(({ book, reason }) => `<button class="recommendation-book"
+    data-action="${touchLayout() ? "inspect-book" : "open-book"}" data-id="${esc(book.id)}" ${local ? 'data-device-copy="true"' : ""}>
+    <img src="${cover(book)}" alt="" loading="lazy"><span><strong>${esc(bookTitle(book))}</strong><small>${esc(bookAuthors(book))}</small>
+    <small>${esc(reason)}</small></span></button>`).join("")}</div>`;
+}
+function recommendationsHTML(content = recommendations.length ? recommendationCards(recommendations) : "") {
+  if (!content) return "";
+  const heading = tr("Что почитать дальше", "What to read next");
+  return `<section class="reading-recommendations" aria-label="${esc(heading)}"><h2>${esc(heading)}</h2>${content}</section>`;
+}
+function recommendationAnchors(books) {
+  return books.slice().sort((a, b) => (b.state?.updated_at || 0) - (a.state?.updated_at || 0)).slice(0, 4);
+}
+function recommendationLanguages(anchors) {
+  return S.filter.language?.length ? S.filter.language : [...new Set(anchors.map((book) => book.metadata?.language).filter((value) => value && value !== "und"))];
+}
+async function findReadingRecommendations(reading, anchors, languages, signal, scope, publish) {
+  const seen = new Set(reading.map(bookTitle).map((title) => title.toLocaleLowerCase()));
+  const items = [];
   const same = async (filters, reason) => {
-    const base = { status: "unread", availability: "present", language: languages, format: ["fb2", "epub", "mobi", "pdf", "txt", "text"], limit: 12 };
-    const result = await api("/books?" + queryString({ ...base, ...filters }), { signal, activity: "background" });
+    const base = { status: "unread", availability: "present", language: languages, format: ["fb2", "epub", "mobi", "pdf", "txt", "text"], limit: 12,
+      device: scope === "device" ? true : undefined, search_scope: scope };
+    const result = await api("/books?" + queryString({ ...base, ...filters }), { signal, activity: "background", reauthenticate: !scope });
     if (signal.aborted) return;
     for (const book of result.items || []) {
       const title = bookTitle(book).toLocaleLowerCase();
       if (seen.has(title)) continue;
       seen.add(title);
-      recommendations.push({ book, reason });
-      if (recommendations.length === 4) break;
+      items.push({ book, reason });
+      if (items.length === 4) break;
     }
-    refresh();
+    publish(items);
   };
+  const authors = [...new Set(anchors.map((book) => book.metadata?.authors?.[0]).filter(Boolean))].slice(0, 2);
+  const genres = [...new Set(anchors.flatMap((book) => book.metadata?.genres || []))].slice(0, 2);
+  for (const author of authors) {
+    await same({ author }, tr("Тот же автор", "Same author"));
+    if (signal.aborted || items.length >= 4) break;
+  }
+  if (!signal.aborted && items.length < 4 && genres.length)
+    await same({ genre: genres }, tr("Похожий жанр", "Related genre"));
+  if (!signal.aborted) publish(items);
+}
+async function loadRecommendations() {
+  const anchors = onReadingList() ? recommendationAnchors(S.books) : [];
+  const languages = recommendationLanguages(anchors);
+  const key = anchors.length ? JSON.stringify([anchors.map((book) => [book.id, book.updated_at]), languages]) : "";
+  if (key === recommendationBasis) return;
+  recommendationBasis = key;
+  const signal = abort("reading-recommendations");
+  const refresh = (items) => {
+    recommendations = items;
+    const panel = document.getElementById("reading-recommendations");
+    if (panel) panel.innerHTML = recommendationsHTML();
+  };
+  refresh([]);
+  if (!anchors.length) return;
   try {
-    const authors = [...new Set(anchors.map((book) => book.metadata?.authors?.[0]).filter(Boolean))].slice(0, 2);
-    const genres = [...new Set(anchors.flatMap((book) => book.metadata?.genres || []))].slice(0, 2);
-    for (const author of authors) {
-      await same({ author }, tr("Тот же автор", "Same author"));
-      if (signal.aborted || recommendations.length >= 4) break;
-    }
-    if (!signal.aborted && recommendations.length < 4 && genres.length)
-      await same({ genre: genres }, tr("Похожий жанр", "Related genre"));
+    await findReadingRecommendations(S.books, anchors, languages, signal, undefined, refresh);
   } catch {
     if (!signal.aborted && S.view === "library") recommendationBasis = "";
   }
+}
+
+function androidRecommendationScope() {
+  if (!onReadingList() || androidCatalogGrouped()) return "";
+  const { offset, limit, sort, ...filters } = S.filter;
+  return queryString({ ...filters, limit: 4 });
+}
+function androidRecommendationKey() {
+  const query = androidRecommendationScope();
+  return query ? JSON.stringify([androidSearchAccount(), query, bookStateVersion, S.android?.downloaded]) : "";
+}
+function paintAndroidRecommendations() {
+  const panel = document.getElementById("reading-recommendations");
+  if (!panel || androidRecommendations?.key !== androidRecommendationKey()) return;
+  const { device, server } = androidRecommendations;
+  const ids = new Set((device?.items || []).flatMap(({ book }) => [book.id, book.search_remote_id]));
+  const group = (scope, lane) => {
+    const local = scope === "device";
+    const unavailable = !local && !serverVisible();
+    if (!lane && (local || !S.android?.connected)) return "";
+    const items = unavailable || !local && device?.loading && !device.items.length
+      ? [] : (lane?.items || []).filter(({ book }) => local || !ids.has(book.id));
+    const retry = btn("reading-recommendations-retry", tr("Повторить", "Retry"), "", "small outline", `data-scope="${scope}"`);
+    const status = unavailable ? tr("Сервер недоступен", "Server unavailable")
+      : lane?.loading ? tr("Загрузка…", "Loading…") : "";
+    if (!items.length && !status && !lane?.error) return "";
+    return `<div class="stack"><h3>${esc(local ? tr("На устройстве", "On this device") : tr("На сервере", "On the server"))}</h3>
+      ${items.length ? recommendationCards(items, local) : ""}${status ? `<p role="status">${esc(status)}</p>` : ""}
+      ${lane?.error && !unavailable ? `<p role="alert" class="error-box">${esc(lane.error)} ${retry}</p>` : ""}</div>`;
+  };
+  const html = recommendationsHTML(group("device", device) + group("server", server));
+  if (panel.recommendationsHTML !== html) {
+    panel.innerHTML = html;
+    panel.recommendationsHTML = html;
+  }
+}
+async function loadAndroidRecommendationGroup(scope) {
+  const state = androidRecommendations;
+  const local = scope === "device";
+  if (!state || !local && (!serverVisible() || scope !== "server")) return;
+  const signal = abort("reading-recommendations-" + scope);
+  const lane = { loading: true, items: state[scope]?.items || [], error: "" };
+  state[scope] = lane;
+  paintAndroidRecommendations();
+  const current = () => !signal.aborted && state === androidRecommendations && state.key === androidRecommendationKey();
+  try {
+    const filters = androidRecommendationScope() + `&search_scope=${scope}` + (local ? "&device=true" : "");
+    const result = await api("/reading/continue?" + filters, { signal, reauthenticate: false, activity: "background" });
+    if (!current()) return;
+    const reading = result.items || [];
+    await findReadingRecommendations(reading, reading, recommendationLanguages(reading), signal, scope, (items) => {
+      if (!current()) return;
+      lane.items = items;
+      paintAndroidRecommendations();
+    });
+  } catch (error) {
+    if (current()) lane.error = error.message;
+  } finally {
+    if (current()) {
+      lane.loading = false;
+      paintAndroidRecommendations();
+    }
+  }
+}
+function mountAndroidRecommendations() {
+  const key = androidRecommendationKey();
+  if (key !== (androidRecommendations?.key || "")) {
+    controllers.get("reading-recommendations-device")?.abort();
+    controllers.get("reading-recommendations-server")?.abort();
+    androidRecommendations = key ? { key } : undefined;
+  }
+  const panel = document.getElementById("reading-recommendations");
+  if (!key) {
+    panel?.remove();
+    return;
+  }
+  if (!panel) document.getElementById("library-discovery")?.insertAdjacentHTML("afterend", '<div id="reading-recommendations"></div>');
+  if (!androidRecommendations.device) fire(loadAndroidRecommendationGroup("device"));
+  if (serverVisible()) {
+    if (!androidRecommendations.server) fire(loadAndroidRecommendationGroup("server"));
+  } else if (androidRecommendations.server) {
+    controllers.get("reading-recommendations-server")?.abort();
+    delete androidRecommendations.server;
+  }
+  paintAndroidRecommendations();
 }
 function comicIssueNumber(metadata) {
   return metadata.series_number || (metadata.series_index > 0 ? String(metadata.series_index) : "");
@@ -2023,6 +2126,12 @@ async function showBookCopies(id) {
     if (!signal.aborted) target.textContent = `${tr("Не удалось сравнить файлы", "Could not compare the files")}. ${error.message}`;
   }
 }
+let androidInspection;
+function inspectorDeviceBook() {
+  if (androidInspection && androidInspection.id === S.selected?.id && androidInspection.account === androidSearchAccount())
+    return androidInspection.book;
+}
+
 function inspectorHTML() {
   const b = visibleBookState(S.selected);
   if (!b)
@@ -2313,7 +2422,10 @@ function loadAndroidSearch(reset, interactive) {
   searchLibraryOPDS();
 }
 async function loadBooks({ reset = false, background = false, interactive = false } = {}) {
-  if (androidClient && selectFacetScope()) fire(refreshFacets());
+  if (androidClient) {
+    mountAndroidRecommendations();
+    if (selectFacetScope()) fire(refreshFacets());
+  }
   if (androidCatalogGrouped()) return loadAndroidSearch(reset, interactive);
   stopAndroidSearch();
   if (background && catalogRequests) {
@@ -2366,7 +2478,7 @@ async function loadBooks({ reset = false, background = false, interactive = fals
       const changed = previousBooks.length !== S.books.length || previousBooks.some((record, index) => record.id !== S.books[index]?.id);
       render({ animateCatalog: !background && changed, keepScroll: background });
     }
-    fire(loadRecommendations());
+    if (!androidClient) fire(loadRecommendations());
   } catch (e) {
     if (e.name === "AbortError" || !isCurrent()) return;
     S.loading = false;
@@ -2555,12 +2667,63 @@ function closeInspector(fromHistory = false) {
   updateInspector();
   if (!fromHistory && history.state?.mobileInspector) history.back();
 }
+async function refreshRetainedInspectorNotes(device = false) {
+  const inspection = androidInspection;
+  const previous = S.selectedAnnotations;
+  const current = () => S.view === "library" && S.inspector && androidInspection === inspection &&
+    inspectorDeviceBook() && serverVisible() !== device && S.selectedAnnotations === previous;
+  if (!current()) return;
+  const signal = abort("inspect-notes");
+  const path = device ? "/annotations?" + new URLSearchParams({ notes_scope: "device", book_id: inspection.id })
+    : "/books/" + encodeURIComponent(inspection.id) + "/annotations";
+  try {
+    const notes = await api(path, { signal, reauthenticate: false, trackConnection: false });
+    if (notes && !signal.aborted && current()) {
+      S.selectedAnnotations = notes.items || [];
+      updateInspector();
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") console.warn("Annotations unavailable", error.message);
+  }
+}
+
+async function resetAndroidInspector(keepDevice = false) {
+  controllers.get("inspect-notes")?.abort();
+  controllers.get("cover-inspector")?.abort();
+  S.selectedAnnotations = [];
+  const inspection = androidInspection;
+  if (keepDevice && S.inspector && inspection && inspection.id === S.selected?.id) {
+    if (inspection.pending) await inspection.pending;
+    if (androidInspection !== inspection || !S.inspector || serverVisible()) return;
+    const local = inspectorDeviceBook();
+    if (local) {
+      S.selected = local;
+      updateInspector();
+      await refreshRetainedInspectorNotes(true);
+      return;
+    }
+  }
+  controllers.get("select")?.abort();
+  androidInspection = null;
+  S.selected = null;
+  S.inspector = false;
+  updateInspector();
+}
+
 async function selectBook(id, drawer = true, deviceBook = null) {
-  const b =
-    deviceBook || S.books.find((x) => x.id === id) ||
-    (await api("/books/" + encodeURIComponent(id), {
-      signal: abort("select"),
-    }));
+  const signal = abort("select"), notesSignal = abort("inspect-notes");
+  const account = androidClient ? androidSearchAccount() : null;
+  const current = () => !signal.aborted && (!androidClient || account === androidSearchAccount());
+  const path = "/books/" + encodeURIComponent(id);
+  const b = deviceBook || S.books.find((x) => x.id === id) || await api(path, { signal });
+  if (!current()) return;
+  androidInspection = androidClient && drawer ? { id, account, book: deviceBook } : null;
+  const inspection = androidInspection;
+  if (inspection && !deviceBook) {
+    inspection.pending = api(path + "?device=true", { signal, reauthenticate: false, trackConnection: false })
+      .then((local) => { if (local?.id === id) inspection.book = local; }, () => {})
+      .finally(() => { inspection.pending = null; });
+  }
   S.selected = b;
   S.selectedAnnotations = [];
   S.inspector = drawer;
@@ -2573,12 +2736,11 @@ async function selectBook(id, drawer = true, deviceBook = null) {
     }
     updateInspector();
   }
-  if (S.lanReader) return;
+  if (inspection?.pending) await inspection.pending;
+  if (!current() || S.lanReader || notesSignal.aborted) return;
   try {
-    const notes = await api(`/books/${encodeURIComponent(id)}/annotations`, {
-      signal: abort("inspect-notes"),
-    });
-    if (S.selected?.id === id) {
+    const notes = await api(path + "/annotations", { signal: notesSignal });
+    if (current() && !notesSignal.aborted && S.selected?.id === id) {
       S.selectedAnnotations = notes.items || [];
       if (S.view === "library") updateInspector();
     }
@@ -2903,12 +3065,44 @@ async function enterView(view) {
   }
 }
 
+let androidHome;
+const homeFilters = () => queryString({ ...libraryPreferences(S.config.library), limit: 6 });
+const androidHomeKey = () => JSON.stringify([androidSearchAccount(), homeFilters()]);
+const homeBookPath = (key, filters) => key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
+
+function androidHomeBooksHTML(key) {
+  const state = androidHome?.key === androidHomeKey() ? androidHome[key] : null;
+  const device = state?.device;
+  const localIDs = new Set((device?.items || []).flatMap((book) => [book.id, book.search_remote_id]));
+  const group = (scope) => {
+    const local = scope === "device";
+    const lane = state?.[scope];
+    const available = local || serverVisible();
+    const loading = available && (!lane || lane.loading || !local && !device?.items && !device?.error);
+    const error = available && lane?.error;
+    const books = local ? device?.items : available && !loading ? lane?.items?.filter((book) => !localIDs.has(book.id)) : null;
+    const actions = books?.map((book) => btn("open-book", bookTitle(book), "book", "outline",
+      `data-id="${esc(book.id)}" ${local ? 'data-device-copy="true"' : ""}`)).join("");
+    const status = !available ? tr("Сервер недоступен", "Server unavailable")
+      : loading ? tr("Загрузка…", "Loading…")
+      : error ? "" : actions ? "" : tr("Пока нет книг.", "No books yet.");
+    return `<section aria-busy="${loading}"><h3>${esc(local ? tr("На устройстве", "On this device") : tr("На сервере", "On the server"))}</h3>
+      ${actions ? `<div class="home-books row wrap">${actions}</div>` : ""}
+      ${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}
+      ${error ? `<p role="alert" class="error-box">${esc(error)} ${btn("refresh-home", tr("Повторить", "Retry"), "", "",
+        `data-section="${key}" data-scope="${scope}"`)}</p>` : ""}</section>`;
+  };
+  return `<div class="stack">${group("device")}${S.android?.connected || serverVisible() ? group("server") : ""}</div>`;
+}
+
 function homeSectionHTML(key) {
   const labels = {
     reading: tr("Продолжить чтение", "Continue reading"),
     recent: tr("Последние поступления", "Recent arrivals"),
     collections: tr("Закреплённые коллекции", "Pinned shelves"),
   };
+  if (androidClient && key !== "collections")
+    return `<section class="panel" id="home-${esc(key)}"><h2>${esc(labels[key])}</h2>${androidHomeBooksHTML(key)}</section>`;
   const items = S.home[key];
   const actions = items?.map((item) => key === "collections"
     ? btn("open-collection", item.name, "collections", "outline", `data-id="${esc(item.id)}"`)
@@ -2926,16 +3120,50 @@ function homeHTML() {
   return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("home"), "", btn("navigate", tr("Открыть библиотеку", "Open library"), "book", "primary", 'data-view="library"'))}<div class="stack">${sections}</div></div></section>`;
 }
 
-async function loadHome() {
+function paintHomeSection(key) {
+  const panel = S.view === "home" && document.getElementById(`home-${key}`);
+  if (panel) panel.outerHTML = homeSectionHTML(key);
+}
+
+async function loadAndroidHomeBooks(key, filters, onlyScope) {
+  const account = androidHomeKey();
+  if (androidHome?.key !== account) androidHome = { key: account };
+  const state = (androidHome[key] ||= {});
+  const scopes = onlyScope ? [onlyScope] : ["device", "server"];
+  await Promise.all(scopes.map(async (scope) => {
+    const signal = abort(`home-${key}-${scope}`);
+    const local = scope === "device";
+    const loading = local || serverVisible();
+    const lane = { items: local ? state[scope]?.items : undefined, loading, error: "" };
+    state[scope] = lane;
+    paintHomeSection(key);
+    if (!loading) return;
+    const current = () => !signal.aborted && androidHome[key] === state && androidHomeKey() === account;
+    const path = homeBookPath(key, filters) + `&search_scope=${scope}` + (local ? "&device=true" : "");
+    try {
+      const result = await api(path, { signal, reauthenticate: false });
+      if (current()) lane.items = result.items || [];
+    } catch (error) {
+      if (current()) lane.error = error.message;
+    }
+    if (!current()) return;
+    lane.loading = false;
+    paintHomeSection(key);
+  }));
+}
+
+async function loadHome(section, scope) {
+  const filters = homeFilters();
+  if (section && scope) return loadAndroidHomeBooks(section, filters, scope);
   const home = S.home;
   const signal = abort("home");
   home.errors = {};
   if (S.view === "home") render();
-  const filters = queryString({ ...libraryPreferences(S.config.library), limit: 6 });
   const pins = S.config.library.pinned_shelves || [];
   const sections = S.config.library.home_sections || [];
   const version = collectionsVersion, auth = collectionsAccount();
   await Promise.all(sections.map(async (key) => {
+    if (androidClient && key !== "collections") return loadAndroidHomeBooks(key, filters);
     const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion && auth === collectionsAccount());
     try {
       let items = [];
@@ -2947,15 +3175,13 @@ async function loadHome() {
           items = S.collections.filter((collection) => pins.includes(collection.id));
         }
       } else {
-        const path = key === "reading" ? `/reading/continue?${filters}` : `/books?count=false&${filters}`;
-        items = (await api(path, { signal })).items || [];
+        items = (await api(homeBookPath(key, filters), { signal })).items || [];
       }
       if (current()) home[key] = items;
     } catch (error) {
       if (current()) home.errors[key] = error.message;
     }
-    const panel = current() && S.view === "home" && document.getElementById(`home-${key}`);
-    if (panel) panel.outerHTML = homeSectionHTML(key);
+    if (current()) paintHomeSection(key);
   }));
 }
 
@@ -3922,6 +4148,7 @@ async function refreshVisibleCovers() {
       ? S.selected.id
       : "";
   if (!visible && !inspectorID) return;
+  const inspectorAccount = androidClient ? androidSearchAccount() : null;
   lastCoverRefresh = Date.now();
   coverRefreshPending = true;
   try {
@@ -3930,10 +4157,9 @@ async function refreshVisibleCovers() {
       inspectorID &&
       (!visible || !S.books.some((book) => book.id === inspectorID))
     ) {
-      const updated = await api("/books/" + encodeURIComponent(inspectorID), {
-        signal: abort("cover-inspector"),
-      });
-      if (S.selected?.id === inspectorID) {
+      const signal = abort("cover-inspector");
+      const updated = await api("/books/" + encodeURIComponent(inspectorID), { signal });
+      if (!signal.aborted && S.selected?.id === inspectorID && (!androidClient || inspectorAccount === androidSearchAccount())) {
         replaceBook(updated);
         const panel =
           S.view === "library" && document.querySelector(".inspector");
@@ -4482,21 +4708,92 @@ function annotationFilters() {
   if (S.notesTag) query.set("tag", S.notesTag);
   return query;
 }
+let androidNotes = null;
+const notesKey = () => JSON.stringify([androidSearchAccount(), annotationFilters().toString()]);
+
 async function loadAnnotations() {
+  if (androidClient) return loadAndroidNotes();
+  const signal = abort("annotations");
   S.notesLoading = true;
   if (S.view === "notes") render();
   try {
-    const result = await api("/annotations?" + annotationFilters(), {
-      signal: abort("annotations"),
-    });
-    S.annotations = result.items || [];
-    S.notesLoading = false;
-    if (S.view === "notes") render();
+    const result = await api("/annotations?" + annotationFilters(), { signal });
+    if (!signal.aborted) S.annotations = result.items || [];
   } catch (e) {
-    S.notesLoading = false;
     if (e.name !== "AbortError") throw e;
+  } finally {
+    if (!signal.aborted) {
+      S.notesLoading = false;
+      if (S.view === "notes") render();
+    }
   }
 }
+
+async function loadAndroidNotes(source) {
+  const key = notesKey();
+  const previous = androidNotes?.key === key ? androidNotes : null;
+  const loadDevice = source !== "server" || !previous;
+  const loadServer = source !== "device" || !previous;
+  const state = androidNotes = previous || { key, server: [] };
+  const serverSignal = loadServer && abort("annotations-server");
+  const stale = (signal) => signal.aborted || androidNotes !== state || key !== notesKey() || S.view !== "notes";
+  const paint = () => {
+    const device = new Map();
+    for (const item of state.device?.items || []) {
+      if (!device.has(item.id)) device.set(item.id, item);
+    }
+    const pending = new Set(state.device?.pending_ids);
+    state.visibleServer = state.server.filter((item) => {
+      if (pending.has(item.id)) return false;
+      const local = device.get(item.id);
+      return !local || item.updated_at > local.updated_at;
+    });
+    for (const item of state.visibleServer) device.delete(item.id);
+    state.visibleDevice = [...device.values()];
+    S.annotations = [...state.visibleDevice, ...state.visibleServer];
+    if (S.view === "notes") render();
+  };
+
+  if (loadServer) {
+    state.server = [];
+    state.serverError = "";
+    state.loadingServer = serverVisible();
+  }
+  if (loadDevice) {
+    const signal = abort("annotations-device");
+    const query = annotationFilters();
+    query.set("notes_scope", "device");
+    state.deviceError = "";
+    state.loadingDevice = true;
+    state.deviceRequest = api("/annotations?" + query, { signal }).then((result) => {
+      if (!stale(signal)) state.device = result;
+    }, (error) => {
+      if (!stale(signal)) state.deviceError = error.message;
+    }).finally(() => {
+      if (stale(signal)) return;
+      state.deviceRequest = null;
+      state.loadingDevice = false;
+      paint();
+    });
+  }
+  paint();
+  await state.deviceRequest;
+  if (!loadServer || stale(serverSignal) || !state.loadingServer) return;
+  const query = annotationFilters();
+  query.set("notes_scope", "server");
+  try {
+    const result = await api("/annotations?" + query, { signal: serverSignal, reauthenticate: false });
+    if (!stale(serverSignal)) state.server = result.items || [];
+  } catch (error) {
+    if (!stale(serverSignal)) state.serverError = error.message;
+  } finally {
+    if (!stale(serverSignal)) {
+      state.loadingServer = false;
+      paint();
+    }
+  }
+}
+
 const annotationLinkPattern = /^[a-f0-9]{32}$/;
 function annotationBrowserBase() {
   return androidClient || window.mygo?.call ? "" : location.origin + location.pathname;
@@ -4624,8 +4921,25 @@ function takeAnnotationLink() {
 function annotationHTML(a, compact = false) {
   return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
+function androidNotesHTML() {
+  const state = androidNotes?.key === notesKey() ? androidNotes : null;
+  const group = (label, items, busy, message, retry) =>
+    `<section class="stack" aria-busy="${busy}"><h2>${esc(label)}</h2>${items.length ? `<div class="cards">${items.map((item) => annotationHTML(item)).join("")}</div>` : ""}
+      ${message ? `<p class="muted" role="status">${esc(message)}</p>` : ""}
+      ${retry ? btn(retry, tr("Повторить", "Retry"), "refresh", "small outline") : ""}</section>`;
+  const device = state?.visibleDevice || [];
+  const loading = tr("Загружаем заметки…", "Loading notes…");
+  const empty = tr("Нет заметок по этим условиям", "No matching notes");
+  const localBusy = !state || state.loadingDevice;
+  return `<div class="stack">${group(tr("На устройстве", "On this device"), device, localBusy,
+    state?.deviceError || (localBusy ? loading : device.length ? "" : empty), state?.deviceError && "reload-device-notes")}
+    ${S.android?.connected ? group(tr("Домашний сервер", "Home server"), state?.visibleServer || [], !!state?.loadingServer,
+      state?.serverError || (!serverVisible() ? tr("Сервер недоступен", "Server unavailable") :
+        localBusy || state?.loadingServer ? loading : state?.visibleServer?.length ? "" : empty),
+      state?.serverError && "reload-server-notes") : ""}</div>`;
+}
 function notesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(S.annotations.length)}</span></div>${S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
 }
 function statsHTML() {
   const entries = [
@@ -4929,7 +5243,7 @@ function discoveryPlaceholder(lane, attrs, loading, error) {
   if (error) return ["warning", lane.name === "opds"
     ? tr("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "Could not load new OPDS releases. Check your internet connection.")
     : tr("Не удалось загрузить подборку", "Could not load this selection"),
-    btn("discovery-more", tr("Повторить", "Retry"), "refresh", "small outline", attrs)];
+    btn("discovery-retry", tr("Повторить", "Retry"), "refresh", "small outline", attrs)];
   if (loading) return ["clock", lane.name === "opds" ? tr("Загружаем новинки OPDS…", "Loading new OPDS releases…")
     : tr("Загружаем подборку…", "Loading selection…")];
   if (lane.name === "opds") {
@@ -5023,7 +5337,7 @@ function paintDiscoveryLane(lane) {
   if (lane.name === "opds") for (const button of layer.querySelectorAll("[data-opds-discovery]"))
     button.setAttribute("aria-disabled", String(!lane.available || button.dataset.opdsDiscovery !== lane.seed));
   const status = section.querySelector(".discovery-message");
-  const message = empty ? "" : error ? `<span>${esc(tr("Не удалось обновить подборку", "Could not refresh this selection"))}</span>${btn("discovery-more", tr("Повторить", "Retry"), "refresh", "small outline", attrs)}`
+  const message = empty ? "" : error ? `<span>${esc(tr("Не удалось обновить подборку", "Could not refresh this selection"))}</span>${btn("discovery-retry", tr("Повторить", "Retry"), "refresh", "small outline", attrs)}`
     : loading ? esc(tr("Загружаем…", "Loading…"))
       : !lane.available && lane.items.length ? esc(tr("Книги с сервера недоступны офлайн", "Server books are unavailable offline"))
         : lane.name === "opds" && lane.catalogURL ? btn("discovery-opds-catalog", tr("Открыть каталог новинок", "Open new releases catalog"), "right", "small ghost")
@@ -8084,7 +8398,8 @@ async function editAnnotation(id) {
         S.reader.annotations = S.reader.annotations.map((a) =>
           a.id === id ? result : a,
         );
-      render();
+      if (androidClient && S.view === "notes") fire(loadAnnotations());
+      else render();
       toast(tr("Запись обновлена", "Annotation updated"));
     },
   );
@@ -8634,6 +8949,9 @@ function receiveImportedBook(item, startingView) {
   if (S.view !== startingView) return;
   if (S.view !== "library") return showImportPreview(item);
   importPreview = item;
+  controllers.get("select")?.abort();
+  controllers.get("inspect-notes")?.abort();
+  androidInspection = androidClient && item.device_book ? { id: item.id, account: androidSearchAccount(), book: item } : null;
   S.selected = item;
   S.selectedAnnotations = [];
   S.inspector = true;
@@ -8776,7 +9094,7 @@ async function action(name, el, event) {
       return viewsForm();
     }
     case "refresh-home":
-      return loadHome();
+      return loadHome(el.dataset.section, el.dataset.scope);
     case "refresh-overview":
       return refreshOverview();
     case "refresh-jobs":
@@ -8932,12 +9250,26 @@ async function action(name, el, event) {
       }
       return;
     }
-    case "open-book":
+    case "open-book": {
+      let localCopy = el.dataset.deviceCopy === "true";
+      const inspection = androidInspection;
+      if (inspection && inspection.id === id && el.closest(".inspect-actions")) {
+        if (inspection.pending) await inspection.pending;
+        if (inspection !== androidInspection || !S.inspector) return;
+        localCopy = !!inspectorDeviceBook();
+      }
+      if (localCopy) return openBook(id, undefined, true, 0, { localCopy });
       if (el.closest(".cover-hover") && (event?.pointerType === "touch" || touchLayout()))
         return selectBook(id || S.selected?.id);
       return openBook(id || S.selected?.id);
-    case "inspect-book":
-      return selectBook(id || S.selected?.id);
+    }
+    case "inspect-book": {
+      const local = el.classList.contains("recommendation-book") && el.dataset.deviceCopy === "true"
+        ? androidRecommendations?.device?.items.find(({ book }) => book.id === id)?.book : null;
+      return selectBook(id || S.selected?.id, true, local);
+    }
+    case "reading-recommendations-retry":
+      return loadAndroidRecommendationGroup(el.dataset.scope);
     case "cancel-open":
       return navigate("library");
     case "favorite": {
@@ -9221,6 +9553,10 @@ async function action(name, el, event) {
         tr("Добавить в избранное", "Add to favorites"),
       );
     }
+    case "reload-device-notes":
+      return loadAndroidNotes("device");
+    case "reload-server-notes":
+      return loadAndroidNotes("server");
     case "delete-annotation":
       return confirmAction(
         tr("Удалить запись?", "Delete this annotation?"),
@@ -9524,9 +9860,10 @@ async function action(name, el, event) {
         .flatMap((item) => item.books?.length ? item.books : [item.book]).find((book) => book.id === id);
       return selectBook(id, true, deviceBook);
     }
-    case "discovery-more": {
+    case "discovery-retry": {
       const lane = discoveryLanes.get(el.dataset.lane);
-      if (lane) return loadDiscoveryLane(lane);
+      if (lane) return Promise.all([lane, lane.device].filter((feed) => feed?.available && feed.error)
+        .map((feed) => loadDiscoveryFeed(lane, feed)));
       return;
     }
     case "discovery-opds-catalog": {
@@ -10309,6 +10646,8 @@ async function refreshAndroidStatus(checkNow = false) {
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
   if (pairingChanged) {
     S.profile = null;
+    void resetAndroidInspector();
+    importPreview = null;
     collectionsVersion++;
     displayedShelfRevision = 0;
     controllers.get("overview-collections")?.abort();
@@ -10316,9 +10655,15 @@ async function refreshAndroidStatus(checkNow = false) {
     S.home.collections = [];
     delete S.filter.collection_id;
     stopAndroidSearch();
+    controllers.get("books")?.abort();
+    S.books = [];
+    S.total = 0;
+    S.selectedIDs.clear();
+    catalogPageKey = "";
     S.sources = [];
     S.sourcesReady = false;
     clearLibraryDiscovery();
+    if (S.view === "library" && previous.online === next.online) render();
   } else if (previous.online !== next.online) {
     for (const lane of discoveryLanes.values()) interruptDiscoveryLane(lane);
   }
@@ -10335,14 +10680,13 @@ async function refreshAndroidStatus(checkNow = false) {
       controllers.get("books")?.abort();
       if (S.view === "reader" && supportsNarration(S.reader)) void loadNarrationVoices();
       if (!next.online) {
-        S.selected = null;
-        S.inspector = false;
+        if (!pairingChanged) void resetAndroidInspector(true);
         S.selectedIDs.clear();
         S.filter.source_id = "";
         S.filter.rules = null;
         if (S.settingsGroup === "account") S.settingsGroup = "server";
         if (!viewAvailable(S.view)) fire(navigate("library"));
-      }
+      } else if (!pairingChanged) void refreshRetainedInspectorNotes();
       if (S.view !== "reader" && viewAvailable(S.view)) render();
       else if (S.reader?.session && hasCapability(S.reader.session, "fixed_layout") && !S.reader.session.local_text) {
         if (!next.online) {
@@ -10366,6 +10710,7 @@ async function refreshAndroidStatus(checkNow = false) {
     else catalogDirty = true;
     if (S.view === "series-order" && previous.online !== next.online) fire(loadSeriesOrder(0));
     if (S.view === "home") fire(loadHome());
+    if (S.view === "notes" && (pairingChanged || previous.online !== next.online)) fire(loadAndroidNotes(pairingChanged ? undefined : "server"));
     if (S.view !== "reader" && (S.view !== "home" || S.sidebar)) fire(refreshOverview());
   }
   if (!pairingChanged && previous.online === next.online && shelfChanged) {
@@ -10473,7 +10818,7 @@ async function bootstrap() {
       hash = "library";
       history.replaceState({ view: "library" }, "", "#library");
     }
-    if (!hash && hasRemote && S.config.library.start_screen === "home") hash = "home";
+    if (!hash && (hasRemote || androidClient) && S.config.library.start_screen === "home") hash = "home";
     if (!hash && hasRemote && S.config.library.start_screen === "continue") {
       const books = await api("/reading/continue?" + queryString({ ...libraryPreferences(S.config.library), limit: 1 }));
       if (books.items?.length) {

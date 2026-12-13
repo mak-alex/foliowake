@@ -897,7 +897,7 @@ for (const mobile of [false, true]) {
     if (mobile) {
       const android = "http://reader.test.mygo.localhost";
       await page.route(android + "/**", async (route) => {
-        const { pathname, search } = new URL(route.request().url());
+        const { pathname, search, searchParams } = new URL(route.request().url());
         if (pathname === "/android/status") {
           if (online && delayedStatus) {
             delayedStatus.started.resolve();
@@ -906,6 +906,8 @@ for (const mobile of [false, true]) {
           return route.fulfill({ json: { online, connected: true, pending } });
         }
         if (pathname === "/android/update") return route.fulfill({ status: 204 });
+        if (pathname === "/api/v1/books/" + id && searchParams.get("device") === "true")
+          return route.fulfill({ status: 404, json: { code: "book_not_local" } });
         const headers = route.request().headers();
         delete headers.origin;
         return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
@@ -1476,6 +1478,98 @@ test("browser-09 Резервная копия восстанавливает з
   await page.getByText(/Профиль восстановлен/).waitFor();
   const { stdout } = await runCLI(binary, ["export-notes", "--data", restored], { timeout: 10000 });
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
+});
+
+test("browser-android-local-notes Заметки устройства видны до ответа сервера и после тайм-аута", { timeout: 25000 }, async (t) => {
+  const received = Promise.withResolvers(), timeout = Promise.withResolvers();
+  const searchingServer = Promise.withResolvers(), resumeServer = Promise.withResolvers();
+  t.after(() => {
+    timeout.resolve();
+    resumeServer.resolve();
+  });
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  let device = { id: "1".repeat(32), kind: "note", title: "Маяк на устройстве", text: "Запись", updated_at: 1000 };
+  const deleted = { id: "2".repeat(32), kind: "note", title: "Удалённая запись" };
+  const server = { id: "3".repeat(32), kind: "note", title: "Маяк на сервере" };
+  const cached = { id: "4".repeat(32), kind: "note", title: "Старая серверная запись", updated_at: 1000 };
+  const fresh = { ...cached, title: "Обновлённая серверная запись", updated_at: 2000 };
+  const changedTitle = "К маяку вернусь";
+  let deviceRequests = 0, serverRequests = 0, online = true, deviceAvailable = true;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online, downloaded: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === `/api/v1/annotations/${device.id}` && route.request().method() === "PATCH") {
+      device = { ...device, ...route.request().postDataJSON(), updated_at: 3000 };
+      return route.fulfill({ json: device });
+    }
+    if (pathname === "/api/v1/annotations") {
+      const scope = searchParams.get("notes_scope");
+      if (scope === "device") {
+        deviceRequests++;
+        if (!deviceAvailable) return route.fulfill({ status: 500, json: { error: "Ошибка чтения устройства" } });
+        return route.fulfill({ json: { items: [device, cached], pending_ids: [device.id, deleted.id] } });
+      }
+      assert.equal(scope, "server");
+      if (++serverRequests === 1) {
+        received.resolve();
+        await timeout.promise;
+        return route.fulfill({ status: 504, json: { error: "Сервер не успел ответить", code: "server_timeout" } });
+      }
+      if (serverRequests === 4) {
+        searchingServer.resolve();
+        await resumeServer.promise;
+      }
+      return route.fulfill({ json: { items: [{ ...device, title: "Старая локальная запись", updated_at: 4000 }, deleted, server, fresh] } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await received.promise;
+  const local = page.getByText(device.title, { exact: true });
+  await local.waitFor();
+  await page.getByText(cached.title, { exact: true }).waitFor();
+  await page.getByText("Загружаем заметки…", { exact: true }).waitFor();
+  timeout.resolve();
+  await page.getByText("Сервер не успел ответить", { exact: true }).waitFor();
+  assert.equal(await local.isVisible(), true);
+  await page.getByRole("button", { name: "Повторить", exact: true }).click();
+  const remote = page.getByText(server.title, { exact: true });
+  await remote.waitFor();
+  await page.getByText(fresh.title, { exact: true }).waitFor();
+  assert.equal(await page.getByText(cached.title, { exact: true }).count(), 0);
+  assert.equal(deviceRequests, 1);
+  assert.equal(await page.getByText(deleted.title, { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Старая локальная запись", { exact: true }).count(), 0);
+  const refreshStatus = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  online = false;
+  await refreshStatus();
+  await remote.waitFor({ state: "hidden" });
+  assert.equal(await local.isVisible(), true);
+  online = true;
+  await refreshStatus();
+  await remote.waitFor();
+  assert.equal(await local.isVisible(), true);
+  assert.equal(deviceRequests, 1);
+  assert.equal(serverRequests, 3);
+  deviceAvailable = false;
+  await page.getByRole("searchbox", { name: "Поиск по заметкам" }).fill("Маяк");
+  await page.getByText("Ошибка чтения устройства", { exact: true }).waitFor();
+  await searchingServer.promise;
+  deviceAvailable = true;
+  await page.getByRole("button", { name: "Повторить", exact: true }).click();
+  await local.waitFor();
+  resumeServer.resolve();
+  await remote.waitFor();
+  assert.equal(serverRequests, 4, "Повтор чтения на устройстве перезапустил запрос сервера");
+  const localCard = page.locator("article.annotation").filter({ hasText: device.title });
+  await localCard.getByRole("button", { name: "Изменить запись", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Заголовок").fill(changedTitle);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByText(changedTitle, { exact: true }).waitFor();
+  await page.getByText(fresh.title, { exact: true }).waitFor();
 });
 
 test("browser-android-legacy-quote Android копирует цитату с источником со старого сервера", { timeout: 25000 }, async (t) => {
@@ -2235,6 +2329,97 @@ test("browser-home Загрузка новинок не задерживает �
     recent.resolve();
   }
   await page.locator("#home-recent .home-books button").first().waitFor();
+});
+
+test("browser-android-home-local На главной сохранённые книги видны до ответа сервера", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await findBook(page, fixture);
+  const items = (await page.request.get(backend + "/api/v1/books").then((r) => r.json())).items;
+  const saved = items.find((book) => book.metadata.title === fixture);
+  assert.ok(saved);
+  const reading = "/api/v1/reading/continue", recent = "/api/v1/books";
+  const local = { ...saved, search_remote_id: "2".repeat(32) };
+  const duplicate = { id: local.search_remote_id, metadata: { title: "Та же книга с сервера" } };
+  const remote = { id: "3".repeat(32), metadata: { title: "Книга с сервера" } };
+  const readingTimeout = Promise.withResolvers(), recentResponse = Promise.withResolvers();
+  const calls = [], localReads = [];
+  let online = true;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 1 } });
+    if (pathname === "/api/v1/settings") {
+      const settings = await (await route.fetch({ url: backend + pathname })).json();
+      settings.library.start_screen = "home";
+      settings.library.home_sections = ["reading", "recent"];
+      return route.fulfill({ json: settings });
+    }
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === `/api/v1/books/${local.id}` || pathname === `/api/v1/books/${local.id}/open`) {
+      assert.equal(searchParams.get("device"), "true");
+      localReads.push(route.request().method());
+    }
+    if (pathname === reading || (pathname === recent && searchParams.get("count") === "false")) {
+      const scope = searchParams.get("search_scope"), tag = pathname + ":" + scope;
+      calls.push(tag);
+      if (scope === "device") {
+        assert.equal(searchParams.get("device"), "true");
+        return route.fulfill({ json: { items: [local] } });
+      }
+      if (pathname === reading && calls.filter((call) => call === tag).length === 1) {
+        await readingTimeout.promise;
+        return route.fulfill({ status: 504, json: { error: "Сервер не успел ответить", code: "server_timeout" } });
+      }
+      if (pathname === recent) await recentResponse.promise;
+      return route.fulfill({ json: { items: [duplicate, remote] } });
+    }
+    const headers = { ...route.request().headers() };
+    if (headers.origin === android) headers.origin = backend;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  try {
+    await page.goto(android);
+    const continuing = page.locator("#home-reading"), arrivals = page.locator("#home-recent");
+    const title = (panel, book) => panel.getByRole("button", { name: book.metadata.title, exact: true });
+    await title(continuing, local).waitFor({ timeout: 3000 });
+    await title(arrivals, local).waitFor();
+    readingTimeout.resolve();
+    await continuing.getByRole("alert").filter({ hasText: "Сервер не успел ответить" }).waitFor();
+    assert.equal(await title(continuing, local).isVisible(), true);
+    await continuing.getByRole("button", { name: "Повторить", exact: true }).click();
+    await title(continuing, remote).waitFor();
+    assert.equal(await title(continuing, duplicate).count(), 0);
+    assert.equal(calls.filter((call) => call.startsWith(reading)).length, 3);
+    assert.equal(calls.filter((call) => call.startsWith(recent)).length, 2);
+    recentResponse.resolve();
+    await title(arrivals, remote).waitFor();
+    assert.equal(await title(arrivals, duplicate).count(), 0);
+    online = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await title(continuing, remote).waitFor({ state: "hidden" });
+    await title(arrivals, remote).waitFor({ state: "hidden" });
+    assert.equal(await title(continuing, local).isVisible(), true);
+    assert.equal(await title(arrivals, local).isVisible(), true);
+    online = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await title(continuing, remote).waitFor();
+    await title(arrivals, remote).waitFor();
+    assert.equal(await title(continuing, local).isVisible(), true);
+    assert.equal(await title(arrivals, local).isVisible(), true);
+    online = false;
+    const requestsBeforeRestart = calls.filter((call) => call.endsWith(":server")).length;
+    await page.goto(android + "/?cold=offline");
+    await title(continuing, local).waitFor();
+    await title(arrivals, local).waitFor();
+    assert.equal(calls.filter((call) => call.endsWith(":server")).length, requestsBeforeRestart);
+    await title(continuing, local).click();
+    await readText(page);
+    assert.deepEqual(localReads.sort(), ["GET", "POST"]);
+  } finally {
+    readingTimeout.resolve();
+    recentResponse.resolve();
+  }
 });
 
 test("browser-17 Теги заметок сохраняются и фильтруют выдачу", { timeout: 45000 }, async (t) => {
@@ -5036,6 +5221,57 @@ test("browser-android-device-facets Импортированный CBR дост�
   assert.equal(await localFormat.count(), 0);
 });
 
+test("browser-discovery-retry Повтор ошибки подборки запрашивает только сбойный источник", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const items = (label, start, count) => Array.from({ length: count }, (_, n) => ({
+    book: { id: (start + n + 1).toString(16).padStart(32, "0"), format: "fb2", downloaded: label === "Устройство",
+      metadata: { title: `${label} ${start + n + 1}` }, availability: "present", metadata_state: "enriched" },
+  }));
+  const deviceOffsets = [], serverOffsets = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, downloaded: 13 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [] } });
+    if (pathname === "/api/v1/books") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname === "/android/discovery" || pathname === "/api/v1/discovery") {
+      if (searchParams.get("lane") !== "genres") return route.fulfill({ json: { items: [], total: 0 } });
+      const offset = Number(searchParams.get("offset"));
+      if (pathname === "/android/discovery") {
+        const firstNextPage = offset === 12 && !deviceOffsets.includes(12);
+        deviceOffsets.push(offset);
+        if (firstNextPage) return route.fulfill({ status: 504, json: { error: "Устройство не ответило" } });
+        return route.fulfill({ json: { items: items("Устройство", offset, offset ? 1 : 12), total: 13 } });
+      }
+      serverOffsets.push(offset);
+      if (serverOffsets.length === 1) return route.fulfill({ status: 504, json: { error: "Сервер не ответил" } });
+      return route.fulfill({ json: { items: items("Сервер", 100 + offset, 12), total: 25 } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  const lane = page.locator('[data-discovery-lane="genres"]');
+  const track = lane.locator(".discovery-track");
+  const retry = lane.getByRole("button", { name: "Повторить", exact: true });
+  await track.getByText("Устройство 12", { exact: true }).waitFor();
+  const first = await track.getByText("Устройство 1", { exact: true }).elementHandle();
+  t.after(() => first.dispose());
+  await retry.click();
+  await track.getByText("Сервер 101", { exact: true }).waitFor();
+  assert.deepEqual(serverOffsets, [0, 0]);
+  assert.deepEqual(deviceOffsets, [0], "Повтор сервера загрузил следующую страницу устройства");
+  assert.equal(await first.evaluate((node) => node.isConnected), true);
+
+  await track.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await track.getByText("Сервер 113", { exact: true }).waitFor();
+  await retry.click();
+  await track.getByText("Устройство 13", { exact: true }).waitFor();
+  assert.deepEqual(deviceOffsets, [0, 12, 12]);
+  assert.deepEqual(serverOffsets, [0, 0, 12], "Повтор устройства загрузил следующую страницу сервера");
+  assert.equal(await first.evaluate((node) => node.isConnected), true);
+});
+
 test("browser-discovery-android Ленты сохраняются при переподключении и обновлении каталога", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -5833,6 +6069,75 @@ test("browser-ui-recommendations Читаю предлагает доступн�
   assert.equal(await recommendations.getByText("Карта затерянных земель", { exact: true }).count(), 0);
   await recommendations.getByRole("button", { name: /Город между страницами/ }).click();
   await readText(page);
+});
+
+test("browser-android-reading-recommendations У «Читаю» остаются рекомендации устройства при тайм-ауте", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const reading = { id: "1".repeat(32), format: "fb2", metadata: { title: "Читаю на устройстве", authors: ["Мира Тест"] } };
+  const local = { id: "2".repeat(32), search_remote_id: "3".repeat(32), format: "fb2", metadata: { title: "Сохранённая рекомендация", authors: ["Мира Тест"] } };
+  const duplicate = { id: local.search_remote_id, metadata: local.metadata };
+  const remote = { id: "4".repeat(32), format: "fb2", metadata: { title: "Рекомендация сервера", authors: ["Мира Тест"] } };
+  const tableGate = Promise.withResolvers(), serverGate = Promise.withResolvers();
+  let on = true, deviceQueries = 0, serverQueries = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: on, connected: true, downloaded: 2 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/discovery") return route.fulfill({ json: { items: [], total: 0 } });
+    const scope = searchParams.get("search_scope");
+    if (pathname === "/api/v1/reading/continue" && scope) {
+      return route.fulfill({ json: { items: [reading], total: 1 } });
+    }
+    if (pathname === "/api/v1/books" && searchParams.get("status") === "reading") {
+      if (on) await tableGate.promise;
+      return route.fulfill({ json: { items: [reading], total: 1 } }).catch(() => {});
+    }
+    if (pathname === "/api/v1/books" && searchParams.get("status") === "unread" && searchParams.get("author")) {
+      if (scope === "device") {
+        assert.equal(searchParams.get("device"), "true");
+        deviceQueries++;
+        return route.fulfill({ json: { items: [local], total: 1 } });
+      }
+      if (++serverQueries === 1) {
+        await serverGate.promise;
+        return route.fulfill({ status: 504, json: { error: "Сервер не успел ответить", code: "server_timeout" } }).catch(() => {});
+      }
+      return route.fulfill({ json: { items: [duplicate, remote], total: 2 } });
+    }
+    if (pathname === "/api/v1/books") return route.fulfill({ json: { items: [reading], total: 1 } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  try {
+    await page.goto(android);
+    await drawerToggle(page).click();
+    await page.locator('.sidebar [data-section="reading"]').click();
+    const region = page.getByRole("region", { name: "Что почитать дальше", exact: true });
+    const saved = region.getByRole("button", { name: /Сохранённая рекомендация/ });
+    const online = region.getByRole("button", { name: /Рекомендация сервера/ });
+    await saved.waitFor({ timeout: 3000 });
+    assert.equal(deviceQueries, 1);
+    serverGate.resolve();
+    await region.getByRole("alert").filter({ hasText: "Сервер не успел ответить" }).waitFor();
+    assert.equal(await saved.isVisible(), true);
+    await region.getByRole("button", { name: "Повторить", exact: true }).click();
+    await online.waitFor();
+    assert.equal(await saved.count(), 1);
+    assert.equal(deviceQueries, 1);
+    assert.equal(serverQueries, 2);
+    on = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await online.waitFor({ state: "hidden" });
+    assert.equal(await saved.isVisible(), true);
+    on = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await online.waitFor();
+    assert.equal(await saved.isVisible(), true);
+    assert.equal(deviceQueries, 1);
+  } finally {
+    tableGate.resolve();
+    serverGate.resolve();
+  }
 });
 
 test("browser-reading-list Отдельное удаление, сброс всей вкладки и отмена сохраняют данные книг", { timeout: 35000 }, async (t) => {
@@ -6859,6 +7164,129 @@ test("browser-android-book-actions Android показывает рабочие �
   await page.getByRole("button", { name: "Открыть каталог", exact: true }).first().waitFor();
   assert.equal(await page.getByRole("button", { name: "Обновить всё", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
+});
+
+test("browser-android-local-inspector Карточка скачанной книги остаётся доступной без сервера", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).tap();
+  await findBook(page, fixture);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const { items } = await page.request.get(backend + "/api/v1/books").then((r) => r.json());
+  const saved = items.find((book) => book.metadata.title === fixture);
+  const remote = items.find((book) => book.id !== saved.id);
+  assert.ok(saved && remote);
+  const local = { ...saved, downloaded: true };
+  const noteGate = Promise.withResolvers(), noteDelivered = Promise.withResolvers();
+  const notesURL = `/api/v1/books/${saved.id}/annotations`;
+  const localNote = { id: "8".repeat(32), book_id: saved.id, title: "Закладка сохранена на устройстве" };
+  const serverNote = { id: "7".repeat(32), book_id: saved.id, title: "Актуальная закладка сервера" };
+  const metadataURL = `/api/v1/books/${saved.id}`;
+  const localReads = [];
+  let online = true, authMode = "token", holdNotes = false, exposeServerNote = false;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status")
+      return route.fulfill({ json: { online, connected: true, downloaded: authMode === "token" ? 1 : 0, auth_mode: authMode } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/android/discovery") return route.fulfill({ json: { items: [], total: 0 } });
+    if (pathname === "/api/v1/books") {
+      const books = authMode !== "token" ? [] : online ? [remote, saved] : [local];
+      return route.fulfill({ json: { items: books, total: books.length } });
+    }
+    if (pathname === `/api/v1/books/${remote.id}` && searchParams.get("device") === "true")
+      return route.fulfill({ status: 404, json: { code: "book_not_local" } });
+    if (pathname === metadataURL && searchParams.get("device") === "true") {
+      localReads.push(route.request().method());
+      return authMode === "token" ? route.fulfill({ json: local }) : route.fulfill({ status: 404, json: { code: "book_not_local" } });
+    }
+    if (pathname === "/api/v1/annotations" && searchParams.get("notes_scope") === "device") {
+      assert.equal(searchParams.get("book_id"), saved.id);
+      return route.fulfill({ json: { items: authMode === "token" ? [localNote] : [] } });
+    }
+    if (pathname === notesURL && route.request().method() === "GET") {
+      if (holdNotes && online) {
+        await noteGate.promise;
+        await route.fulfill({ json: { items: [{ id: "9".repeat(32), title: "Заметка прежнего подключения" }] } }).catch(() => {});
+        noteDelivered.resolve();
+        return;
+      }
+      if (online && exposeServerNote) return route.fulfill({ json: { items: [localNote, serverNote] } });
+      return route.fulfill(online ? { status: 504, json: { error: "Сервер не успел ответить", code: "server_timeout" } }
+        : { json: { items: [] } });
+    }
+    if (pathname === metadataURL + "/open") {
+      assert.equal(searchParams.get("device"), "true");
+      localReads.push(route.request().method());
+    }
+    const headers = { ...route.request().headers() };
+    if (headers.origin === android) headers.origin = backend;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+
+  const statusChanged = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const inspector = page.locator(".inspector.drawer-open");
+  const card = (book) => page.locator(`.book-card[data-book="${book.id}"]`);
+  const title = (book) => inspector.getByRole("heading", { name: book.metadata.title, exact: true });
+  try {
+    await page.goto(android);
+    const timeout = page.waitForResponse((response) => response.url() === android + notesURL && response.status() === 504);
+    await card(saved).tap();
+    await title(saved).waitFor();
+    await timeout;
+    online = false;
+    await statusChanged();
+    await card(remote).waitFor({ state: "hidden" });
+    assert.equal(await title(saved).isVisible(), true);
+    const savedBookmark = inspector.getByRole("button", { name: localNote.title, exact: true });
+    await savedBookmark.waitFor();
+    const reconnectTimeout = page.waitForResponse((response) => response.url() === android + notesURL && response.status() === 504);
+    online = true;
+    await statusChanged();
+    await reconnectTimeout;
+    await card(remote).waitFor();
+    assert.equal(await savedBookmark.isVisible(), true);
+    online = false;
+    await statusChanged();
+    await card(remote).waitFor({ state: "hidden" });
+    await savedBookmark.waitFor();
+    online = true;
+    exposeServerNote = true;
+    await statusChanged();
+    await inspector.getByRole("button", { name: serverNote.title, exact: true }).waitFor();
+    assert.equal(await savedBookmark.isVisible(), true);
+    await inspector.getByRole("button", { name: /^(Начать|Продолжить) чтение$/ }).tap();
+    await readText(page);
+    assert.equal(localReads.filter((method) => method === "POST").length, 1);
+
+    await page.getByRole("navigation", { name: "Основные разделы" })
+      .getByRole("button", { name: "Библиотека", exact: true }).tap();
+    online = true;
+    await statusChanged();
+    await card(remote).tap();
+    await title(remote).waitFor();
+    online = false;
+    await statusChanged();
+    await inspector.waitFor({ state: "hidden" });
+
+    online = true;
+    holdNotes = true;
+    await statusChanged();
+    await card(remote).waitFor();
+    const pending = page.waitForRequest((request) => request.url() === android + notesURL);
+    await card(saved).tap();
+    await title(saved).waitFor();
+    await pending;
+    authMode = "guest";
+    await statusChanged();
+    await inspector.waitFor({ state: "hidden" });
+    noteGate.resolve();
+    await noteDelivered.promise;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await card(saved).waitFor({ state: "hidden" });
+    assert.equal(await page.getByText("Заметка прежнего подключения", { exact: true }).count(), 0);
+  } finally {
+    noteGate.resolve();
+  }
 });
 
 test("browser-crash-report Диагностика видна до перехода к черновику Issue", { timeout: 30000 }, async (t) => {

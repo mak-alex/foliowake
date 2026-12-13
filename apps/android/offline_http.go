@@ -146,6 +146,16 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			s.listLocal(w, r, false)
 			return true
 		}
+	case "/api/v1/reading/continue":
+		if r.Method == http.MethodGet && r.URL.Query().Get("device") == "true" {
+			s.listLocal(w, r, true)
+			return true
+		}
+	case "/api/v1/annotations":
+		if r.Method == http.MethodGet && r.URL.Query().Get("notes_scope") == "device" {
+			s.listLocalNotes(w, r, "")
+			return true
+		}
 	case "/api/v1/facets":
 		if r.URL.Query().Get("device") == "true" {
 			s.localFacets(w)
