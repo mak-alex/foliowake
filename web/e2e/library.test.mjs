@@ -2465,14 +2465,16 @@ test("browser-inpx-folder-books Подпапки являются отдельн
   }
   const api = new URL("/api/v1/", page.url()).href;
   const headers = { "X-LibreShelf-Client": "test" };
+  const saveFolders = async (inpx_folders) => {
+    const saved = await page.request.put(api + "sources/" + id + "/inpx", { headers, data: { maintain_inpx: false, inpx_folders } });
+    assert.ok(saved.ok(), await saved.text());
+  };
   const source = await page.request.post(api + "sources", { headers,
     data: { id, kind: "files", name: "Архив", path: root, enabled: true, recursive: true } });
   assert.ok(source.ok(), await source.text());
   const scan = await page.request.post(api + "sources/" + id + "/scan", { headers, data: {} });
   assert.ok(scan.ok(), await scan.text());
-  const configured = await page.request.put(api + "sources/" + id + "/inpx", { headers,
-    data: { maintain_inpx: false, inpx_folders: Object.keys(titles) } });
-  assert.ok(configured.ok(), await configured.text());
+  await saveFolders(Object.keys(titles));
   await page.reload();
   const books = page.locator(".book-card");
   const north = books.filter({ hasText: titles.Север }), south = books.filter({ hasText: titles.Юг });
@@ -2500,6 +2502,51 @@ test("browser-inpx-folder-books Подпапки являются отдельн
   await north.waitFor();
   await south.waitFor();
   assert.equal(await page.locator('.chip[data-key="folder_id"]').count(), 0);
+
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Север", exact: true }).click();
+  await south.waitFor({ state: "detached" });
+  const refresh = async () => {
+    const response = page.waitForResponse((result) => {
+      const url = new URL(result.url());
+      return url.pathname === "/api/v1/books" && url.searchParams.get("source_id") === id && url.searchParams.has("folder_id");
+    });
+    const [result] = await Promise.all([response, page.getByRole("button", { name: "Обновить каталог", exact: true }).click()]);
+    return result;
+  };
+  await saveFolders(["Север"]);
+  const retained = await refresh();
+  assert.equal(retained.status(), 200);
+  assert.deepEqual((await retained.json()).items.map((book) => book.metadata.title), [titles.Север]);
+  await north.waitFor();
+
+  const unavailable = page.getByText("Папка больше недоступна. Снимите фильтр или выберите другую папку.", { exact: true });
+  await saveFolders(["Юг"]);
+  assert.equal((await refresh()).status(), 404);
+  await unavailable.waitFor({ timeout: 3500 });
+  assert.equal(await books.count(), 0);
+  assert.equal(await page.locator('.chip[data-key="folder_id"]').count(), 1);
+  await page.locator('.chip[data-key="source_id"]').click();
+  await north.waitFor();
+  await south.waitFor();
+
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Юг", exact: true }).click();
+  await north.waitFor({ state: "detached" });
+  await south.waitFor();
+  await drawerToggle(page).click();
+  await page.getByRole("button", { name: "Управление источниками", exact: true }).click();
+  await page.locator(".source-card").filter({ hasText: "Архив" })
+    .getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Индексы INPX", exact: true }).click();
+  const indexes = page.getByRole("dialog", { name: "Индексы INPX", exact: true });
+  await indexes.locator('textarea[name="inpx_folders"]').fill("Север");
+  await indexes.getByRole("button", { name: "Сохранить папки", exact: true }).click();
+  await indexes.getByRole("group", { name: "Север", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  await unavailable.waitFor({ timeout: 3500 });
+  assert.equal(await books.count(), 0);
 });
 
 test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {

@@ -2502,14 +2502,23 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   } catch (e) {
     if (e.name === "AbortError" || !isCurrent()) return;
     S.loading = false;
-    if (catalogPageKey === catalogScope(filter)) {
+    const folderUnavailable = S.filter.folder_id && e.status === 404;
+    if (folderUnavailable) {
+      S.books = [];
+      S.total = 0;
+      S.selected = null;
+      S.selectedIDs.clear();
+      catalogPageKey = "";
+    } else if (catalogPageKey === catalogScope(filter)) {
       if (S.view === "library" && !background) render({ keepScroll: true });
       if (S.view === "library" && interactive)
         toast(tr("Каталог не обновился. Показан последний загруженный список.", "Could not refresh the catalog. Showing the last loaded page."), "error");
       return;
     }
     catalogDirty = true;
-    S.error = e.message;
+    S.error = folderUnavailable
+      ? tr("Папка больше недоступна. Снимите фильтр или выберите другую папку.", "This folder is no longer available. Clear the filter or choose another folder.")
+      : e.message;
     emptyCatalogFilter = "";
     searchLibraryOPDS();
     if (S.view === "library") render({ keepScroll: background });
@@ -9032,8 +9041,11 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
   const path = `/sources/${encodeURIComponent(id)}/inpx`;
   const { items, maintain_inpx, folders, scan_job } = await api(path + "?counts=all");
   if (previousForm && !previousForm.isConnected) return;
-  if (source.enabled && source.recursive && folders?.every(({ label }) => typeof label === "string"))
+  if (source.enabled && source.recursive && folders?.every(({ label }) => typeof label === "string")) {
     source.folders = folders.map(({ id, label }) => ({ id, label }));
+    if (S.filter.source_id === id && S.filter.folder_id && !source.folders.some((folder) => folder.id === S.filter.folder_id))
+      catalogDirty = true;
+  }
   const previousField = previousForm?.elements.inpx_folders;
   const canEditFolders = Array.isArray(folders);
   const draft = canEditFolders && keepDraft && previousField && previousField.value !== previousField.defaultValue ? previousField.value : undefined;
