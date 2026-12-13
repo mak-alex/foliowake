@@ -66,7 +66,7 @@
   },
   "downloads": {
     "title": "Download Foliowake",
-    "description": "Choose your operating system and processor. GitHub Releases hosts the archives, APK, and checksums.",
+    "description": "Choose your operating system and processor. GitHub Releases hosts the archives, APK, SPK, and checksums.",
     "latest": "Latest release",
     "all": "All releases",
     "checksums": "SHA-256 checksums",
@@ -74,9 +74,11 @@
     "macos": "macOS",
     "linux": "Linux",
     "android": "Android",
+    "synology": "Synology DSM 7",
     "desktop": "Desktop app",
     "webCLI": "Browser and terminal",
     "apk": "Android 8+",
+    "spk": "SPK package",
     "guide": "Installation guide",
     "releaseUnavailable": "Open the latest release on GitHub to choose a package."
   },

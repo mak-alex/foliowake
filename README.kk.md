@@ -83,8 +83,9 @@
 | Linux | x86-64 · AMD64, ARM64 | `foliowake-desktop`, GTK 3 және WebKitGTK 4.1 қажет |
 | Linux | x86 · 32 бит, ARMv7 | `start-foliowake`, браузер және CLI/TUI |
 | Android | ARM64, ARMv7, x86-64 · Android 8+ | `foliowake-<нұсқа>-android.apk` |
+| Synology DSM 7 | v1000 | SPK пакетін DSM пакет орталығында қолмен орнатыңыз. [Synology жүйесіне орнату](packaging/synology/README.md) |
 
-Мұрағаттар, APK және `SHA256SUMS` файлдары GitHub Releases бөлімінде қолжетімді. Үй сервері қолжетімсіз болса да, Android интернет арқылы GitHub Releases бөлімінен жаңарту іздей алады. [Соңғы тұрақты шығарылым](https://github.com/mak-alex/foliowake/releases/latest) · [Орнату және бақылау қосындылары](https://github.com/mak-alex/foliowake/wiki/KK-Installation)
+Мұрағаттар, APK, SPK және `SHA256SUMS` файлдары GitHub Releases бөлімінде қолжетімді. Үй сервері қолжетімсіз болса да, Android интернет арқылы GitHub Releases бөлімінен жаңарту іздей алады. [Соңғы тұрақты шығарылым](https://github.com/mak-alex/foliowake/releases/latest) · [Орнату және бақылау қосындылары](https://github.com/mak-alex/foliowake/wiki/KK-Installation)
 
 Профиль мен импортталған кітаптар құрылғыда сақталады. Тасымалданатын кітапхана үшін деректер қалтасын кітап файлдарының жанына орналастырыңыз. Foliowake жобасы бұрын LibreShelf деп аталған. Жаңартқаннан кейін кітаптар, топтамалар және оқу барысы сақталуы үшін бұрынғы деректер қалтасын ашыңыз.
 
