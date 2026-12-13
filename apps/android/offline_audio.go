@@ -11,7 +11,12 @@ import (
 	"libreshelf/format"
 )
 
-const audioDownloadTimeout = 10 * time.Minute
+const (
+	audioDownloadTimeout = 10 * time.Minute
+	audioPrepareTimeout  = 2 * time.Minute
+)
+
+var errOpenRemoteAudiobook = errors.New("аудиокнига ещё не сохранена на устройстве")
 
 type offlineAudioStatus struct {
 	BookID string `json:"book_id"`

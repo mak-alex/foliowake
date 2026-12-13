@@ -100,6 +100,9 @@ func (s *readerSession) saveOfflineBook(ctx context.Context, id string, record *
 		return localBook{}, errors.New("офлайн можно сохранить только аудиокнигу")
 	}
 	if audio == nil && (downloaded.Size > offlineBookBytes || l.audioDownloading()) {
+		if format.IsAudio(downloaded.Format) {
+			return localBook{}, errOpenRemoteAudiobook
+		}
 		return localBook{}, errors.New("файл пока недоступен на устройстве")
 	}
 	select {
@@ -115,9 +118,7 @@ func (s *readerSession) saveOfflineBook(ctx context.Context, id string, record *
 	client := s.client
 	if audio != nil {
 		limit = l.remainingSpace()
-		longClient := *s.client
-		longClient.Timeout = audioDownloadTimeout
-		client = &longClient
+		client = s.audioClient
 	}
 	if limit <= 0 || downloaded.Size > limit {
 		return localBook{}, errors.New("недостаточно места в локальной библиотеке")

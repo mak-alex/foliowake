@@ -45,6 +45,7 @@ type readerSession struct {
 	pair               pairing
 	host               string
 	client             *http.Client
+	audioClient        *http.Client
 	githubUpdates      *http.Client
 	ctx                context.Context
 	close              context.CancelFunc
@@ -74,8 +75,24 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 	ctx, cancel := context.WithCancel(parent)
 	// Свой источник хранилища не смешивает черновики разных серверов.
 	sClient := pairingClient(client, pair)
-	s := &readerSession{pair: pair, host: "reader-" + strings.ToLower(rand.Text()), client: sClient, githubUpdates: githubUpdateClient, ctx: ctx, close: func() {
+	var audioClient *http.Client
+	var audioTransport *http.Transport
+	if sClient != nil {
+		longClient := *sClient
+		longClient.Timeout = audioDownloadTimeout
+		if transport, ok := sClient.Transport.(*http.Transport); ok {
+			audioTransport = transport.Clone()
+			// Сервер готовит исходник целиком до отправки заголовков.
+			audioTransport.ResponseHeaderTimeout = audioPrepareTimeout
+			longClient.Transport = audioTransport
+		}
+		audioClient = &longClient
+	}
+	s := &readerSession{pair: pair, host: "reader-" + strings.ToLower(rand.Text()), client: sClient, audioClient: audioClient, githubUpdates: githubUpdateClient, ctx: ctx, close: func() {
 		cancel()
+		if audioTransport != nil {
+			audioTransport.CloseIdleConnections()
+		}
 		if pair.pin != "" {
 			sClient.CloseIdleConnections()
 		}
@@ -229,25 +246,42 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		values.Del(scope)
 		query = values.Encode()
 	}
-	if !bookOCR && !serverOnly && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
-		return nil
+	remoteAudioOpen := false
+	if !bookOCR && !serverOnly && s.local != nil {
+		if s.serveOPDS(w, r) {
+			return nil
+		}
+		var handled bool
+		if r.Pattern == "POST /api/v1/books/{id}/open" {
+			handled, remoteAudioOpen = s.openLocal(w, r, r.PathValue("id"))
+		} else {
+			handled = s.serveOnDevice(w, r)
+		}
+		if handled || !s.online.Load() && s.serveOffline(w, r) {
+			return nil
+		}
 	}
 	if r.ContentLength > maxRequestBody {
 		http.Error(w, "Слишком большой запрос", http.StatusRequestEntityTooLarge)
 		return nil
 	}
 	var body io.Reader
-	if r.Body != nil && r.Body != http.NoBody {
+	// Открытие не использует тело. Без него сервер сразу видит отмену при подготовке аудио.
+	if !remoteAudioOpen && r.Body != nil && r.Body != http.NoBody {
 		body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
+	client := s.client
 	if s.local != nil && !strings.HasSuffix(r.URL.Path, "/download") && r.Pattern != audioTrackRoute {
 		timeout := 5 * time.Second
 		if r.Pattern == "GET /api/v1/facets" {
 			timeout = 15 * time.Second
+		}
+		if remoteAudioOpen {
+			client, timeout = s.audioClient, audioPrepareTimeout
 		}
 		bounded, finish := context.WithTimeout(ctx, timeout)
 		defer finish()
@@ -264,7 +298,9 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Не удалось подготовить запрос", http.StatusBadRequest)
 		return nil
 	}
-	req.ContentLength = r.ContentLength
+	if !remoteAudioOpen {
+		req.ContentLength = r.ContentLength
+	}
 	for _, name := range []string{"Accept", "Content-Type", "Range", "If-Range", "X-LibreShelf-Activity"} {
 		for _, value := range r.Header.Values(name) {
 			req.Header.Add(name, value)
@@ -279,7 +315,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	if s.local != nil && (equivalentNote || bookNotes) {
 		notesRevision = s.local.currentNotesRevision()
 	}
-	response, err := s.client.Do(req)
+	response, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			if discovery {

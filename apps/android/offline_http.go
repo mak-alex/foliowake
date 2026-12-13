@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -165,9 +166,6 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 	}
 	if id == "" {
 		return false
-	}
-	if path == "/api/v1/books/"+id+"/open" {
-		return s.openLocal(w, r, id)
 	}
 	if s.deviceNotes(w, r) {
 		return true
@@ -551,7 +549,7 @@ func (s *readerSession) localFacets(w http.ResponseWriter) {
 	offlineJSON(w, 200, out)
 }
 
-func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) bool {
+func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id string) (handled, remoteAudio bool) {
 	l := s.local
 	localOnly := r.URL.Query().Get("device") == "true"
 	var b localBook
@@ -561,17 +559,17 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 		b, saved = l.get(id)
 		if !saved || l.localPath(b) == "" {
 			offlineError(w, http.StatusNotFound, "book_not_local", "Книга ещё не сохранена на устройстве")
-			return true
+			return true, false
 		}
 	} else {
 		b, err = s.obtainBook(r.Context(), id, nil)
 	}
 	if err != nil {
 		if s.online.Load() && validBookID(id) {
-			return false
+			return false, errors.Is(err, errOpenRemoteAudiobook)
 		}
 		offlineError(w, 503, "offline_book", err.Error())
-		return true
+		return true, false
 	}
 	var opened *reader.Session
 	if format.IsAudio(b.Record.Format) {
@@ -581,10 +579,10 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	}
 	if err != nil {
 		if !localOnly && s.online.Load() && !b.Record.DeviceBook {
-			return false
+			return false, format.IsAudio(b.Record.Format)
 		}
 		offlineError(w, 400, "invalid_book", err.Error())
-		return true
+		return true, false
 	}
 	doc := opened.Document
 	l.mu.Lock()
@@ -599,7 +597,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	if err != nil {
 		l.reader.CloseSession(opened.ID)
 		offlineError(w, 500, "storage", "Не удалось записать состояние чтения")
-		return true
+		return true, false
 	}
 	s.wakeOffline()
 	position, _ := reader.Restore(doc, b.Record.State.Position)
@@ -632,7 +630,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
 	}
 	offlineJSON(w, 200, result)
-	return true
+	return true, false
 }
 
 func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,92 @@ import (
 
 	"libreshelf/book"
 )
+
+func TestLargeAudiobookOpenWaitsForServerPreparation(t *testing.T) {
+	id, ebookID := strings.Repeat("c", 32), strings.Repeat("b", 32)
+	const path = "/api/v1/books/"
+	var downloads atomic.Int32
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			fmt.Fprint(w, `{"ready":true,"version":"test","offline_writes":true}`)
+		case path + id:
+			fmt.Fprintf(w, `{"id":%q,"format":"mp3","size":%d}`, id, 855<<20)
+		case path + ebookID:
+			fmt.Fprintf(w, `{"id":%q,"format":"epub","size":%d}`, ebookID, 855<<20)
+		case path + id + "/download", path + ebookID + "/download":
+			downloads.Add(1)
+			http.NotFound(w, r)
+		case path + id + "/open", path + ebookID + "/open":
+			if r.URL.Query().Get("cancel") != "" {
+				close(started)
+				select {
+				case <-r.Context().Done():
+					close(cancelled)
+				case <-time.After(4 * time.Second):
+				}
+				return
+			}
+			select {
+			case <-time.After(6 * time.Second):
+				fmt.Fprint(w, `{"id":"remote-reader-session"}`)
+			case <-r.Context().Done():
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := server.Client()
+	client.Transport.(*http.Transport).ResponseHeaderTimeout = 5500 * time.Millisecond
+	s := newReaderSession(t.Context(), pairing{origin: origin, token: strings.Repeat("a", 43)}, client)
+	s.syncReady = make(chan struct{})
+	if _, err = openOfflineSession(s, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if err := s.probe(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	request := func(ctx context.Context, suffix string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, s.androidOrigin()+path+suffix, strings.NewReader("{}")))
+		return w
+	}
+	if w := request(t.Context(), id+"/open"); w.Code != 200 || !strings.Contains(w.Body.String(), "remote-reader-session") {
+		t.Fatalf("открытие большого MP3: HTTP %d %s", w.Code, w.Body)
+	}
+	if w := request(t.Context(), ebookID+"/open"); w.Code != 504 {
+		t.Fatalf("обычный таймаут изменился: HTTP %d %s", w.Code, w.Body)
+	}
+	if downloads.Load() != 0 {
+		t.Fatal("открытие большой книги запустило скачивание")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		request(ctx, id+"/open?cancel=1")
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("не началась подготовка аудиокниги на сервере")
+	}
+	cancel()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("отмена Android не дошла до сервера")
+	}
+	<-done
+}
 
 func TestLargeOfflineAudiobookDownload(t *testing.T) {
 	const tail = "last bytes of the free MP4 box"
