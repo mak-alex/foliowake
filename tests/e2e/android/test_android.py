@@ -135,6 +135,14 @@ def run_smoke(args, report):
         tap("Действия каталога", "Catalog actions")
         tap("На устройстве", "On this device", class_name="android.view.MenuItem")
 
+    def open_shelf_rule_select(*labels, tabs):
+        try:
+            tap(*labels, wait=5)
+        except AssertionError:
+            find("Новая коллекция", "New collection", class_name="android.app.Dialog")
+            # shortcut: порядок фокуса новой умной полки, убрать при обновлении дерева WebView.
+            adb("shell", "input", "keyevent", *(["KEYCODE_TAB"] * tabs), "KEYCODE_SPACE")
+
     def create_shelf(name, *, smart=False):
         tap("Коллекции", "Collections", class_name="android.widget.Button")
         tap("Создать коллекцию", "New collection", class_name="android.widget.Button")
@@ -145,9 +153,9 @@ def run_smoke(args, report):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
         if smart:
             tap("Умная коллекция", "Smart collection", class_name="android.widget.RadioButton")
-            tap("Поле", "Field", "Жанр", "Genre", "Код жанра", "Genre code")
+            open_shelf_rule_select("Поле", "Field", "Жанр", "Genre", "Код жанра", "Genre code", tabs=4)
             tap("Формат", "Format")
-            tap("Значение", "Value", "Выберите значение", "Choose a value")
+            open_shelf_rule_select("Значение", "Value", "Выберите значение", "Choose a value", tabs=1)
             tap("TXT")
         tap("Сохранить", "Save", class_name="android.widget.Button")
         find(name, class_name="android.widget.Button")
@@ -220,6 +228,7 @@ def run_smoke(args, report):
         import_book(f"{SHELF_CONTROL}.txt")
         find(SHELF_CONTROL, class_name="android.widget.Image")
         tap("Закрыть сведения", "Close details", class_name="android.widget.Button")
+        report["stage"] = "shelf_control_imported"
         create_shelf(SMART_SHELF, smart=True)
         report["stage"] = "shelves_saved"
         adb("shell", "am", "force-stop", PACKAGE)
