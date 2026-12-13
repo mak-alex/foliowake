@@ -1242,7 +1242,7 @@ test("browser-03 Пользователь импортирует файл чер
   assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
 });
 
-test("browser-audiobook MP3 и M4B играют, главы и время сохраняются", { timeout: 40000 }, async (t) => {
+test("browser-audiobook MP3 и M4B играют, глава и время доступны другому клиенту", { timeout: 40000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   const files = ["audiobook-sine.mp3", "audiobook-chapters.m4b"].map((name) =>
     fileURLToPath(new URL("../../tests/testdata/" + name, import.meta.url)));
@@ -1251,16 +1251,16 @@ test("browser-audiobook MP3 и M4B играют, главы и время сох
   await (await chooser).setFiles(files);
   const audio = page.locator(".audiobook audio");
   const back = page.getByRole("button", { name: "Вернуться в библиотеку" });
-  const open = async (title) => {
-    const card = await findBook(page, title);
+  const open = async (title, client = page) => {
+    const card = await findBook(client, title);
     if (title === "Fixture audiobook") {
       await card.getByText("Читает Synthetic Speaker · 0:04", { exact: true }).waitFor();
-      await page.waitForFunction((id) => document.querySelector(`#${id} .cover-wrap img`)?.naturalWidth === 2,
+      await client.waitForFunction((id) => document.querySelector(`#${id} .cover-wrap img`)?.naturalWidth === 2,
         await card.getAttribute("id"));
     }
     await card.press("Enter");
-    await audio.waitFor();
-    await page.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
+    await client.locator(".audiobook audio").waitFor();
+    await client.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
   };
   for (const title of ["audiobook-sine", "Fixture audiobook"]) {
     await open(title);
@@ -1286,6 +1286,16 @@ test("browser-audiobook MP3 и M4B играют, главы и время сох
   await open("Fixture audiobook");
   await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
   assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
+
+  const secondContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  t.after(() => secondContext.close());
+  const secondClient = await secondContext.newPage();
+  secondClient.setDefaultTimeout(10000);
+  await secondClient.addInitScript(() => localStorage.setItem("libreshelf.view", "grid"));
+  await secondClient.goto(new URL(page.url()).origin);
+  await open("Fixture audiobook", secondClient);
+  await secondClient.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
+  assert.equal(await secondClient.getByLabel("Глава", { exact: true }).inputValue(), "1");
 });
 
 test("browser-audiobook-folder Подтверждённая папка MP3 открывается одной карточкой", { timeout: 40000 }, async (t) => {
