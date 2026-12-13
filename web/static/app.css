@@ -676,6 +676,9 @@ small,
   font-size: 13px;
   min-height: 36px;
 }
+.navitem.source-folder {
+  padding-inline-start: 30px;
+}
 .navitem:hover {
   background: var(--hover);
   color: var(--text);

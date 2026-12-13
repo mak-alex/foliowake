@@ -2453,6 +2453,55 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
+test("browser-inpx-folder-books Подпапки являются отдельными областями поиска", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const root = join(temp, "Коллекции");
+  const id = "folder-books";
+  const titles = { "Север": "Сигнал северного маяка", "Юг": "Сигнал южного маяка" };
+  for (const [folder, title] of Object.entries(titles)) {
+    const path = join(root, folder);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, title + ".txt"), title);
+  }
+  const api = new URL("/api/v1/", page.url()).href;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const source = await page.request.post(api + "sources", { headers,
+    data: { id, kind: "files", name: "Архив", path: root, enabled: true, recursive: true } });
+  assert.ok(source.ok(), await source.text());
+  const scan = await page.request.post(api + "sources/" + id + "/scan", { headers, data: {} });
+  assert.ok(scan.ok(), await scan.text());
+  const configured = await page.request.put(api + "sources/" + id + "/inpx", { headers,
+    data: { maintain_inpx: false, inpx_folders: Object.keys(titles) } });
+  assert.ok(configured.ok(), await configured.text());
+  await page.reload();
+  const books = page.locator(".book-card");
+  const north = books.filter({ hasText: titles.Север }), south = books.filter({ hasText: titles.Юг });
+  await north.first().waitFor();
+  await south.first().waitFor();
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Север", exact: true }).click();
+  await south.waitFor({ state: "detached" });
+  await north.waitFor();
+  const q = catalogSearch(page);
+  const searched = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("q") === "Сигнал" && url.searchParams.has("folder_id");
+  });
+  await q.fill("Сигнал");
+  const filtered = await (await searched).json();
+  assert.deepEqual(filtered.items.map((book) => book.metadata.title), [titles.Север]);
+  await page.getByRole("button", { name: "Все фильтры", exact: true }).click();
+  const filters = page.getByRole("dialog", { name: "Найдите именно свою книгу" });
+  await filters.getByRole("combobox", { name: "Источник", exact: true }).selectOption({ label: "Архив / Юг" });
+  await filters.getByRole("button", { name: "Применить фильтры" }).click();
+  await south.waitFor();
+  assert.equal(await north.count(), 0);
+  await page.locator('.chip[data-key="source_id"]').click();
+  await north.waitFor();
+  await south.waitFor();
+  assert.equal(await page.locator('.chip[data-key="folder_id"]').count(), 0);
+});
+
 test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const folder = join(temp, "Папка INPX");
