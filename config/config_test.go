@@ -2,10 +2,13 @@ package config_test
 
 import (
 	"encoding/json"
+	"errors"
 	"libreshelf/config"
 	"libreshelf/source"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -98,6 +101,44 @@ func TestSourceIDsAndRemoteTokenValidation(t *testing.T) {
 	c.Server.Token = "a-long-local-test-token-with-entropy"
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestINPXFoldersConfiguration(t *testing.T) {
+	folders := []string{"Комиксы и книги", "Комиксы и книги/Выпуски"}
+	for _, invalid := range [][]string{
+		{""}, {"."}, {"/external"}, {"C:/external"}, {"series/../outside"}, {"series/./issues"},
+		{"series//issues"}, {"series/"}, {"series\\issues"}, {"series\nissues"}, {"series:issues"},
+		{"series", "series"}, {strings.Repeat("a", 256)}, make([]string, 17),
+	} {
+		if err := source.ValidateINPXFolders(invalid); !errors.Is(err, source.ErrINPXFolders) {
+			t.Errorf("список %q: ожидалась ошибка проверки, получено %v", invalid, err)
+		}
+	}
+	saved := config.Default()
+	def := source.Definition{ID: "books", Kind: "files", Path: t.TempDir(), INPXFolders: folders}
+	saved.Sources = []source.Definition{def}
+	if err := saved.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	edit := config.Default()
+	edit.Sources = []source.Definition{{ID: def.ID, Kind: def.Kind, Path: def.Path}}
+	edit.PreserveSourceOptions(saved)
+	if got := edit.Sources[0].INPXFolders; !slices.Equal(got, folders) {
+		t.Fatalf("обычное сохранение настроек потеряло подпапки: %q", got)
+	}
+	edit.Sources[0].INPXFolders[0] = "Другая папка"
+	if !slices.Equal(saved.Sources[0].INPXFolders, []string{"Комиксы и книги", "Комиксы и книги/Выпуски"}) {
+		t.Fatal("редактирование изменило сохранённый список")
+	}
+	edit.Sources[0].Path = t.TempDir()
+	edit.PreserveSourceOptions(saved)
+	if got := edit.Sources[0].INPXFolders; len(got) != 0 {
+		t.Fatalf("подпапки прежнего корня перенесены в новый: %q", got)
+	}
+	saved.Sources[0].Kind = "opds"
+	if err := saved.Validate(); err == nil {
+		t.Fatal("список подпапок принят для OPDS")
 	}
 }
 

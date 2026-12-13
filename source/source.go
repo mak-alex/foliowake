@@ -31,6 +31,7 @@ type Definition struct {
 	Enabled        bool     `json:"enabled"`
 	Recursive      bool     `json:"recursive"`
 	MaintainINPX   bool     `json:"maintain_inpx,omitempty"`
+	INPXFolders    []string `json:"inpx_folders,omitempty"`
 	IncludeDeleted bool     `json:"include_deleted"`
 	MaxPages       int      `json:"max_pages,omitempty"`
 	Extensions     []string `json:"extensions,omitempty"`

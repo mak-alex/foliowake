@@ -881,6 +881,9 @@ func (h *handler) sources(w http.ResponseWriter, r *http.Request) {
 		if profile != "" || h.mobile && !aliasAccess {
 			def.ComicSeriesAliases = nil
 		}
+		if !manage || profile != "" {
+			def.INPXFolders = nil
+		}
 		items = append(items, view{Definition: def, Health: h.app.SourceHealth(def.ID),
 			INPXAccess: manage && def.Kind == "files", ComicAliasAccess: aliasAccess})
 	}
@@ -899,6 +902,9 @@ func (h *handler) saveSource(w http.ResponseWriter, r *http.Request) {
 		def.ID = id
 	}
 	value, err := h.app.SaveSource(def)
+	if !h.canManageLocalSource(r) {
+		value.INPXFolders = nil
+	}
 	result(w, value, err)
 }
 func (h *handler) acquire(w http.ResponseWriter, r *http.Request) {
@@ -1018,6 +1024,11 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if !h.canManageLocalSource(r) {
+		for i := range value.Sources {
+			value.Sources[i].INPXFolders = nil
+		}
+	}
 	respond(w, value)
 }
 
@@ -1061,10 +1072,16 @@ func (h *handler) settings(w http.ResponseWriter, r *http.Request) {
 	err := h.app.Settings.Update(func(current *config.Config) error {
 		value.DefaultOPDSDisabled = current.DefaultOPDSDisabled
 		value.LANReaderSources = current.LANReaderSources
-		value.PreserveComicSeriesAliases(*current)
+		value.PreserveSourceOptions(*current)
 		*current = value
 		return nil
 	})
+	if err == nil && !h.canManageLocalSource(r) {
+		value.Sources = slices.Clone(value.Sources)
+		for i := range value.Sources {
+			value.Sources[i].INPXFolders = nil
+		}
+	}
 	result(w, value, err)
 }
 

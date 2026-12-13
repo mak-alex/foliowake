@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"libreshelf/catalog"
@@ -17,13 +20,15 @@ import (
 const inpxCheckInterval = 3 * time.Second
 
 var (
-	errINPXForeground    = errors.New("чтение в приоритете")
-	errINPXSourceChanged = errors.New("настройки источника изменились во время обновления INPX")
+	errINPXForeground     = errors.New("чтение в приоритете")
+	errINPXSourceChanged  = errors.New("настройки источника изменились во время обновления INPX")
+	errINPXFolderSpelling = fmt.Errorf("%w: скопируйте точное имя папки с диска, сохранив регистр и написание", source.ErrINPXFolders)
 )
 
 type inpxCheck struct {
-	path   string
-	result string
+	path    string
+	result  string
+	folders map[string]string
 }
 
 func (a *App) maintainINPX() {
@@ -55,7 +60,8 @@ func (a *App) refreshINPX(ctx context.Context) error {
 		if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
 			break
 		}
-		if !def.Enabled || !def.MaintainINPX || def.Kind != "files" {
+		hasFolders := def.Recursive && len(def.INPXFolders) != 0
+		if !def.Enabled || (!def.MaintainINPX && !hasFolders) || def.Kind != "files" {
 			continue
 		}
 		a.scanMu.Lock()
@@ -67,9 +73,36 @@ func (a *App) refreshINPX(ctx context.Context) error {
 		check := inpxCheck{path: def.Path}
 		if info, err := os.Stat(def.Path); a.SourceHealth(def.ID) == "offline" || err != nil || !info.IsDir() {
 			check.result = "offline"
-		} else if err := a.refreshSourceINPX(ctx, def); err != nil && !errors.Is(err, errINPXForeground) {
-			check.result = "error"
-			failures = errors.Join(failures, fmt.Errorf("обновление INPX источника %s: %w", def.ID, err))
+		} else {
+			if def.MaintainINPX {
+				if err := a.refreshSourceINPX(ctx, def); err != nil && !errors.Is(err, errINPXForeground) {
+					check.result = "error"
+					failures = errors.Join(failures, fmt.Errorf("обновление INPX источника %s: %w", def.ID, err))
+				}
+			}
+			if hasFolders {
+				check.folders = make(map[string]string, len(def.INPXFolders))
+				for _, folder := range def.INPXFolders {
+					if ctx.Err() != nil || a.archiveForegroundUntil().After(time.Now()) {
+						break
+					}
+					root, err := folderINPXRoot(ctx, def, folder, false)
+					if err != nil {
+						check.folders[folder] = "offline"
+						continue
+					}
+					err = a.refreshINPXScope(ctx, def, root, folder)
+					if errors.Is(err, errINPXForeground) {
+						break
+					}
+					if err != nil {
+						check.folders[folder] = "error"
+						failures = errors.Join(failures, fmt.Errorf("обновление INPX папки %s/%s: %w", def.ID, folder, err))
+					} else {
+						check.folders[folder] = ""
+					}
+				}
+			}
 		}
 		a.healthMu.Lock()
 		a.inpxChecks[def.ID] = check
@@ -124,6 +157,79 @@ func (a *App) OpenProfileINPX(ctx context.Context, kind string) (*os.File, error
 }
 
 func (a *App) openMaintainedINPX(ctx context.Context, id, kind string) (*os.File, error) {
+	return a.openINPXIn(inpxIndexKey(ctx, id), kind)
+}
+
+func folderINPXRoot(ctx context.Context, def source.Definition, folder string, exact bool) (string, error) {
+	if err := source.ValidateINPXFolders([]string{folder}); err != nil {
+		return "", err
+	}
+	base, err := filepath.Abs(def.Path)
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	relative := "."
+	for _, segment := range strings.Split(folder, "/") {
+		child := filepath.Join(relative, segment)
+		info, err := root.Lstat(child)
+		if err != nil || !info.IsDir() {
+			return "", os.ErrNotExist
+		}
+		if exact {
+			if err := checkINPXFolderName(ctx, root, relative, segment); err != nil {
+				return "", err
+			}
+		}
+		relative = child
+	}
+	return filepath.Join(base, relative), nil
+}
+
+func checkINPXFolderName(ctx context.Context, root *os.Root, parent, name string) error {
+	dir, err := root.Open(parent)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for ctx.Err() == nil {
+		entries, err := dir.ReadDir(128)
+		for _, entry := range entries {
+			if entry.IsDir() && entry.Name() == name {
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("%w: %q", errINPXFolderSpelling, name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func folderINPXIndexKey(id, root string) string {
+	return source.StableKey("inpx-folder", id, root)
+}
+
+func (a *App) openFolderINPX(ctx context.Context, def source.Definition, folder, kind string) (*os.File, error) {
+	if catalog.ProfileID(ctx) != "" {
+		return nil, os.ErrPermission
+	}
+	base, err := filepath.Abs(def.Path)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Join(base, filepath.FromSlash(folder))
+	return a.openINPXIn(folderINPXIndexKey(def.ID, root), kind)
+}
+
+func (a *App) openINPXIn(key, kind string) (*os.File, error) {
 	if kind != "books" && kind != "comics" {
 		return nil, os.ErrNotExist
 	}
@@ -132,7 +238,7 @@ func (a *App) openMaintainedINPX(ctx context.Context, id, kind string) (*os.File
 		return nil, err
 	}
 	defer root.Close()
-	dir := filepath.Join("indices", inpxIndexKey(ctx, id))
+	dir := filepath.Join("indices", key)
 	for _, name := range []string{"indices", dir} {
 		info, err := root.Lstat(name)
 		if err != nil || !info.IsDir() {
@@ -160,16 +266,52 @@ func (a *App) publishSourceINPX(ctx context.Context, def source.Definition, comm
 }
 
 func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) error {
-	revisions, err := a.Catalog.INPXRevisions(ctx, def.ID)
-	if err != nil {
-		return err
-	}
 	root, err := filepath.Abs(def.Path)
 	if err != nil {
 		return err
 	}
+	return a.refreshINPXScope(ctx, def, root, "")
+}
+
+func (a *App) refreshINPXScope(ctx context.Context, def source.Definition, root, folder string) error {
+	revisions, err := a.Catalog.INPXRevisions(ctx, def.ID)
+	if err != nil {
+		return err
+	}
+	key := inpxIndexKey(ctx, def.ID)
+	enumerate := a.Catalog.EnumerateINPX
+	publish := func(commit func() error) error { return a.publishSourceINPX(ctx, def, commit) }
+	if folder != "" {
+		key = folderINPXIndexKey(def.ID, root)
+		original, err := os.Stat(root)
+		if err != nil {
+			return err
+		}
+		enumerate = func(ctx context.Context, id string, comics bool, yield func(source.Entry) error) error {
+			return a.Catalog.EnumerateFolderINPX(ctx, id, folder, comics, yield)
+		}
+		publish = func(commit func() error) error {
+			return a.Settings.WithSource(def.ID, func(current source.Definition) error {
+				if current.Kind != "files" || current.Path != def.Path || !current.Enabled ||
+					!current.Recursive || !slices.Contains(current.INPXFolders, folder) {
+					return errINPXSourceChanged
+				}
+				currentRoot, err := folderINPXRoot(ctx, current, folder, false)
+				if err != nil {
+					return err
+				}
+				info, err := os.Stat(currentRoot)
+				if err != nil || !os.SameFile(original, info) {
+					return errINPXSourceChanged
+				}
+				return commit()
+			})
+		}
+	} else if catalog.ProfileID(ctx) != "" {
+		enumerate = a.Catalog.EnumeratePrivateINPX
+	}
 	indexRoot := filepath.Join(a.DataDir, "indices")
-	dir := filepath.Join(indexRoot, inpxIndexKey(ctx, def.ID))
+	dir := filepath.Join(indexRoot, key)
 	for _, folder := range []string{indexRoot, dir} {
 		if err := os.Mkdir(folder, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
@@ -188,12 +330,9 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 		}
 		return ctx.Err()
 	}
-	enumerate := a.Catalog.EnumerateINPX
-	if catalog.ProfileID(ctx) != "" {
-		enumerate = a.Catalog.EnumeratePrivateINPX
-	}
 	rootKey := inpxPublicationRootKey(root)
 	var failures error
+	folderSpellingChecked := false
 	for _, item := range []struct {
 		kind     string
 		revision int64
@@ -205,10 +344,17 @@ func (a *App) refreshSourceINPX(ctx context.Context, def source.Definition) erro
 		if err := checkpoint(); err != nil {
 			return err
 		}
+		// Проверяем исходные имена только перед сборкой, когда понадобились точные ключи каталога.
+		if folder != "" && !folderSpellingChecked {
+			if _, err := folderINPXRoot(ctx, def, folder, true); err != nil {
+				return errors.Join(failures, err)
+			}
+			folderSpellingChecked = true
+		}
 		control := inpxExportControl{
 			stamp:      rootKey + ":" + strconv.FormatInt(item.revision, 10),
 			checkpoint: checkpoint,
-			publish:    func(commit func() error) error { return a.publishSourceINPX(ctx, def, commit) },
+			publish:    publish,
 		}
 		if _, err := exportINPX(ctx, enumerate, root, item.kind, output, def.ID, &control); err != nil {
 			if _, statErr := os.Stat(root); statErr != nil || errors.Is(err, errINPXForeground) || errors.Is(err, errINPXSourceChanged) {

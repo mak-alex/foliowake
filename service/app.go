@@ -246,7 +246,7 @@ func (a *App) Close() error {
 func (a *App) SaveSettings(c config.Config) error {
 	return a.Settings.Update(func(current *config.Config) error {
 		c.LANReaderSources = current.LANReaderSources
-		c.PreserveComicSeriesAliases(*current)
+		c.PreserveSourceOptions(*current)
 		*current = c
 		return nil
 	})
@@ -294,10 +294,14 @@ func (a *App) SaveSource(def source.Definition) (source.Definition, error) {
 		}
 	}
 	err := a.Settings.Update(func(c *config.Config) error {
+		def.INPXFolders = nil
 		for i := range c.Sources {
 			if c.Sources[i].ID == def.ID {
 				if def.Kind == "files" && def.ComicSeriesAliases == nil {
 					def.ComicSeriesAliases = c.Sources[i].ComicSeriesAliases
+				}
+				if def.Kind == "files" && c.Sources[i].Kind == def.Kind && c.Sources[i].Path == def.Path {
+					def.INPXFolders = c.Sources[i].INPXFolders
 				}
 				c.Sources[i] = def
 				return nil

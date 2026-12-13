@@ -3,9 +3,11 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 
 	"libreshelf/service"
+	"libreshelf/source"
 )
 
 const (
@@ -48,7 +50,8 @@ func (h *handler) setSourceINPX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var setting struct {
-		MaintainINPX *bool `json:"maintain_inpx"`
+		MaintainINPX *bool    `json:"maintain_inpx"`
+		INPXFolders  []string `json:"inpx_folders,omitempty"`
 	}
 	if err := decode(w, r, &setting); err != nil {
 		failure(w, err)
@@ -58,11 +61,11 @@ func (h *handler) setSourceINPX(w http.ResponseWriter, r *http.Request) {
 		failure(w, errors.New("укажите настройку maintain_inpx"))
 		return
 	}
-	if err := h.app.SetSourceINPX(r.Context(), r.PathValue("id"), *setting.MaintainINPX); err != nil {
+	if err := h.app.SetSourceINPXWithFolders(r.Context(), r.PathValue("id"), *setting.MaintainINPX, setting.INPXFolders); err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			http.NotFound(w, r)
-		case errors.Is(err, service.ErrINPXSourceFolder):
+		case errors.Is(err, service.ErrINPXSourceFolder), errors.Is(err, source.ErrINPXFolders):
 			failure(w, err)
 		default:
 			http.Error(w, "Не удалось сохранить настройку индекса", http.StatusServiceUnavailable)
@@ -76,8 +79,19 @@ func (h *handler) downloadSourceINPX(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSourceINPX(w, r) {
 		return
 	}
-	kind := r.PathValue("kind")
-	index, err := h.app.OpenSourceINPX(r.Context(), r.PathValue("id"), kind)
+	id, kind := r.PathValue("id"), r.PathValue("kind")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	var index *os.File
+	if err == nil {
+		switch folder := query["folder"]; len(folder) {
+		case 0:
+			index, err = h.app.OpenSourceINPX(r.Context(), id, kind)
+		case 1:
+			index, err = h.app.OpenSourceFolderINPX(r.Context(), id, folder[0], kind)
+		default:
+			err = os.ErrNotExist
+		}
+	}
 	if err != nil {
 		authError(w, http.StatusNotFound, "inpx_unavailable", errors.New("Индекс пока недоступен"))
 		return

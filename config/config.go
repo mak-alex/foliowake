@@ -235,6 +235,12 @@ func (c Config) Validate() error {
 		ids[s.ID] = true
 		check(s.Kind != "", "источник должен иметь тип")
 		check(!s.MaintainINPX || s.Kind == "files" && strings.TrimSpace(s.Path) != "", "для обновляемого INPX нужна локальная папка")
+		if len(s.INPXFolders) != 0 {
+			check(s.Kind == "files" && strings.TrimSpace(s.Path) != "", "подпапки INPX доступны для локального источника")
+			if err := source.ValidateINPXFolders(s.INPXFolders); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
 		check(s.MaxPages >= 0 && s.MaxPages <= 1000, "число страниц OPDS: 0–1000")
 		if len(s.ComicSeriesAliases) > 0 {
 			check(s.Kind == "files", "варианты названий комиксов доступны для файловых источников")
@@ -318,16 +324,23 @@ func (s *Store) Snapshot() Config {
 	return c
 }
 
-// PreserveComicSeriesAliases сохраняет правила при записи настройками старого клиента.
-func (c *Config) PreserveComicSeriesAliases(previous Config) {
+// PreserveSourceOptions сохраняет настройки источников при записи общей конфигурации.
+func (c *Config) PreserveSourceOptions(previous Config) {
 	c.Sources = slices.Clone(c.Sources)
-	for i, def := range c.Sources {
-		if def.Kind != "files" || def.ComicSeriesAliases != nil {
+	for i := range c.Sources {
+		def := &c.Sources[i]
+		def.INPXFolders = nil
+		if def.Kind != "files" {
 			continue
 		}
 		for _, old := range previous.Sources {
 			if old.ID == def.ID && old.Kind == def.Kind {
-				c.Sources[i].ComicSeriesAliases = old.ComicSeriesAliases
+				if def.ComicSeriesAliases == nil {
+					def.ComicSeriesAliases = old.ComicSeriesAliases
+				}
+				if def.Path == old.Path {
+					def.INPXFolders = slices.Clone(old.INPXFolders)
+				}
 				break
 			}
 		}
@@ -355,6 +368,7 @@ func (s *Store) WithSource(id string, fn func(source.Definition) error) error {
 		if def.ID == id {
 			def.Extensions = slices.Clone(def.Extensions)
 			def.ComicSeriesAliases = slices.Clone(def.ComicSeriesAliases)
+			def.INPXFolders = slices.Clone(def.INPXFolders)
 			return fn(def)
 		}
 	}

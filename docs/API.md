@@ -92,9 +92,9 @@ Annotation: `{id,book_id,book_title,kind,title,text,color,position,tags,created_
 - При частичной постановке в очередь `POST /imports` возвращает HTTP 202 и `pending_scans:[{source_id,error,retry_url}]`. Источники из ответа уже сохранены. Каждый незапущенный обход можно повторить по его `retry_url`.
 
 - `GET /sources`: `{items:Source[]}`. Поле `inpx_access: true` отмечает возможность просматривать и скачивать индексы файлового источника в сеансе владельца на локальном компьютере или по HTTPS.
-- `GET /sources/{id}/inpx`: состояние индексов файлового источника, `{maintain_inpx,items:[{kind,state,published_at}]}`. Состояния `pending`, `ready`, `offline`, `disabled`, `error`. `published_at` содержит время последней успешной публикации в секундах Unix. Доступно владельцу.
-- `PUT /sources/{id}/inpx`: `{maintain_inpx: true|false}` → сохранённая настройка. Владелец может менять только автообновление INPX существующей папки.
-- `GET /sources/{id}/inpx/{kind}`: скачать последний опубликованный индекс, `kind=books|comics`. Доступно владельцу, в том числе когда обновление приостановлено.
+- `GET /sources/{id}/inpx` возвращает `{maintain_inpx,items,folders:[{id,path,items}]}`, где каждый элемент `items` содержит `{kind,state,published_at}`. Состояния `pending`, `ready`, `offline`, `disabled`, `error`. `published_at` содержит время последней успешной публикации в секундах Unix. Доступно владельцу.
+- `PUT /sources/{id}/inpx` принимает `{maintain_inpx: true|false,inpx_folders?: string[]}`. `inpx_folders` задаёт до 16 относительных путей к вложенным папкам рекурсивного источника. Пропуск поля сохраняет выбор, пустой массив очищает. Автообновление всего источника и индексов папок настраивается независимо.
+- `GET /sources/{id}/inpx/{kind}` скачивает последний опубликованный индекс, `kind=books|comics`. Для вложенной папки передайте `?folder=<id>` из списка `folders`. Доступно владельцу, в том числе когда обновление приостановлено.
 - `GET /profile/inpx/{kind}`: скачать последний индекс собственных загрузок. `kind` принимает `books` или `comics`. Пока начальная сборка ещё не завершена, ответ HTTP 404. Доступен только активному личному профилю.
 - `POST /sources`: Source → Source. ID назначается сервером, если отсутствует.
 - `POST /sources/preview`: Source → ограниченная выборка с `definition`, `inpx_candidates`, `sampled`, `limited`, `archives_present`, `archives_missing`, `checked`, `matched`, `conflicts`, `can_save`, `warnings`. При указанном `id` проверяется перепривязка существующего локального источника.
