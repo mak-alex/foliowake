@@ -38,30 +38,32 @@ const (
 )
 
 type localLibrary struct {
-	dir          string
-	deviceDir    string
-	profileKey   string
-	mu           sync.Mutex
-	books        map[string]localBook
-	deviceBooks  map[string]localBook
-	shelves      map[string]shelfSnapshot
-	shelvesReady bool
-	shelfVersion uint64
-	opds         []source.Definition
-	preferences  *config.Store
-	reader       *reader.Manager
-	formats      *format.Registry
-	downloadSlot chan struct{}
-	wake         chan struct{}
-	syncMu       sync.Mutex
-	importActive *deviceImportProgress
-	importFailed map[string]importFailure
-	importsSent  int
-	remoteMu     sync.Mutex
-	readers      map[string]onlineReader
-	audioMu      sync.Mutex
-	audioFiles   map[string]nativeAudioEntry
-	audioBytes   int64
+	dir             string
+	deviceDir       string
+	profileKey      string
+	mu              sync.Mutex
+	books           map[string]localBook
+	deviceBooks     map[string]localBook
+	shelves         map[string]shelfSnapshot
+	shelvesReady    bool
+	shelfVersion    uint64
+	opds            []source.Definition
+	preferences     *config.Store
+	reader          *reader.Manager
+	formats         *format.Registry
+	downloadSlot    chan struct{}
+	audioDownloadMu sync.Mutex
+	audioDownload   *offlineAudioJob
+	wake            chan struct{}
+	syncMu          sync.Mutex
+	importActive    *deviceImportProgress
+	importFailed    map[string]importFailure
+	importsSent     int
+	remoteMu        sync.Mutex
+	readers         map[string]onlineReader
+	audioMu         sync.Mutex
+	audioFiles      map[string]nativeAudioEntry
+	audioBytes      int64
 
 	notesRevision uint64
 }
@@ -138,6 +140,9 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 	s.opdsHome = opdsHomeClient(s.client)
 	s.opdsDownload = make(chan struct{}, 1)
 	s.mux.HandleFunc("GET /android/status", s.localStatus)
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		s.mux.HandleFunc(method+" /android/audiobook-download/{id}", s.audioDownloadHTTP)
+	}
 	s.mux.HandleFunc("GET /android/nearby", s.nearbyHTTP)
 	s.mux.HandleFunc("POST /android/nearby", s.nearbyHTTP)
 	s.mux.HandleFunc("GET /android/discovery", s.localDiscovery)
@@ -157,6 +162,7 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 		stop()
 		// Новая сессия прочитает тот же локальный манифест после завершения записи.
 		s.nearbyJobs.wait()
+		local.waitAudioDownload()
 		<-done
 		if s.opdsHome != s.client {
 			s.opdsHome.CloseIdleConnections()
@@ -236,13 +242,13 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 		if err := os.MkdirAll(base, 0700); err != nil {
 			return nil, err
 		}
+		var savedBooks map[string]localBook
 		saved, err := os.ReadFile(filepath.Join(base, "library.json"))
 		if err == nil {
-			var entries map[string]localBook
-			if err := json.Unmarshal(saved, &entries); err != nil || entries == nil {
+			if err := json.Unmarshal(saved, &savedBooks); err != nil || savedBooks == nil {
 				return nil, errors.New("не удалось прочитать локальную библиотеку")
 			}
-			for id, item := range entries {
+			for id, item := range savedBooks {
 				if base == deviceDir {
 					l.deviceBooks[id] = item
 					if item.ImportTarget != key && (claimedOnly || item.ImportTarget != "") {
@@ -261,7 +267,12 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 			}
 			for _, entry := range entries {
 				name := entry.Name()
-				if !entry.IsDir() && (strings.HasPrefix(name, ".pending-") || strings.HasPrefix(name, ".prepare-") || strings.HasPrefix(name, ".page-")) {
+				if entry.IsDir() {
+					continue
+				}
+				id, kind, _ := strings.Cut(name, ".")
+				orphanAudio := path == base && validBookID(id) && format.IsAudio(kind) && savedBooks[id].Record.Format != kind
+				if orphanAudio || strings.HasPrefix(name, ".pending-") || strings.HasPrefix(name, ".prepare-") || strings.HasPrefix(name, ".page-") {
 					_ = os.Remove(filepath.Join(path, name))
 				}
 			}
@@ -269,7 +280,8 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 	}
 	registry := format.NewRegistry()
 	opts := format.Options{MaxFileBytes: offlineBookBytes}
-	for _, handler := range []format.Handler{fb2.New(opts), epub.New(opts), mobi.New(opts), mobi.NewAZW3(opts), txt.New(opts), pdfandroid.New(opts), cbr.New(opts), cbr.NewCBZ(opts), audio.NewMP3(opts), audio.NewM4B(opts), audio.NewAlbum(opts)} {
+	audioOpts := format.Options{MaxFileBytes: offlineDiskBytes}
+	for _, handler := range []format.Handler{fb2.New(opts), epub.New(opts), mobi.New(opts), mobi.NewAZW3(opts), txt.New(opts), pdfandroid.New(opts), cbr.New(opts), cbr.NewCBZ(opts), audio.NewMP3(audioOpts), audio.NewM4B(audioOpts), audio.NewAlbum(audioOpts)} {
 		if err := registry.Register(handler); err != nil {
 			return nil, err
 		}
@@ -396,6 +408,10 @@ func (l *localLibrary) localPath(b localBook) string {
 }
 
 func (s *readerSession) upstream(ctx context.Context, method, path, query string, body io.Reader) (*http.Response, error) {
+	return s.upstreamWithClient(ctx, s.client, method, path, query, body)
+}
+
+func (s *readerSession) upstreamWithClient(ctx context.Context, client *http.Client, method, path, query string, body io.Reader) (*http.Response, error) {
 	req, err := s.newRequest(ctx, method, path, query, body)
 	if err != nil {
 		return nil, err
@@ -404,7 +420,7 @@ func (s *readerSession) upstream(ctx context.Context, method, path, query string
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	response, err := s.client.Do(req)
+	response, err := client.Do(req)
 	if s.local != nil && ctx.Err() == nil {
 		s.online.Store(err == nil && response.StatusCode != http.StatusUnauthorized && response.StatusCode < 500)
 	}

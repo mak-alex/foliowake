@@ -97,7 +97,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -573,7 +573,12 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 		offlineError(w, 503, "offline_book", err.Error())
 		return true
 	}
-	opened, err := l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
+	var opened *reader.Session
+	if format.IsAudio(b.Record.Format) {
+		opened, err = l.reader.OpenLocalAudio(r.Context(), l.localPath(b), b.Record.Format)
+	} else {
+		opened, err = l.reader.OpenWithTextEncoding(r.Context(), source.Locator{Path: l.localPath(b)}, b.Record.Format, b.Record.TextEncoding)
+	}
 	if err != nil {
 		if !localOnly && s.online.Load() && !b.Record.DeviceBook {
 			return false

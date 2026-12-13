@@ -25,6 +25,9 @@ import (
 )
 
 func (s *readerSession) prefetchReading() bool {
+	if s.local.audioDownloading() {
+		return true
+	}
 	var page struct {
 		Items []localRecord `json:"items"`
 	}
@@ -63,6 +66,10 @@ func (s *readerSession) prefetchReading() bool {
 }
 
 func (s *readerSession) obtainBook(ctx context.Context, id string, record *localRecord) (localBook, error) {
+	return s.saveOfflineBook(ctx, id, record, nil)
+}
+
+func (s *readerSession) saveOfflineBook(ctx context.Context, id string, record *localRecord, audio *offlineAudioJob) (localBook, error) {
 	if !validBookID(id) {
 		return localBook{}, errors.New("некорректный идентификатор книги")
 	}
@@ -72,15 +79,6 @@ func (s *readerSession) obtainBook(ctx context.Context, id string, record *local
 	}
 	if s.pair.origin == nil {
 		return localBook{}, errors.New("книга ещё не сохранена на устройстве")
-	}
-	select {
-	case l.downloadSlot <- struct{}{}:
-		defer func() { <-l.downloadSlot }()
-	case <-ctx.Done():
-		return localBook{}, ctx.Err()
-	}
-	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
-		return saved, nil
 	}
 	var downloaded localRecord
 	if record == nil {
@@ -94,14 +92,43 @@ func (s *readerSession) obtainBook(ctx context.Context, id string, record *local
 	if id != downloaded.ID || name == "" || downloaded.Location.URL != "" {
 		return localBook{}, errors.New("сервер не предоставил файл книги")
 	}
-	if _, err := l.formats.ForFormat(downloaded.Format); err != nil {
+	handler, err := l.formats.ForFormat(downloaded.Format)
+	if err != nil {
 		return localBook{}, err
 	}
-	limit := l.freeSpace()
-	if limit <= 0 || downloaded.Size > limit {
-		return localBook{}, errors.New("закончился объём, выделенный для книг на устройстве")
+	if audio != nil && !format.IsAudio(downloaded.Format) {
+		return localBook{}, errors.New("офлайн можно сохранить только аудиокнигу")
 	}
-	result, err := s.upstream(ctx, http.MethodGet, "/api/v1/books/"+id+"/download", "", nil)
+	if audio == nil && (downloaded.Size > offlineBookBytes || l.audioDownloading()) {
+		return localBook{}, errors.New("файл пока недоступен на устройстве")
+	}
+	select {
+	case l.downloadSlot <- struct{}{}:
+		defer func() { <-l.downloadSlot }()
+	case <-ctx.Done():
+		return localBook{}, ctx.Err()
+	}
+	if saved, ok := l.get(id); ok && l.localPath(saved) != "" {
+		return saved, nil
+	}
+	limit := l.freeSpace()
+	client := s.client
+	if audio != nil {
+		limit = l.remainingSpace()
+		longClient := *s.client
+		longClient.Timeout = audioDownloadTimeout
+		client = &longClient
+	}
+	if limit <= 0 || downloaded.Size > limit {
+		return localBook{}, errors.New("недостаточно места в локальной библиотеке")
+	}
+	if audio != nil && downloaded.Size > 0 {
+		audio.total.Store(downloaded.Size)
+		if err := checkAudioDiskSpace(l.dir, downloaded.Size); err != nil {
+			return localBook{}, err
+		}
+	}
+	result, err := s.upstreamWithClient(ctx, client, http.MethodGet, "/api/v1/books/"+id+"/download", "", nil)
 	if err != nil {
 		return localBook{}, err
 	}
@@ -109,8 +136,41 @@ func (s *readerSession) obtainBook(ctx context.Context, id string, record *local
 	if result.StatusCode != http.StatusOK || result.ContentLength > limit {
 		return localBook{}, errors.New("сервер не предоставил файл книги или превышен лимит размера")
 	}
-	n, err := atomicOfflineFile(l.dir, name, result.Body, limit)
+	var input io.Reader = result.Body
+	if audio != nil {
+		size := result.ContentLength
+		if downloaded.Size > 0 {
+			if size >= 0 && size != downloaded.Size {
+				return localBook{}, errors.New("размер файла изменился на сервере")
+			}
+			size = downloaded.Size
+		}
+		if size <= 0 {
+			return localBook{}, errors.New("сервер не сообщил размер аудиокниги")
+		}
+		if err := checkAudioDiskSpace(l.dir, size); err != nil {
+			return localBook{}, err
+		}
+		limit = size
+		audio.total.Store(size)
+		input = audioDownloadReader{ctx: ctx, body: result.Body, size: size, job: audio}
+	}
+	n, err := atomicOfflineFileContext(ctx, l.dir, name, input, limit)
 	if err != nil {
+		return localBook{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(filepath.Join(l.dir, name))
+		}
+	}()
+	if audio != nil {
+		if _, err := handler.Inspect(ctx, filepath.Join(l.dir, name)); err != nil {
+			return localBook{}, fmt.Errorf("не удалось проверить сохранённую аудиокнигу: %w", err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return localBook{}, err
 	}
 	downloaded.Location.Path, downloaded.Location.Archive = "", ""
@@ -125,9 +185,9 @@ func (s *readerSession) obtainBook(ctx context.Context, id string, record *local
 	err = l.setLocked(id, b)
 	l.mu.Unlock()
 	if err != nil {
-		_ = os.Remove(filepath.Join(l.dir, name))
 		return localBook{}, err
 	}
+	committed = true
 	return b, nil
 }
 
@@ -164,6 +224,10 @@ func (s *readerSession) saveBookCover(ctx context.Context, id string) {
 }
 
 func (l *localLibrary) freeSpace() int64 {
+	return min(l.remainingSpace(), offlineBookBytes)
+}
+
+func (l *localLibrary) remainingSpace() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	free := int64(offlineDiskBytes)
@@ -175,7 +239,7 @@ func (l *localLibrary) freeSpace() int64 {
 			free -= b.Bytes
 		}
 	}
-	return min(free, offlineBookBytes)
+	return free
 }
 
 func (s *readerSession) importLocal(ctx context.Context, path, name string) (string, error) {
