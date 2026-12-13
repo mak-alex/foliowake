@@ -76,7 +76,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("GET /api/v1/books/{id}/copies", h.bookCopies)
 	mux.HandleFunc("PUT /api/v1/books/{id}/copies/visibility", h.setCopyVisibility)
 	mux.HandleFunc("PATCH /api/v1/books/{id}/state", h.state)
-	mux.HandleFunc("PATCH /api/v1/books/{id}/metadata", h.metadata)
+	mux.HandleFunc(bookMetadataRoute, h.metadata)
 	mux.HandleFunc("PUT /api/v1/books/{id}/metadata/cover", h.importCover)
 	mux.HandleFunc("GET /api/v1/books/{id}/metadata/candidates", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -472,7 +472,15 @@ func (h *handler) state(w http.ResponseWriter, r *http.Request) {
 	value, err := h.app.Catalog.PatchState(r.Context(), r.PathValue("id"), patch)
 	result(w, value, err)
 }
+
+const bookMetadataRoute = "PATCH /api/v1/books/{id}/metadata"
+const bookMetadataEditFlag = "X-LibreShelf-Metadata-Edit"
+
 func (h *handler) metadata(w http.ResponseWriter, r *http.Request) {
+	if h.mobile && !h.canManageLocalSource(r) {
+		http.Error(w, "Правка сведений доступна владельцу в защищённом подключении", http.StatusForbidden)
+		return
+	}
 	record, err := h.app.Catalog.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		failure(w, err)
@@ -969,7 +977,9 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-LibreShelf-Access", "reader")
 		value.Server = config.Default().Server
 		value.LANReaderSources = nil
-		if !h.canManageLocalSource(r) {
+		if h.canManageLocalSource(r) {
+			w.Header().Set(bookMetadataEditFlag, "1")
+		} else {
 			for i := range value.Sources {
 				value.Sources[i].ComicSeriesAliases = nil
 			}
