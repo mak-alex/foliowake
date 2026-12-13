@@ -19,9 +19,15 @@ const fixture = "Океан подо льдом";
 const runCLI = promisify(execFile);
 const coveragePath = process.env.LIBRESHELF_BROWSER_COVERAGE;
 const scriptCoverage = new Map();
+const defaultOPDS = createServer((_, response) => {
+  response.setHeader("Content-Type", "application/atom+xml");
+  response.end('<feed xmlns="http://www.w3.org/2005/Atom"><title>Flibusta OPDS</title><link rel="search" type="application/atom+xml" href="/opds?q={searchTerms}"/></feed>');
+});
 let browser;
 
 before(async () => {
+  defaultOPDS.listen(0, "127.0.0.1");
+  await once(defaultOPDS, "listening");
   browser = await chromium.launch({
     executablePath: process.env.LIBRESHELF_CHROME_EXECUTABLE,
     // Chromium использует системную локаль при выборе файлов с именами Unicode.
@@ -608,7 +614,11 @@ after(async () => {
       await writeFile(coveragePath, JSON.stringify(result, null, 2) + "\n");
     }
   } finally {
-    await browser?.close();
+    try {
+      await browser?.close();
+    } finally {
+      if (defaultOPDS.listening) await new Promise((done) => defaultOPDS.close(done));
+    }
   }
 });
 
@@ -705,7 +715,12 @@ async function openLibrary(t, { listDefault = false, ...options } = {}) {
     if (location.protocol.startsWith("http") && !localStorage.getItem("libreshelf.view"))
       localStorage.setItem("libreshelf.view", "grid");
   });
-  await page.route("**/api/v1/sources/flibusta-opds/browse?*", (route) => route.fulfill({ json: { entries: [], links: [] } }));
+  // Перенаправление Android через route.fetch обходит заглушки страницы.
+  await mkdir(profile);
+  await writeFile(join(profile, "settings.json"), JSON.stringify({ sources: [
+    { id: "flibusta-opds", kind: "opds", name: "Flibusta OPDS", enabled: true,
+      url: `http://127.0.0.1:${defaultOPDS.address().port}/opds` },
+  ] }));
   if (coveragePath) await page.coverage.startJSCoverage({ resetOnNavigation: false });
   page.setDefaultTimeout(10000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -6517,6 +6532,60 @@ test("browser-android-reading-state Офлайн-изменение сохран
   assert.equal((await (await sync).json()).reading, 0);
   assert.equal(await counter.textContent(), "0");
   assert.equal(await card.count(), 0);
+});
+
+test("browser-android-sources-scroll Фоновое обновление сохраняет прокрутку источников", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 720 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const sources = Array.from({ length: 12 }, (_, i) => ({
+    id: "fixture-" + i, kind: "files", name: "Тестовый источник " + i,
+    path: "/books/fixture-" + i, enabled: true, health: "online",
+  }));
+  let job = { id: "fixture-scan", kind: "scan", title: "Проверка источника", state: "running",
+    total: 10, processed: 1 };
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: sources } });
+    if (pathname === "/api/v1/jobs") return route.fulfill({ json: { items: [job] } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#sources`);
+  await page.getByRole("heading", { name: "Тестовый источник 11", exact: true }).waitFor();
+  await page.getByRole("heading", { name: job.title, exact: true }).waitFor();
+  const scroll = page.locator("#workspace > .page");
+  const original = await scroll.elementHandle();
+  const offset = await scroll.evaluate((element) => {
+    element.scrollTop = 460;
+    return element.scrollTop;
+  });
+  assert.equal(offset, 460, "Страница должна прокручиваться");
+  const assertScroll = async () => {
+    assert.equal(await original.evaluate((element) => element.isConnected), true);
+    assert.equal(await scroll.evaluate((element) => element.scrollTop), offset);
+  };
+  const unchanged = await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/jobs");
+  await unchanged.finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await assertScroll();
+
+  job = { ...job, processed: 6 };
+  await page.getByText("6 / 10", { exact: true }).waitFor();
+  await assertScroll();
+
+  sources[6].health = "offline";
+  job = { ...job, state: "completed", processed: 10 };
+  await page.locator(".source-card").filter({ hasText: "Тестовый источник 6" })
+    .getByText("Недоступен", { exact: true }).waitFor();
+  await page.locator(".job").getByText("Готово", { exact: true }).last().waitFor();
+  await assertScroll();
+
+  await page.getByRole("button", { name: "Все задачи", exact: true }).tap();
+  await page.getByRole("heading", { name: "Библиотека становится лучше", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Источники", exact: true }).tap();
+  await page.getByRole("heading", { name: "Всё начинается с источника", exact: true }).waitFor();
+  assert.equal(await scroll.evaluate((element) => element.scrollTop), 0);
 });
 
 test("browser-android-import-status Android объясняет отказ сервера и обновляет форматы после отправки", { timeout: 35000 }, async (t) => {

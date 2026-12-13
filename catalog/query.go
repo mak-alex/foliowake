@@ -389,7 +389,11 @@ func searchTerms(q string) string {
 func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	out := Facets{Languages: []Facet{}, Genres: []Facet{}, Formats: []Facet{}, Sources: []Facet{}, Statuses: []Facet{}}
 	profile := ProfileID(ctx)
-	if err := s.bookFacets(ctx, profile, &out); err != nil {
+	books, err := s.facetBookSource(ctx)
+	if err != nil {
+		return out, err
+	}
+	if err := s.bookFacets(ctx, profile, books, &out); err != nil {
 		return out, err
 	}
 	read := func(query string, args []any, dst *[]Facet) error {
@@ -411,7 +415,7 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	genreWhere := `SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?)`
 	args := []any{profile}
 	if where, scopedArgs := restrictLocalBooks(ctx, bookVisibility, args); where != bookVisibility {
-		genreWhere = indexLocalBookScope(ctx, `SELECT genre,count(*) FROM book_genres WHERE book_id IN (SELECT b.id FROM books b WHERE `+where+`)`)
+		genreWhere = `SELECT g.genre,count(*) ` + books + ` CROSS JOIN book_genres g ON g.book_id=b.id WHERE ` + where
 		args = scopedArgs
 	}
 	statusWhere := `SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread'`
@@ -439,9 +443,9 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	return out, nil
 }
 
-func (s *Store) bookFacets(ctx context.Context, profile string, out *Facets) error {
+func (s *Store) bookFacets(ctx context.Context, profile, books string, out *Facets) error {
 	// Порядок группировки соответствует покрывающему индексу, чтобы SQLite не сортировала строки всей коллекции.
-	query := indexLocalBookScope(ctx, strings.TrimSuffix(bookFacetCountsSQL, bookFacetCountsGroup))
+	query := strings.Replace(strings.TrimSuffix(bookFacetCountsSQL, bookFacetCountsGroup), "FROM books b", books, 1)
 	query, args := restrictLocalBooks(ctx, query, []any{profile})
 	query, args = restrictHiddenCopies(ctx, query, args, false)
 	rows, err := s.db.QueryContext(ctx, query+bookFacetCountsGroup, args...)

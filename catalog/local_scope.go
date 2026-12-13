@@ -11,6 +11,7 @@ import (
 type localSourceScope struct {
 	condition string
 	args      []any
+	sourceIDs []any
 }
 
 type localSourceScopeKey struct{}
@@ -35,6 +36,7 @@ func WithLocalSourceScope(ctx context.Context, sources []source.Definition) cont
 		if err != nil {
 			continue
 		}
+		scope.sourceIDs = append(scope.sourceIDs, def.ID)
 		separator := string(filepath.Separator)
 		prefix := strings.TrimSuffix(root, separator)
 		// Диапазон с разделителем исключает соседние папки с общим началом имени.
@@ -72,4 +74,27 @@ func indexLocalBookScope(ctx context.Context, query string) string {
 		return strings.Replace(query, "FROM books b ", "FROM books b INDEXED BY books_archive ", 1)
 	}
 	return query
+}
+
+func (s *Store) facetBookSource(ctx context.Context) (string, error) {
+	scope, scoped := ctx.Value(localSourceScopeKey{}).(localSourceScope)
+	if !scoped {
+		return "FROM books b", nil
+	}
+	indexed := "FROM books b INDEXED BY books_archive"
+	if len(scope.sourceIDs) == 0 {
+		return indexed, nil
+	}
+	var selected, total int64
+	parameters := strings.Repeat("?,", len(scope.sourceIDs)-1) + "?"
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM books WHERE source_id IN (`+parameters+`)), (SELECT count(*) FROM books)`, scope.sourceIDs...).Scan(&selected, &total)
+	if err != nil {
+		return "", err
+	}
+	// Для большей части каталога последовательное чтение дешевле обхода разрозненных строк по индексу архивов.
+	if selected > total/2 {
+		return "FROM books b NOT INDEXED", nil
+	}
+	return indexed, nil
 }

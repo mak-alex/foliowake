@@ -70,9 +70,9 @@ type App struct {
 	sourceHealth      map[string]string
 	inpxChecks        map[string]inpxCheck
 	facetMu           sync.Mutex
-	facetProfile      string
-	facetValue        catalog.Facets
-	facetAt           time.Time
+	facetCache        map[facetCacheKey]facetSnapshot
+	facetLoads        map[facetCacheKey]*facetLoad
+	facetRevision     uint64
 	managedImport     chan struct{}
 	pdfOCR            pdfOCRState
 	closeOnce         sync.Once
@@ -348,12 +348,11 @@ func (a *App) setHealth(id, value string) {
 
 // Facets кеширует относительно дорогие агрегаты, не пересчитывая их на каждый ввод символа.
 func (a *App) Facets(ctx context.Context) (catalog.Facets, error) {
-	a.facetMu.Lock()
-	defer a.facetMu.Unlock()
+	return a.cachedFacets(ctx, facetCacheKey{profile: catalog.ProfileID(ctx)}, 5*time.Second, a.profileFacets)
+}
+
+func (a *App) profileFacets(ctx context.Context) (catalog.Facets, error) {
 	profile := catalog.ProfileID(ctx)
-	if profile == a.facetProfile && time.Since(a.facetAt) < 5*time.Second {
-		return a.facetValue, nil
-	}
 	value, err := a.Catalog.Facets(ctx)
 	if err != nil {
 		return value, err
@@ -379,13 +378,101 @@ func (a *App) Facets(ctx context.Context) (catalog.Facets, error) {
 			}
 		}
 	}
-	a.facetProfile = profile
-	a.facetValue = value
-	a.facetAt = time.Now()
 	return value, nil
 }
 
-func (a *App) invalidateFacets() { a.facetMu.Lock(); a.facetAt = time.Time{}; a.facetMu.Unlock() }
+type facetCacheKey struct {
+	profile string
+	scope   string
+}
+
+type facetSnapshot struct {
+	value   catalog.Facets
+	expires time.Time
+}
+
+type facetLoad struct {
+	done     chan struct{}
+	revision uint64
+	value    catalog.Facets
+	err      error
+}
+
+// LANReaderFacets отдаёт общий гостевой снимок для действующего набора источников.
+func (a *App) LANReaderFacets(ctx context.Context, scope string) (catalog.Facets, error) {
+	ctx = catalog.WithProfile(ctx, "lan-reader-facets")
+	return a.cachedFacets(ctx, facetCacheKey{scope: scope}, 30*time.Second, a.Catalog.Facets)
+}
+
+func (a *App) cachedFacets(ctx context.Context, key facetCacheKey, ttl time.Duration, load func(context.Context) (catalog.Facets, error)) (catalog.Facets, error) {
+	var request *facetLoad
+	for ctx.Err() == nil {
+		a.facetMu.Lock()
+		if snapshot := a.facetCache[key]; time.Now().Before(snapshot.expires) {
+			a.facetMu.Unlock()
+			return snapshot.value, nil
+		}
+		if active := a.facetLoads[key]; active != nil && active.revision == a.facetRevision {
+			a.facetMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return catalog.Facets{}, ctx.Err()
+			case <-active.done:
+				if errors.Is(active.err, context.Canceled) || errors.Is(active.err, context.DeadlineExceeded) {
+					continue
+				}
+				return active.value, active.err
+			}
+		}
+		request = &facetLoad{done: make(chan struct{}), revision: a.facetRevision}
+		if a.facetLoads == nil {
+			a.facetLoads = make(map[facetCacheKey]*facetLoad)
+		}
+		a.facetLoads[key] = request
+		a.facetMu.Unlock()
+		break
+	}
+	if request == nil {
+		return catalog.Facets{}, ctx.Err()
+	}
+
+	value, err := load(ctx)
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	a.facetMu.Lock()
+	defer a.facetMu.Unlock()
+	request.value, request.err = value, err
+	close(request.done)
+	if a.facetLoads[key] == request {
+		delete(a.facetLoads, key)
+	}
+	if err != nil || request.revision != a.facetRevision {
+		return value, err
+	}
+	if a.facetCache == nil {
+		a.facetCache = make(map[facetCacheKey]facetSnapshot)
+	}
+	if _, exists := a.facetCache[key]; !exists && len(a.facetCache) >= 16 {
+		oldest := key
+		var expiry time.Time
+		for candidate, snapshot := range a.facetCache {
+			if expiry.IsZero() || snapshot.expires.Before(expiry) {
+				oldest, expiry = candidate, snapshot.expires
+			}
+		}
+		delete(a.facetCache, oldest)
+	}
+	a.facetCache[key] = facetSnapshot{value: value, expires: time.Now().Add(ttl)}
+	return value, nil
+}
+
+func (a *App) invalidateFacets() {
+	a.facetMu.Lock()
+	a.facetRevision++
+	clear(a.facetCache)
+	a.facetMu.Unlock()
+}
 
 func (a *App) watch(interval time.Duration) {
 	defer a.wg.Done()

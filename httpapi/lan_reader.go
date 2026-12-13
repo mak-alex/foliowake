@@ -41,7 +41,7 @@ func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix,
 		respond(w, map[string][]source.Definition{"items": lanReaderScope(r).sources})
 	})
 	mux.HandleFunc("GET /api/v1/facets", func(w http.ResponseWriter, r *http.Request) {
-		value, err := app.Catalog.Facets(r.Context())
+		value, err := app.LANReaderFacets(r.Context(), lanReaderScope(r).revision)
 		result(w, value, err)
 	})
 	mux.HandleFunc("GET /api/v1/books", func(w http.ResponseWriter, r *http.Request) {
