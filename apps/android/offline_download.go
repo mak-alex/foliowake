@@ -183,7 +183,7 @@ func (s *readerSession) saveOfflineBook(ctx context.Context, id string, record *
 		b.Record.State = previous.Record.State
 		b.Remote, b.Pending, b.Conflict = previous.Remote, previous.Pending, previous.Conflict
 	}
-	err = l.setLocked(id, b)
+	err = l.setLockedContext(ctx, id, b)
 	l.mu.Unlock()
 	if err != nil {
 		return localBook{}, err

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -106,6 +107,129 @@ func TestLargeAudiobookOpenWaitsForServerPreparation(t *testing.T) {
 		t.Fatal("отмена Android не дошла до сервера")
 	}
 	<-done
+}
+
+func TestOfflineAudiobookCancelBeforeCatalogueCommit(t *testing.T) {
+	id := strings.Repeat("c", 32)
+	bookPath := "/api/v1/books/" + id
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "tests", "testdata", "audiobook-sine.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var downloads atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			fmt.Fprint(w, `{"ready":true,"version":"test","offline_writes":true}`)
+		case bookPath:
+			fmt.Fprintf(w, `{"id":%q,"format":"mp3","size":%d}`, id, len(fixture))
+		case bookPath + "/download":
+			if downloads.Add(1) == 1 {
+				close(started)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			w.Write(fixture)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin, token: strings.Repeat("a", 43)}, server.Client())
+	s.syncReady = make(chan struct{})
+	if _, err := openOfflineSession(s, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if err := s.probe(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method string, want int) offlineAudioStatus {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(method, s.androidOrigin()+"/android/audiobook-download/"+id, nil))
+		var status offlineAudioStatus
+		if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || w.Code != want {
+			t.Fatalf("%s: HTTP %d %s, ожидался %d (%v)", method, w.Code, w.Body, want, err)
+		}
+		return status
+	}
+	wait := func(check func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !check() {
+			if time.Now().After(deadline) {
+				t.Fatal("загрузка не достигла ожидаемого состояния")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	manifest := filepath.Join(s.local.dir, "library.json")
+	original := []byte(`{}`)
+	if err := os.WriteFile(manifest, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, 202)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("сервер не начал загрузку")
+	}
+	target := filepath.Join(s.local.dir, localBookName(id, "mp3"))
+	func() {
+		s.local.mu.Lock()
+		defer s.local.mu.Unlock()
+		close(release)
+		wait(func() bool {
+			_, err := os.Stat(target)
+			return err == nil
+		})
+		// После записи маленького файла проверка успевает дойти до занятого каталога.
+		time.Sleep(100 * time.Millisecond)
+		if status := request(http.MethodDelete, 202); status.State != "cancelling" {
+			t.Fatalf("не принята отмена: %+v", status)
+		}
+	}()
+	var status offlineAudioStatus
+	wait(func() bool {
+		status = request(http.MethodGet, 200)
+		return status.State == "ready" || status.State == "cancelled" || status.State == "failed"
+	})
+	if status.State != "cancelled" {
+		t.Fatalf("после принятой отмены загрузка завершилась иначе: %+v", status)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("после отмены остался файл аудиокниги: %v", err)
+	}
+	if pending, err := filepath.Glob(filepath.Join(s.local.dir, ".pending-*")); err != nil || len(pending) != 0 {
+		t.Fatalf("после отмены остались временные файлы: %v, %v", pending, err)
+	}
+	if now, err := os.ReadFile(manifest); err != nil || !bytes.Equal(now, original) {
+		t.Fatalf("отмена изменила локальный каталог: %s, %v", now, err)
+	}
+	if _, found := s.local.get(id); found {
+		t.Fatal("отменённая книга осталась в памяти")
+	}
+	request(http.MethodPost, 202)
+	wait(func() bool {
+		status = request(http.MethodGet, 200)
+		return status.State == "ready" || status.State == "failed"
+	})
+	item, found := s.local.get(id)
+	persisted, err := os.ReadFile(manifest)
+	var entries map[string]localBook
+	if status.State != "ready" || downloads.Load() != 2 || !found || s.local.localPath(item) != target ||
+		err != nil || json.Unmarshal(persisted, &entries) != nil || entries[id].Record.ID != id {
+		t.Fatalf("не удалось повторно сохранить аудиокнигу: %+v, %s, %v", status, persisted, err)
+	}
 }
 
 func TestLargeOfflineAudiobookDownload(t *testing.T) {
