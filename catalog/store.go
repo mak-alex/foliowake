@@ -620,16 +620,16 @@ func (s *Store) CheckArchiveVersion(ctx context.Context, sourceID, path, unavail
 	defer tx.Rollback()
 	var archiveChanged bool
 	if unavailable == "" && version != "" {
-		// После недоступности прежняя версия не подтверждена, повторное чтение остаётся отложенным.
+		// Старый маркер недоступности требует одной проверки: прежняя версия неизвестна.
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM text_archive_versions WHERE source_id=? AND path=? AND version<>?
 		)`, sourceID, path, version).Scan(&archiveChanged)
 		if err != nil {
 			return err
 		}
-	}
-	if err = recordArchiveTextVersion(ctx, tx, sourceID, path, version); err != nil {
-		return err
+		if err = recordArchiveTextVersion(ctx, tx, sourceID, path, version); err != nil {
+			return err
+		}
 	}
 	if unavailable != "" {
 		_, err = tx.ExecContext(ctx, `UPDATE books SET availability=? WHERE source_id=? AND archive=?`, unavailable, sourceID, path)

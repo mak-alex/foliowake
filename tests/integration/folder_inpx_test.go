@@ -225,13 +225,36 @@ func checkINPXRechecksVisibleFB2AfterArchiveMemberChanges(t *testing.T, standalo
 	if raw, err := os.ReadFile(archive); err != nil || !bytes.Equal(raw, original) {
 		t.Fatalf("проверка изменила исходный ZIP: %v", err)
 	}
+	if standalone {
+		removed := archive + ".offline"
+		if err := os.Rename(archive, removed); err != nil {
+			t.Fatal(err)
+		}
+		scanSource(t, app, def)
+		if got := get(); got.Availability != "missing" {
+			t.Fatalf("отключение ZIP не отражено в каталоге: %+v", got)
+		}
+		if err := os.Rename(removed, archive); err != nil {
+			t.Fatal(err)
+		}
+		scanSource(t, app, def)
+		if got := get(); got.Availability != "present" || got.MetadataState != "enriched" {
+			t.Fatalf("возврат неизменившегося ZIP сбросил сведения: %+v", got)
+		}
+		if err := os.Rename(archive, removed); err != nil {
+			t.Fatal(err)
+		}
+		scanSource(t, app, def)
+	}
 
 	var data bytes.Buffer
 	if err = png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Chmod(archive, 0600); err != nil {
-		t.Fatal(err)
+	if !standalone {
+		if err = os.Chmod(archive, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	replaced := writeAdjacentINPXZIP(t, archive, member, fb2(
 		`<annotation><p>`+annotation+`</p></annotation><coverpage><image l:href="#cover"/></coverpage>`,
