@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from itertools import pairwise
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -50,22 +51,34 @@ def make_book(path):
         book.write(icon, "cover.png", ZIP_DEFLATED)
 
 
+def dialog_edit_fields(root, titles, labels):
+    for dialog in root.iter("node"):
+        if dialog.get("class") != "android.app.Dialog" or dialog.get("text") not in titles:
+            continue
+        for row in dialog.iter("node"):
+            for caption, control in pairwise(row):
+                if caption.get("text") in labels and control.get("class") == "android.widget.EditText":
+                    yield control
+
+
 def run_smoke(args, report):
     def adb(*command, timeout=15):
         return subprocess.check_output([args.adb, "-s", args.serial, *command], timeout=timeout)
 
-    def find(*labels, part=False, class_name=None, wait=30):
+    def find(*labels, part=False, class_name=None, field_in_dialog=None, wait=30):
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             try:
                 adb("shell", "uiautomator", "dump", UI_DUMP, timeout=7)
                 layout = adb("exec-out", "cat", UI_DUMP, timeout=5)
                 (args.artifacts / "last-window.xml").write_bytes(layout)
-                for node in ET.fromstring(layout).iter("node"):
+                root = ET.fromstring(layout)
+                nodes = dialog_edit_fields(root, field_in_dialog, labels) if field_in_dialog else root.iter("node")
+                for node in nodes:
                     if class_name and node.get("class") != class_name:
                         continue
                     values = (node.get("text", ""), node.get("content-desc", ""))
-                    if not any(label in value if part else label == value for label in labels for value in values):
+                    if not field_in_dialog and not any(label in value if part else label == value for label in labels for value in values):
                         continue
                     bounds = tuple(map(int, re.findall(r"\d+", node.get("bounds", ""))))
                     if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
@@ -108,7 +121,7 @@ def run_smoke(args, report):
     def create_shelf(name, *, smart=False):
         tap("Коллекции", "Collections", class_name="android.widget.Button")
         tap("Создать коллекцию", "New collection", class_name="android.widget.Button")
-        tap("Название", "Name", class_name="android.widget.EditText")
+        tap("Название", "Name", field_in_dialog=("Новая коллекция", "New collection"))
         adb("shell", "input", "text", name.replace(" ", "%s"))
         input_method = adb("shell", "dumpsys", "input_method").decode()
         if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
