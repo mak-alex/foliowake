@@ -61,11 +61,19 @@ def dialog_edit_fields(root, titles, labels):
                     yield control
 
 
+def catalog_book_nodes(root, title):
+    for row in root.iter("node"):
+        if not re.fullmatch(r"book-[a-f0-9]{32}", row.get("resource-id", "")):
+            continue
+        if any(title in (node.get("text"), node.get("content-desc")) for node in row.iter("node")):
+            yield from row.iter("node")
+
+
 def run_smoke(args, report):
     def adb(*command, timeout=15):
         return subprocess.check_output([args.adb, "-s", args.serial, *command], timeout=timeout)
 
-    def find(*labels, part=False, class_name=None, field_in_dialog=None, wait=30):
+    def find(*labels, part=False, class_name=None, field_in_dialog=None, book_title=None, wait=30):
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             try:
@@ -73,7 +81,12 @@ def run_smoke(args, report):
                 layout = adb("exec-out", "cat", UI_DUMP, timeout=5)
                 (args.artifacts / "last-window.xml").write_bytes(layout)
                 root = ET.fromstring(layout)
-                nodes = dialog_edit_fields(root, field_in_dialog, labels) if field_in_dialog else root.iter("node")
+                if field_in_dialog:
+                    nodes = dialog_edit_fields(root, field_in_dialog, labels)
+                elif book_title:
+                    nodes = catalog_book_nodes(root, book_title)
+                else:
+                    nodes = root.iter("node")
                 for node in nodes:
                     if class_name and node.get("class") != class_name:
                         continue
@@ -118,6 +131,10 @@ def run_smoke(args, report):
             tap("Downloads", "Загрузки")
             tap(filename)
 
+    def show_device_books():
+        tap("Действия каталога", "Catalog actions")
+        tap("На устройстве", "On this device", class_name="android.view.MenuItem")
+
     def create_shelf(name, *, smart=False):
         tap("Коллекции", "Collections", class_name="android.widget.Button")
         tap("Создать коллекцию", "New collection", class_name="android.widget.Button")
@@ -127,7 +144,7 @@ def run_smoke(args, report):
         if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
         if smart:
-            tap("Умная коллекция", "Smart collection")
+            tap("Умная коллекция", "Smart collection", class_name="android.widget.RadioButton")
             tap("Поле", "Field", "Язык", "Language")
             tap("Формат", "Format")
             tap("Значение", "Value", "Выберите значение", "Choose a value")
@@ -139,7 +156,7 @@ def run_smoke(args, report):
         tap("Коллекции", "Collections", class_name="android.widget.Button")
         tap(name, class_name="android.widget.Button")
         find("На устройстве", "On this device")
-        find(expected)
+        find(expected, book_title=expected)
         layout = ET.parse(args.artifacts / "last-window.xml")
         assert all(excluded not in node.get(key, "") for node in layout.iter("node")
                    for key in ("text", "content-desc")), f"Чужая книга на полке {name}: {excluded}"
@@ -196,12 +213,13 @@ def run_smoke(args, report):
         tap("Вернуться в библиотеку", "Back to library")
         create_shelf(MANUAL_SHELF)
         tap("Библиотека", "Library", class_name="android.widget.Button")
-        tap("Действия с книгой", "Book actions", class_name="android.widget.Button")
+        show_device_books()
+        tap("Действия", "Actions", "Действия с книгой", "Book actions", class_name="android.widget.Button", book_title=TITLE)
         tap("Добавить на полку", "Add to shelf", class_name="android.view.MenuItem")
         tap("Добавить", "Add", class_name="android.widget.Button")
         find("Книги добавлены на полку", "Books added to your shelf")
         import_book(f"{SHELF_CONTROL}.txt")
-        find(SHELF_CONTROL, class_name="android.widget.Image", part=True)
+        find(SHELF_CONTROL)
         create_shelf(SMART_SHELF, smart=True)
         report["stage"] = "shelves_saved"
         adb("shell", "am", "force-stop", PACKAGE)
@@ -215,8 +233,9 @@ def run_smoke(args, report):
         tap("Вернуться в библиотеку", "Back to library")
         tap("Действия каталога", "Catalog actions")
         tap("Список", "List", class_name="android.view.MenuItem")
-        find(TITLE)
-        find(SHELF_CONTROL)
+        show_device_books()
+        find(TITLE, book_title=TITLE)
+        find(SHELF_CONTROL, book_title=SHELF_CONTROL)
         check_shelf(MANUAL_SHELF, TITLE, SHELF_CONTROL)
         report["stage"] = "restored_manual_shelf"
         check_shelf(SMART_SHELF, SHELF_CONTROL, TITLE)
