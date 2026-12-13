@@ -5949,11 +5949,12 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       pending = null;
     const unresolved = location?.status === "unresolved";
     const pos = annotationPosition((!unresolved && location?.position) || pending || session.position || {});
-    const region = pos.region;
+    const region = !unresolved && annotation ? pos.region : null;
     delete pos.region;
     pos.content_id = session.content_id || session.position?.content_id || "";
     const fixed =
       hasCapability(session, "fixed_layout") || book.format === "pdf";
+    const canRenderPages = hasCapability(session, "page_rendering");
     if (startPage > 0) {
       if (fixed && startPage <= session.pages) {
         Object.assign(pos, { chapter: startPage - 1, block: 0, offset: 0, page: startPage, fraction: startPage / session.pages, quote: "" });
@@ -5975,12 +5976,13 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
         Math.max(0, (session.chapter_count || 1) - 1),
       ),
       page: clamp(pos.page || 1, 1, Math.max(1, session.pages || 1)),
-      mode: fixed && hasCapability(session, "page_rendering") ? "pdf" : "text",
+      mode: fixed && canRenderPages ? "pdf" : "text",
       comicMode: isComicFormat(book.format) ? S.config.reader.comic_mode || (book.format === "cbr" && mobileReader() ? "webtoon" : "ltr") : "",
-      pdfTarget: annotation && !unresolved && (pos.quote || region) ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), region, annotationID: region ? annotation.id : "", scroll: true } : null,
+      pdfTarget: annotation && !unresolved && (pos.quote || (region && canRenderPages)) ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), region, annotationID: region ? annotation.id : "", scroll: true } : null,
     });
     attached = true;
     if (unresolved && annotation?.position?.region) unavailablePDFRegion();
+    else if (region && !canRenderPages) unavailablePDFRegion("page_rendering");
     else if (unresolved && !annotation?.id)
       toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again."), "error");
     else if (unresolved && linkedAnnotation)
@@ -6889,8 +6891,11 @@ function mountPDFRegionSelection(viewport, r) {
   });
 }
 
-function unavailablePDFRegion() {
-  toast(tr("Область относится к другой версии PDF", "This area belongs to a different PDF version"), "error");
+function unavailablePDFRegion(reason) {
+  const message = reason === "page_rendering"
+    ? tr("Просмотр страниц PDF недоступен", "PDF page rendering is unavailable")
+    : tr("Область относится к другой версии PDF", "This area belongs to a different PDF version");
+  toast(message, "error");
 }
 
 function mountPDFScroll(viewport, r) {
@@ -9882,6 +9887,8 @@ async function action(name, el, event) {
       const location = await locateAnnotation(r.session, annotation, abort("annotation-location"));
       if (S.reader !== r || S.view !== view) return;
       if (location.status === "unresolved" && annotation.position?.region) return unavailablePDFRegion();
+      const region = location.position.region;
+      if (region && !hasCapability(r.session, "page_rendering")) return unavailablePDFRegion("page_rendering");
       r.annotationReview = location.status === "unresolved" ? annotation : null;
       if (view !== "reader") await navigate("reader");
       if (S.reader !== r || S.view !== "reader") return;
@@ -9890,8 +9897,8 @@ async function action(name, el, event) {
         return;
       }
       if (compactReader()) r.compactPanel = "";
-      if (r.mode === "pdf") return gotoPage(location.position.page || 1, location.position.quote || location.position.region ? {
-        ...location.position, length: runeLength(location.position.quote || ""), annotationID: location.position.region ? annotation.id : "",
+      if (r.mode === "pdf" || region) return gotoPage(location.position.page || 1, location.position.quote || region ? {
+        ...location.position, length: runeLength(location.position.quote || ""), annotationID: region ? annotation.id : "",
       } : null);
       return loadChapter(location.position.chapter, location.position);
     }

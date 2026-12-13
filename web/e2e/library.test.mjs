@@ -1887,6 +1887,13 @@ test("browser-pdf-region Комментарии к области сохраня
     return id;
   };
   await add("Текстовая страница");
+  await page.getByRole("button", { name: "Текст", exact: true }).click();
+  await page.locator("#book-frame").waitFor();
+  await page.goto(origin + "/#notes");
+  const areaInNotes = page.locator(".annotation").filter({ has: page.getByRole("heading", { name: "Текстовая страница", exact: true }) });
+  await areaInNotes.getByRole("button", { name: "Стр. 1", exact: true }).click();
+  await page.locator(".pdf-region-target").waitFor({ timeout: 5000 });
+  await measure();
   await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
   const rotatedTitle = "Обрезанная и повёрнутая страница";
   const rotatedFile = join(temp, "rotated.pdf");
