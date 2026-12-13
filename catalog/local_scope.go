@@ -73,7 +73,12 @@ func localPathRange(root string) (string, string) {
 const folderBookRange = ` FROM books WHERE source_id=? AND source_key>=? AND source_key<?`
 
 func folderBookRanges(sourceID, folder string) []any {
-	return []any{sourceID, "file:" + folder + "/", "file:" + folder + "0", sourceID, "zip:" + folder + "/", "zip:" + folder + "0"}
+	bounds := folderBookKeyRanges(folder)
+	return []any{sourceID, bounds[0][0], bounds[0][1], sourceID, bounds[1][0], bounds[1][1]}
+}
+
+func folderBookKeyRanges(folder string) [2][2]string {
+	return [2][2]string{{"file:" + folder + "/", "file:" + folder + "0"}, {"zip:" + folder + "/", "zip:" + folder + "0"}}
 }
 
 // WithLocalFolderScope сужает выборку до вложенной папки действующего источника.
@@ -88,12 +93,17 @@ func WithLocalFolderScope(ctx context.Context, def source.Definition, folder str
 	if err != nil {
 		return ctx, err
 	}
-	lower, upper := localPathRange(root)
-	condition := ` AND b.rowid IN (SELECT rowid` + folderBookRange + ` UNION ALL SELECT rowid` + folderBookRange + `)
-		AND COALESCE(json_extract(b.location,'$.url'),'')=''
-		AND (b.archive>=? AND b.archive<? OR b.archive='' AND json_extract(b.location,'$.path')>=? AND json_extract(b.location,'$.path')<?)`
-	args := append(folderBookRanges(def.ID, folder), lower, upper, lower, upper)
+	location, bounds := localFolderLocation(root)
+	condition := ` AND b.rowid IN (SELECT rowid` + folderBookRange + ` UNION ALL SELECT rowid` + folderBookRange + `)` + location
+	args := append(folderBookRanges(def.ID, folder), bounds...)
 	return context.WithValue(ctx, localFolderScopeKey{}, localSourceScope{condition: condition, args: args}), nil
+}
+
+func localFolderLocation(root string) (string, []any) {
+	lower, upper := localPathRange(root)
+	return ` AND COALESCE(json_extract(b.location,'$.url'),'')=''
+		AND (b.archive>=? AND b.archive<? OR b.archive='' AND json_extract(b.location,'$.path')>=? AND json_extract(b.location,'$.path')<?)`,
+		[]any{lower, upper, lower, upper}
 }
 
 func restrictLocalBooks(ctx context.Context, query string, args []any) (string, []any) {

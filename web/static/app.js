@@ -168,7 +168,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
   : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
-  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases",
+  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
   "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
@@ -4117,7 +4117,7 @@ function updateSourceSection(id, html) {
   section.innerHTML = html;
   if (focused && !focused.isConnected) focusRestore({ element: focused, id: focused.id });
 }
-function jobHTML(j) {
+function jobHTML(j, controls = !S.mobileAccess) {
   const labels = {
     queued: tr("В очереди", "Queued"),
     running: tr("Выполняется", "Running"),
@@ -4129,10 +4129,10 @@ function jobHTML(j) {
   const active = ["queued", "running", "paused"].includes(j.state),
     pct =
       j.total > 0 ? Math.round(clamp(j.processed / j.total, 0, 1) * 100) : 0;
-  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && !S.mobileAccess ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume") : tr("Пауза", "Pause"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
+  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume") : tr("Пауза", "Pause"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
 }
 function jobsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read."), btn("refresh-jobs", tr("Обновить", "Refresh"), "refresh") + btn("navigate", tr("Источники", "Sources"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map(jobHTML).join("") : noData("check", tr("Всё спокойно", "All caught up"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources"), "refresh", "primary"))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read."), btn("refresh-jobs", tr("Обновить", "Refresh"), "refresh") + btn("navigate", tr("Источники", "Sources"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map((job) => jobHTML(job)).join("") : noData("check", tr("Всё спокойно", "All caught up"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources"), "refresh", "primary"))}</div></section>`;
 }
 // Появление обложек не блокирует каталог; опрашиваются только видимые базовые записи.
 let lastCoverRefresh = 0,
@@ -4228,6 +4228,7 @@ async function loadJobs() {
   const beforeProgress = scanProgress(previousJobs);
   const previous = new Map(previousJobs.map((job) => [job.id, job.state]));
   S.jobs = result.items || [];
+  refreshINPXJobCards(previousJobs);
   const currentProgress = scanProgress(S.jobs);
   if (S.view === "jobs") render();
   else {
@@ -8948,7 +8949,7 @@ function bookMenu(id, anchor) {
   );
 }
 async function withSourceINPXControls(form, action) {
-  const controls = form?.querySelectorAll(':is([data-action="source-inpx"], [data-action="source-inpx-setting"], [type="submit"]):enabled') || [];
+  const controls = form?.querySelectorAll(':is([data-action="source-inpx"], [data-action="source-inpx-setting"], [data-action="enrich-inpx-folder"], [data-action="cancel-inpx-enrichment"], [type="submit"]):enabled') || [];
   for (const button of controls) button.disabled = true;
   try {
     return await action();
@@ -8956,11 +8957,34 @@ async function withSourceINPXControls(form, action) {
     for (const button of controls) button.disabled = false;
   }
 }
+
+function inpxMetadataTaskHTML(job, source, folder) {
+  const card = job ? jobHTML(job, false) : "";
+  if (!folder) return card;
+  const active = job && ["queued", "running", "paused"].includes(job.state);
+  const attrs = `data-id="${esc(source)}" data-folder="${esc(folder)}"`;
+  return card + (active
+    ? btn("cancel-inpx-enrichment", tr("Отменить извлечение", "Cancel extraction"), "close", "small outline", `${attrs} data-job="${esc(job.id)}"`)
+    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata"), "refresh", "small outline", attrs));
+}
+
+function refreshINPXJobCards(previous) {
+  for (const card of layer.querySelectorAll("[data-inpx-job]")) {
+    const job = S.jobs.find((item) => item.id === card.dataset.inpxJob);
+    const before = previous.find((item) => item.id === card.dataset.inpxJob);
+    if (job && JSON.stringify(job) !== JSON.stringify(before)) {
+      const focused = card.contains(document.activeElement);
+      card.innerHTML = inpxMetadataTaskHTML(job, card.dataset.source, card.dataset.folder);
+      if (focused) card.querySelector("button")?.focus({ preventScroll: true });
+    }
+  }
+}
+
 async function showSourceINPX(id, previousForm, keepDraft = true) {
   const source = S.sources.find((source) => source.id === id);
   if (!source?.inpx_access) return;
   const path = `/sources/${encodeURIComponent(id)}/inpx`;
-  const { items, maintain_inpx, folders } = await api(path);
+  const { items, maintain_inpx, folders, scan_job } = await api(path);
   if (previousForm && !previousForm.isConnected) return;
   if (source.enabled && source.recursive && folders?.every(({ label }) => typeof label === "string"))
     source.folders = folders.map(({ id, label }) => ({ id, label }));
@@ -8983,7 +9007,12 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
       ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(S.config.appearance.language))}</small>` : ""}</div>
       ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
   }).join("");
-  const grouped = (folders || []).map((folder) => `<div class="stack" role="group" aria-label="${esc(folder.path)}"><strong>${esc(folder.path)}</strong>${indexRows(folder.items, folder)}</div>`).join("");
+  const grouped = (folders || []).map((folder) => {
+    const canExtract = source.enabled && source.recursive && folder.items.some((item) => item.state !== "offline");
+    return `<div class="stack" role="group" aria-label="${esc(folder.path)}"><strong>${esc(folder.path)}</strong>
+      ${canExtract ? `<div ${folder.metadata_job ? `data-inpx-job="${esc(folder.metadata_job.id)}" data-source="${esc(id)}" data-folder="${esc(folder.id)}"` : ""}>${inpxMetadataTaskHTML(folder.metadata_job, id, folder.id)}</div>` : ""}
+      ${indexRows(folder.items, folder)}</div>`;
+  }).join("");
   const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders"))}</summary>
     ${field(tr("Папки для отдельных индексов", "Folders for separate indexes"),
       `<textarea name="inpx_folders" rows="3" spellcheck="false">${esc(folders.map((folder) => folder.path).join("\n"))}</textarea>`,
@@ -8991,6 +9020,7 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
     </details>` : "";
   showModal(tr("Индексы INPX", "INPX indexes"), source.name,
     `<div class="stack">
+      ${scan_job ? `<div data-inpx-job="${esc(scan_job.id)}">${jobHTML(scan_job, false)}</div>` : ""}
       <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source"))}">
         ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source"))}</strong>` : ""}
         ${indexRows(items)}
@@ -9787,6 +9817,17 @@ async function action(name, el, event) {
         });
         source.maintain_inpx = saved.maintain_inpx;
         return showSourceINPX(id, el.form);
+      });
+    }
+    case "enrich-inpx-folder":
+    case "cancel-inpx-enrichment": {
+      if (!S.sources.find((source) => source.id === id)?.inpx_access) return;
+      const path = `/sources/${encodeURIComponent(id)}/inpx/folders/${encodeURIComponent(el.dataset.folder)}/enrich`;
+      const form = el.form;
+      return withSourceINPXControls(form, async () => {
+        if (name === "cancel-inpx-enrichment") await api(`${path}?job_id=${encodeURIComponent(el.dataset.job)}`, { method: "DELETE" });
+        else await api(path, { method: "POST", body: {} });
+        await showSourceINPX(id, form);
       });
     }
     case "download-inpx": {

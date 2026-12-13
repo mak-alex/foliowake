@@ -4,7 +4,7 @@ import "libreshelf/web"
 
 func mobileRoute(pattern string) bool {
 	switch pattern {
-	case bookMetadataRoute, sourceINPXRoute, sourceINPXSettingRoute, sourceINPXDownloadRoute, sourceComicAliasesRoute, sourceComicScanRoute:
+	case bookMetadataRoute, sourceINPXRoute, sourceINPXSettingRoute, sourceINPXDownloadRoute, sourceINPXEnrichRoute, sourceINPXCancelRoute, sourceComicAliasesRoute, sourceComicScanRoute:
 		return true
 	default:
 		return web.AllowsMobileAPI(pattern)

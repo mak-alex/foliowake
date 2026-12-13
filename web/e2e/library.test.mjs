@@ -2513,7 +2513,8 @@ test("browser-inpx-owner Владелец включает, исправляет
   await runCLI("python3", ["-c", `import base64, sys, zipfile
 for filename in sys.argv[1:]:
     with zipfile.ZipFile(filename, "w") as archive:
-        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQ4cAAAAASUVORK5CYII="))`,
+        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQ4cAAAAASUVORK5CYII="))
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Title>Встроенный выпуск</Title><Series>Обсерватория</Series><Number>27</Number></ComicInfo>")`,
     ...separateFolders.map((name, i) => join(folder, name, issues[i]))]);
   const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
     headers: { "X-LibreShelf-Client": "test" },
@@ -2584,6 +2585,12 @@ for filename in sys.argv[1:]:
   const group = dialog.getByRole("group", { name: separateFolders[1], exact: true });
   await group.waitFor();
   const publications = await waitForIndexes("ready", separateFolders);
+  await group.getByRole("button", { name: "Извлечь встроенные сведения", exact: true }).click();
+  await group.locator(".job").getByText("Готово", { exact: true }).waitFor();
+  assert.equal(await group.locator(".job").getByText("1 / 1", { exact: true }).count(), 1);
+  const untouchedFolder = dialog.getByRole("group", { name: separateFolders[0], exact: true });
+  assert.equal(await untouchedFolder.locator(".job").count(), 0);
+  await waitForIndexes("ready", separateFolders);
   await disable.click();
   await enable.waitFor();
   assert.equal(await foldersField.inputValue(), separateFolders.join("\n"));
@@ -2600,6 +2607,8 @@ for filename in sys.argv[1:]:
   const branchRows = JSON.parse((await runCLI(binary, ["list", "--data", branchCatalog])).stdout).items;
   assert.equal(branchRows.length, 1);
   assert.equal(branchRows[0].location.path, join(folder, separateFolders[1], issues[1]));
+  assert.equal(branchRows[0].metadata.title, "Встроенный выпуск");
+  assert.equal(branchRows[0].metadata.series_number, "27");
 
   await enable.click();
   await disable.waitFor();

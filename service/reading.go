@@ -144,7 +144,7 @@ func (a *App) enqueueEnrich(sourceID string, limit, workers int, adaptive bool) 
 	a.enrichMu.Lock()
 	defer a.enrichMu.Unlock()
 	if current, err := a.Jobs.Get(a.activeEnrich); err == nil && (current.State == "queued" || current.State == "running" || current.State == "paused") {
-		if current.SourceID == sourceID && a.enrichWorkers == workers && current.AdaptiveArchiveWorkers == adaptive {
+		if current.SourceID == sourceID && a.enrichFolder == "" && a.enrichWorkers == workers && current.AdaptiveArchiveWorkers == adaptive {
 			return current, nil
 		}
 		return jobs.Snapshot{}, errors.New("пакетное извлечение метаданных уже выполняется с другими параметрами")
@@ -176,7 +176,7 @@ func (a *App) enqueueEnrich(sourceID string, limit, workers int, adaptive bool) 
 		job, err = a.Jobs.Submit("enrich", title, sourceID, task)
 	}
 	if err == nil {
-		a.activeEnrich, a.enrichWorkers = job.ID, workers
+		a.activeEnrich, a.enrichFolder, a.enrichWorkers = job.ID, "", workers
 	}
 	return job, err
 }
@@ -271,6 +271,14 @@ func (a *App) enrichBookMetadata(ctx context.Context, id string, localArchives b
 }
 
 func (a *App) storeDocumentMetadata(ctx context.Context, r catalog.Record, doc *book.Document) error {
+	change, err := a.prepareDocumentMetadata(ctx, r, doc)
+	if err != nil || change.Metadata == nil && change.Cover == nil {
+		return err
+	}
+	return a.Catalog.ApplyObservedDetails(ctx, r, change)
+}
+
+func (a *App) prepareDocumentMetadata(ctx context.Context, r catalog.Record, doc *book.Document) (catalog.DetailsChange, error) {
 	metadata := a.documentMetadata(r, doc.Metadata)
 	if metadata.Language == "" || metadata.Language == "und" {
 		metadata.Language = detectLanguage(doc)
@@ -288,16 +296,11 @@ func (a *App) storeDocumentMetadata(ctx context.Context, r catalog.Record, doc *
 		if r.Metadata.CoverID != doc.Metadata.CoverID || err != nil || previous.Size() != int64(len(cover.Data)) {
 			change.Cover, err = a.stageCachedCover(ctx, r.ID, cover.Data, cover.MIME, "embedded")
 			if err != nil {
-				return err
+				return catalog.DetailsChange{}, err
 			}
 		}
 	}
-	if change.Metadata != nil || change.Cover != nil {
-		if err := a.Catalog.ApplyObservedDetails(ctx, r, change); err != nil {
-			return err
-		}
-	}
-	return nil
+	return change, nil
 }
 
 func (a *App) documentMetadata(r catalog.Record, found book.Metadata) book.Metadata {

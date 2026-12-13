@@ -160,6 +160,8 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc(sourceINPXRoute, h.sourceINPX)
 	mux.HandleFunc(sourceINPXSettingRoute, h.setSourceINPX)
 	mux.HandleFunc(sourceINPXDownloadRoute, h.downloadSourceINPX)
+	mux.HandleFunc(sourceINPXEnrichRoute, h.enrichSourceFolder)
+	mux.HandleFunc(sourceINPXCancelRoute, h.enrichSourceFolder)
 	mux.HandleFunc(sourceComicAliasesRoute, h.setSourceComicAliases)
 	mux.HandleFunc(sourceComicScanRoute, h.scanSourceComicAliases)
 	mux.HandleFunc("POST /api/v1/sources", h.saveSource)
