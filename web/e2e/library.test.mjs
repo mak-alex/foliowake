@@ -5682,6 +5682,7 @@ test("browser-android-share Локальная книга и публичный 
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/android/status") return route.fulfill({ json: { online, connected: true, downloaded: 1, auth_mode: "token", device_invites: true } });
     if (url.pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (url.pathname === "/api/v1/sources/flibusta-opds/browse") return route.fulfill({ json: { entries: [], links: [] } });
     if (url.pathname === "/android/share") {
       if (request.method() === "POST") {
         assert.equal(request.headers()["x-libreshelf-client"], "android");
