@@ -7057,7 +7057,7 @@ function exportPDFAnnotations() {
   showModal(
     tr("Экспорт PDF с пометками", "Export annotated PDF"),
     bookTitle(r.book),
-    `<fieldset class="stack"><legend>${esc(tr("Выберите заметки и выделения для отдельной копии", "Choose notes and highlights for a separate copy"))}</legend>${rows.map(a => {
+    `<p class="muted">${esc(tr("Пометки, уже встроенные в исходный PDF, сохранятся в копии.", "Annotations already embedded in the original PDF will remain in the copy."))}</p><fieldset class="stack"><legend>${esc(tr("Выберите заметки и выделения для отдельной копии", "Choose notes and highlights for a separate copy"))}</legend>${rows.map(a => {
       const preview = (a.title || a.position?.quote || a.text || tr("Без названия", "Untitled")).slice(0, 160);
       const page = a.position?.page || (Number.isInteger(a.position?.chapter) ? a.position.chapter + 1 : "");
       return `<label class="check"><input type="checkbox" name="ids" value="${esc(a.id)}"><span>${esc(preview)}${page ? ` <small>· ${esc(tr("Страница", "Page"))} ${page}</small>` : ""}</span></label>`;

@@ -1987,6 +1987,7 @@ test("browser-pdf-export Выбранные пометки скачиваютс�
   const dialog = page.getByRole("dialog", { name: "Экспорт PDF с пометками", exact: true });
   const submit = dialog.getByRole("button", { name: "Скачать PDF", exact: true });
   await action.click();
+  await dialog.getByText("Пометки, уже встроенные в исходный PDF, сохранятся в копии.", { exact: true }).waitFor();
   await dialog.getByRole("checkbox", { name: /^Устаревшая отметка/ }).check();
   await submit.click();
   await dialog.getByText(/не привязана к текущей версии PDF/).waitFor();
