@@ -6519,6 +6519,60 @@ test("browser-android-reading-state Офлайн-изменение сохран
   assert.equal(await card.count(), 0);
 });
 
+test("browser-android-sources-scroll Фоновое обновление сохраняет прокрутку источников", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 720 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const sources = Array.from({ length: 12 }, (_, i) => ({
+    id: "fixture-" + i, kind: "files", name: "Тестовый источник " + i,
+    path: "/books/fixture-" + i, enabled: true, health: "online",
+  }));
+  let job = { id: "fixture-scan", kind: "scan", title: "Проверка источника", state: "running",
+    total: 10, processed: 1 };
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: sources } });
+    if (pathname === "/api/v1/jobs") return route.fulfill({ json: { items: [job] } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#sources`);
+  await page.getByRole("heading", { name: "Тестовый источник 11", exact: true }).waitFor();
+  await page.getByRole("heading", { name: job.title, exact: true }).waitFor();
+  const scroll = page.locator("#workspace > .page");
+  const original = await scroll.elementHandle();
+  const offset = await scroll.evaluate((element) => {
+    element.scrollTop = 460;
+    return element.scrollTop;
+  });
+  assert.equal(offset, 460, "Страница должна прокручиваться");
+  const assertScroll = async () => {
+    assert.equal(await original.evaluate((element) => element.isConnected), true);
+    assert.equal(await scroll.evaluate((element) => element.scrollTop), offset);
+  };
+  const unchanged = await page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/jobs");
+  await unchanged.finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await assertScroll();
+
+  job = { ...job, processed: 6 };
+  await page.getByText("6 / 10", { exact: true }).waitFor();
+  await assertScroll();
+
+  sources[6].health = "offline";
+  job = { ...job, state: "completed", processed: 10 };
+  await page.locator(".source-card").filter({ hasText: "Тестовый источник 6" })
+    .getByText("Недоступен", { exact: true }).waitFor();
+  await page.locator(".job").getByText("Готово", { exact: true }).last().waitFor();
+  await assertScroll();
+
+  await page.getByRole("button", { name: "Все задачи", exact: true }).tap();
+  await page.getByRole("heading", { name: "Библиотека становится лучше", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Источники", exact: true }).tap();
+  await page.getByRole("heading", { name: "Всё начинается с источника", exact: true }).waitFor();
+  assert.equal(await scroll.evaluate((element) => element.scrollTop), 0);
+});
+
 test("browser-android-import-status Android объясняет отказ сервера и обновляет форматы после отправки", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";

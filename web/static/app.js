@@ -2593,7 +2593,7 @@ function updateOverviewView() {
       target?.focus({ preventScroll: true });
     }
   }
-  if (!S.sidebar && ["sources", "stats", "health"].includes(S.view))
+  if (!S.sidebar && ["stats", "health"].includes(S.view))
     render();
 }
 
@@ -2649,6 +2649,7 @@ async function refreshOverview() {
         }
       }
       if (key === "sources") {
+        const previous = S.sources;
         const items = result.items || [];
         discoverySourcesFailed = false;
         if (androidClient && (!online || result.offline === true)) {
@@ -2660,6 +2661,8 @@ async function refreshOverview() {
             S.sources.some((source) => source.enabled && source.id === saved.id && (!source.url || source.url === saved.url)));
         }
         S.sourcesReady = true;
+        if (S.view === "sources" && JSON.stringify(previous) !== JSON.stringify(S.sources))
+          updateSourceSection("source-cards", sourceCardsHTML());
         searchLibraryOPDS();
         mountLibraryDiscovery();
       } else S[key] = result;
@@ -3968,7 +3971,10 @@ function sourceForm(source = {}) {
       let result;
       if (source.id && source.kind !== "opds" && moved(payload)) {
         result = await api(path + "/rebind", { method: "POST", body: { path: definition.path, archive_root: definition.archive_root } });
-        if (result.scan_error) S.pendingScans.set(source.id, result.scan_error);
+        if (result.scan_error) {
+          S.pendingScans.set(source.id, result.scan_error);
+          if (S.view === "sources") updateSourceSection("source-cards", sourceCardsHTML());
+        }
         const settings = ["name", "enabled", "recursive", "include_deleted", "extensions", "max_pages"];
         if (definition.maintain_inpx !== Boolean(result.source.maintain_inpx) ||
           JSON.stringify(definition.comic_series_aliases) !== JSON.stringify(result.source.comic_series_aliases || []) ||
@@ -4089,8 +4095,21 @@ function sourceCardActions(source) {
   return (source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes"), "download", "", id) : "") +
     (source.comic_alias_access ? ib("source-comic-aliases", comicAliasesLabel(), "edit", "", id) : "");
 }
+function sourceCardsHTML() {
+  return S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"));
+}
+function sourceRecentJobsHTML(jobs = S.jobs) {
+  return jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`;
+}
 function sourcesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div>${S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div>${S.jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div><div id="source-cards">${sourceCardsHTML()}</div><div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div><div id="source-jobs">${sourceRecentJobsHTML()}</div></div></section>`;
+}
+function updateSourceSection(id, html) {
+  const section = document.getElementById(id);
+  if (!section) return;
+  const focused = document.activeElement;
+  section.innerHTML = html;
+  if (focused && !focused.isConnected) focusRestore({ element: focused, id: focused.id });
 }
 function jobHTML(j) {
   const labels = {
@@ -4199,12 +4218,19 @@ function hasReaderFocus() {
 async function loadJobs() {
   if (!serverVisible() || S.lanReader) return;
   const result = await api("/jobs", { activity: hasReaderFocus() ? "reading" : undefined });
-  const beforeProgress = scanProgress(S.jobs);
-  const previous = new Map(S.jobs.map((job) => [job.id, job.state]));
+  const previousJobs = S.jobs;
+  const beforeProgress = scanProgress(previousJobs);
+  const previous = new Map(previousJobs.map((job) => [job.id, job.state]));
   S.jobs = result.items || [];
   const currentProgress = scanProgress(S.jobs);
-  if (["jobs", "sources"].includes(S.view)) render();
-  else paintActivityBell();
+  if (S.view === "jobs") render();
+  else {
+    if (S.view === "sources") {
+      const recent = sourceRecentJobsHTML();
+      if (recent !== sourceRecentJobsHTML(previousJobs)) updateSourceSection("source-jobs", recent);
+    }
+    paintActivityBell();
+  }
   if (S.jobs.some((job) =>
     ["completed", "failed", "cancelled"].includes(job.state) && previous.get(job.id) !== job.state,
   )) {
@@ -4230,7 +4256,7 @@ async function startScan(id, route = "scan") {
     method: "POST",
     body: {},
   });
-  S.pendingScans.delete(id);
+  if (S.pendingScans.delete(id) && S.view === "sources") updateSourceSection("source-cards", sourceCardsHTML());
   toast(
     tr(
       "Обновление запущено. Каталог остаётся доступен.",
@@ -10788,6 +10814,7 @@ async function refreshAndroidStatus(checkNow = false) {
     catalogPageKey = "";
     S.sources = [];
     S.sourcesReady = false;
+    if (S.view === "sources") updateSourceSection("source-cards", sourceCardsHTML());
     clearLibraryDiscovery();
     if (S.view === "library" && previous.online === next.online) render();
   } else if (previous.online !== next.online) {
