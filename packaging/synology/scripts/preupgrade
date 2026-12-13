@@ -1,3 +1,71 @@
 #!/bin/sh
 set -eu
-exec "$(dirname "$0")/preinst"
+umask 077
+. "$(dirname "$0")/settings.sh"
+validate_settings
+
+fail() {
+    report_error "$1"
+    exit 1
+}
+
+state=${SYNOPKG_PKGVAR:-/var/packages/Foliowake/var}
+profile="$state/profile"
+[ ! -L "$profile" ] || fail 'Профиль Foliowake должен быть обычным каталогом.'
+[ -d "$profile" ] || exit 0
+
+save_backup() (
+    old=${SYNOPKG_OLD_PKGVER:-}
+    new=${SYNOPKG_PKGVER:-}
+    case "$old:$new" in :*|*:|*[!0-9.:-]*) fail 'Не удалось определить версии пакета Foliowake.' ;; esac
+    set --
+    bytes=1048576
+    for name in profile/catalog.sqlite profile/catalog.sqlite-wal profile/catalog.sqlite-journal \
+        profile/settings.json profile/.mobile-access profile/.mobile-tls-key \
+        bind lan-web web-host pending-folders scan-on-start tls/fullchain.pem tls/privkey.pem; do
+        path="$state/$name"
+        case "$name" in
+            tls/*) if [ -L "$state/tls" ] || [ -L "$path" ]; then continue; fi ;;
+        esac
+        [ ! -L "$path" ] || fail "Не удалось сохранить ссылку $name в копии Foliowake."
+        [ -e "$path" ] || continue
+        [ -f "$path" ] || fail "Не удалось сохранить $name в копии Foliowake."
+        size=$(stat -c '%s' "$path")
+        bytes=$((bytes + size))
+        set -- "$@" "$name"
+    done
+    [ "$#" -gt 0 ] || exit 0
+    available=$(df -Pk "$state" | awk 'NR == 2 {print $4}')
+    [ "$available" -ge "$(( (bytes + 1023) / 1024 ))" ] || fail 'Недостаточно места для копии профиля Foliowake.'
+
+    storage="$state/upgrade-backups"
+    [ ! -L "$storage" ] || fail 'Каталог копий Foliowake должен находиться внутри каталога пакета.'
+    mkdir -p "$storage"
+    pending=$(mktemp "$storage/.upgrade-$old-$new.XXXXXX")
+    trap 'rm -f "$pending"' EXIT
+    archive="$storage/${pending##*/.}.tar"
+    # DSM уже остановила старый процесс. SQLite восстановит WAL рядом с исходной базой.
+    if ! tar -cf "$pending" -C "$state" "$@" || ! sync "$pending" ||
+       ! ln "$pending" "$archive"; then
+        fail 'Не удалось сохранить копию профиля Foliowake перед обновлением.'
+    fi
+    if ! sync "$storage"; then
+        rm -f "$archive" || fail 'Не удалось убрать неподтверждённую копию профиля Foliowake.'
+        fail 'Не удалось сохранить каталог копий профиля Foliowake перед обновлением.'
+    fi
+)
+
+lock="$profile/instance.lock"
+[ ! -L "$lock" ] || fail 'Блокировка профиля Foliowake должна быть обычным файлом.'
+if [ -f "$lock" ]; then
+    (
+        flock -n 9 || fail 'Профиль Foliowake занят. Остановите пакет перед обновлением.'
+        save_backup
+    ) 9< "$lock"
+else
+    # До первого запуска настройки уже есть, а SQLite и файл блокировки ещё отсутствуют.
+    for path in "$lock" "$profile/catalog.sqlite" "$profile/catalog.sqlite-wal" "$profile/catalog.sqlite-journal"; do
+        [ ! -e "$path" ] && [ ! -L "$path" ] || fail 'Не удалось найти блокировку профиля Foliowake.'
+    done
+    save_backup
+fi
