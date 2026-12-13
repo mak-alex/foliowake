@@ -36,11 +36,16 @@ func TestUnenrichedFolderPagesLocalBookKeys(t *testing.T) {
 		}
 	}
 	entries = append(entries,
+		source.Entry{SourceID: sourceID, Key: "file:" + folder + "/missing.fb2", Location: source.Locator{Path: filepath.Join(root, "missing.fb2")}, Format: "fb2", Metadata: book.Metadata{Title: "Недоступная книга"}, Availability: "missing"},
 		source.Entry{SourceID: sourceID, Key: "file:" + folder + "/stale.fb2", Location: source.Locator{Path: filepath.Join(base, "Предыдущий источник", folder, "stale.fb2")}, Format: "fb2", Metadata: book.Metadata{Title: "Старый путь"}},
 		source.Entry{SourceID: sourceID, Key: "file:" + folder + " 2/another.fb2", Location: source.Locator{Path: filepath.Join(base, folder+" 2", "another.fb2")}, Format: "fb2", Metadata: book.Metadata{Title: "Другая папка"}},
 	)
 	if err := store.UpsertBatch(ctx, entries, 1); err != nil {
 		t.Fatal(err)
+	}
+	indexed, needsMetadata, err := store.FolderEnrichmentCounts(ctx, sourceID, folder, root)
+	if err != nil || indexed != 137 || needsMetadata != int64(len(want)) {
+		t.Fatalf("в папке учтено %d книг, к извлечению %d: %v", indexed, needsMetadata, err)
 	}
 	var after string
 	for _, n := range []int{128, 8, 0} {

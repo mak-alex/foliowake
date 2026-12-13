@@ -135,6 +135,29 @@ func TestOwnerEnrichesOnlyConfiguredFolderFromOriginalArchives(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
+	request(http.MethodGet, basePath+"?counts=all", device.Token, http.StatusForbidden)
+	request(http.MethodGet, basePath+"?counts=synthetic", ctxOwner, http.StatusNotFound)
+	folderCatalog := func(query string) *service.FolderINPXCatalog {
+		t.Helper()
+		var view service.SourceINPXView
+		if err := json.Unmarshal(request(http.MethodGet, basePath+query, ctxOwner, http.StatusOK), &view); err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Folders) != 1 || view.Folders[0].ID != folderID {
+			t.Fatalf("потеряна выбранная папка: %+v", view.Folders)
+		}
+		return view.Folders[0].Catalog
+	}
+	checkCounts := func(query string, want service.FolderINPXCatalog) {
+		t.Helper()
+		if counts := folderCatalog(query); counts == nil || *counts != want {
+			t.Fatalf("счётчики %s: %+v, ожидались %+v", query, counts, want)
+		}
+	}
+	if counts := folderCatalog(""); counts != nil {
+		t.Fatalf("обычный запрос вернул ненужные счётчики: %+v", counts)
+	}
+	checkCounts("?counts=all", service.FolderINPXCatalog{Available: true, Indexed: 3, NeedsMetadata: 2})
 	request(http.MethodPost, path, device.Token, http.StatusForbidden)
 	request(http.MethodDelete, path+"?job_id=synthetic", device.Token, http.StatusForbidden)
 	request(http.MethodPost, basePath+"/folders/synthetic/enrich", ctxOwner, http.StatusNotFound)
@@ -232,6 +255,15 @@ func TestOwnerEnrichesOnlyConfiguredFolderFromOriginalArchives(t *testing.T) {
 		if err != nil || len(expected) != 0 {
 			t.Fatalf("публикация %s потеряла записи: %v %v", kind, expected, err)
 		}
+	}
+	checkCounts("?counts="+folderID, service.FolderINPXCatalog{Available: true, Indexed: 3, NeedsMetadata: 0})
+	disconnected := root + " offline"
+	if err := os.Rename(root, disconnected); err != nil {
+		t.Fatal(err)
+	}
+	checkCounts("?counts="+folderID, service.FolderINPXCatalog{Available: false, Indexed: 3, NeedsMetadata: 0})
+	if err := os.Rename(disconnected, root); err != nil {
+		t.Fatal(err)
 	}
 	if err := app.Close(); err != nil {
 		t.Fatal(err)

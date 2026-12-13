@@ -2584,12 +2584,35 @@ for filename in sys.argv[1:]:
   await saveFolders.click();
   const group = dialog.getByRole("group", { name: separateFolders[1], exact: true });
   await group.waitFor();
+  const extract = group.getByRole("button", { name: "Извлечь встроенные сведения", exact: true });
+  await group.getByText("Папка доступна", { exact: true }).waitFor();
+  await group.getByText("В каталоге · 1", { exact: true }).waitFor();
+  await group.getByText("К извлечению · 1", { exact: true }).waitFor();
   const publications = await waitForIndexes("ready", separateFolders);
-  await group.getByRole("button", { name: "Извлечь встроенные сведения", exact: true }).click();
+  const destination = publications.find((publication) => publication.path === separateFolders[1]);
+  // Маленькая задача может завершиться до первого ответа диалога, поэтому показываем её активной один раз.
+  await page.route("**/api/v1/sources/folder-inpx/inpx?counts=all", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    const selected = view.folders.find((entry) => entry.id === destination.id);
+    selected.metadata_job.state = "running";
+    selected.catalog.needs_metadata = 1;
+    await route.fulfill({ response, json: view });
+  }, { times: 1 });
+  const refreshed = page.waitForResponse((response) => response.url() === statusURL + "?counts=" + destination.id);
+  const jobDraft = separateFolders.join("\n") + "\nНе сохранено";
+  await foldersField.fill(jobDraft);
+  await extract.click();
+  await refreshed;
   await group.locator(".job").getByText("Готово", { exact: true }).waitFor();
+  await group.getByText("К извлечению · 0", { exact: true }).waitFor();
+  assert.equal(await extract.isDisabled(), true);
+  assert.equal(await foldersField.inputValue(), jobDraft);
+  await foldersField.fill(separateFolders.join("\n"));
   assert.equal(await group.locator(".job").getByText("1 / 1", { exact: true }).count(), 1);
   const untouchedFolder = dialog.getByRole("group", { name: separateFolders[0], exact: true });
   assert.equal(await untouchedFolder.locator(".job").count(), 0);
+  await untouchedFolder.getByText("К извлечению · 1", { exact: true }).waitFor();
   await waitForIndexes("ready", separateFolders);
   await disable.click();
   await enable.waitFor();
@@ -2599,7 +2622,6 @@ for filename in sys.argv[1:]:
     page.waitForEvent("download"),
     group.getByRole("button", { name: "Скачать индекс комиксов · " + separateFolders[1], exact: true }).click(),
   ]);
-  const destination = publications.find((publication) => publication.path === separateFolders[1]);
   assert.equal(new URL(folderDownload.url()).searchParams.get("folder"), destination.id);
   const branchIndex = join(temp, "subfolder-comics.inpx"), branchCatalog = join(temp, "subfolder-roundtrip");
   await writeFile(branchIndex, await readFile(await folderDownload.path()));

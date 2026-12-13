@@ -59,7 +59,7 @@ func (h *handler) sourceINPX(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSourceINPX(w, r) {
 		return
 	}
-	view, err := h.app.SourceINPXStatus(r.Context(), r.PathValue("id"))
+	view, err := h.app.SourceINPXStatusWithCounts(r.Context(), r.PathValue("id"), r.URL.Query().Get("counts"))
 	if errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
 		return

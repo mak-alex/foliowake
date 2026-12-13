@@ -22,11 +22,18 @@ type SourceINPXView struct {
 }
 
 type FolderINPXStatus struct {
-	ID          string         `json:"id"`
-	Path        string         `json:"path"`
-	Label       string         `json:"label"`
-	Items       []INPXStatus   `json:"items"`
-	MetadataJob *jobs.Snapshot `json:"metadata_job,omitempty"`
+	ID          string             `json:"id"`
+	Path        string             `json:"path"`
+	Label       string             `json:"label"`
+	Items       []INPXStatus       `json:"items"`
+	MetadataJob *jobs.Snapshot     `json:"metadata_job,omitempty"`
+	Catalog     *FolderINPXCatalog `json:"catalog,omitempty"`
+}
+
+type FolderINPXCatalog struct {
+	Available     bool  `json:"available"`
+	Indexed       int64 `json:"indexed"`
+	NeedsMetadata int64 `json:"needs_metadata"`
 }
 
 type INPXStatus struct {
@@ -37,6 +44,11 @@ type INPXStatus struct {
 
 // SourceINPXStatus сообщает о последней исправной публикации и её соответствии каталогу.
 func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, error) {
+	return a.SourceINPXStatusWithCounts(ctx, id, "")
+}
+
+// SourceINPXStatusWithCounts дополняет статус всех папок или одной выбранной папки.
+func (a *App) SourceINPXStatusWithCounts(ctx context.Context, id, counts string) (SourceINPXView, error) {
 	def, err := a.sharedINPXSource(ctx, id)
 	if err != nil {
 		return SourceINPXView{}, err
@@ -89,6 +101,7 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 	})
 	folders := make([]FolderINPXStatus, 0, len(def.INPXFolders))
 	labels := source.INPXFolderLabels(def.INPXFolders)
+	countsFound := counts == "" || counts == "all"
 	for i, folder := range def.INPXFolders {
 		folderResult, checked := check.folders[folder]
 		if check.result == "offline" {
@@ -98,8 +111,22 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 		items := status(folderRoot, def.Enabled && def.Recursive, checked, true, folderResult, func(kind string) (*os.File, error) {
 			return a.openFolderINPX(ctx, def, folder, kind)
 		})
-		folders = append(folders, FolderINPXStatus{ID: source.StableKey(folder), Path: folder, Label: labels[i], Items: items,
-			MetadataJob: a.folderMetadataJob(folderINPXIndexKey(def.ID, folderRoot))})
+		folderID := source.StableKey(folder)
+		entry := FolderINPXStatus{ID: folderID, Path: folder, Label: labels[i], Items: items,
+			MetadataJob: a.folderMetadataJob(folderINPXIndexKey(def.ID, folderRoot))}
+		if counts == "all" || counts == folderID {
+			countsFound = true
+			indexed, needsMetadata, err := a.Catalog.FolderEnrichmentCounts(ctx, def.ID, folder, folderRoot)
+			if err != nil {
+				return SourceINPXView{}, err
+			}
+			_, folderErr := folderINPXRoot(ctx, def, folder, false)
+			entry.Catalog = &FolderINPXCatalog{Available: folderErr == nil, Indexed: indexed, NeedsMetadata: needsMetadata}
+		}
+		folders = append(folders, entry)
+	}
+	if !countsFound {
+		return SourceINPXView{}, os.ErrNotExist
 	}
 	view := SourceINPXView{MaintainINPX: def.MaintainINPX, Items: items, Folders: folders}
 	a.scanMu.Lock()

@@ -8958,24 +8958,70 @@ async function withSourceINPXControls(form, action) {
   }
 }
 
-function inpxMetadataTaskHTML(job, source, folder) {
+const inpxJobActive = (job) => job && ["queued", "running", "paused"].includes(job.state);
+
+function inpxFolderCountsHTML(counts) {
+  if (!counts) return "";
+  const available = counts.available ? tr("Папка доступна", "Folder available") : tr("Папка недоступна", "Folder unavailable");
+  const indexed = tr("В каталоге", "In catalog");
+  const needsMetadata = tr("К извлечению", "Ready for extraction");
+  return `<span>${esc(available)}</span> · <span>${esc(indexed)} · ${n(counts.indexed)}</span>${
+    counts.available ? ` · <span>${esc(needsMetadata)} · ${n(counts.needs_metadata)}</span>` : ""
+  }`;
+}
+
+function canExtractINPXFolder(source, folder, scanning) {
+  return source?.enabled && source.recursive && !scanning && (folder.catalog
+    ? folder.catalog.available && folder.catalog.needs_metadata > 0
+    : folder.items.some((item) => item.state !== "offline"));
+}
+
+function inpxMetadataTaskHTML(job, source, folder, disabled) {
   const card = job ? jobHTML(job, false) : "";
   if (!folder) return card;
-  const active = job && ["queued", "running", "paused"].includes(job.state);
   const attrs = `data-id="${esc(source)}" data-folder="${esc(folder)}"`;
-  return card + (active
+  return card + (inpxJobActive(job)
     ? btn("cancel-inpx-enrichment", tr("Отменить извлечение", "Cancel extraction"), "close", "small outline", `${attrs} data-job="${esc(job.id)}"`)
-    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata"), "refresh", "small outline", attrs));
+    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata"), "refresh", "small outline", `${attrs}${disabled ? " disabled" : ""}`));
+}
+
+async function refreshINPXFolderCounts(card) {
+  const { source: id, folder } = card.dataset;
+  const form = card.closest("form");
+  const path = `/sources/${encodeURIComponent(id)}/inpx?counts=${encodeURIComponent(folder || "all")}`;
+  let status;
+  try {
+    status = await api(path);
+  } catch {
+    return;
+  }
+  if (!card.isConnected || !form?.isConnected) return;
+  const source = S.sources.find((item) => item.id === id);
+  for (const item of status.folders || []) {
+    if (!item.catalog || (folder && item.id !== folder)) continue;
+    const group = form.querySelector(`[data-inpx-folder="${CSS.escape(item.id)}"]`);
+    if (!group) continue;
+    group.querySelector("[data-inpx-counts]").innerHTML = inpxFolderCountsHTML(item.catalog);
+    const task = group.querySelector("[data-inpx-task]");
+    task.dataset.extractDisabled = String(!canExtractINPXFolder(source, item, status.scan_job));
+    const button = task.querySelector('[data-action="enrich-inpx-folder"]');
+    if (button) button.disabled = task.dataset.extractDisabled === "true";
+  }
 }
 
 function refreshINPXJobCards(previous) {
   for (const card of layer.querySelectorAll("[data-inpx-job]")) {
     const job = S.jobs.find((item) => item.id === card.dataset.inpxJob);
     const before = previous.find((item) => item.id === card.dataset.inpxJob);
-    if (job && JSON.stringify(job) !== JSON.stringify(before)) {
+    const wasActive = card.dataset.inpxActive === "true";
+    const active = Boolean(inpxJobActive(job));
+    if (job && (wasActive !== active || JSON.stringify(job) !== JSON.stringify(before))) {
+      card.dataset.inpxActive = String(active);
+      if (wasActive && !active && card.dataset.folder) card.dataset.extractDisabled = "true";
       const focused = card.contains(document.activeElement);
-      card.innerHTML = inpxMetadataTaskHTML(job, card.dataset.source, card.dataset.folder);
+      card.innerHTML = inpxMetadataTaskHTML(job, card.dataset.source, card.dataset.folder, card.dataset.extractDisabled === "true");
       if (focused) card.querySelector("button")?.focus({ preventScroll: true });
+      if (wasActive && !active) void refreshINPXFolderCounts(card);
     }
   }
 }
@@ -8984,7 +9030,7 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
   const source = S.sources.find((source) => source.id === id);
   if (!source?.inpx_access) return;
   const path = `/sources/${encodeURIComponent(id)}/inpx`;
-  const { items, maintain_inpx, folders, scan_job } = await api(path);
+  const { items, maintain_inpx, folders, scan_job } = await api(path + "?counts=all");
   if (previousForm && !previousForm.isConnected) return;
   if (source.enabled && source.recursive && folders?.every(({ label }) => typeof label === "string"))
     source.folders = folders.map(({ id, label }) => ({ id, label }));
@@ -9008,9 +9054,12 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
       ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
   }).join("");
   const grouped = (folders || []).map((folder) => {
-    const canExtract = source.enabled && source.recursive && folder.items.some((item) => item.state !== "offline");
-    return `<div class="stack" role="group" aria-label="${esc(folder.path)}"><strong>${esc(folder.path)}</strong>
-      ${canExtract ? `<div ${folder.metadata_job ? `data-inpx-job="${esc(folder.metadata_job.id)}" data-source="${esc(id)}" data-folder="${esc(folder.id)}"` : ""}>${inpxMetadataTaskHTML(folder.metadata_job, id, folder.id)}</div>` : ""}
+    const disabled = !canExtractINPXFolder(source, folder, scan_job);
+    const job = folder.metadata_job;
+    return `<div class="stack" role="group" aria-label="${esc(folder.path)}" data-inpx-folder="${esc(folder.id)}"><strong>${esc(folder.path)}</strong>
+      <small class="muted" data-inpx-counts aria-live="polite">${inpxFolderCountsHTML(folder.catalog)}</small>
+      <div data-inpx-task data-source="${esc(id)}" data-folder="${esc(folder.id)}" data-extract-disabled="${disabled}"
+        ${job ? `data-inpx-job="${esc(job.id)}" data-inpx-active="${Boolean(inpxJobActive(job))}"` : ""}>${inpxMetadataTaskHTML(job, id, folder.id, disabled)}</div>
       ${indexRows(folder.items, folder)}</div>`;
   }).join("");
   const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders"))}</summary>
@@ -9020,7 +9069,7 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
     </details>` : "";
   showModal(tr("Индексы INPX", "INPX indexes"), source.name,
     `<div class="stack">
-      ${scan_job ? `<div data-inpx-job="${esc(scan_job.id)}">${jobHTML(scan_job, false)}</div>` : ""}
+      ${scan_job ? `<div data-inpx-job="${esc(scan_job.id)}" data-inpx-active="true" data-source="${esc(id)}">${jobHTML(scan_job, false)}</div>` : ""}
       <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source"))}">
         ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source"))}</strong>` : ""}
         ${indexRows(items)}
