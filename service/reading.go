@@ -376,6 +376,12 @@ func mergeMetadata(base, found book.Metadata, preferFound bool) book.Metadata {
 	if found.CoverID != "" {
 		base.CoverID = found.CoverID
 	}
+	if found.Narrator != "" && (base.Narrator == "" || preferFound) {
+		base.Narrator = found.Narrator
+	}
+	if found.DurationMS > 0 {
+		base.DurationMS = found.DurationMS
+	}
 	if base.Authors == nil {
 		base.Authors = []string{}
 	}

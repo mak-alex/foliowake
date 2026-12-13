@@ -84,7 +84,7 @@ func run() error {
 	var playlist, confirmOrder string
 	if command == "import" {
 		flags.BoolVar(&registerOnly, "register-only", false, "сохранить источник без индексирования и копирования книг")
-		flags.StringVar(&playlist, "playlist", "", "имя локального M3U или M3U8 внутри папки MP3")
+		flags.StringVar(&playlist, "playlist", "", "имя локального M3U, M3U8 или CUE внутри папки MP3")
 		flags.StringVar(&confirmOrder, "confirm-order", "", "значение confirmation из предпросмотра папки MP3")
 	}
 	if command == "serve" || command == "serve-mobile" {

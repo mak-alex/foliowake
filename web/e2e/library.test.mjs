@@ -1252,11 +1252,17 @@ test("browser-audiobook MP3 и M4B играют, главы и время сох
   const audio = page.locator(".audiobook audio");
   const back = page.getByRole("button", { name: "Вернуться в библиотеку" });
   const open = async (title) => {
-    await (await findBook(page, title)).press("Enter");
+    const card = await findBook(page, title);
+    if (title === "Fixture audiobook") {
+      await card.getByText("Читает Synthetic Speaker · 0:04", { exact: true }).waitFor();
+      await page.waitForFunction((id) => document.querySelector(`#${id} .cover-wrap img`)?.naturalWidth === 2,
+        await card.getAttribute("id"));
+    }
+    await card.press("Enter");
     await audio.waitFor();
     await page.waitForFunction(() => document.querySelector(".audiobook audio")?.duration >= 3.9);
   };
-  for (const title of ["audiobook-sine", "audiobook-chapters"]) {
+  for (const title of ["audiobook-sine", "Fixture audiobook"]) {
     await open(title);
     await audio.evaluate((element) => {
       element.muted = true;
@@ -1277,7 +1283,7 @@ test("browser-audiobook MP3 и M4B играют, главы и время сох
   assert.ok((await saved).ok());
   await back.click();
   await restart();
-  await open("audiobook-chapters");
+  await open("Fixture audiobook");
   await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
   assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
 });
@@ -1296,6 +1302,11 @@ test("browser-audiobook-folder Подтверждённая папка MP3 от�
   const filenames = ["00 Пролог.mp3", "02. Часть.mp3", "Disc 2/03 Эпилог.mp3"];
   for (const file of [filenames[1], filenames[2], filenames[0]])
     await writeFile(join(folder, file), withTag(file));
+  await writeFile(join(folder, "sections.cue"), [
+    'TITLE "Аудиокнига с CUE"', `FILE "${filenames[0]}" MP3`, "  TRACK 01 AUDIO",
+    '    TITLE "Введение"', "    INDEX 01 00:00:00", "  TRACK 02 AUDIO",
+    '    TITLE "Продолжение"', "    INDEX 01 00:01:15", "",
+  ].join("\n"));
   const importFolder = (profile, ...args) => runCLI(binary, ["import", "--data", profile, "--path", folder, "--kind", "audiobook", ...args])
     .then(({ stdout }) => JSON.parse(stdout));
   await whileStopped(async (profile) => {
@@ -1308,6 +1319,10 @@ test("browser-audiobook-folder Подтверждённая папка MP3 от�
     await writeFile(join(folder, filenames[2]), withTag("changed"));
     await assert.rejects(importFolder(profile, "--confirm-order", preview.confirmation), /состав или порядок папки изменился/);
     await writeFile(join(folder, filenames[2]), withTag(filenames[2]));
+    const cue = await importFolder(profile, "--playlist", "sections.cue", "--preview");
+    assert.equal(cue.tracks.length, 1);
+    assert.deepEqual(cue.chapters.map(({ start_ms }) => start_ms), [0, 1200]);
+    await importFolder(profile, "--playlist", "sections.cue", "--confirm-order", cue.confirmation);
   });
   const audio = page.locator(".audiobook audio");
   const chapters = page.getByLabel("Глава", { exact: true });
@@ -1339,6 +1354,14 @@ test("browser-audiobook-folder Подтверждённая папка MP3 от�
   await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 1.2) < .05);
   assert.equal(await chapters.inputValue(), "1");
   assert.match(await audio.evaluate((element) => element.currentSrc), /\/audio\/1$/);
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+  await (await findBook(page, "Аудиокнига с CUE")).press("Enter");
+  await audio.waitFor();
+  await page.waitForFunction(() => document.querySelector(".audiobook audio")?.readyState > 0);
+  const source = await audio.evaluate((player) => player.currentSrc);
+  await chapters.selectOption({ label: "Продолжение" });
+  assert.equal(await audio.evaluate((player) => player.currentSrc), source);
+  assert.ok(Math.abs(await audio.evaluate((player) => player.currentTime) - 1.2) < .05);
   for (const file of filenames) assert.deepEqual(await readFile(join(folder, file)), withTag(file));
 });
 

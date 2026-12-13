@@ -12,6 +12,7 @@ import (
 	"libreshelf/book"
 	"libreshelf/format"
 	"libreshelf/format/internal/content"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -20,9 +21,10 @@ import (
 const albumManifestName = "audiobook.json"
 
 type albumManifest struct {
-	Version  int      `json:"version"`
-	Title    string   `json:"title"`
-	Chapters []string `json:"chapters"`
+	Version  int                 `json:"version"`
+	Title    string              `json:"title"`
+	Chapters []string            `json:"chapters"`
+	Segments []book.AudioChapter `json:"segments,omitempty"`
 }
 
 // Album обрабатывает неизменяемый сборник аудиодорожек из подтверждённой папки.
@@ -76,6 +78,9 @@ func (a *Album) open(ctx context.Context, filename string, identity bool) (*book
 		return nil, fmt.Errorf("%w: оглавление аудиокниги", format.ErrMalformed)
 	}
 	audio := &book.AudioBook{}
+	doc := &book.Document{Metadata: book.Metadata{Title: manifest.Title}, Format: a.ID(), Capabilities: a.Capabilities(), Audio: audio}
+	var duration int64
+	missingDuration, uncertainNarrator := false, false
 	for index, title := range manifest.Chapters {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -87,25 +92,76 @@ func (a *Album) open(ctx context.Context, filename string, identity bool) (*book
 		}
 		offset, err := entry.DataOffset()
 		length := int64(entry.UncompressedSize64)
-		if err != nil || offset < 0 || offset > size || length <= 0 || length > size-offset ||
-			!validMP3(io.NewSectionReader(file, offset, length), length) {
+		if err != nil || offset < 0 || offset > size || length <= 0 || length > size-offset {
 			return nil, fmt.Errorf("%w: данные дорожки %d", format.ErrMalformed, index+1)
 		}
-		audio.Tracks = append(audio.Tracks, book.AudioTrack{MIME: "audio/mpeg", Offset: offset, Size: length})
-		audio.Chapters = append(audio.Chapters, book.AudioChapter{Title: title, Track: index})
+		coverLimit := a.options.MaxResourceBytes
+		if doc.Metadata.CoverID != "" {
+			coverLimit = 0
+		}
+		details, err := inspectMP3(ctx, io.NewSectionReader(file, offset, length), length, coverLimit)
+		if err != nil {
+			return nil, err
+		}
+		audio.Tracks = append(audio.Tracks, book.AudioTrack{MIME: "audio/mpeg", Offset: offset, Size: length, DurationMS: details.durationMS})
+		duration += details.durationMS
+		missingDuration = missingDuration || details.durationMS == 0
+		setAudioCover(doc, a.options, details.cover)
+		if index == 0 {
+			doc.Metadata.Narrator = details.narrator
+		} else if !strings.EqualFold(doc.Metadata.Narrator, details.narrator) {
+			uncertainNarrator = true
+		}
+		if len(details.chapters) == 0 {
+			details.chapters = []book.AudioChapter{{Title: title}}
+		}
+		for _, chapter := range details.chapters {
+			chapter.Track = index
+			audio.Chapters = append(audio.Chapters, chapter)
+		}
 	}
-	doc := &book.Document{Metadata: book.Metadata{Title: manifest.Title}, Format: a.ID(), Capabilities: a.Capabilities(), Audio: audio}
+	if !missingDuration {
+		doc.Metadata.DurationMS = duration
+	}
+	if uncertainNarrator {
+		doc.Metadata.Narrator = ""
+	}
+	if len(manifest.Segments) != 0 {
+		if len(manifest.Segments) > maxFolderTracks || !validAlbumChapters(manifest.Segments, audio.Tracks) {
+			return nil, fmt.Errorf("%w: главы аудиокниги", format.ErrMalformed)
+		}
+		audio.Chapters = manifest.Segments
+	}
 	if identity {
 		doc.ContentID, err = audioContentID(ctx, file, size)
 	}
 	return doc, err
 }
 
+func validAlbumChapters(chapters []book.AudioChapter, tracks []book.AudioTrack) bool {
+	lastTrack, lastTime := -1, int64(0)
+	for _, chapter := range chapters {
+		track := chapter.Track
+		if track < 0 || track >= len(tracks) || track < lastTrack || track > lastTrack+1 ||
+			chapter.StartMS < 0 || chapter.StartMS > math.MaxInt32 {
+			return false
+		}
+		if (track == lastTrack && chapter.StartMS <= lastTime) || (track != lastTrack && chapter.StartMS != 0) {
+			return false
+		}
+		if duration := tracks[track].DurationMS; duration > 0 && chapter.StartMS >= duration {
+			return false
+		}
+		lastTrack, lastTime = track, chapter.StartMS
+	}
+	return lastTrack+1 == len(tracks)
+}
+
 func albumTrackName(index int) string { return "tracks/" + strconv.Itoa(index) + ".mp3" }
 
 // WriteFolder собирает воспроизводимый пакет и проверяет каждый файл перед публикацией.
 func WriteFolder(ctx context.Context, root *os.Root, plan FolderPlan, dst io.Writer, maxBytes int64) error {
-	manifest := albumManifest{Version: 1, Title: plan.Title}
+	manifest := albumManifest{Version: 1, Title: plan.Title, Segments: plan.Chapters}
 	remaining := maxBytes - int64(len(plan.Tracks)+1)*256
 	for _, track := range plan.Tracks {
 		manifest.Chapters = append(manifest.Chapters, track.Title)

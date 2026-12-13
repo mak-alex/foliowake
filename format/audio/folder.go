@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"libreshelf/book"
 	"libreshelf/format"
 	"libreshelf/format/internal/content"
 	"os"
@@ -33,10 +34,11 @@ type FolderTrack struct {
 }
 
 type FolderPlan struct {
-	Title        string        `json:"title"`
-	Order        string        `json:"order"`
-	Tracks       []FolderTrack `json:"tracks"`
-	Confirmation string        `json:"confirmation"`
+	Title        string              `json:"title"`
+	Order        string              `json:"order"`
+	Tracks       []FolderTrack       `json:"tracks"`
+	Chapters     []book.AudioChapter `json:"chapters,omitempty"`
+	Confirmation string              `json:"confirmation"`
 }
 
 var (
@@ -48,7 +50,18 @@ var (
 // PlanFolder проверяет выбранную папку и фиксирует порядок и байты каждой дорожки.
 func PlanFolder(ctx context.Context, root *os.Root, name, playlist string, maxBytes int64) (FolderPlan, error) {
 	var plan FolderPlan
-	paths, err := folderPaths(ctx, root, playlist)
+	var paths []string
+	var cue cueSheet
+	var err error
+	if strings.EqualFold(filepath.Ext(playlist), ".cue") {
+		cue, err = readCue(ctx, root, filepath.ToSlash(playlist))
+		paths = cue.paths
+		plan.Chapters = cue.chapters
+		plan.Order = "cue"
+	} else {
+		paths, err = folderPaths(ctx, root, playlist)
+		plan.Order = "playlist"
+	}
 	if err != nil {
 		return plan, err
 	}
@@ -58,9 +71,9 @@ func PlanFolder(ctx context.Context, root *os.Root, name, playlist string, maxBy
 	if playlist == "" {
 		slices.Sort(paths)
 	}
-	plan.Order = "playlist"
 	remaining := maxBytes
 	var album, artist string
+	var cueTracks []book.AudioTrack
 	for _, filename := range paths {
 		if err := ctx.Err(); err != nil {
 			return FolderPlan{}, err
@@ -75,10 +88,14 @@ func PlanFolder(ctx context.Context, root *os.Root, name, playlist string, maxBy
 			file.Close()
 			return FolderPlan{}, fmt.Errorf("%w: размер аудиокниги", format.ErrLimit)
 		}
-		tags := readTrackTags(file, size)
-		if !validMP3(file, size) {
+		tags := readTrackTags(file, size, 0)
+		start := mp3Start(file, size)
+		if start < 0 {
 			file.Close()
 			return FolderPlan{}, fmt.Errorf("%w: %s", format.ErrMalformed, filename)
+		}
+		if plan.Order == "cue" {
+			cueTracks = append(cueTracks, book.AudioTrack{DurationMS: mp3Duration(ctx, file, start, size)})
 		}
 		hash := sha256.New()
 		copied, err := io.Copy(hash, io.LimitReader(content.Reader{Context: ctx, Source: file}, size+1))
@@ -110,6 +127,9 @@ func PlanFolder(ctx context.Context, root *os.Root, name, playlist string, maxBy
 		hash.Sum(track.digest[:0])
 		plan.Tracks = append(plan.Tracks, track)
 	}
+	if plan.Order == "cue" && !validAlbumChapters(plan.Chapters, cueTracks) {
+		return FolderPlan{}, errors.New("в CUE есть глава за пределами дорожки")
+	}
 	if playlist == "" {
 		plan.Order = "filename"
 		if reliableTrackNumbers(plan.Tracks) {
@@ -129,6 +149,9 @@ func PlanFolder(ctx context.Context, root *os.Root, name, playlist string, maxBy
 		})
 	}
 	plan.Title = strings.TrimSpace(name)
+	if plan.Title == "" {
+		plan.Title = cue.title
+	}
 	if plan.Title == "" && playlist == "" {
 		plan.Title = album
 	}

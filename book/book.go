@@ -22,6 +22,8 @@ type Metadata struct {
 	Year         string   `json:"year,omitempty"`
 	ISBN         string   `json:"isbn,omitempty"`
 	CoverID      string   `json:"cover_id,omitempty"`
+	Narrator     string   `json:"narrator,omitempty"`
+	DurationMS   int64    `json:"duration_ms,omitempty"`
 }
 
 // NormalizeSeriesVolume различает неизвестный том и допустимый том 0.

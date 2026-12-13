@@ -2002,12 +2002,24 @@ function comicSeriesText(book) {
   const metadata = book.metadata || {};
   return [metadata.series, ...comicSeriesParts(metadata)].filter(Boolean).join(" · ");
 }
+function audiobookDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const seconds = Math.round(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const clock = (value) => String(value).padStart(2, "0");
+  return hours ? `${hours}:${clock(minutes)}:${clock(seconds % 60)}` : `${minutes}:${clock(seconds % 60)}`;
+}
+function audiobookDetails(book) {
+  const { narrator, duration_ms } = book.metadata || {};
+  return [narrator && `${tr("Читает", "Narrated by")} ${narrator}`, audiobookDuration(duration_ms)].filter(Boolean).join(" · ");
+}
 function bookCard(b) {
   const p = progress(b),
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
   const saving = !!bookStateChange(b.id)?.writing;
-  const comicSeries = comicSeriesText(b);
-  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${comicSeries ? `<div class="book-author" title="${esc(comicSeries)}">${esc(comicSeries)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  const detail = comicSeriesText(b) || audiobookDetails(b);
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${detail ? `<div class="book-author" title="${esc(detail)}">${esc(detail)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
@@ -2031,7 +2043,7 @@ function bookTable(books, loading = false) {
   return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function bookRow(b, columns) {
-  const comicSeries = comicSeriesText(b);
+  const detail = comicSeriesText(b) || audiobookDetails(b);
   const cells = {
     language: esc(b.metadata?.language || "—"),
     format: `<span class="pill">${esc((b.format || "").toUpperCase())}</span>`,
@@ -2040,7 +2052,7 @@ function bookRow(b, columns) {
     source: esc(S.sources.find((source) => source.id === b.source_id)?.name || b.source_id || "—"),
   };
   const details = columns.filter(({ key }) => key !== "title").map(({ key }) => `<span>${cells[key]}</span>`).join("");
-  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${comicSeries ? `<small class="list-author truncate" title="${esc(comicSeries)}">${esc(comicSeries)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
+  cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${detail ? `<small class="list-author truncate" title="${esc(detail)}">${esc(detail)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
   return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
@@ -2186,6 +2198,8 @@ function inspectorHTML() {
       : ""
   }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order"), "list", "small outline", seriesOrderAttrs(b)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
     ["Язык", "Language", m.language],
+    ["Длительность", "Duration", audiobookDuration(m.duration_ms)],
+    ["Диктор", "Narrator", m.narrator],
     ["Издательство", "Publisher", m.publisher],
     ["Год", "Year", m.year],
     ["ISBN", "ISBN", m.isbn],
@@ -6766,10 +6780,15 @@ function readAudiobookPosition(r) {
   const select = document.getElementById("audiobook-chapter");
   if (select && r.chapter !== chapter) select.value = chapter;
   r.chapter = chapter;
-  const progress = audio.duration > 0 ? clamp(audio.currentTime / audio.duration, 0, 1) : 0;
+  const withinTrack = audio.duration > 0 ? clamp(audio.currentTime / audio.duration, 0, 1) : 0;
+  const durations = tracks.map((track) => track.duration_ms || 0);
+  const fraction = durations.every(Boolean)
+    ? (durations.slice(0, r.audioTrack).reduce((sum, duration) => sum + duration, 0) + withinTrack * durations[r.audioTrack])
+      / durations.reduce((sum, duration) => sum + duration, 0)
+    : (r.audioTrack + withinTrack) / tracks.length;
   const changed = r.position.offset !== offset || r.position.chapter !== chapter;
   r.position = annotationPosition({
-    content_id: r.session.content_id, chapter, offset, fraction: (r.audioTrack + progress) / tracks.length,
+    content_id: r.session.content_id, chapter, offset, fraction,
   });
   return changed;
 }

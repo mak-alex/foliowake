@@ -142,3 +142,32 @@ func TestFolderPlaylistRejectsSymlink(t *testing.T) {
 		t.Fatalf("символьная ссылка принята: %v", err)
 	}
 }
+
+func TestFolderCUERejectsExternalFilesAndInvalidTimes(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile("../../tests/testdata/audiobook-sine.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "tone.mp3"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	for _, cue := range []string{
+		"FILE ../tone.mp3 MP3\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+		"FILE tone.mp3 MP3\nTRACK 01 AUDIO\nINDEX 01 00:00:75\n",
+		"FILE tone.mp3 MP3\nTRACK 01 AUDIO\nINDEX 01 00:12:00\n",
+		"FILE tone.mp3 MP3\nTRACK 01 AUDIO\nINDEX 01 00:01:00\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n",
+	} {
+		if err := os.WriteFile(filepath.Join(directory, "tone.cue"), []byte(cue), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := PlanFolder(t.Context(), root, "", "tone.cue", 1<<20); err == nil {
+			t.Fatalf("некорректный CUE принят: %q", cue)
+		}
+	}
+}

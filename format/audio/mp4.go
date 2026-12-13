@@ -11,10 +11,40 @@ import (
 	"strings"
 )
 
-func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []book.AudioChapter, error) {
+type mp4Box struct {
+	kind       string
+	start, end int64
+}
+
+func readMP4Box(file io.ReaderAt, start, end int64) (mp4Box, error) {
+	var header [16]byte
+	if end-start < 8 {
+		return mp4Box{}, format.ErrMalformed
+	}
+	if _, err := file.ReadAt(header[:8], start); err != nil {
+		return mp4Box{}, err
+	}
+	boxSize, headerSize := uint64(binary.BigEndian.Uint32(header[:4])), int64(8)
+	if boxSize == 1 {
+		if end-start < 16 {
+			return mp4Box{}, format.ErrMalformed
+		}
+		if _, err := file.ReadAt(header[8:], start+8); err != nil {
+			return mp4Box{}, err
+		}
+		boxSize, headerSize = binary.BigEndian.Uint64(header[8:]), 16
+	} else if boxSize == 0 {
+		boxSize = uint64(end - start)
+	}
+	if boxSize < uint64(headerSize) || boxSize > uint64(end-start) {
+		return mp4Box{}, format.ErrMalformed
+	}
+	return mp4Box{kind: string(header[4:8]), start: start + headerSize, end: start + int64(boxSize)}, nil
+}
+
+func inspectMP4(ctx context.Context, file io.ReaderAt, size, coverLimit int64) (audioDetails, error) {
 	var ftyp, audio, data bool
-	var duration int64
-	var chapters []book.AudioChapter
+	var details audioDetails
 	budget := 4096
 	var inspect func(int64, int64, string, int) error
 	inspect = func(start, end int64, parent string, depth int) error {
@@ -26,30 +56,11 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []boo
 			if depth > 6 || budget < 0 {
 				return fmt.Errorf("%w: структура M4B", format.ErrLimit)
 			}
-			var header [16]byte
-			if end-start < 8 {
-				return format.ErrMalformed
-			}
-			if _, err := file.ReadAt(header[:8], start); err != nil {
+			box, err := readMP4Box(file, start, end)
+			if err != nil {
 				return err
 			}
-			boxSize, headerSize := uint64(binary.BigEndian.Uint32(header[:4])), int64(8)
-			if boxSize == 1 {
-				if end-start < 16 {
-					return format.ErrMalformed
-				}
-				if _, err := file.ReadAt(header[8:], start+8); err != nil {
-					return err
-				}
-				boxSize, headerSize = binary.BigEndian.Uint64(header[8:]), 16
-			} else if boxSize == 0 {
-				boxSize = uint64(end - start)
-			}
-			if boxSize < uint64(headerSize) || boxSize > uint64(end-start) {
-				return format.ErrMalformed
-			}
-			kind := string(header[4:8])
-			payload, next := start+headerSize, start+int64(boxSize)
+			kind, payload, next := box.kind, box.start, box.end
 			switch kind {
 			case "ftyp":
 				ftyp = ftyp || parent == "" && next-payload >= 8
@@ -58,6 +69,14 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []boo
 			case "moov", "trak", "mdia", "udta":
 				if err := inspect(payload, next, kind, depth+1); err != nil {
 					return err
+				}
+			case "meta":
+				if (parent == "udta" || parent == "moov") && next-payload >= 4 {
+					_ = inspect(payload+4, next, kind, depth+1)
+				}
+			case "ilst":
+				if parent == "meta" {
+					readMP4Tags(ctx, file, payload, next, coverLimit, &details)
 				}
 			case "hdlr":
 				if parent == "mdia" && next-payload >= 12 {
@@ -73,7 +92,7 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []boo
 					if _, err := file.ReadAt(header, payload); err != nil {
 						return err
 					}
-					duration = movieDuration(header)
+					details.durationMS = movieDuration(header)
 				}
 			case "chpl":
 				if parent == "udta" && next-payload <= 68<<10 {
@@ -81,7 +100,7 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []boo
 					if _, err := file.ReadAt(raw, payload); err != nil {
 						return err
 					}
-					chapters = neroChapters(raw)
+					details.chapters = neroChapters(raw)
 				}
 			}
 			start = next
@@ -89,15 +108,79 @@ func inspectMP4(ctx context.Context, file io.ReaderAt, size int64) (int64, []boo
 		return nil
 	}
 	if err := inspect(0, size, "", 0); err != nil {
-		return 0, nil, err
+		return audioDetails{}, err
 	}
 	if !ftyp || !audio || !data {
-		return 0, nil, fmt.Errorf("%w: не найдена аудиодорожка M4B", format.ErrMalformed)
+		return audioDetails{}, fmt.Errorf("%w: не найдена аудиодорожка M4B", format.ErrMalformed)
 	}
-	if duration > 0 && len(chapters) != 0 && chapters[len(chapters)-1].StartMS >= duration {
-		chapters = nil
+	if details.durationMS > 0 && len(details.chapters) != 0 && details.chapters[len(details.chapters)-1].StartMS >= details.durationMS {
+		details.chapters = nil
 	}
-	return duration, chapters, nil
+	return details, ctx.Err()
+}
+
+func readMP4Tags(ctx context.Context, file io.ReaderAt, start, end, coverLimit int64, details *audioDetails) {
+	for i := 0; start < end && i < 256 && ctx.Err() == nil; i++ {
+		item, err := readMP4Box(file, start, end)
+		if err != nil {
+			return
+		}
+		start = item.end
+		switch item.kind {
+		case "\xa9nam":
+			if details.title == "" {
+				_, _, raw := mp4MetadataValue(file, item, 4096)
+				details.title = mp4Text(raw)
+			}
+		case "\xa9nrt", "----":
+			if details.narrator == "" {
+				namespace, name, raw := mp4MetadataValue(file, item, 4096)
+				if item.kind == "\xa9nrt" || namespace == "com.apple.iTunes" &&
+					(strings.EqualFold(name, "narrator") || strings.EqualFold(name, "reader")) {
+					details.narrator = mp4Text(raw)
+				}
+			}
+		case "covr":
+			if len(details.cover) == 0 {
+				_, _, details.cover = mp4MetadataValue(file, item, coverLimit)
+			}
+		}
+	}
+}
+
+func mp4MetadataValue(file io.ReaderAt, item mp4Box, limit int64) (namespace, name string, data []byte) {
+	for at, i := item.start, 0; at < item.end && i < 16; i++ {
+		box, err := readMP4Box(file, at, item.end)
+		if err != nil {
+			break
+		}
+		at = box.end
+		switch box.kind {
+		case "mean", "name":
+			if length := box.end - box.start - 4; length > 0 && length <= 256 {
+				raw := make([]byte, length)
+				if _, err := file.ReadAt(raw, box.start+4); err == nil {
+					if box.kind == "mean" {
+						namespace = string(raw)
+					} else {
+						name = string(raw)
+					}
+				}
+			}
+		case "data":
+			if length := box.end - box.start - 8; len(data) == 0 && length > 0 && length <= limit {
+				raw := make([]byte, length)
+				if _, err := file.ReadAt(raw, box.start+8); err == nil {
+					data = raw
+				}
+			}
+		}
+	}
+	return namespace, name, data
+}
+
+func mp4Text(raw []byte) string {
+	return strings.TrimSpace(strings.Trim(strings.ToValidUTF8(string(raw), "�"), "\x00"))
 }
 
 func movieDuration(raw []byte) int64 {
