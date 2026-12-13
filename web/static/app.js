@@ -2165,6 +2165,90 @@ function inspectorDeviceBook() {
     return androidInspection.book;
 }
 
+function audiobookOfflineAction(book) {
+  if (!androidClient || !S.android?.audiobook_downloads || !["mp3", "m4b", "audiobook"].includes(book.format)) return "";
+  if (inspectorDeviceBook() || S.filter.device)
+    return `<p class="muted">${esc(tr("Сохранено на устройстве", "Saved on this device"))}</p>`;
+  if (!S.android.online || book.index_deleted ||
+      ["missing", "error", "corrupt", "offline", "unavailable", "remote"].includes(book.availability)) return "";
+  return btn("save-audiobook-offline", tr("Сохранить офлайн", "Save offline"), "download", "outline",
+    `data-id="${esc(book.id)}"`);
+}
+function showAudiobookDownload(book) {
+  const path = "/android/audiobook-download/" + encodeURIComponent(book.id);
+  const account = androidSearchAccount(), inspection = androidInspection;
+  const label = tr("Скачивание аудиокниги", "Audiobook download");
+  let timer, busy = false;
+  showModal(label, bookTitle(book), `<div class="stack" id="audiobook-download">
+    <p role="status"></p>
+    <progress aria-label="${esc(label)}" hidden></progress><small hidden></small>
+    <div class="row wrap">
+      <button type="button" class="btn outline" data-download-cancel hidden>${esc(tr("Отменить скачивание", "Cancel download"))}</button>
+      <button type="button" class="btn outline" data-download-retry hidden>${esc(tr("Повторить", "Retry"))}</button>
+    </div>
+  </div>`, null, undefined, { cancelText: tr("Закрыть", "Close"), onCancel: () => clearTimeout(timer) });
+  const panel = layer.querySelector("#audiobook-download");
+  const status = panel.querySelector("[role=status]"), bar = panel.querySelector("progress"), size = panel.querySelector("small");
+  const cancel = panel.querySelector("[data-download-cancel]"), retry = panel.querySelector("[data-download-retry]");
+  const live = () => panel.isConnected && account === androidSearchAccount();
+  async function request(method) {
+    if (busy || !live()) return;
+    clearTimeout(timer);
+    busy = true;
+    cancel.disabled = retry.disabled = true;
+    if (method === "POST") status.textContent = tr("Подготавливаем скачивание…", "Preparing the download…");
+    try {
+      const result = await withRequestTimeout(6000, (signal) => fetch(path, { method, signal, cache: "no-store" }));
+      const download = await result.json().catch(() => null);
+      if (!live()) return;
+      const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook");
+      if (!result.ok || method === "POST" && !download) throw new Error(download?.error || errorMessage);
+      const state = download?.state;
+      const active = state === "downloading" || state === "cancelling";
+      const message = ({
+        downloading: tr("Скачиваем на устройство…", "Saving to this device…"),
+        cancelling: tr("Отменяем скачивание…", "Cancelling the download…"),
+        ready: tr("Сохранено на устройстве", "Saved on this device"),
+        failed: download?.error || errorMessage,
+      })[state] || tr("Скачивание отменено", "Download cancelled");
+      if (status.textContent !== message) status.textContent = message;
+      bar.hidden = size.hidden = !active || !(download?.total > 0);
+      if (!bar.hidden) {
+        bar.max = download.total;
+        bar.value = download.bytes;
+        size.textContent = `${fileSize(download.bytes)} / ${fileSize(download.total)}`;
+      }
+      cancel.hidden = state !== "downloading";
+      retry.hidden = active || state === "ready";
+      if (active) timer = setTimeout(() => void request("GET"), 1000);
+      if (state === "ready") {
+        void refreshAndroidStatus();
+        if (inspection?.id === book.id) {
+          const local = await api(`/books/${encodeURIComponent(book.id)}?device=true`, {
+            reauthenticate: false, trackConnection: false,
+          }).catch(() => null);
+          if (local?.id === book.id && inspection === androidInspection && S.selected?.id === book.id) {
+            inspection.book = local;
+            updateInspector();
+          }
+        }
+      }
+    } catch (error) {
+      if (!live()) return;
+      status.textContent = error.name === "AbortError"
+        ? tr("Устройство не ответило. Попробуйте ещё раз.", "The device did not respond. Try again.")
+        : error.message;
+      cancel.hidden = bar.hidden = size.hidden = true;
+      retry.hidden = false;
+    } finally {
+      busy = cancel.disabled = retry.disabled = false;
+    }
+  }
+  cancel.addEventListener("click", () => void request("DELETE"));
+  retry.addEventListener("click", () => void request("POST"));
+  void request("POST");
+}
+
 function inspectorHTML() {
   const b = visibleBookState(S.selected);
   if (!b)
@@ -2186,7 +2270,7 @@ function inspectorHTML() {
     )
     .join(
       "",
-    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
+    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
       ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
@@ -9900,6 +9984,9 @@ async function action(name, el, event) {
       );
       return;
     }
+    case "save-audiobook-offline":
+      if (S.selected?.id === id && S.android?.audiobook_downloads) showAudiobookDownload(S.selected);
+      return;
     case "download-book":
       download(`/books/${encodeURIComponent(id || S.selected.id)}/download`);
       return;

@@ -4744,6 +4744,73 @@ test("browser-mobile-text-swipe Свайп перелистывает корот
   await content.getByText(markers[0], { exact: true }).waitFor();
 });
 
+test("browser-android-audiobook-download Сохранение аудиокниги показывает ход, отмену и повтор", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const megabyte = 1024 * 1024;
+  const book = {
+    id: "a".repeat(32), format: "m4b", availability: "present", size: 457 * megabyte,
+    metadata: { title: "Дежурный маяк" },
+  };
+  const bookPath = `/api/v1/books/${book.id}`;
+  let capability = false, download = null, starts = 0, cancels = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") {
+      return route.fulfill({ json: {
+        online: true, connected: true, audiobook_downloads: capability, downloaded: Number(download?.state === "ready"),
+      } });
+    }
+    if (pathname === bookPath) {
+      if (searchParams.get("device") === "true" && download?.state !== "ready") return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({ json: book });
+    }
+    if (pathname === `/android/audiobook-download/${book.id}`) {
+      switch (route.request().method()) {
+        case "POST":
+          if (!download || download.state === "cancelled") {
+            starts++;
+            download = { book_id: book.id, state: "downloading", bytes: 16 * megabyte, total: book.size };
+          }
+          return route.fulfill({ status: 202, json: download });
+        case "DELETE":
+          cancels++;
+          download.state = "cancelling";
+          return route.fulfill({ status: 202, json: download });
+        default:
+          if (download.state === "cancelling") download.state = "cancelled";
+          return route.fulfill({ json: download });
+      }
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const inspector = page.getByRole("complementary", { name: "Сведения о книге" });
+  const save = inspector.getByRole("button", { name: "Сохранить офлайн", exact: true });
+  await page.goto(`${android}/?details=${book.id}`);
+  await inspector.getByRole("heading", { name: book.metadata.title }).waitFor();
+  assert.equal(await save.count(), 0);
+  capability = true;
+  await page.goto(`${android}/?details=${book.id}`);
+  await save.tap();
+  const dialog = page.getByRole("dialog", { name: "Скачивание аудиокниги" });
+  const bar = dialog.getByRole("progressbar");
+  await bar.waitFor();
+  assert.equal(await bar.getAttribute("value"), String(16 * megabyte));
+  assert.equal(await bar.getAttribute("max"), String(book.size));
+  await dialog.locator(".modal-footer").getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await save.tap();
+  await dialog.getByRole("button", { name: "Отменить скачивание", exact: true }).tap();
+  await dialog.getByText("Скачивание отменено", { exact: true }).waitFor();
+  assert.equal(starts, 1);
+  assert.equal(cancels, 1);
+  await dialog.getByRole("button", { name: "Повторить", exact: true }).tap();
+  await bar.waitFor();
+  download.state = "ready";
+  await dialog.getByText("Сохранено на устройстве", { exact: true }).waitFor();
+  await inspector.getByText("Сохранено на устройстве", { exact: true }).waitFor();
+  assert.equal(starts, 2);
+});
+
 test("browser-mobile-apk Офлайн-старт и импорт ведут к библиотеке, сервер открывается из настроек", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin;
