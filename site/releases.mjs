@@ -1,5 +1,6 @@
 export const repository = "https://github.com/mak-alex/foliowake";
 export const latestPage = repository + "/releases/latest";
+const synologyPackage = "dsm7-v1000.spk";
 
 export const packages = {
   windows: [
@@ -15,7 +16,18 @@ export const packages = {
     ["ARMv7", "linux-armv7.zip", "webCLI"],
   ],
   android: [["APK", "android.apk", "apk"]],
+  synology: [["v1000", synologyPackage, "spk"]],
 };
+
+function assetName(version, suffix) {
+  if (suffix === "SHA256SUMS") return suffix;
+  if (suffix !== synologyPackage) return `foliowake-${version}-${suffix}`;
+  // Номер стабильной сборки DSM вычисляется как в scripts/synology_spk.py.
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version)) return "";
+  const [major, minor, patch] = version.split(".").map(Number);
+  const revision = 1_000_000 + major * 1_000_000 + minor * 1000 + patch;
+  return revision <= 999_999_999 ? `foliowake-${version}-${revision}-${suffix}` : "";
+}
 
 export function releaseLinks(data) {
   const tag = data?.tag_name;
@@ -27,7 +39,8 @@ export function releaseLinks(data) {
   const downloads = new Map();
   const assets = Array.isArray(data.assets) ? data.assets : [];
   for (const suffix of [...Object.values(packages).flat().map((item) => item[1]), "SHA256SUMS"]) {
-    const name = suffix === "SHA256SUMS" ? suffix : "foliowake-" + tag.slice(1) + "-" + suffix;
+    const name = assetName(tag.slice(1), suffix);
+    if (!name) continue;
     const url = base + name;
     if (assets.some((asset) => asset?.name === name && asset.browser_download_url === url && asset.state === "uploaded")) {
       downloads.set(suffix, url);

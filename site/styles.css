@@ -161,7 +161,7 @@ svg { flex: none; }
 .version, .release-links a { display: inline-flex; align-items: center; gap: .38rem; min-height: 44px; text-decoration: none; font-weight: 630; }
 .version { margin-top: .55rem; color: #f3c4df; }
 .version:hover, .release-links a:hover { text-decoration: underline; text-underline-offset: .23em; }
-.download-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; }
+.download-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; }
 .download-card { padding: 1rem .9rem .45rem; border: 1px solid #816878; border-radius: 11px; background: #ffffff0b; }
 .download-card h3 { margin: 0 .33rem .5rem; font-size: 1.12rem; }
 .download-card ul { list-style: none; padding: 0; margin: 0; }

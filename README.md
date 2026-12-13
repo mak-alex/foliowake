@@ -83,8 +83,9 @@ Open the [local web interface](http://127.0.0.1:7410). On Windows, use `.\foliow
 | Linux | x86-64 · AMD64, ARM64 | `foliowake-desktop` with GTK 3 and WebKitGTK 4.1 |
 | Linux | x86 · 32-bit, ARMv7 | `start-foliowake` for browser and CLI/TUI |
 | Android | ARM64, ARMv7, x86-64 · Android 8+ | `foliowake-<version>-android.apk` |
+| Synology DSM 7 | v1000 | SPK via **Package Center → Manual Install**. [Synology installation](packaging/synology/README.md) |
 
-GitHub Releases includes the archives, APK, and `SHA256SUMS`. Android can check GitHub Releases for updates over the internet while the home server is unavailable. [Latest stable release](https://github.com/mak-alex/foliowake/releases/latest) · [Installation and checksums](https://github.com/mak-alex/foliowake/wiki/EN-Installation)
+GitHub Releases includes the archives, APK, SPK, and `SHA256SUMS`. Android can check GitHub Releases for updates over the internet while the home server is unavailable. [Latest stable release](https://github.com/mak-alex/foliowake/releases/latest) · [Installation and checksums](https://github.com/mak-alex/foliowake/wiki/EN-Installation)
 
 Your profile and imported books are stored locally. For a portable library, keep your data directory alongside the book files. Foliowake was previously called LibreShelf. Open your existing data directory after updating to keep your books, shelves, and progress.
 

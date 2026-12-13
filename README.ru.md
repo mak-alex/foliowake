@@ -83,8 +83,9 @@
 | Linux | x86‑64 · amd64, ARM64 | `foliowake-desktop`, требуются GTK 3 и WebKitGTK 4.1 |
 | Linux | x86 · 32 бита, ARMv7 | `start-foliowake`, браузер и CLI/TUI |
 | Android | ARM64, ARMv7, x86‑64 · Android 8+ | `foliowake-<версия>-android.apk` |
+| Synology DSM 7 | v1000 | SPK через **Центр пакетов → Установка вручную**. [Установка на Synology](packaging/synology/README.md) |
 
-Архивы, APK и `SHA256SUMS` размещаются в разделе **Releases**. [Скачать последний выпуск](https://github.com/mak-alex/foliowake/releases/latest) · [Установка и контрольные суммы](docs/INSTALL.md) · [Подготовка выпуска в GitHub Actions](docs/INSTALL.md#релизы-на-github)
+Архивы, APK, SPK и `SHA256SUMS` размещаются в разделе **Releases**. [Скачать последний выпуск](https://github.com/mak-alex/foliowake/releases/latest) · [Установка и контрольные суммы](docs/INSTALL.md) · [Подготовка выпуска в GitHub Actions](docs/INSTALL.md#релизы-на-github)
 
 Android проверяет обновления в приложении. Если на домашнем сервере нет новой сборки, приложение может найти её в GitHub Releases через интернет. [Обновление Android](docs/INSTALL.md#обновление-android)
 
