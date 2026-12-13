@@ -3,7 +3,7 @@
   <h1>Foliowake</h1>
   <p><a href="README.md">English</a> · <strong>Русский</strong> · <a href="README.kk.md">Қазақша</a></p>
   <p><strong>Домашняя библиотека и читалка с озвучкой</strong></p>
-  <p>Соберите книги на компьютере или внешнем диске. Читайте на ПК, в браузере и на Android. Переключайтесь между текстом и голосом с одной позиции.</p>
+  <p>Читайте EPUB, FB2, PDF и комиксы на компьютере и Android. Подключайте существующие папки и архивы ZIP + INPX, открывайте домашнюю библиотеку в браузере с компьютера или Synology.</p>
   <p><a href="https://github.com/mak-alex/foliowake/releases/latest">Скачать</a> · <a href="#первый-запуск">Первый запуск</a> · <a href="#возможности">Возможности</a> · <a href="CHANGELOG.md">Что нового</a></p>
   <p><a href="https://mak-alex.github.io/foliowake/ru/">Сайт</a> · <a href="https://github.com/mak-alex/foliowake/wiki">Вики</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Дорожная карта</a> · <a href="CONTRIBUTING.md">Как помочь</a></p>
 </div>
@@ -11,6 +11,12 @@
 <p align="center">
   <img src="docs/media/desktop-library.webp" width="960" alt="Демобиблиотека Foliowake в настольном окне macOS с обложками и фильтрами">
 </p>
+
+## Начните со своих книг
+
+- **Коллекция на компьютере.** Подключите папку как источник или импортируйте отдельные файлы. Foliowake открывает книги из архивов ZIP + INPX по запросу. [Подключить существующую библиотеку](https://github.com/mak-alex/foliowake/wiki/Библиотека-и-поиск)
+- **Книги на Android.** Импортируйте файлы с телефона и читайте в авиарежиме. Подключите домашний сервер позже, чтобы синхронизировать позиции, заметки и коллекции. [Настроить чтение без интернета](https://github.com/mak-alex/foliowake/wiki/Чтение-на-Android)
+- **Библиотека на Synology.** Установите SPK для DSM 7 v1000 через Центр пакетов и дайте ему доступ на чтение существующих папок. Откройте библиотеку в браузере. [Настроить домашний сервер](https://github.com/mak-alex/foliowake/wiki/Домашний-сервер)
 
 ## Как это выглядит
 

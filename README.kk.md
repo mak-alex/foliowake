@@ -3,7 +3,7 @@
   <h1>Foliowake</h1>
   <p><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <strong>Қазақша</strong></p>
   <p><strong>Кітап оқуға және тыңдауға арналған үй кітапханасы</strong></p>
-  <p>Кітаптарыңызды компьютерде немесе сыртқы дискіде сақтаңыз. Компьютерде, браузерде және Android құрылғысында оқыңыз. Оқу мен тыңдауды тоқтаған жеріңізден жалғастырыңыз.</p>
+  <p>EPUB, FB2, PDF және комикстерді компьютерде және Android құрылғысында оқыңыз. Қолда бар қалталар мен ZIP + INPX мұрағаттарын қосып, компьютердегі не Synology жүйесіндегі кітапхананы браузерден ашыңыз.</p>
   <p><a href="https://github.com/mak-alex/foliowake/releases/latest">Жүктеп алу</a> · <a href="#алғашқы-іске-қосу">Алғашқы іске қосу</a> · <a href="#мүмкіндіктер">Мүмкіндіктер</a> · <a href="CHANGELOG.md">Жаңалықтар</a></p>
   <p><a href="https://mak-alex.github.io/foliowake/kk/">Сайт</a> · <a href="https://github.com/mak-alex/foliowake/wiki/KK-Home">Уики</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Даму жоспары</a> · <a href="CONTRIBUTING.md">Жобаға үлес қосу</a></p>
 </div>
@@ -11,6 +11,12 @@
 <p align="center">
   <img src="docs/media/desktop-library.webp" width="960" alt="macOS жүйесіндегі Foliowake кітапханасы, мұқабалар, сүзгілер және кітап туралы мәлімет">
 </p>
+
+## Өз кітаптарыңыздан бастаңыз
+
+- **Компьютердегі топтама.** Қалтаны дереккөз ретінде қосыңыз немесе жеке файлдарды импорттаңыз. Foliowake керек кітапты ZIP + INPX мұрағатынан ашады. [Бар кітапхананы қосу](https://github.com/mak-alex/foliowake/wiki/KK-Library)
+- **Android құрылғысындағы кітаптар.** Телефондағы файлдарды қосып, ұшақ режимінде оқыңыз. Оқу орны, жазбалар мен топтамаларды синхрондау үшін үй серверін кейін қосуға болады. [Интернетсіз оқуды баптау](https://github.com/mak-alex/foliowake/wiki/KK-Android)
+- **Synology жүйесіндегі кітапхана.** DSM 7 v1000 жүйесіне арналған SPK файлын Пакет орталығы арқылы орнатып, бар қалталарды оқуға рұқсат беріңіз. Кітапхана браузерде ашылады. [Үй серверін баптау](https://github.com/mak-alex/foliowake/wiki/KK-Home-Server)
 
 ## Қалай жұмыс істейді
 

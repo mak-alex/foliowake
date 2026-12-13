@@ -3,7 +3,7 @@
   <h1>Foliowake</h1>
   <p><strong>English</strong> · <a href="README.ru.md">Русский</a> · <a href="README.kk.md">Қазақша</a></p>
   <p><strong>A self-hosted ebook library and reader with text-to-speech</strong></p>
-  <p>Keep your books on a computer or external drive. Read on desktop, in your browser, and on Android. Switch between reading and listening at the same position.</p>
+  <p>Read EPUB, FB2, PDF, and comics on desktop and Android. Connect folders and ZIP + INPX archives in place, or make your library available in a browser from your computer or Synology.</p>
   <p><a href="https://github.com/mak-alex/foliowake/releases/latest">Download</a> · <a href="#quick-start">Quick start</a> · <a href="#features">Features</a> · <a href="CHANGELOG.md">What's new</a></p>
   <p><a href="https://mak-alex.github.io/foliowake/">Website</a> · <a href="https://github.com/mak-alex/foliowake/wiki/EN-Home">Wiki</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
 </div>
@@ -11,6 +11,12 @@
 <p align="center">
   <img src="docs/media/desktop-library.webp" width="960" alt="Foliowake's desktop library on macOS with book covers, filters, and book details">
 </p>
+
+## Start with the books you have
+
+- **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
+- **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
+- **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
 
 ## See it in action
 
