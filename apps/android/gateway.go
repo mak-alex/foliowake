@@ -204,17 +204,24 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	query := r.URL.RawQuery
-	serverSearch := r.Pattern == "GET /api/v1/books" && r.URL.Query().Get("search_scope") == "server"
-	if serverSearch {
+	scope := ""
+	switch r.Pattern {
+	case "GET /api/v1/books", "GET /api/v1/reading/continue":
+		scope = "search_scope"
+	case "GET /api/v1/annotations":
+		scope = "notes_scope"
+	}
+	serverOnly := scope != "" && r.URL.Query().Get(scope) == "server"
+	if serverOnly {
 		if !s.online.Load() {
 			offlineError(w, 503, "server_unavailable", "Сервер недоступен")
 			return nil
 		}
 		values := r.URL.Query()
-		values.Del("search_scope")
+		values.Del(scope)
 		query = values.Encode()
 	}
-	if !serverSearch && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
+	if !serverOnly && s.local != nil && (s.serveOPDS(w, r) || s.serveOnDevice(w, r) || !s.online.Load() && s.serveOffline(w, r)) {
 		return nil
 	}
 	if r.ContentLength > maxRequestBody {
@@ -241,7 +248,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	req, err := s.newRequest(ctx, r.Method, r.URL.Path, query, body)
 	if err != nil {
 		if isLegacyHTTPConnectionError(err) {
-			if s.local == nil || !s.serveOffline(w, r) {
+			if serverOnly || s.local == nil || !s.serveOffline(w, r) {
 				offlineError(w, http.StatusServiceUnavailable, "server_unavailable", err.Error())
 			}
 			return nil
@@ -279,7 +286,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 			if equivalentNote && s.readLocalNote(w, r, noteID) {
 				return nil
 			}
-			if !serverSearch && s.serveOffline(w, r) {
+			if !serverOnly && s.serveOffline(w, r) {
 				return nil
 			}
 		}
@@ -297,7 +304,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	}
 	if s.local != nil && response.StatusCode == http.StatusUnauthorized {
 		s.online.Store(false)
-		if !serverSearch && s.serveOffline(w, r) {
+		if !serverOnly && s.serveOffline(w, r) {
 			return nil
 		}
 	}

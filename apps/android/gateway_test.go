@@ -63,7 +63,9 @@ func TestGatewayKeepsSessionWhenLibraryScreenIsReplaced(t *testing.T) {
 func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 	var expired atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/books" || r.URL.Query().Get("q") != "Comet" || r.URL.Query().Has("search_scope") {
+		query := r.URL.Query()
+		if query.Has("search_scope") || query.Has("device") ||
+			!(r.URL.Path == "/api/v1/books" && query.Get("q") == "Comet" || r.URL.Path == "/api/v1/reading/continue" && query.Get("q") == "") {
 			t.Errorf("сервер получил неожиданный запрос: %s", r.URL)
 		}
 		if expired.Load() {
@@ -86,13 +88,16 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 	t.Cleanup(s.local.reader.Close)
 	local := discoveryFixture("a", "Local Comet", "en", "", "", 0)
 	local.Record.DeviceBook, local.ImportTarget, local.RemoteID = true, s.local.profileKey, strings.Repeat("b", 32)
+	local.Record.State.Status = "reading"
 	storeDiscoveryFixture(t, s.local, local, true)
+	unread := discoveryFixture("c", "Not started", "en", "", "", 0)
+	storeDiscoveryFixture(t, s.local, unread, true)
 	s.online.Store(true)
 
-	request := func(parameters string, status int) []localRecord {
+	request := func(path string, status int) []localRecord {
 		t.Helper()
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/books?q=Comet&"+parameters, nil)
+		r := httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/"+path, nil)
 		s.ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("ожидался HTTP %d, получен %d: %s", status, w.Code, w.Body.String())
@@ -104,17 +109,25 @@ func TestAndroidSearchKeepsLocalAndServerPagesDistinct(t *testing.T) {
 		return page.Items
 	}
 
-	if got := request("device=true&search_scope=device", http.StatusOK); len(got) != 1 ||
+	if got := request("books?q=Comet&device=true&search_scope=device", http.StatusOK); len(got) != 1 ||
 		got[0].ID != local.Record.ID || got[0].SearchRemoteID != local.RemoteID {
 		t.Fatalf("устройство не вернуло файл и привязку: %+v", got)
 	}
-	if got := request("search_scope=server", http.StatusOK); len(got) != 1 || got[0].ID != local.RemoteID {
+	if got := request("books?q=Comet&search_scope=server", http.StatusOK); len(got) != 1 || got[0].ID != local.RemoteID {
 		t.Fatalf("серверная страница не отделена от устройства: %+v", got)
 	}
+	if got := request("reading/continue?device=true&search_scope=device", http.StatusOK); len(got) != 1 ||
+		got[0].ID != local.Record.ID || got[0].SearchRemoteID != local.RemoteID {
+		t.Fatalf("продолжение чтения на устройстве потеряло фильтр или привязку: %+v", got)
+	}
+	if got := request("reading/continue?search_scope=server", http.StatusOK); len(got) != 1 || got[0].ID != local.RemoteID {
+		t.Fatalf("продолжение чтения на сервере подменено локальной страницей: %+v", got)
+	}
 	expired.Store(true)
-	request("search_scope=server", http.StatusForbidden)
-	request("search_scope=server", http.StatusServiceUnavailable)
-	if got := request("", http.StatusOK); len(got) != 1 || got[0].ID != local.Record.ID || got[0].SearchRemoteID != "" {
+	request("books?q=Comet&search_scope=server", http.StatusForbidden)
+	request("books?q=Comet&search_scope=server", http.StatusServiceUnavailable)
+	request("reading/continue?search_scope=server", http.StatusServiceUnavailable)
+	if got := request("books?q=Comet", http.StatusOK); len(got) != 1 || got[0].ID != local.Record.ID || got[0].SearchRemoteID != "" {
 		t.Fatalf("обычная библиотека потеряла офлайн-подстановку: %+v", got)
 	}
 }
@@ -159,6 +172,126 @@ func TestAndroidDeviceSearchAcceptsSpellingOffline(t *testing.T) {
 		if got := strings.Join(names, "|"); got != tc.titles {
 			t.Errorf("поиск %q: %q, ожидалось %q", tc.query, got, tc.titles)
 		}
+	}
+}
+
+func TestAndroidNotesKeepDeviceResultsAndPendingChanges(t *testing.T) {
+	var requests, bookRequests atomic.Int32
+	remoteID := strings.Repeat("c", 32)
+	bookPath := "/api/v1/books/" + remoteID + "/annotations"
+	confirmed := localAnnotation{ID: "edited", BookID: remoteID, Kind: "note", Text: "Новая запись", UpdatedAt: 10}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == bookPath:
+			bookRequests.Add(1)
+			offlineJSON(w, http.StatusOK, annotationPage{Items: []localAnnotation{confirmed}})
+			return
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/annotations/deleted":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/annotations/edited":
+			offlineJSON(w, http.StatusOK, confirmed)
+			return
+		}
+		requests.Add(1)
+		if r.URL.Path != "/api/v1/annotations" || r.URL.Query().Has("notes_scope") || r.URL.Query().Get("q") != "Маяк" {
+			t.Errorf("сервер получил неожиданный запрос: %s", r.URL)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := newReaderSession(t.Context(), pairing{origin: origin, accountID: "notes-profile"}, server.Client())
+	t.Cleanup(session.close)
+	session.local, err = openLocalLibrary(t.TempDir(), "notes-profile", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.local.reader.Close)
+	session.online.Store(true)
+
+	saved := discoveryFixture("a", "Тестовая книга", "ru", "", "", 0)
+	saved.Record.DeviceBook, saved.ImportTarget, saved.RemoteID = true, session.local.profileKey, remoteID
+	saved.Notes, err = json.Marshal(annotationPage{Items: []localAnnotation{
+		{ID: "kept", Kind: "note", Text: "Маяк на устройстве"},
+		{ID: "edited", Kind: "note", Text: "Новая запись", UpdatedAt: 3},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.NoteChanges = map[string]localNoteChange{"deleted": {Base: 1, Delete: true, Revision: 2}, "edited": {Base: 1, Revision: 3}}
+	storeDiscoveryFixture(t, session.local, saved, true)
+	cached := discoveryFixture("c", "Другая копия", "ru", "", "", 0)
+	cached.Notes, err = json.Marshal(annotationPage{Items: []localAnnotation{
+		{ID: "deleted", Kind: "note", Text: "Маяк удалён на другой копии", UpdatedAt: 1},
+		{ID: "edited", Kind: "note", Text: "Маяк до редактирования", UpdatedAt: 1},
+		{ID: "control", Kind: "note", Text: "Маяк в выбранной книге", UpdatedAt: 1},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeDiscoveryFixture(t, session.local, cached, true)
+	unrelated := discoveryFixture("d", "Другая книга", "ru", "", "", 0)
+	unrelated.NoteChanges = map[string]localNoteChange{"control": {Delete: true, Revision: 4}}
+	storeDiscoveryFixture(t, session.local, unrelated, true)
+
+	read := func(path string, status int) annotationPage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, session.androidOrigin()+path, nil)
+		session.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("ожидался HTTP %d, получен %d: %s", status, w.Code, w.Body.String())
+		}
+		var page annotationPage
+		if status == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &page) != nil {
+			t.Fatalf("ожидались заметки: %s", w.Body.String())
+		}
+		return page
+	}
+	request := func(scope string, status int, bookID ...string) annotationPage {
+		t.Helper()
+		query := url.Values{"q": {"Маяк"}, "kind": {"note"}, "notes_scope": {scope}}
+		if len(bookID) != 0 {
+			query.Set("book_id", bookID[0])
+		}
+		return read("/api/v1/annotations?"+query.Encode(), status)
+	}
+	for _, online := range []bool{true, false} {
+		session.online.Store(online)
+		got := request("device", http.StatusOK)
+		if len(got.Items) != 1 || got.Items[0].ID != "kept" || !slices.Equal(got.PendingIDs, []string{"control", "deleted", "edited"}) {
+			t.Fatalf("выдача устройства потеряла локальные изменения: %+v", got)
+		}
+		scoped := request("device", http.StatusOK, cached.Record.ID)
+		if len(scoped.Items) != 1 || scoped.Items[0].ID != "control" || !slices.Equal(scoped.PendingIDs, []string{"deleted", "edited"}) {
+			t.Fatalf("выдача книги не учла правки на её соседней копии: %+v", scoped)
+		}
+		plain := read(bookPath, http.StatusOK)
+		if len(plain.Items) != 1 || plain.Items[0].ID != "control" {
+			t.Fatalf("карточка книги вернула устаревшие заметки после переподключения: %+v", plain)
+		}
+	}
+	if bookRequests.Load() != 0 {
+		t.Fatal("карточка запросила сервер до синхронизации изменений")
+	}
+	session.online.Store(true)
+	session.syncLocalNote(saved.Record.ID, "deleted")
+	session.syncLocalNote(saved.Record.ID, "edited")
+	if synced := read(bookPath, http.StatusOK); bookRequests.Load() != 1 || len(synced.Items) != 1 || synced.Items[0].UpdatedAt != confirmed.UpdatedAt {
+		t.Fatalf("карточка не обновила заметки с сервера после синхронизации: %+v", synced)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("запрос заметок устройства отправлен на сервер")
+	}
+	session.online.Store(true)
+	request("server", http.StatusForbidden)
+	request("server", http.StatusServiceUnavailable)
+	if requests.Load() != 1 {
+		t.Fatalf("запросы к серверу: %d", requests.Load())
 	}
 }
 
