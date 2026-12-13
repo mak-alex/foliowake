@@ -318,6 +318,11 @@ const upsertRowValues = `(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 const useScannedMetadata = "books.metadata_state IN ('basic','failed') AND books.metadata_source<>'" + MetadataOriginINPX + "'"
 
+// Повторяем чтение недостающих деталей только после изменения записи ZIP.
+const recheckINPXFB2 = `books.metadata_state='enriched' AND books.metadata_source='` + MetadataOriginINPX + `'
+ AND excluded.format='fb2' AND excluded.source_key GLOB 'zip:*'
+ AND books.source_sig<>excluded.source_sig AND (books.description='' OR books.cover_source='')`
+
 const comicHasIssue = `COALESCE(json_extract(books.metadata,'$.series_number'),'')<>'' OR COALESCE(json_extract(books.metadata,'$.series_index'),0)<>0`
 const backfillComicSeries = `books.metadata_state='enriched' AND books.metadata_source IN ('catalog','embedded')
  AND books.format=excluded.format AND excluded.format IN ('cbr','cbz') AND excluded.series<>''
@@ -335,7 +340,7 @@ const withScannedComicSeries = `json_patch(books.metadata,json_object(
 const upsertSQL = `INSERT INTO books(id,account_id,source_id,source_key,library_id,metadata,title,title_norm,author_text,author_norm,language,genres,series,description,format,size,location,archive,member,availability,index_deleted,source_sig,seen_generation,added_at,updated_at)
  VALUES` + upsertRowValues + `
  ON CONFLICT(id) DO UPDATE SET
- metadata_state=CASE WHEN books.metadata_state='failed' THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,
+ metadata_state=CASE WHEN books.metadata_state='failed' OR (` + recheckINPXFB2 + `) THEN 'basic' ELSE books.metadata_state END,library_id=excluded.library_id,
  metadata=CASE WHEN ` + useScannedMetadata + ` THEN excluded.metadata WHEN ` + backfillComicSeries + ` THEN ` + withScannedComicSeries + ` ELSE books.metadata END,
  title=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title ELSE books.title END,
  title_norm=CASE WHEN ` + useScannedMetadata + ` THEN excluded.title_norm ELSE books.title_norm END,
