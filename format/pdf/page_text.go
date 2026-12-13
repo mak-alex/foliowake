@@ -32,7 +32,7 @@ func (h *Handler) ExtractPageText(ctx context.Context, name string, page int) (b
 		return book.PageText{}, err
 	}
 	number := strconv.Itoa(page)
-	raw, err := h.run(ctx, h.options.PDFTextCommand, []string{"-f", number, "-l", number, "-enc", "UTF-8", "-bbox", absolute, "-"}, min(h.options.MaxResourceBytes, maxPageTextBytes))
+	raw, err := h.run(ctx, h.options.PDFTextCommand, []string{"-f", number, "-l", number, "-enc", "UTF-8", "-bbox", "-cropbox", absolute, "-"}, min(h.options.MaxResourceBytes, maxPageTextBytes))
 	if err != nil {
 		return book.PageText{}, err
 	}

@@ -104,13 +104,33 @@ type Document struct {
 	TextError        error               `json:"-"`
 }
 
+// PageRegion задаёт доли видимой области физической страницы PDF от левого верхнего угла.
+// Поворот в интерфейсе не влияет на сохранённые координаты.
+type PageRegion struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
 // Position задаёт место чтения независимо от размеров окна и установленного шрифта.
 type Position struct {
-	ContentID string  `json:"content_id,omitempty"`
-	Chapter   int     `json:"chapter"`
-	Block     int     `json:"block"`
-	Offset    int     `json:"offset"`
-	Page      int     `json:"page"`
-	Fraction  float64 `json:"fraction"`
-	Quote     string  `json:"quote,omitempty"`
+	ContentID string     `json:"content_id,omitempty"`
+	Chapter   int        `json:"chapter"`
+	Block     int        `json:"block"`
+	Offset    int        `json:"offset"`
+	Page      int        `json:"page"`
+	Fraction  float64    `json:"fraction"`
+	Quote     string     `json:"quote,omitempty"`
+	Region    PageRegion `json:"region,omitzero"`
+}
+
+func (p Position) HasPageRegion() bool { return p.Region != (PageRegion{}) }
+
+// ValidPageRegion допускает пустую область для текста и требует версию и физическую страницу для прямоугольника.
+func (p Position) ValidPageRegion() bool {
+	r := p.Region
+	return !p.HasPageRegion() || (p.ContentID != "" && p.Page > 0 && p.Chapter == p.Page-1 &&
+		p.Block == 0 && p.Offset == 0 && p.Quote == "" &&
+		r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.X+r.Width <= 1 && r.Y+r.Height <= 1)
 }

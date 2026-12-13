@@ -1,4 +1,4 @@
-import { utf16Offset } from "./core.js";
+import { clamp, utf16Offset } from "./core.js";
 
 const textBlocks = new WeakMap();
 
@@ -190,4 +190,15 @@ export function screenPages(frame) {
   const overflow = frame.contentDocument.documentElement.scrollWidth - width;
   const count = Math.max(1, 1 + Math.ceil((overflow - 2) / width));
   return [Math.min(count, 1 + Math.round(frame.contentWindow.scrollX / width)), count];
+}
+
+export function pdfPagePoint(bounds, rotation, clientX, clientY) {
+  const x = clamp((clientX - bounds.left) / bounds.width, 0, 1);
+  const y = clamp((clientY - bounds.top) / bounds.height, 0, 1);
+  switch (rotation) {
+    case 90: return [y, 1 - x];
+    case 180: return [1 - x, 1 - y];
+    case 270: return [1 - y, x];
+    default: return [x, y];
+  }
 }

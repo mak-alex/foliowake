@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -285,6 +287,113 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	defer lock.Unlock()
 	if remoteStatus != "unread" || remote != another {
 		t.Fatalf("сервер сохранил статус %q и позицию %+v", remoteStatus, remote)
+	}
+}
+
+func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
+	const id = "29fa013ff442436e94f557038fb077ae"
+	const token = "region-reader-token"
+	const route = "/api/v1/books/" + id
+	pdf, err := os.ReadFile("../../tests/testdata/scanned-two-pages.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reachable := atomic.Bool{}
+	reachable.Store(true)
+	received := make(chan localAnnotation, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !reachable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true})
+		case route:
+			_ = json.NewEncoder(w).Encode(localRecord{ID: id, Format: "pdf", Metadata: book.Metadata{Title: "Скан"}})
+		case route + "/download":
+			_, _ = w.Write(pdf)
+		case route + "/annotations":
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+token {
+				http.NotFound(w, r)
+				return
+			}
+			var note localAnnotation
+			if err := json.NewDecoder(r.Body).Decode(&note); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			select {
+			case received <- note:
+			default:
+				t.Error("область повторно отправлена после подтверждения")
+			}
+			_ = json.NewEncoder(w).Encode(note)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	open := func(account string) *readerSession {
+		t.Helper()
+		s, err := newOfflineSession(t.Context(), pairing{origin: origin, token: token, accountID: account}, server.Client(), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.close)
+		return s
+	}
+	request := func(s *readerSession, method, path, body string, status int) []byte {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(method, s.androidOrigin()+path, strings.NewReader(body)))
+		if w.Code != status {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	s := open("pdf-reader")
+	if _, err := s.obtainBook(t.Context(), id, nil); err != nil {
+		t.Fatal(err)
+	}
+	reachable.Store(false)
+	s.online.Store(false)
+	region := book.Position{ContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(pdf)), Page: 2, Chapter: 1, Fraction: 1,
+		Region: book.PageRegion{X: .25, Y: .12, Width: .33, Height: .22}}
+	payload, err := json.Marshal(localAnnotation{Kind: "note", Position: region, Text: "Пометка к скану"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note localAnnotation
+	if err := json.Unmarshal(request(s, http.MethodPost, route+"/annotations", string(payload), 200), &note); err != nil || note.Position != region {
+		t.Fatalf("сохранённая область: %+v %v", note, err)
+	}
+	path := "/api/v1/annotations/" + note.ID
+	request(s, http.MethodPatch, path, `{"text":"Уточнение к скану"}`, 200)
+	s.close()
+	s = open("pdf-reader")
+	if err := json.Unmarshal(request(s, http.MethodGet, path, "", 200), &note); err != nil || note.Position != region || note.Text != "Уточнение к скану" {
+		t.Fatalf("область после перезапуска: %+v %v", note, err)
+	}
+	other := open("another-reader")
+	request(other, http.MethodGet, path, "", 404)
+	reachable.Store(true)
+	s.syncOffline()
+	select {
+	case result := <-received:
+		if result.ID != note.ID || result.BookID != id || result.Position != region || result.Text != note.Text {
+			t.Fatalf("область на сервере: %+v", result)
+		}
+	default:
+		t.Fatal("синхронизация области не запущена")
+	}
+	if saved, ok := s.local.get(id); !ok || len(saved.NoteChanges) != 0 {
+		t.Fatal("синхронизированная область осталась в очереди")
 	}
 }
 

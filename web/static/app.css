@@ -2632,6 +2632,29 @@ button.toc-item:hover {
   pointer-events: none;
   font-size: 0;
 }
+.pdf-region-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-scroll-stack .pdf-region-layer {
+  inset: 0 0 auto;
+  aspect-ratio: var(--pdf-aspect, 210 / 297);
+}
+.pdf-region-layer.selecting {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pdf-region-mark, .pdf-region-target {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #d08416;
+  background: #f4b64633;
+}
+.pdf-region-target {
+  border-color: #2488ed;
+}
 .pdf-word {
   position: absolute;
   pointer-events: auto;

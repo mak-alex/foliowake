@@ -213,7 +213,7 @@ func (h *Handler) render(ctx context.Context, absolute string, page, dpi int) ([
 	if scale < 1 {
 		scale = 1
 	}
-	args := []string{"-png", "-singlefile", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-r", strconv.Itoa(dpi), "-scale-to", strconv.Itoa(scale), absolute}
+	args := []string{"-png", "-singlefile", "-cropbox", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-r", strconv.Itoa(dpi), "-scale-to", strconv.Itoa(scale), absolute}
 	raw, err := h.run(ctx, h.options.PDFRenderCommand, args, h.options.MaxResourceBytes)
 	if err != nil {
 		return nil, "", fmt.Errorf("pdftoppm: %w", err)

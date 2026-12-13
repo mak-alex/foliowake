@@ -370,10 +370,17 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 		if positionOnly {
 			err = json.Unmarshal(positionBody, &note.Position)
 			note.Position = item.localAnchor(note.Position)
+			if original.Position.HasPageRegion() || note.Position.HasPageRegion() {
+				offlineError(w, 400, "invalid_request", "Область PDF нельзя перенести как текстовую привязку")
+				return true
+			}
 		} else {
 			err = decoder.Decode(&note)
+			if original.Position.HasPageRegion() && !note.Position.HasPageRegion() {
+				note.Position = original.Position
+			}
 		}
-		if err != nil || !validateLocalNote(&note) {
+		if err != nil || !validateLocalNote(&note, item.Record.Format) {
 			offlineError(w, 400, "invalid_request", "Некорректные сведения заметки")
 			return true
 		}
@@ -412,11 +419,14 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
-func validateLocalNote(note *localAnnotation) bool {
+func validateLocalNote(note *localAnnotation, format string) bool {
 	if !slices.Contains([]string{"bookmark", "note", "highlight"}, note.Kind) || len(note.Title) > 4096 || len(note.Text) > 1<<20 || len(note.Tags) > 16 || len(note.Color) > 64 {
 		return false
 	}
 	p := note.Position
+	if p.HasPageRegion() && (note.Kind != "note" || format != "pdf" || !p.ValidPageRegion()) {
+		return false
+	}
 	if p.Chapter < 0 || p.Block < 0 || p.Offset < 0 || p.Page < 0 || p.Fraction < 0 || p.Fraction > 1 || len(p.Quote) > 8192 {
 		return false
 	}

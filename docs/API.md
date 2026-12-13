@@ -66,11 +66,11 @@ Position: `{content_id,chapter,block,offset,page,fraction,quote}`. Chapter/block
 - `POST /books/{id}/text-encoding/preview`: `{encoding}` → `{encoding,resolved_encoding,sample,limited,content_id}`. Образец сохраняет пробелы и переносы.
 - `PUT /books/{id}/text-encoding`: `{encoding}` → Book. Допустимы `auto`, `utf-8`, `windows-1251`, `utf-16le`, `utf-16be` и пустая строка для наследования профиля. Настройка применяется при следующем открытии книги. Ответ `POST /books/{id}/open` для TXT включает `resolved_encoding`.
 - `GET /books/{id}/annotations`: `{items:Annotation[]}`.
-- `POST /books/{id}/annotations`: `{kind:"bookmark|note|highlight",title,text,color,position,tags:[]}` → Annotation.
+- `POST /books/{id}/annotations`: `{kind:"bookmark|note|highlight",title,text,color,position,tags:[]}` → Annotation. У заметки PDF `position.region` может содержать `{x,y,width,height}` в долях видимой области страницы PDF. Отсчёт идёт от её верхнего левого угла после поворота, заданного в файле. Поворот в интерфейсе в эти координаты не входит. Для области обязательны `content_id` и номер физической страницы, а `chapter` равен `page - 1`.
 - `GET /annotations?q=&kind=&book_id=&tag=`: `{items:Annotation[]}`.
 - `GET /annotations/{id}`: запись доступной книги в текущем профиле. При отсутствии доступа сервер возвращает `404`.
 - `PATCH /annotations/{id}`: изменённая Annotation.
-- `PATCH /annotations/{id}/position`: `Position` → `{ok:true}`. Ручная перепривязка меняет только положение и время последнего изменения.
+- `PATCH /annotations/{id}/position`: `Position` → `{ok:true}`. Ручная перепривязка меняет только положение и время последнего изменения текстовой заметки. Область PDF открывается в той же версии файла и не переносится по цитате.
 - `DELETE /annotations/{id}`.
 - `GET /annotations/export?format=markdown|json`: файл.
 

@@ -1690,15 +1690,15 @@ test("browser-android-legacy-quote Android копирует цитату с ис
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), copied);
 });
 
-function citationPDF(title, author) {
+function citationPDF(title, author, secondPageGeometry = "") {
   const metadata = (value) => "<FEFF" + Buffer.from(value, "utf16le").swap16().toString("hex") + ">";
   const stream = (body) => `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
-  const sheet = (contents) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 7 0 R >> >> /Contents ${contents} 0 R >>`;
+  const sheet = (contents, geometry = "") => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] ${geometry} /Resources << /Font << /F1 7 0 R >> >> /Contents ${contents} 0 R >>`;
   const cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /TestCyrillic def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n4 beginbfchar\n<41> <041C>\n<42> <0430>\n<43> <044F>\n<44> <043A>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
     sheet(4), stream("BT /F1 14 Tf 40 340 Td (1) Tj ET"),
-    sheet(6), stream("BT /F1 14 Tf 40 340 Td (ABCD) Tj ET"),
+    sheet(6, secondPageGeometry), stream("BT /F1 14 Tf 40 340 Td (ABCD) Tj ET"),
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 68 /Widths [720 550 600 540] /Encoding << /Differences [65 /afii10030 /afii10065 /afii10097 /afii10076] >> /ToUnicode 8 0 R >>",
     stream(cmap), `<< /Title ${metadata(title)} /Author ${metadata(author)} >>`,
   ];
@@ -1831,6 +1831,110 @@ test("browser-11 PDF показывает настоящий разворот", 
   await page.getByRole("button", { name: "Разворот", exact: true }).click();
   await second.waitFor({ state: "detached" });
   await first.waitFor();
+});
+
+test("browser-pdf-region Комментарии к области сохраняют страницу и координаты", { timeout: 45000 }, async (t) => {
+  const { page, restart, temp } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const ordinary = await findBook(page, "The Geometry of Quiet");
+  await ordinary.press("Enter");
+  const image = page.locator("#pdf-page-image");
+  const tool = page.getByRole("button", { name: "Отметить область PDF", exact: true });
+  const mark = page.locator(".pdf-region-mark");
+  const dialog = page.getByRole("dialog");
+  const expected = { x: .26, y: .29, width: .18, height: .19 };
+  const near = (a, b) => assert.ok(Math.abs(a - b) < .008, `${a} != ${b}`);
+  const measure = async (rotated = false, region = expected) => {
+    await mark.waitFor();
+    const [box, rect] = await Promise.all([image.boundingBox(), mark.boundingBox()]);
+    near((rect.x - box.x) / box.width, rotated ? 1 - region.y - region.height : region.x);
+    near((rect.y - box.y) / box.height, rotated ? region.x : region.y);
+    near(rect.width / box.width, rotated ? region.height : region.width);
+    near(rect.height / box.height, rotated ? region.width : region.height);
+  };
+  const save = async (title) => {
+    await dialog.getByRole("textbox", { name: "Заголовок", exact: true }).fill(title);
+    await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Комментарий к области");
+    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  };
+  const add = async (title, rotated = false) => {
+    await tool.click();
+    const surface = page.locator(".pdf-region-layer.selecting");
+    await surface.waitFor();
+    await image.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+    const box = await image.boundingBox();
+    const x = rotated ? 1 - expected.y - expected.height : expected.x;
+    const y = rotated ? expected.x : expected.y;
+    const w = rotated ? expected.height : expected.width;
+    const h = rotated ? expected.width : expected.height;
+    await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+    await page.mouse.down();
+    await page.mouse.move(box.x + (x + w) * box.width, box.y + (y + h) * box.height, { steps: 8 });
+    await page.mouse.up();
+    await save(title);
+    await measure(rotated);
+  };
+  const importSecondPage = async (fixture, title) => {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
+    await (await chooser).setFiles(fixture);
+    const imported = await findBook(page, title);
+    const id = await imported.getAttribute("data-book");
+    await page.goto(`${origin}/?book=${id}&page=2`);
+    await page.locator('#pdf-page-image[alt="Страница 2"]').waitFor();
+    return id;
+  };
+  await add("Текстовая страница");
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+  const rotatedTitle = "Обрезанная и повёрнутая страница";
+  const rotatedFile = join(temp, "rotated.pdf");
+  await writeFile(rotatedFile, citationPDF(rotatedTitle, "Тест", "/CropBox [20 50 280 370] /Rotate 90"));
+  await importSecondPage(rotatedFile, rotatedTitle);
+  await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+  await tool.press("Enter");
+  const keyboardArea = page.getByRole("group", { name: "Область на странице 2", exact: true });
+  await page.waitForFunction(() => document.activeElement?.classList.contains("pdf-region-layer"));
+  await keyboardArea.press("ArrowRight");
+  await keyboardArea.press("Shift+ArrowDown");
+  await keyboardArea.press("Enter");
+  await save("Область на странице с поворотом PDF");
+  const keyboardRegion = { x: .4, y: .35, width: .3, height: .35 };
+  await measure(false, keyboardRegion);
+  near(await image.evaluate((el) => el.naturalWidth / el.naturalHeight), 320 / 260);
+  await page.getByRole("button", { name: "Повернуть страницу", exact: true }).click();
+  await measure(true, keyboardRegion);
+  await page.getByRole("button", { name: "Вернуться в библиотеку" }).click();
+
+  const fixture = fileURLToPath(new URL("../../tests/testdata/scanned-two-pages.pdf", import.meta.url));
+  const id = await importSecondPage(fixture, "Scanned two pages");
+  await page.getByRole("button", { name: "Повернуть страницу", exact: true }).click();
+  await add("Область на скане", true);
+  await page.getByRole("button", { name: "Увеличить", exact: true }).click();
+  await measure(true);
+  await page.setViewportSize({ width: 1350, height: 860 });
+  await measure(true);
+
+  await restart();
+  await page.goto(new URL("#notes", page.url()).href);
+  const card = page.locator(".annotation").filter({ has: page.getByRole("heading", { name: "Область на скане", exact: true }) });
+  await card.getByRole("button", { name: "Стр. 2", exact: true }).click();
+  await page.locator('#pdf-page-image[alt="Страница 2"]').waitFor();
+  await measure();
+  await page.goto(new URL("#notes", page.url()).href);
+  await card.getByRole("button", { name: "Изменить запись", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill("Уточнённый комментарий");
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await card.getByText("Уточнённый комментарий", { exact: true }).waitFor();
+  const original = await page.request.get(new URL(`/api/v1/books/${id}/download`, page.url()).href);
+  assert.deepEqual(await original.body(), await readFile(fixture));
+  await card.getByRole("button", { name: "Удалить заметку", exact: true }).click();
+  await dialog.getByRole("button", { name: "Удалить", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Чтение", exact: true }).click();
+  await page.locator('#pdf-page-image[alt="Страница 2"]').waitFor();
+  assert.equal(await page.locator(".pdf-region-mark, .pdf-region-target").count(), 0);
 });
 
 test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {

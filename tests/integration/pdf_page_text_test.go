@@ -7,6 +7,7 @@ import (
 	"libreshelf/catalog"
 	"libreshelf/config"
 	"libreshelf/httpapi"
+	"libreshelf/reader"
 	"libreshelf/service"
 	"libreshelf/source"
 	"math"
@@ -121,5 +122,57 @@ func TestPDFPageTextMatchesCanonicalPositionAndKeepsPNG(t *testing.T) {
 				t.Fatalf("отмена запроса выдана за отсутствие текста: HTTP %d %s", w.Code, w.Body)
 			}
 		})
+	}
+}
+
+func TestPDFRegionNotePreservesPhysicalPageAndVersion(t *testing.T) {
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("для проверки требуется Poppler")
+	}
+	app := newApp(t, t.TempDir())
+	path := filepath.Join(t.TempDir(), "scanned.pdf")
+	if err := os.WriteFile(path, corpusPDF(false), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scanSource(t, app, source.Definition{ID: "scan", Kind: "files", Enabled: true, Path: path})
+	handler := httpapi.New(app)
+	base := "/api/v1/books/" + catalog.ID("scan", "file:scanned.pdf")
+	var session service.ReadingSession
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, base+"/open", nil), &session)
+	position := book.Position{ContentID: session.ContentID, Page: 2, Chapter: 1, Fraction: 1,
+		Region: book.PageRegion{X: .25, Y: .1, Width: .5, Height: .4}}
+	for _, invalid := range []book.Position{
+		{ContentID: session.ContentID, Page: 2, Chapter: 0, Region: position.Region},
+		{ContentID: session.ContentID, Page: 2, Chapter: 1, Region: book.PageRegion{X: .75, Width: .5, Height: .3}},
+	} {
+		response := apiRequest(t, handler, http.MethodPost, base+"/annotations", catalog.Annotation{Kind: "note", Position: invalid})
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("некорректная область PDF принята: %+v, HTTP %d", invalid, response.Code)
+		}
+	}
+	var note catalog.Annotation
+	decodeResponse(t, apiRequest(t, handler, http.MethodPost, base+"/annotations", catalog.Annotation{Kind: "note", Position: position, Text: "Пометка"}), &note)
+	if note.Position != position {
+		t.Fatalf("исходные координаты изменились: %+v", note.Position)
+	}
+	path = "/api/v1/annotations/" + note.ID
+	decodeResponse(t, apiRequest(t, handler, http.MethodPatch, path, map[string]string{"text": "Уточнённая пометка"}), &note)
+	if note.Position != position || note.Text != "Уточнённая пометка" {
+		t.Fatalf("редактирование потеряло область: %+v", note)
+	}
+	locate := func(want string, anchor book.Position) {
+		t.Helper()
+		var located reader.AnnotationLocation
+		decodeResponse(t, apiRequest(t, handler, http.MethodPost, "/api/v1/reader/"+session.ID+"/locate", anchor), &located)
+		if located.Status != want || located.Position != anchor {
+			t.Fatalf("поиск области: %+v, нужен %s", located, want)
+		}
+	}
+	locate("exact", position)
+	stale := position
+	stale.ContentID = "предыдущая версия"
+	locate("unresolved", stale)
+	if response := apiRequest(t, handler, http.MethodPatch, path+"/position", book.Position{ContentID: session.ContentID}); response.Code != http.StatusBadRequest {
+		t.Fatalf("подмена области текстовой привязкой: HTTP %d", response.Code)
 	}
 }
