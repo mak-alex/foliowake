@@ -393,8 +393,17 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 	if err != nil {
 		return out, err
 	}
-	if err := s.bookFacets(ctx, profile, books, &out); err != nil {
-		return out, err
+	var streamed bool
+	if books == facetSequentialBooks {
+		streamed, err = s.streamBookFacets(ctx, &out)
+		if err != nil {
+			return out, err
+		}
+	}
+	if !streamed {
+		if err := s.bookFacets(ctx, profile, books, &out); err != nil {
+			return out, err
+		}
 	}
 	read := func(query string, args []any, dst *[]Facet) error {
 		rows, err := s.db.QueryContext(ctx, query, args...)
@@ -412,22 +421,25 @@ func (s *Store) Facets(ctx context.Context) (Facets, error) {
 		}
 		return rows.Err()
 	}
-	genreWhere := `SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?)`
-	args := []any{profile}
-	if where, scopedArgs := restrictLocalBooks(ctx, bookVisibility, args); where != bookVisibility {
-		genreWhere = `SELECT g.genre,count(*) ` + books + ` CROSS JOIN book_genres g ON g.book_id=b.id WHERE ` + where
-		args = scopedArgs
+	scoped := ctx.Value(localSourceScopeKey{}) != nil
+	if !streamed {
+		genreWhere := `SELECT genre,count(*) FROM book_genres WHERE book_id NOT IN (SELECT id FROM books WHERE account_id>'' AND account_id<>?)`
+		where, args := restrictLocalBooks(ctx, bookVisibility, []any{profile})
+		if where != bookVisibility {
+			genreWhere = `SELECT g.genre,count(*) ` + books + ` CROSS JOIN book_genres g ON g.book_id=b.id WHERE ` + where
+		} else {
+			genreWhere += ` AND book_id NOT IN (` + hiddenCopyIDs + `)`
+			args = append(args, profile)
+		}
+		if err := read(genreWhere+` GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, args, &out.Genres); err != nil {
+			return out, err
+		}
 	}
 	statusWhere := `SELECT status,count(*) FROM reading_states WHERE account_id=? AND status<>'unread'`
 	statusArgs := []any{profile}
-	if ctx.Value(localSourceScopeKey{}) == nil {
-		genreWhere += ` AND book_id NOT IN (` + hiddenCopyIDs + `)`
-		args = append(args, profile)
+	if !scoped {
 		statusWhere += ` AND book_id NOT IN (` + hiddenCopyIDs + `)`
 		statusArgs = append(statusArgs, profile)
-	}
-	if err := read(genreWhere+` GROUP BY genre ORDER BY count(*) DESC LIMIT 1000`, args, &out.Genres); err != nil {
-		return out, err
 	}
 	if err := read(statusWhere+` GROUP BY status`, statusArgs, &out.Statuses); err != nil {
 		return out, err

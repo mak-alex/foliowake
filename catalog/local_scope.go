@@ -76,6 +76,8 @@ func indexLocalBookScope(ctx context.Context, query string) string {
 	return query
 }
 
+const facetSequentialBooks = "FROM books b NOT INDEXED"
+
 func (s *Store) facetBookSource(ctx context.Context) (string, error) {
 	scope, scoped := ctx.Value(localSourceScopeKey{}).(localSourceScope)
 	if !scoped {
@@ -94,7 +96,7 @@ func (s *Store) facetBookSource(ctx context.Context) (string, error) {
 	}
 	// Для большей части каталога последовательное чтение дешевле обхода разрозненных строк по индексу архивов.
 	if selected > total/2 {
-		return "FROM books b NOT INDEXED", nil
+		return facetSequentialBooks, nil
 	}
 	return indexed, nil
 }
