@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from itertools import pairwise
 from pathlib import Path
+from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -69,6 +71,15 @@ def catalog_book_nodes(root, title):
             yield from row.iter("node")
 
 
+def verified_manifest(path):
+    manifest = json.loads(Path(str(path) + ".json").read_text())
+    with path.open("rb") as apk:
+        digest = hashlib.file_digest(apk, "sha256").hexdigest()
+    if path.stat().st_size != manifest["size"] or digest != manifest["sha256"]:
+        raise ValueError(f"Размер или SHA-256 APK {path.name} не соответствует манифесту")
+    return manifest
+
+
 def run_smoke(args, report):
     def adb(*command, timeout=15):
         return subprocess.check_output([args.adb, "-s", args.serial, *command], timeout=timeout)
@@ -111,6 +122,12 @@ def run_smoke(args, report):
         assert activity.startswith(PACKAGE + "/"), activity
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions")
+
+    def check_installed(manifest):
+        installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
+        assert f"versionName={manifest['version']}\n" in installed
+        assert re.search(rf"\bversionCode={int(manifest['version_code'])}\b", installed)
+        assert not re.search(r"^\s*(?:pkgFlags|flags)=\[[^\]\n]*\bDEBUGGABLE\b", installed, re.MULTILINE)
 
     def check_airplane_mode():
         assert adb("shell", "cmd", "connectivity", "airplane-mode").strip() == b"enabled"
@@ -177,12 +194,13 @@ def run_smoke(args, report):
         if error.returncode != 1 or error.output.strip():
             raise
 
-    manifest = json.loads(Path(str(args.apk) + ".json").read_text())
-    with args.apk.open("rb") as apk:
-        digest = hashlib.file_digest(apk, "sha256").hexdigest()
-    if args.apk.stat().st_size != manifest["size"] or digest != manifest["sha256"]:
-        raise ValueError("Размер или SHA-256 APK не соответствует манифесту")
-    report.update(sha256=digest, version=manifest["version"],
+    manifest = verified_manifest(args.apk)
+    previous = verified_manifest(args.previous_apk) if args.previous_apk else None
+    if previous:
+        if int(previous["version_code"]) >= int(manifest["version_code"]):
+            raise ValueError("Код версии кандидата должен быть выше предыдущего")
+        report.update(previous_version=previous["version"], previous_sha256=previous["sha256"])
+    report.update(sha256=manifest["sha256"], version=manifest["version"],
                   abi=adb("shell", "getprop", "ro.product.cpu.abi").decode().strip(),
                   sdk=adb("shell", "getprop", "ro.build.version.sdk").decode().strip(),
                   webview=next((line.strip() for line in adb("shell", "dumpsys", "webviewupdate").decode().splitlines()
@@ -192,12 +210,9 @@ def run_smoke(args, report):
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
         check_airplane_mode()
-        adb("install", str(args.apk), timeout=60)
-        installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
-        assert f"versionName={manifest['version']}\n" in installed
-        assert re.search(rf"\bversionCode={int(manifest['version_code'])}\b", installed)
-        assert not re.search(r"^\s*(?:pkgFlags|flags)=\[[^\]\n]*\bDEBUGGABLE\b", installed, re.MULTILINE)
-        report["stage"] = "installed"
+        adb("install", str(args.previous_apk or args.apk), timeout=60)
+        check_installed(previous or manifest)
+        report["stage"] = "previous_installed" if previous else "installed"
         with tempfile.TemporaryDirectory(prefix="foliowake-android-book-") as directory:
             fixture = Path(directory) / FIXTURE
             make_book(fixture)
@@ -225,6 +240,14 @@ def run_smoke(args, report):
         tap("Добавить на полку", "Add to shelf", class_name="android.view.MenuItem")
         tap("Добавить", "Add", class_name="android.widget.Button")
         find("Книги добавлены на полку", "Books added to your shelf")
+        if previous:
+            report["stage"] = "previous_book_bookmark_and_shelf_saved"
+            adb("shell", "am", "force-stop", PACKAGE)
+            adb("install", "-r", str(args.apk), timeout=60)
+            check_installed(manifest)
+            report["stage"] = "upgraded"
+            check_airplane_mode()
+            launch()
         import_book(f"{SHELF_CONTROL}.txt")
         find(SHELF_CONTROL, class_name="android.widget.Image")
         tap("Закрыть сведения", "Close details", class_name="android.widget.Button")
@@ -264,9 +287,39 @@ def run_smoke(args, report):
         raise
 
 
+def signed_qa_baseline(directory, candidate):
+    name = "foliowake-0.3.4-android.apk"
+    url = "https://github.com/mak-alex/foliowake/releases/download/v0.3.4"
+    for asset, size, digest in (
+        (name, 72019373, "c42d5bab398280c4fc02963cdb4b2f6fa3bb027e8e01a528e42f7157a1f84e06"),
+        (name + ".json", 1796, "6793a3341dc7f2929816ad764ef26d8ec0aa80ba8711bc3128e04ed23b070191"),
+    ):
+        with urlopen(f"{url}/{asset}", timeout=60) as response:
+            data = response.read(size + 1)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"Неверный размер или SHA-256 опубликованного {asset}")
+        (directory / asset).write_bytes(data)
+
+    apksigner = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/apksigner"
+
+    def certificate(apk):
+        output = subprocess.check_output([str(apksigner), "verify", "--print-certs", str(apk)], text=True, timeout=60)
+        values = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", output, re.MULTILINE)
+        if len(values) != 1:
+            raise ValueError("Ожидался один сертификат подписи APK")
+        return values[0].lower()
+
+    baseline = directory / name
+    signer = certificate(baseline)
+    if certificate(candidate) != signer:
+        raise ValueError("Подписи опубликованного APK и APK-кандидата не совпадают")
+    return baseline, signer
+
+
 def main():
     parser = argparse.ArgumentParser(description="Офлайн-проверка подписанного APK Foliowake на одноразовом эмуляторе.")
     parser.add_argument("apk", type=Path)
+    parser.add_argument("--previous-apk", type=Path, help="Подписанный предыдущий APK с манифестом .apk.json")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
@@ -274,7 +327,14 @@ def main():
     args.artifacts.mkdir(parents=True, exist_ok=True)
     report = {"result": "FAIL", "stage": "preflight"}
     try:
-        run_smoke(args, report)
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF_NAME") == "codex/release-035-upgrade-qa":
+            with tempfile.TemporaryDirectory(prefix="foliowake-upgrade-baseline-") as directory:
+                report["stage"] = "verifying_previous_apk"
+                args.previous_apk, report["signing_certificate_sha256"] = signed_qa_baseline(Path(directory), args.apk)
+                report["stage"] = "preflight"
+                run_smoke(args, report)
+        else:
+            run_smoke(args, report)
         report["result"] = "PASS"
     finally:
         summary = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
