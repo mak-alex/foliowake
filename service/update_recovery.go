@@ -18,8 +18,8 @@ import (
 
 // UpdateRecoveryParent проверяет место подготовки выпуска до записи файлов.
 func UpdateRecoveryParent(profilePath, directory string) (string, error) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return "", errors.New("подготовка снимка обновления доступна на macOS и Linux")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		return "", errors.New("подготовка снимка обновления доступна на macOS, Linux и Windows")
 	}
 	if strings.TrimSpace(profilePath) == "" || strings.TrimSpace(directory) == "" {
 		return "", errors.New("укажите закрытый профиль и новый каталог снимка")
