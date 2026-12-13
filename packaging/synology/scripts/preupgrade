@@ -14,15 +14,7 @@ profile="$state/profile"
 [ ! -L "$profile" ] || fail 'Профиль Foliowake должен быть обычным каталогом.'
 [ -d "$profile" ] || exit 0
 
-lock="$profile/instance.lock"
-# До первого запуска DSM создаёт каталог профиля без SQLite и блокировки.
-if [ ! -e "$profile/catalog.sqlite" ] && [ ! -L "$profile/catalog.sqlite" ] && [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
-    exit 0
-fi
-[ -f "$lock" ] && [ ! -L "$lock" ] || fail 'Не удалось найти блокировку профиля Foliowake.'
-
-(
-    flock -n 9 || fail 'Профиль Foliowake занят. Остановите пакет перед обновлением.'
+save_backup() (
     old=${SYNOPKG_OLD_PKGVER:-}
     new=${SYNOPKG_PKGVER:-}
     case "$old:$new" in :*|*:|*[!0-9.:-]*) fail 'Не удалось определить версии пакета Foliowake.' ;; esac
@@ -61,4 +53,19 @@ fi
         rm -f "$archive" || fail 'Не удалось убрать неподтверждённую копию профиля Foliowake.'
         fail 'Не удалось сохранить каталог копий профиля Foliowake перед обновлением.'
     fi
-) 9< "$lock"
+)
+
+lock="$profile/instance.lock"
+[ ! -L "$lock" ] || fail 'Блокировка профиля Foliowake должна быть обычным файлом.'
+if [ -f "$lock" ]; then
+    (
+        flock -n 9 || fail 'Профиль Foliowake занят. Остановите пакет перед обновлением.'
+        save_backup
+    ) 9< "$lock"
+else
+    # До первого запуска настройки уже есть, а SQLite и файл блокировки ещё отсутствуют.
+    for path in "$lock" "$profile/catalog.sqlite" "$profile/catalog.sqlite-wal" "$profile/catalog.sqlite-journal"; do
+        [ ! -e "$path" ] && [ ! -L "$path" ] || fail 'Не удалось найти блокировку профиля Foliowake.'
+    done
+    save_backup
+fi

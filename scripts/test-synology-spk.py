@@ -97,6 +97,12 @@ class SynologyPackageTest(unittest.TestCase):
             self.assertFalse(backups.exists())
             (state / "bind").write_text("192.168.1.20\n")
             (state / "lan-web").touch()
+            self.assertEqual(run(), 0)
+            configured, = backups.iterdir()
+            with tarfile.open(configured) as archive:
+                self.assertEqual(set(archive.getnames()), {"bind", "lan-web"})
+            self.assertFalse((profile / "instance.lock").exists())
+            configured.unlink()
             (state / "pending-folders").write_text("/volume3/Books\n")
             (state / "scan-on-start").touch()
             (profile / "settings.json").write_text('{"test":"original"}')
@@ -113,7 +119,7 @@ class SynologyPackageTest(unittest.TestCase):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.assertNotEqual(run(), 0)
                 self.assertIn("занят", error.read_text())
-                self.assertFalse(backups.exists())
+                self.assertEqual(list(backups.iterdir()), [])
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
                 original = database.read_bytes(), wal.read_bytes()
