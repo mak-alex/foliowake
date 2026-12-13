@@ -33,6 +33,44 @@ func TestCatalogCountAvoidsReadingBookRecords(t *testing.T) {
 	}
 }
 
+func TestFolderScopeReadsIndexedSubtree(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	store, err := Open(ctx, filepath.Join(root, "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx, err = WithLocalFolderScope(ctx, source.Definition{ID: "books", Kind: "files", Path: root}, "Подборки/Комиксы")
+	if err != nil {
+		t.Fatal(err)
+	}
+	where, args, err := scopedWhere(ctx, Query{SourceID: "books"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT count(*) FROM books b`+where, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(strings.Join(plan, "\n"), "source_id=? AND source_key>? AND source_key<?") != 2 {
+		t.Fatalf("подсчёт подпапки не использует оба индексных диапазона: %v", plan)
+	}
+}
+
 func TestBookFacetCountsUseCoveringIndexWithoutSorting(t *testing.T) {
 	ctx := t.Context()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "catalog.sqlite"))

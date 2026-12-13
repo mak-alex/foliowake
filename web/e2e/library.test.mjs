@@ -2453,6 +2453,102 @@ test("browser-15 Предпросмотр перепривязки сохран�
   await page.locator(".reader-aside .annotation").waitFor();
 });
 
+test("browser-inpx-folder-books Подпапки являются отдельными областями поиска", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const root = join(temp, "Коллекции");
+  const id = "folder-books";
+  const titles = { "Север": "Сигнал северного маяка", "Юг": "Сигнал южного маяка" };
+  for (const [folder, title] of Object.entries(titles)) {
+    const path = join(root, folder);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, title + ".txt"), title);
+  }
+  const api = new URL("/api/v1/", page.url()).href;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const saveFolders = async (inpx_folders) => {
+    const saved = await page.request.put(api + "sources/" + id + "/inpx", { headers, data: { maintain_inpx: false, inpx_folders } });
+    assert.ok(saved.ok(), await saved.text());
+  };
+  const source = await page.request.post(api + "sources", { headers,
+    data: { id, kind: "files", name: "Архив", path: root, enabled: true, recursive: true } });
+  assert.ok(source.ok(), await source.text());
+  const scan = await page.request.post(api + "sources/" + id + "/scan", { headers, data: {} });
+  assert.ok(scan.ok(), await scan.text());
+  await saveFolders(Object.keys(titles));
+  await page.reload();
+  const books = page.locator(".book-card");
+  const north = books.filter({ hasText: titles.Север }), south = books.filter({ hasText: titles.Юг });
+  await north.first().waitFor();
+  await south.first().waitFor();
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Север", exact: true }).click();
+  await south.waitFor({ state: "detached" });
+  await north.waitFor();
+  const q = catalogSearch(page);
+  const searched = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/books" && url.searchParams.get("q") === "Сигнал" && url.searchParams.has("folder_id");
+  });
+  await q.fill("Сигнал");
+  const filtered = await (await searched).json();
+  assert.deepEqual(filtered.items.map((book) => book.metadata.title), [titles.Север]);
+  await page.getByRole("button", { name: "Все фильтры", exact: true }).click();
+  const filters = page.getByRole("dialog", { name: "Найдите именно свою книгу" });
+  await filters.getByRole("combobox", { name: "Источник", exact: true }).selectOption({ label: "Архив / Юг" });
+  await filters.getByRole("button", { name: "Применить фильтры" }).click();
+  await south.waitFor();
+  assert.equal(await north.count(), 0);
+  await page.locator('.chip[data-key="source_id"]').click();
+  await north.waitFor();
+  await south.waitFor();
+  assert.equal(await page.locator('.chip[data-key="folder_id"]').count(), 0);
+
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Север", exact: true }).click();
+  await south.waitFor({ state: "detached" });
+  const refresh = async () => {
+    const response = page.waitForResponse((result) => {
+      const url = new URL(result.url());
+      return url.pathname === "/api/v1/books" && url.searchParams.get("source_id") === id && url.searchParams.has("folder_id");
+    });
+    const [result] = await Promise.all([response, page.getByRole("button", { name: "Обновить каталог", exact: true }).click()]);
+    return result;
+  };
+  await saveFolders(["Север"]);
+  const retained = await refresh();
+  assert.equal(retained.status(), 200);
+  assert.deepEqual((await retained.json()).items.map((book) => book.metadata.title), [titles.Север]);
+  await north.waitFor();
+
+  const unavailable = page.getByText("Папка больше недоступна. Снимите фильтр или выберите другую папку.", { exact: true });
+  await saveFolders(["Юг"]);
+  assert.equal((await refresh()).status(), 404);
+  await unavailable.waitFor({ timeout: 3500 });
+  assert.equal(await books.count(), 0);
+  assert.equal(await page.locator('.chip[data-key="folder_id"]').count(), 1);
+  await page.locator('.chip[data-key="source_id"]').click();
+  await north.waitFor();
+  await south.waitFor();
+
+  await drawerToggle(page).click();
+  await page.locator(".sidebar").getByRole("button", { name: "Юг", exact: true }).click();
+  await north.waitFor({ state: "detached" });
+  await south.waitFor();
+  await drawerToggle(page).click();
+  await page.getByRole("button", { name: "Управление источниками", exact: true }).click();
+  await page.locator(".source-card").filter({ hasText: "Архив" })
+    .getByRole("button", { name: "Действия с источником", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Индексы INPX", exact: true }).click();
+  const indexes = page.getByRole("dialog", { name: "Индексы INPX", exact: true });
+  await indexes.locator('textarea[name="inpx_folders"]').fill("Север");
+  await indexes.getByRole("button", { name: "Сохранить папки", exact: true }).click();
+  await indexes.getByRole("group", { name: "Север", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  await unavailable.waitFor({ timeout: 3500 });
+  assert.equal(await books.count(), 0);
+});
+
 test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const folder = join(temp, "Папка INPX");
@@ -2464,7 +2560,8 @@ test("browser-inpx-owner Владелец включает, исправляет
   await runCLI("python3", ["-c", `import base64, sys, zipfile
 for filename in sys.argv[1:]:
     with zipfile.ZipFile(filename, "w") as archive:
-        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQ4cAAAAASUVORK5CYII="))`,
+        archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XQ4cAAAAASUVORK5CYII="))
+        archive.writestr("ComicInfo.xml", "<ComicInfo><Title>Встроенный выпуск</Title><Series>Обсерватория</Series><Number>27</Number></ComicInfo>")`,
     ...separateFolders.map((name, i) => join(folder, name, issues[i]))]);
   const response = await page.request.post(new URL("/api/v1/sources", page.url()).href, {
     headers: { "X-LibreShelf-Client": "test" },
@@ -2534,7 +2631,36 @@ for filename in sys.argv[1:]:
   await saveFolders.click();
   const group = dialog.getByRole("group", { name: separateFolders[1], exact: true });
   await group.waitFor();
+  const extract = group.getByRole("button", { name: "Извлечь встроенные сведения", exact: true });
+  await group.getByText("Папка доступна", { exact: true }).waitFor();
+  await group.getByText("В каталоге · 1", { exact: true }).waitFor();
+  await group.getByText("К извлечению · 1", { exact: true }).waitFor();
   const publications = await waitForIndexes("ready", separateFolders);
+  const destination = publications.find((publication) => publication.path === separateFolders[1]);
+  // Маленькая задача может завершиться до первого ответа диалога, поэтому показываем её активной один раз.
+  await page.route("**/api/v1/sources/folder-inpx/inpx?counts=all", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    const selected = view.folders.find((entry) => entry.id === destination.id);
+    selected.metadata_job.state = "running";
+    selected.catalog.needs_metadata = 1;
+    await route.fulfill({ response, json: view });
+  }, { times: 1 });
+  const refreshed = page.waitForResponse((response) => response.url() === statusURL + "?counts=" + destination.id);
+  const jobDraft = separateFolders.join("\n") + "\nНе сохранено";
+  await foldersField.fill(jobDraft);
+  await extract.click();
+  await refreshed;
+  await group.locator(".job").getByText("Готово", { exact: true }).waitFor();
+  await group.getByText("К извлечению · 0", { exact: true }).waitFor();
+  assert.equal(await extract.isDisabled(), true);
+  assert.equal(await foldersField.inputValue(), jobDraft);
+  await foldersField.fill(separateFolders.join("\n"));
+  assert.equal(await group.locator(".job").getByText("1 / 1", { exact: true }).count(), 1);
+  const untouchedFolder = dialog.getByRole("group", { name: separateFolders[0], exact: true });
+  assert.equal(await untouchedFolder.locator(".job").count(), 0);
+  await untouchedFolder.getByText("К извлечению · 1", { exact: true }).waitFor();
+  await waitForIndexes("ready", separateFolders);
   await disable.click();
   await enable.waitFor();
   assert.equal(await foldersField.inputValue(), separateFolders.join("\n"));
@@ -2543,7 +2669,6 @@ for filename in sys.argv[1:]:
     page.waitForEvent("download"),
     group.getByRole("button", { name: "Скачать индекс комиксов · " + separateFolders[1], exact: true }).click(),
   ]);
-  const destination = publications.find((publication) => publication.path === separateFolders[1]);
   assert.equal(new URL(folderDownload.url()).searchParams.get("folder"), destination.id);
   const branchIndex = join(temp, "subfolder-comics.inpx"), branchCatalog = join(temp, "subfolder-roundtrip");
   await writeFile(branchIndex, await readFile(await folderDownload.path()));
@@ -2551,6 +2676,8 @@ for filename in sys.argv[1:]:
   const branchRows = JSON.parse((await runCLI(binary, ["list", "--data", branchCatalog])).stdout).items;
   assert.equal(branchRows.length, 1);
   assert.equal(branchRows[0].location.path, join(folder, separateFolders[1], issues[1]));
+  assert.equal(branchRows[0].metadata.title, "Встроенный выпуск");
+  assert.equal(branchRows[0].metadata.series_number, "27");
 
   await enable.click();
   await disable.waitFor();

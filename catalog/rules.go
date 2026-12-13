@@ -55,6 +55,9 @@ func ValidateCollectionQuery(raw string) error {
 	if err != nil {
 		return fmt.Errorf("условия коллекции: %w", err)
 	}
+	if values.Has("folder_id") {
+		return errors.New("выбранную подпапку пока нельзя сохранить в условиях коллекции")
+	}
 	if !values.Has("rules") && len(raw) > legacyShelfLength {
 		return errors.New("условия коллекции слишком длинные")
 	}

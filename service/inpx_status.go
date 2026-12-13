@@ -10,6 +10,7 @@ import (
 
 	"libreshelf/catalog"
 	"libreshelf/config"
+	"libreshelf/jobs"
 	"libreshelf/source"
 )
 
@@ -17,12 +18,22 @@ type SourceINPXView struct {
 	MaintainINPX bool               `json:"maintain_inpx"`
 	Items        []INPXStatus       `json:"items"`
 	Folders      []FolderINPXStatus `json:"folders"`
+	ScanJob      *jobs.Snapshot     `json:"scan_job,omitempty"`
 }
 
 type FolderINPXStatus struct {
-	ID    string       `json:"id"`
-	Path  string       `json:"path"`
-	Items []INPXStatus `json:"items"`
+	ID          string             `json:"id"`
+	Path        string             `json:"path"`
+	Label       string             `json:"label"`
+	Items       []INPXStatus       `json:"items"`
+	MetadataJob *jobs.Snapshot     `json:"metadata_job,omitempty"`
+	Catalog     *FolderINPXCatalog `json:"catalog,omitempty"`
+}
+
+type FolderINPXCatalog struct {
+	Available     bool  `json:"available"`
+	Indexed       int64 `json:"indexed"`
+	NeedsMetadata int64 `json:"needs_metadata"`
 }
 
 type INPXStatus struct {
@@ -33,6 +44,11 @@ type INPXStatus struct {
 
 // SourceINPXStatus сообщает о последней исправной публикации и её соответствии каталогу.
 func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, error) {
+	return a.SourceINPXStatusWithCounts(ctx, id, "")
+}
+
+// SourceINPXStatusWithCounts дополняет статус всех папок или одной выбранной папки.
+func (a *App) SourceINPXStatusWithCounts(ctx context.Context, id, counts string) (SourceINPXView, error) {
 	def, err := a.sharedINPXSource(ctx, id)
 	if err != nil {
 		return SourceINPXView{}, err
@@ -84,7 +100,9 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 		return a.openMaintainedINPX(ctx, id, kind)
 	})
 	folders := make([]FolderINPXStatus, 0, len(def.INPXFolders))
-	for _, folder := range def.INPXFolders {
+	labels := source.INPXFolderLabels(def.INPXFolders)
+	countsFound := counts == "" || counts == "all"
+	for i, folder := range def.INPXFolders {
 		folderResult, checked := check.folders[folder]
 		if check.result == "offline" {
 			folderResult = "offline"
@@ -93,9 +111,30 @@ func (a *App) SourceINPXStatus(ctx context.Context, id string) (SourceINPXView, 
 		items := status(folderRoot, def.Enabled && def.Recursive, checked, true, folderResult, func(kind string) (*os.File, error) {
 			return a.openFolderINPX(ctx, def, folder, kind)
 		})
-		folders = append(folders, FolderINPXStatus{ID: source.StableKey(folder), Path: folder, Items: items})
+		folderID := source.StableKey(folder)
+		entry := FolderINPXStatus{ID: folderID, Path: folder, Label: labels[i], Items: items,
+			MetadataJob: a.folderMetadataJob(folderINPXIndexKey(def.ID, folderRoot))}
+		if counts == "all" || counts == folderID {
+			countsFound = true
+			indexed, needsMetadata, err := a.Catalog.FolderEnrichmentCounts(ctx, def.ID, folder, folderRoot)
+			if err != nil {
+				return SourceINPXView{}, err
+			}
+			_, folderErr := folderINPXRoot(ctx, def, folder, false)
+			entry.Catalog = &FolderINPXCatalog{Available: folderErr == nil, Indexed: indexed, NeedsMetadata: needsMetadata}
+		}
+		folders = append(folders, entry)
 	}
-	return SourceINPXView{MaintainINPX: def.MaintainINPX, Items: items, Folders: folders}, nil
+	if !countsFound {
+		return SourceINPXView{}, os.ErrNotExist
+	}
+	view := SourceINPXView{MaintainINPX: def.MaintainINPX, Items: items, Folders: folders}
+	a.scanMu.Lock()
+	if job, active := a.activeSourceScan(id); active {
+		view.ScanJob = &job
+	}
+	a.scanMu.Unlock()
+	return view, nil
 }
 
 var ErrINPXSourceFolder = errors.New("для обновляемого INPX нужна локальная папка")
@@ -180,7 +219,7 @@ func (a *App) OpenSourceINPX(ctx context.Context, id, kind string) (*os.File, er
 
 // OpenSourceFolderINPX скачивает последнюю публикацию настроенной вложенной папки.
 func (a *App) OpenSourceFolderINPX(ctx context.Context, id, folderID, kind string) (*os.File, error) {
-	def, err := a.sharedINPXSource(ctx, id)
+	def, folder, err := a.sourceINPXFolder(ctx, id, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -188,22 +227,29 @@ func (a *App) OpenSourceFolderINPX(ctx context.Context, id, folderID, kind strin
 	if err != nil {
 		return nil, err
 	}
-	for _, folder := range def.INPXFolders {
-		if source.StableKey(folder) != folderID {
-			continue
-		}
-		file, err := a.openFolderINPX(ctx, def, folder, kind)
-		if err != nil {
-			return nil, err
-		}
-		folderRoot := filepath.Join(root, filepath.FromSlash(folder))
-		if published, ok := readINPXPublication(file); ok && published.rootKey == inpxPublicationRootKey(folderRoot) {
-			return file, nil
-		}
-		_ = file.Close()
-		break
+	file, err := a.openFolderINPX(ctx, def, folder, kind)
+	if err != nil {
+		return nil, err
 	}
+	folderRoot := filepath.Join(root, filepath.FromSlash(folder))
+	if published, ok := readINPXPublication(file); ok && published.rootKey == inpxPublicationRootKey(folderRoot) {
+		return file, nil
+	}
+	_ = file.Close()
 	return nil, os.ErrNotExist
+}
+
+func (a *App) sourceINPXFolder(ctx context.Context, id, folderID string) (source.Definition, string, error) {
+	def, err := a.sharedINPXSource(ctx, id)
+	if err != nil {
+		return def, "", err
+	}
+	for _, folder := range def.INPXFolders {
+		if source.StableKey(folder) == folderID {
+			return def, folder, nil
+		}
+	}
+	return def, "", os.ErrNotExist
 }
 
 func (a *App) sharedINPXSource(ctx context.Context, id string) (source.Definition, error) {

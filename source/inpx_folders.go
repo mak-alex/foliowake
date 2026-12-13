@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -32,4 +34,28 @@ func ValidateINPXFolders(folders []string) error {
 		seen[folder] = true
 	}
 	return nil
+}
+
+// INPXFolderLabels различает одноимённые папки, не раскрывая родительские пути.
+func INPXFolderLabels(folders []string) []string {
+	labels := make([]string, len(folders))
+	used := make(map[string]int, len(folders))
+	for i, folder := range folders {
+		labels[i] = path.Base(folder)
+		used[labels[i]]++
+	}
+	for i, label := range labels {
+		if used[label] < 2 {
+			continue
+		}
+		for suffix := 1; ; suffix++ {
+			candidate := label + " (" + strconv.Itoa(suffix) + ")"
+			if used[candidate] == 0 {
+				labels[i] = candidate
+				used[candidate] = 1
+				break
+			}
+		}
+	}
+	return labels
 }

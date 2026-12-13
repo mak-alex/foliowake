@@ -64,6 +64,8 @@ type App struct {
 	activeScans       map[string]string
 	enrichMu          sync.Mutex
 	activeEnrich      string
+	enrichFolder      string
+	folderEnrichJobs  map[string]string
 	enrichWorkers     int
 	archiveForeground atomic.Pointer[time.Time]
 	healthMu          sync.RWMutex

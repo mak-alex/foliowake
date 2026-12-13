@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 
+	"libreshelf/jobs"
 	"libreshelf/service"
 	"libreshelf/source"
 )
@@ -14,11 +15,36 @@ const (
 	sourceINPXRoute         = "GET /api/v1/sources/{id}/inpx"
 	sourceINPXSettingRoute  = "PUT /api/v1/sources/{id}/inpx"
 	sourceINPXDownloadRoute = "GET /api/v1/sources/{id}/inpx/{kind}"
+	sourceINPXEnrichRoute   = "POST /api/v1/sources/{id}/inpx/folders/{folder}/enrich"
+	sourceINPXCancelRoute   = "DELETE /api/v1/sources/{id}/inpx/folders/{folder}/enrich"
 )
 
 func (h *handler) canManageLocalSource(r *http.Request) bool {
 	identity := requestCredentials(r)
 	return identity.owner && (r.TLS != nil || !h.mobile && identity.secure)
+}
+
+func (h *handler) enrichSourceFolder(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSourceINPX(w, r) {
+		return
+	}
+	var job jobs.Snapshot
+	var err error
+	if r.Method == http.MethodDelete {
+		job, err = h.app.CancelSourceFolderEnrichment(r.Context(), r.PathValue("id"), r.PathValue("folder"), r.URL.Query().Get("job_id"))
+	} else {
+		job, err = h.app.EnrichSourceFolder(r.Context(), r.PathValue("id"), r.PathValue("folder"))
+	}
+	switch {
+	case err == nil:
+		respond(w, job)
+	case errors.Is(err, os.ErrNotExist):
+		http.NotFound(w, r)
+	case errors.Is(err, service.ErrFolderEnrichBusy):
+		authError(w, http.StatusConflict, "folder_enrich_busy", err)
+	default:
+		authError(w, http.StatusServiceUnavailable, "folder_enrich_unavailable", errors.New("не удалось изменить задачу для этой подпапки"))
+	}
 }
 
 func (h *handler) requireSourceINPX(w http.ResponseWriter, r *http.Request) bool {
@@ -33,7 +59,7 @@ func (h *handler) sourceINPX(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSourceINPX(w, r) {
 		return
 	}
-	view, err := h.app.SourceINPXStatus(r.Context(), r.PathValue("id"))
+	view, err := h.app.SourceINPXStatusWithCounts(r.Context(), r.PathValue("id"), r.URL.Query().Get("counts"))
 	if errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
 		return

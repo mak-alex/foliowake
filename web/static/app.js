@@ -168,7 +168,7 @@ const viewAvailable = (view) => S.lanReader ? view === "library" || view === "re
   : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
-  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases",
+  "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
   "favorite", "highlight", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
 ]);
@@ -1641,6 +1641,7 @@ function sidebarFacetStatus() {
   if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device"));
   return "";
 }
+const sourceFolders = (source) => androidClient ? [] : source?.folders || [];
 function sidebar() {
   const online = serverVisible();
   const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
@@ -1658,7 +1659,8 @@ function sidebar() {
     .slice(0, 5)
     .map(
       (s) =>
-        `<button class="navitem ${S.filter.source_id === s.id ? "active" : ""}" data-action="${s.kind === "opds" ? "browse-opds" : "filter-source"}" data-id="${esc(s.id)}" ${s.unavailable ? "disabled" : ""}>${icon(s.kind === "opds" ? "globe" : "folder")}<span class="truncate">${esc(s.name)}</span></button>`,
+        `<button class="navitem ${S.filter.source_id === s.id && !S.filter.folder_id ? "active" : ""}" data-action="${s.kind === "opds" ? "browse-opds" : "filter-source"}" data-id="${esc(s.id)}" ${s.unavailable ? "disabled" : ""}>${icon(s.kind === "opds" ? "globe" : "folder")}<span class="truncate">${esc(s.name)}</span></button>` +
+        sourceFolders(s).map((folder) => `<button class="navitem source-folder ${S.filter.source_id === s.id && S.filter.folder_id === folder.id ? "active" : ""}" data-action="filter-source" data-id="${esc(s.id)}" data-folder="${esc(folder.id)}">${icon("folder")}<span class="truncate">${esc(folder.label)}</span></button>`).join(""),
     )
     .join(
       "",
@@ -1679,11 +1681,13 @@ function activeChips() {
         `<button class="chip" data-action="remove-filter" data-key="${k}" data-value="${esc(v)}"><span>${esc(facetLabel(k, f || { value: v }))}</span>${icon("close")}</button>`,
       );
     }
-  for (const k of ["source_id", "collection_id", "availability", "author", "series"])
+  for (const k of ["source_id", "folder_id", "collection_id", "availability", "author", "series"])
     if (S.filter[k]) {
       let label = S.filter[k];
       if (k === "source_id")
         label = S.sources.find((x) => x.id === label)?.name || label;
+      if (k === "folder_id")
+        label = sourceFolders(S.sources.find((x) => x.id === S.filter.source_id)).find((folder) => folder.id === label)?.label || tr("Подпапка", "Subfolder");
       if (k === "collection_id")
         label = S.collections.find((x) => x.id === label)?.name || label;
       if (k === "availability")
@@ -1739,7 +1743,7 @@ function libraryHTML(keepCatalog = false) {
       ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
     </div>
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
-      <div class="catalog-filter-actions">${S.filter.rules ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
+      <div class="catalog-filter-actions">${S.filter.rules && !S.filter.folder_id ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
       <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
     ${androidClient ? '<div id="connection-state"></div>' : ""}
     <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidCatalogGrouped() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
@@ -2498,14 +2502,23 @@ async function loadBooks({ reset = false, background = false, interactive = fals
   } catch (e) {
     if (e.name === "AbortError" || !isCurrent()) return;
     S.loading = false;
-    if (catalogPageKey === catalogScope(filter)) {
+    const folderUnavailable = S.filter.folder_id && e.status === 404;
+    if (folderUnavailable) {
+      S.books = [];
+      S.total = 0;
+      S.selected = null;
+      S.selectedIDs.clear();
+      catalogPageKey = "";
+    } else if (catalogPageKey === catalogScope(filter)) {
       if (S.view === "library" && !background) render({ keepScroll: true });
       if (S.view === "library" && interactive)
         toast(tr("Каталог не обновился. Показан последний загруженный список.", "Could not refresh the catalog. Showing the last loaded page."), "error");
       return;
     }
     catalogDirty = true;
-    S.error = e.message;
+    S.error = folderUnavailable
+      ? tr("Папка больше недоступна. Снимите фильтр или выберите другую папку.", "This folder is no longer available. Clear the filter or choose another folder.")
+      : e.message;
     emptyCatalogFilter = "";
     searchLibraryOPDS();
     if (S.view === "library") render({ keepScroll: background });
@@ -4113,7 +4126,7 @@ function updateSourceSection(id, html) {
   section.innerHTML = html;
   if (focused && !focused.isConnected) focusRestore({ element: focused, id: focused.id });
 }
-function jobHTML(j) {
+function jobHTML(j, controls = !S.mobileAccess) {
   const labels = {
     queued: tr("В очереди", "Queued"),
     running: tr("Выполняется", "Running"),
@@ -4125,10 +4138,10 @@ function jobHTML(j) {
   const active = ["queued", "running", "paused"].includes(j.state),
     pct =
       j.total > 0 ? Math.round(clamp(j.processed / j.total, 0, 1) * 100) : 0;
-  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && !S.mobileAccess ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume") : tr("Пауза", "Pause"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
+  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume") : tr("Пауза", "Pause"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
 }
 function jobsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read."), btn("refresh-jobs", tr("Обновить", "Refresh"), "refresh") + btn("navigate", tr("Источники", "Sources"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map(jobHTML).join("") : noData("check", tr("Всё спокойно", "All caught up"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources"), "refresh", "primary"))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read."), btn("refresh-jobs", tr("Обновить", "Refresh"), "refresh") + btn("navigate", tr("Источники", "Sources"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map((job) => jobHTML(job)).join("") : noData("check", tr("Всё спокойно", "All caught up"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources"), "refresh", "primary"))}</div></section>`;
 }
 // Появление обложек не блокирует каталог; опрашиваются только видимые базовые записи.
 let lastCoverRefresh = 0,
@@ -4224,6 +4237,7 @@ async function loadJobs() {
   const beforeProgress = scanProgress(previousJobs);
   const previous = new Map(previousJobs.map((job) => [job.id, job.state]));
   S.jobs = result.items || [];
+  refreshINPXJobCards(previousJobs);
   const currentProgress = scanProgress(S.jobs);
   if (S.view === "jobs") render();
   else {
@@ -8304,18 +8318,25 @@ async function filterForm(returnFocus) {
   const group = (key, title, items) =>
     `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
   const hiddenCopies = androidClient || S.lanReader ? "" : `<label class="check"><input type="checkbox" name="hidden_copies" ${S.filter.hidden_copies ? "checked" : ""}><span>${esc(tr("Скрытые копии", "Hidden copies"))}</span></label>`;
+  const sourceOptions = S.sources.map((source) =>
+    option(source.id, source.name, S.filter.folder_id ? "" : S.filter.source_id) + sourceFolders(source).map((folder) =>
+      `<option value="${esc(JSON.stringify([source.id, folder.id]))}" data-parent="${esc(source.id)}" data-folder="${esc(folder.id)}" ${S.filter.source_id === source.id && S.filter.folder_id === folder.id ? "selected" : ""}>${esc(`${source.name} / ${folder.label}`)}</option>`
+    ).join("")).join("");
   showModal(
     tr("Найдите именно свою книгу", "Find exactly your book"),
     tr(
       "Значения внутри группы объединяются «ИЛИ», разные группы — «И».",
       "Values within a group use OR; different groups use AND.",
     ),
-    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${S.sources.map((s) => option(s.id, s.name, S.filter.source_id)).join("")}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label>${hiddenCopies}</div>`,
-    (data) => {
+    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages"), S.facets.languages)}${group("format", tr("Форматы", "Formats"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source"), `<select name="source_id" aria-label="${esc(tr("Источник", "Source"))}">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${sourceOptions}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label>${hiddenCopies}</div>`,
+    (data, form) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
       for (const k of ["status", "availability", "source_id", "collection_id"])
         S.filter[k] = String(data.get(k) || "");
+      const selected = form.elements.source_id.selectedOptions[0];
+      S.filter.folder_id = selected?.dataset.folder || "";
+      if (selected?.dataset.parent) S.filter.source_id = selected.dataset.parent;
       S.filter.favorite = data.has("favorite") ? true : "";
       S.filter.include_deleted = data.has("include_deleted");
       S.filter.hidden_copies = data.has("hidden_copies");
@@ -8334,6 +8355,11 @@ async function filterForm(returnFocus) {
       ),
     },
   );
+  const sourceSelect = document.getElementById("modal-form").elements.source_id;
+  const hint = sourceSelect.form.querySelector(".modal-hint");
+  const updateHint = () => { hint.hidden = !!sourceSelect.selectedOptions[0]?.dataset.folder; };
+  sourceSelect.addEventListener("change", updateHint);
+  updateHint();
 }
 
 function advancedFilterForm(returnFocus) {
@@ -8828,7 +8854,7 @@ function catalogActions(anchor) {
     ...(viewAvailable("text-search") ? [{ action: "navigate", icon: "file", label: viewLabel("text-search"), attrs: 'data-view="text-search"' }] : []),
     { action: "reset-filters", icon: "close", label: tr("Сбросить фильтры", "Reset filters") },
   );
-  if (S.filter.rules)
+  if (S.filter.rules && !S.filter.folder_id)
     items.push({ action: "save-search", icon: "collections", label: tr("Сохранить условие как полку", "Save rule as a shelf") });
   if (onReadingList())
     items.push({ action: "clear-reading-list", icon: "close", label: tr("Очистить список «Читаю»", "Clear reading list") });
@@ -8932,7 +8958,7 @@ function bookMenu(id, anchor) {
   );
 }
 async function withSourceINPXControls(form, action) {
-  const controls = form?.querySelectorAll(':is([data-action="source-inpx"], [data-action="source-inpx-setting"], [type="submit"]):enabled') || [];
+  const controls = form?.querySelectorAll(':is([data-action="source-inpx"], [data-action="source-inpx-setting"], [data-action="enrich-inpx-folder"], [data-action="cancel-inpx-enrichment"], [type="submit"]):enabled') || [];
   for (const button of controls) button.disabled = true;
   try {
     return await action();
@@ -8940,12 +8966,86 @@ async function withSourceINPXControls(form, action) {
     for (const button of controls) button.disabled = false;
   }
 }
+
+const inpxJobActive = (job) => job && ["queued", "running", "paused"].includes(job.state);
+
+function inpxFolderCountsHTML(counts) {
+  if (!counts) return "";
+  const available = counts.available ? tr("Папка доступна", "Folder available") : tr("Папка недоступна", "Folder unavailable");
+  const indexed = tr("В каталоге", "In catalog");
+  const needsMetadata = tr("К извлечению", "Ready for extraction");
+  return `<span>${esc(available)}</span> · <span>${esc(indexed)} · ${n(counts.indexed)}</span>${
+    counts.available ? ` · <span>${esc(needsMetadata)} · ${n(counts.needs_metadata)}</span>` : ""
+  }`;
+}
+
+function canExtractINPXFolder(source, folder, scanning) {
+  return source?.enabled && source.recursive && !scanning && (folder.catalog
+    ? folder.catalog.available && folder.catalog.needs_metadata > 0
+    : folder.items.some((item) => item.state !== "offline"));
+}
+
+function inpxMetadataTaskHTML(job, source, folder, disabled) {
+  const card = job ? jobHTML(job, false) : "";
+  if (!folder) return card;
+  const attrs = `data-id="${esc(source)}" data-folder="${esc(folder)}"`;
+  return card + (inpxJobActive(job)
+    ? btn("cancel-inpx-enrichment", tr("Отменить извлечение", "Cancel extraction"), "close", "small outline", `${attrs} data-job="${esc(job.id)}"`)
+    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata"), "refresh", "small outline", `${attrs}${disabled ? " disabled" : ""}`));
+}
+
+async function refreshINPXFolderCounts(card) {
+  const { source: id, folder } = card.dataset;
+  const form = card.closest("form");
+  const path = `/sources/${encodeURIComponent(id)}/inpx?counts=${encodeURIComponent(folder || "all")}`;
+  let status;
+  try {
+    status = await api(path);
+  } catch {
+    return;
+  }
+  if (!card.isConnected || !form?.isConnected) return;
+  const source = S.sources.find((item) => item.id === id);
+  for (const item of status.folders || []) {
+    if (!item.catalog || (folder && item.id !== folder)) continue;
+    const group = form.querySelector(`[data-inpx-folder="${CSS.escape(item.id)}"]`);
+    if (!group) continue;
+    group.querySelector("[data-inpx-counts]").innerHTML = inpxFolderCountsHTML(item.catalog);
+    const task = group.querySelector("[data-inpx-task]");
+    task.dataset.extractDisabled = String(!canExtractINPXFolder(source, item, status.scan_job));
+    const button = task.querySelector('[data-action="enrich-inpx-folder"]');
+    if (button) button.disabled = task.dataset.extractDisabled === "true";
+  }
+}
+
+function refreshINPXJobCards(previous) {
+  for (const card of layer.querySelectorAll("[data-inpx-job]")) {
+    const job = S.jobs.find((item) => item.id === card.dataset.inpxJob);
+    const before = previous.find((item) => item.id === card.dataset.inpxJob);
+    const wasActive = card.dataset.inpxActive === "true";
+    const active = Boolean(inpxJobActive(job));
+    if (job && (wasActive !== active || JSON.stringify(job) !== JSON.stringify(before))) {
+      card.dataset.inpxActive = String(active);
+      if (wasActive && !active && card.dataset.folder) card.dataset.extractDisabled = "true";
+      const focused = card.contains(document.activeElement);
+      card.innerHTML = inpxMetadataTaskHTML(job, card.dataset.source, card.dataset.folder, card.dataset.extractDisabled === "true");
+      if (focused) card.querySelector("button")?.focus({ preventScroll: true });
+      if (wasActive && !active) void refreshINPXFolderCounts(card);
+    }
+  }
+}
+
 async function showSourceINPX(id, previousForm, keepDraft = true) {
   const source = S.sources.find((source) => source.id === id);
   if (!source?.inpx_access) return;
   const path = `/sources/${encodeURIComponent(id)}/inpx`;
-  const { items, maintain_inpx, folders } = await api(path);
+  const { items, maintain_inpx, folders, scan_job } = await api(path + "?counts=all");
   if (previousForm && !previousForm.isConnected) return;
+  if (source.enabled && source.recursive && folders?.every(({ label }) => typeof label === "string")) {
+    source.folders = folders.map(({ id, label }) => ({ id, label }));
+    if (S.filter.source_id === id && S.filter.folder_id && !source.folders.some((folder) => folder.id === S.filter.folder_id))
+      catalogDirty = true;
+  }
   const previousField = previousForm?.elements.inpx_folders;
   const canEditFolders = Array.isArray(folders);
   const draft = canEditFolders && keepDraft && previousField && previousField.value !== previousField.defaultValue ? previousField.value : undefined;
@@ -8965,7 +9065,15 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
       ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(S.config.appearance.language))}</small>` : ""}</div>
       ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
   }).join("");
-  const grouped = (folders || []).map((folder) => `<div class="stack" role="group" aria-label="${esc(folder.path)}"><strong>${esc(folder.path)}</strong>${indexRows(folder.items, folder)}</div>`).join("");
+  const grouped = (folders || []).map((folder) => {
+    const disabled = !canExtractINPXFolder(source, folder, scan_job);
+    const job = folder.metadata_job;
+    return `<div class="stack" role="group" aria-label="${esc(folder.path)}" data-inpx-folder="${esc(folder.id)}"><strong>${esc(folder.path)}</strong>
+      <small class="muted" data-inpx-counts aria-live="polite">${inpxFolderCountsHTML(folder.catalog)}</small>
+      <div data-inpx-task data-source="${esc(id)}" data-folder="${esc(folder.id)}" data-extract-disabled="${disabled}"
+        ${job ? `data-inpx-job="${esc(job.id)}" data-inpx-active="${Boolean(inpxJobActive(job))}"` : ""}>${inpxMetadataTaskHTML(job, id, folder.id, disabled)}</div>
+      ${indexRows(folder.items, folder)}</div>`;
+  }).join("");
   const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders"))}</summary>
     ${field(tr("Папки для отдельных индексов", "Folders for separate indexes"),
       `<textarea name="inpx_folders" rows="3" spellcheck="false">${esc(folders.map((folder) => folder.path).join("\n"))}</textarea>`,
@@ -8973,6 +9081,7 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
     </details>` : "";
   showModal(tr("Индексы INPX", "INPX indexes"), source.name,
     `<div class="stack">
+      ${scan_job ? `<div data-inpx-job="${esc(scan_job.id)}" data-inpx-active="true" data-source="${esc(id)}">${jobHTML(scan_job, false)}</div>` : ""}
       <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source"))}">
         ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source"))}</strong>` : ""}
         ${indexRows(items)}
@@ -9133,11 +9242,11 @@ function commandPalette() {
       icon: "collections",
       action: "new-collection",
     },
-    {
+    ...(!S.filter.folder_id ? [{
       label: tr("Сохранить поиск в коллекцию", "Save search as collection"),
       icon: "filter",
       action: "save-search",
-    },
+    }] : []),
     {
       label: tr("Горячие клавиши", "Keyboard shortcuts"),
       icon: "key",
@@ -9521,6 +9630,7 @@ async function action(name, el, event) {
       delete S.filter.status;
       delete S.filter.favorite;
       delete S.filter.source_id;
+      delete S.filter.folder_id;
       delete S.filter.collection_id;
       delete S.filter.availability;
       S.filter.sort = "added";
@@ -9533,11 +9643,15 @@ async function action(name, el, event) {
       }
       if (S.sidebar) setSidebar(false, true);
       return applyCatalogFilter();
-    case "filter-source":
-      S.filter.source_id = S.filter.source_id === id ? "" : id;
+    case "filter-source": {
+      const folder = el.dataset.folder || "";
+      const selected = S.filter.source_id === id && (S.filter.folder_id || "") === folder;
+      S.filter.source_id = selected ? "" : id;
+      S.filter.folder_id = selected ? "" : folder;
       S.librarySection = "all";
       if (S.sidebar) setSidebar(false, true);
       return applyCatalogFilter();
+    }
     case "show-source-books":
       closeModal();
       return showSourceBooks(id);
@@ -9546,6 +9660,7 @@ async function action(name, el, event) {
       if (["language", "format", "genre"].includes(k))
         S.filter[k] = (S.filter[k] || []).filter((v) => v !== el.dataset.value);
       else delete S.filter[k];
+      if (k === "source_id") delete S.filter.folder_id;
       if (k === "series") {
         delete S.filter.series_group;
         delete S.filter.series_author;
@@ -9765,6 +9880,17 @@ async function action(name, el, event) {
         return showSourceINPX(id, el.form);
       });
     }
+    case "enrich-inpx-folder":
+    case "cancel-inpx-enrichment": {
+      if (!S.sources.find((source) => source.id === id)?.inpx_access) return;
+      const path = `/sources/${encodeURIComponent(id)}/inpx/folders/${encodeURIComponent(el.dataset.folder)}/enrich`;
+      const form = el.form;
+      return withSourceINPXControls(form, async () => {
+        if (name === "cancel-inpx-enrichment") await api(`${path}?job_id=${encodeURIComponent(el.dataset.job)}`, { method: "DELETE" });
+        else await api(path, { method: "POST", body: {} });
+        await showSourceINPX(id, form);
+      });
+    }
     case "download-inpx": {
       const kind = el.dataset.kind;
       if (kind !== "books" && kind !== "comics") return;
@@ -9835,6 +9961,7 @@ async function action(name, el, event) {
     case "edit-collection":
       return collectionForm(S.collections.find((c) => c.id === id));
     case "save-search":
+      if (S.filter.folder_id) return;
       return collectionForm({ query: queryString(S.filter, false) });
     case "open-collection":
       return openSavedCollection(S.collections.find((c) => c.id === id));

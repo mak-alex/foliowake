@@ -157,6 +157,8 @@ func TestSharedINPXStatusAndDownloadRemainOwnerOnly(t *testing.T) {
 		{http.MethodGet, path, ""},
 		{http.MethodGet, path + "/books", ""},
 		{http.MethodPut, path, enable},
+		{http.MethodPost, path + "/folders/synthetic/enrich", "{}"},
+		{http.MethodDelete, path + "/folders/synthetic/enrich?job_id=synthetic", ""},
 		{http.MethodPut, aliasPath, aliasPayload},
 		{http.MethodPost, aliasPath + "/scan", "{}"},
 		{http.MethodPatch, metadataPath, `{"title":"Чужое изменение"}`},
