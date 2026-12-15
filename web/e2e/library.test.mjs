@@ -96,6 +96,7 @@ test("browser-startup-locales Начальный экран и повторно�
     const [locale, language, opening, loading, failure, retry, details] = scenario;
     const context = await browser.newContext({ locale, viewport: { width: 320, height: 720 } });
     const page = await context.newPage();
+    if (language === "kk") await page.addInitScript(() => { Object.hasOwn = undefined; });
     const finish = Promise.withResolvers();
     let first = true;
     try {

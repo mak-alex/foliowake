@@ -36,24 +36,24 @@ export const startupText = {
 
 const preferenceKey = "libreshelf.startupLanguage";
 
-const supported = (language) => Object.hasOwn(startupText, language);
+export const supportsInterfaceLanguage = (language) => Object.prototype.hasOwnProperty.call(startupText, language);
 
 export function interfaceLanguage(preference, preferred = globalThis.navigator?.languages) {
-  if (supported(preference)) return preference;
+  if (supportsInterfaceLanguage(preference)) return preference;
   const languages = preferred?.length ? preferred : [globalThis.navigator?.language || ""];
-  return languages.map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find(supported) || "ru";
+  return languages.map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find(supportsInterfaceLanguage) || "ru";
 }
 
 export function startupLanguage() {
   let saved;
   try { saved = localStorage.getItem(preferenceKey); } catch {}
-  if (supported(saved)) return saved;
+  if (supportsInterfaceLanguage(saved)) return saved;
   return interfaceLanguage(window.foliowakeStartupLanguage);
 }
 
 export function rememberStartupLanguage(language) {
   try {
-    if (supported(language)) localStorage.setItem(preferenceKey, language);
+    if (supportsInterfaceLanguage(language)) localStorage.setItem(preferenceKey, language);
     else localStorage.removeItem(preferenceKey);
   } catch {}
 }

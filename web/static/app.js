@@ -1,4 +1,4 @@
-import { applyDocumentLanguage, interfaceLanguage, rememberStartupLanguage, startupLanguage, startupText } from "./startup.js";
+import { applyDocumentLanguage, interfaceLanguage, rememberStartupLanguage, startupLanguage, startupText, supportsInterfaceLanguage } from "./startup.js";
 import { icon } from "./icons.js";
 import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
@@ -124,7 +124,7 @@ let queryTimer,
 const pageSize = () =>
   Math.round(clamp(S.config.library.page_size || 60, 12, 200));
 const systemLanguage = interfaceLanguage("system");
-const uiLanguage = () => Object.hasOwn(startupText, S.config.appearance.language) ? S.config.appearance.language : systemLanguage;
+const uiLanguage = () => supportsInterfaceLanguage(S.config.appearance.language) ? S.config.appearance.language : systemLanguage;
 const tr = (ru, en, kk = ru) => {
   const language = uiLanguage();
   return language === "en" ? en : language === "kk" ? kk : ru;
