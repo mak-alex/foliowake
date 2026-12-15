@@ -37,9 +37,9 @@ func (s *Store) streamBookFacets(ctx context.Context, out *Facets) (bool, error)
 		return true
 	}
 	var values []string
+	var language, format, source string
+	var raw sql.RawBytes
 	for rows.Next() {
-		var language, format, source string
-		var raw sql.RawBytes
 		if err := rows.Scan(&language, &format, &source, &raw); err != nil {
 			return false, err
 		}
