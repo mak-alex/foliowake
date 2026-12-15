@@ -103,15 +103,15 @@ func (s *readerSession) syncOffline() {
 	}
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
-	if !s.online.Load() || s.nextAliasRefresh.IsZero() && s.comicAliasCursor == "" {
-		s.verifyComicDetails, s.comicAliasCursor = s.pair.origin.Scheme == "https", ""
-		if !s.online.Load() {
-			s.comicProofRetry = comicProofRetry{}
-		}
+	if !s.online.Load() {
+		s.comicAliasCursor = ""
+		s.nextAliasRefresh = time.Time{}
+		s.comicProofRetry = comicProofRetry{}
 	}
 	var comicIDs []string
 	refreshAliases := s.verifyComicDetails || time.Now().After(s.nextAliasRefresh)
 	if refreshAliases {
+		s.verifyComicDetails = s.pair.origin.Scheme == "https"
 		comicIDs = l.comicAliasBatch(s.comicAliasCursor)
 	}
 	series, err := s.probeCatalog(s.ctx, comicIDs)

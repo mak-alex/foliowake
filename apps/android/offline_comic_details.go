@@ -21,6 +21,28 @@ type comicProofRetry struct {
 	next, expires time.Time
 }
 
+type comicProofRejection struct {
+	issue book.ComicIssueDetails
+	until time.Time
+}
+
+func (s *readerSession) rememberComicProofRejection(id string, issue book.ComicIssueDetails) {
+	if s.comicProofRejected == nil {
+		s.comicProofRejected = make(map[string]comicProofRejection)
+	}
+	if _, exists := s.comicProofRejected[id]; !exists && len(s.comicProofRejected) >= 256 {
+		var oldest string
+		var expiry time.Time
+		for key, rejected := range s.comicProofRejected {
+			if oldest == "" || rejected.until.Before(expiry) {
+				oldest, expiry = key, rejected.until
+			}
+		}
+		delete(s.comicProofRejected, oldest)
+	}
+	s.comicProofRejected[id] = comicProofRejection{issue: issue, until: time.Now().Add(10 * time.Minute)}
+}
+
 func (s *readerSession) verifyOneComic(ids []string, details map[string]book.ComicIssueDetails) (int, bool) {
 	for i, id := range ids {
 		issue, hasIssue := details[id]
@@ -32,6 +54,9 @@ func (s *readerSession) verifyOneComic(ids []string, details map[string]book.Com
 		metadata := saved.Record.Metadata
 		if fillComicDetails(&metadata, issue) {
 			now := time.Now()
+			if rejected := s.comicProofRejected[id]; rejected.issue == issue && now.Before(rejected.until) {
+				continue
+			}
 			if s.comicProofRetry.id != id {
 				s.comicProofRetry = comicProofRetry{id: id, expires: now.Add(40 * time.Second)}
 			}
@@ -45,6 +70,13 @@ func (s *readerSession) verifyOneComic(ids []string, details map[string]book.Com
 				}
 			}
 			s.comicProofRetry = comicProofRetry{}
+			// Старый исходник не требует повторного чтения при каждой проверке сервера.
+			if updated, found := s.local.get(id); found && s.ctx.Err() == nil {
+				m := updated.Record.Metadata
+				if fillComicDetails(&m, issue) {
+					s.rememberComicProofRejection(id, issue)
+				}
+			}
 			return i + 1, false
 		}
 	}

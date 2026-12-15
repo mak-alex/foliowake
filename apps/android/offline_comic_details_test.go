@@ -126,13 +126,11 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.syncOffline()
-	offline.Store(true)
-	s.syncOffline()
-	if s.online.Load() || proofCalls.Load() != 0 {
+	if !s.online.Load() || proofCalls.Load() != 0 {
 		t.Fatal("сведения об идентичности появились без поддержки сервера")
 	}
 	detailsAvailable.Store(true)
-	offline.Store(false)
+	s.nextAliasRefresh = time.Now().Add(-time.Second)
 	s.syncOffline()
 	s.syncOffline()
 	if proofCalls.Load() != 1 || s.comicProofRetry.id != id || s.comicProofRetry.next.IsZero() {
@@ -143,6 +141,11 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 	s.syncOffline()
 	if proofCalls.Load() != 3 {
 		t.Fatalf("ожидались временная ошибка, успешная сверка и отказ для другого исходника: %d", proofCalls.Load())
+	}
+	s.nextAliasRefresh = time.Now().Add(-time.Second)
+	s.syncOffline()
+	if proofCalls.Load() != 3 {
+		t.Fatal("плановая проверка повторила сверку несовпавшего исходника")
 	}
 	s.close()
 	s = open()

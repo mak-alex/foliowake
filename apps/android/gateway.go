@@ -65,6 +65,7 @@ type readerSession struct {
 	nextAliasRefresh   time.Time
 	verifyComicDetails bool
 	comicProofRetry    comicProofRetry
+	comicProofRejected map[string]comicProofRejection
 	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
