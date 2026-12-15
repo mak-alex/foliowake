@@ -67,7 +67,7 @@ func (a *App) SourceINPXStatusWithCounts(ctx context.Context, id, counts string)
 	if check.path != def.Path {
 		check = inpxCheck{}
 	}
-	status := func(root string, enabled, checked, scoped bool, result string, open func(string) (*os.File, error)) []INPXStatus {
+	status := func(root string, revisions catalog.INPXRevisions, enabled, checked, scoped bool, result string, open func(string) (*os.File, error)) []INPXStatus {
 		rootKey := inpxPublicationRootKey(root)
 		items := []INPXStatus{{Kind: "books"}, {Kind: "comics"}}
 		for i, revision := range []int64{revisions.Books, revisions.Comics} {
@@ -96,7 +96,7 @@ func (a *App) SourceINPXStatusWithCounts(ctx context.Context, id, counts string)
 		}
 		return items
 	}
-	items := status(root, def.Enabled && def.MaintainINPX, check.path != "", false, check.result, func(kind string) (*os.File, error) {
+	items := status(root, revisions, def.Enabled && def.MaintainINPX, check.path != "", false, check.result, func(kind string) (*os.File, error) {
 		return a.openMaintainedINPX(ctx, id, kind)
 	})
 	folders := make([]FolderINPXStatus, 0, len(def.INPXFolders))
@@ -108,7 +108,11 @@ func (a *App) SourceINPXStatusWithCounts(ctx context.Context, id, counts string)
 			folderResult = "offline"
 		}
 		folderRoot := filepath.Join(root, filepath.FromSlash(folder))
-		items := status(folderRoot, def.Enabled && def.Recursive, checked, true, folderResult, func(kind string) (*os.File, error) {
+		folderRevisions, err := a.Catalog.INPXFolderRevisions(ctx, id, folder)
+		if err != nil && !catalog.IsNotFound(err) {
+			return SourceINPXView{}, err
+		}
+		items := status(folderRoot, folderRevisions, def.Enabled && def.Recursive, checked && err == nil, true, folderResult, func(kind string) (*os.File, error) {
 			return a.openFolderINPX(ctx, def, folder, kind)
 		})
 		folderID := source.StableKey(folder)

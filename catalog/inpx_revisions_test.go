@@ -131,6 +131,87 @@ func TestINPXRevisionsIsolateImportsAndRollback(t *testing.T) {
 	checkINPXRevisions(t, member, store, "", INPXRevisions{Books: 1, Comics: 1})
 }
 
+func TestINPXFolderRevisionsReconcileAndFollowMoves(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	filename := filepath.Join(root, "catalog.sqlite")
+	store, err := Open(ctx, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	def := source.Definition{ID: "fixture", Kind: "files", Enabled: true, Recursive: true, INPXFolders: []string{"Север", "Север/Серия", "Юг"}}
+	comic := func(key string) source.Entry {
+		return source.Entry{SourceID: def.ID, Key: key, Format: "cbz", Metadata: book.Metadata{Title: "Выпуск"},
+			Location: source.Locator{Archive: filepath.Join(root, "book.zip"), Member: "book.cbz"}}
+	}
+	upsert := func(ctx context.Context, entries ...source.Entry) {
+		t.Helper()
+		if err := store.UpsertBatch(ctx, entries, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncFolders := func() {
+		t.Helper()
+		if err := store.SyncINPXFolderRevisions(ctx, []source.Definition{def}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(folder string, want INPXRevisions) {
+		t.Helper()
+		if got, err := store.INPXFolderRevisions(ctx, def.ID, folder); err != nil || got != want {
+			t.Fatalf("ревизия папки %q: %+v, ожидается %+v, ошибка %v", folder, got, want, err)
+		}
+	}
+	reopen := func() {
+		t.Helper()
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		store, err = Open(ctx, filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	upsert(ctx, comic("file:Север/Серия/one.cbz"))
+	// Начальная регистрация читает сохранённую общую ревизию прежней версии.
+	if _, err := store.db.ExecContext(ctx, `DROP TABLE inpx_export_folder_revisions`); err != nil {
+		t.Fatal(err)
+	}
+	reopen()
+	checkINPXRevisions(t, ctx, store, def.ID, INPXRevisions{Comics: 1})
+	syncFolders()
+	for _, folder := range def.INPXFolders {
+		check(folder, INPXRevisions{Comics: 1})
+	}
+	entry := comic("zip:Север/Серия/two.zip#book.cbz")
+	upsert(ctx, entry, comic("file:Севернее/one.cbz"))
+	check("Север", INPXRevisions{Comics: 2})
+	check("Север/Серия", INPXRevisions{Comics: 2})
+	check("Юг", INPXRevisions{Comics: 1})
+	upsert(WithProfile(ctx, NewID()), comic("file:Север/Серия/private.cbz"))
+	check("Север/Серия", INPXRevisions{Comics: 2})
+	if _, err := store.db.ExecContext(ctx, `UPDATE books SET source_key='file:Юг/two.cbz' WHERE id=?`, ID(def.ID, entry.Key)); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range def.INPXFolders {
+		check(folder, INPXRevisions{Comics: 4})
+	}
+	def.INPXFolders = []string{"Юг"}
+	syncFolders()
+	if _, err := store.INPXFolderRevisions(ctx, def.ID, "Север"); !IsNotFound(err) {
+		t.Fatalf("удалённая папка осталась зарегистрирована: %v", err)
+	}
+	text := comic("file:Север/one.fb2")
+	text.Format = "fb2"
+	upsert(ctx, text)
+	reopen()
+	def.INPXFolders = []string{"Север", "Юг"}
+	syncFolders()
+	check("Север", INPXRevisions{Books: 1, Comics: 4})
+	check("Юг", INPXRevisions{Comics: 4})
+}
+
 func checkINPXRevisions(t *testing.T, ctx context.Context, store *Store, sourceID string, want INPXRevisions) {
 	t.Helper()
 	got, err := store.INPXRevisions(ctx, sourceID)
