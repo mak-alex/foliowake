@@ -3130,6 +3130,23 @@ test("browser-pdf-export Выбранные пометки скачиваютс�
   }
   await panel.getByRole("button", { name: "Заметки", exact: true }).click();
   const action = panel.getByRole("button", { name: "Экспортировать PDF с пометками", exact: true });
+  const viewport = page.viewportSize();
+  for (const width of [1240, 320]) {
+    await page.setViewportSize({ ...viewport, width });
+    if (!(await panel.isVisible())) {
+      await page.getByRole("button", { name: "Закладки и заметки", exact: true }).click();
+    }
+    await action.waitFor();
+    assert.ok(await action.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      const icon = button.querySelector("svg").getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(button.querySelector("span"));
+      return icon.width > 0 && [icon, ...range.getClientRects()].every(({ left, right }) =>
+        left >= bounds.left && right <= bounds.right);
+    }), `Значок и текст экспорта PDF помещаются в кнопку при ширине ${width}px`);
+  }
+  await page.setViewportSize(viewport);
   const dialog = page.getByRole("dialog", { name: "Экспорт PDF с пометками", exact: true });
   const submit = dialog.getByRole("button", { name: "Скачать PDF", exact: true });
   await action.click();
