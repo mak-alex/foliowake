@@ -2261,6 +2261,10 @@ img.cover-arrived {
   max-width: 300px;
   flex: 1;
 }
+.reader-toolbar > .reader-text-notice {
+  margin-inline-end: auto;
+  font-size: 12px;
+}
 .reader-toolbar .reader-mobile-search {
   display: none;
 }
@@ -3980,8 +3984,12 @@ button.toc-item:hover {
   padding: 2px 8px;
   min-height: 49px;
 }
-.touch-reader .reader-mobile-toolbar.search-open {
+.touch-reader .reader-mobile-toolbar:is(.search-open, .has-text-notice) {
   flex-wrap: wrap;
+}
+.reader-mobile-toolbar > .reader-text-notice {
+  flex-basis: 100%;
+  padding: 0 4px 4px;
 }
 .reader-mobile-toolbar > strong {
   flex: 1;
