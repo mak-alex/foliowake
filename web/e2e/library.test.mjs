@@ -9640,6 +9640,68 @@ test("browser-android-local-inspector Карточка скачанной кни
   }
 });
 
+test("browser-android-diagnostics-kazakh Локальный сбой и конфликт синхронизации на казахском", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const id = "ab".repeat(16);
+  const title = "Исходное название книги";
+  let drafts = 0, resolutions = 0;
+  await page.route("https://github.com/mak-alex/foliowake/issues/new?**", (route) => {
+    drafts++;
+    return route.abort();
+  });
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, conflicts: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/diagnostics/crashes") {
+      assert.equal(route.request().method(), "GET");
+      return route.fulfill({ json: { version: "0.3.5", os_version: "Android 16 (API 36)", events: [{
+        reason: "renderer_gone", timestamp_ms: Date.now() - 1000, activity: "narration_pause", detail: "killed",
+        frames: ["libreshelf/reader.Open", "/private/test.epub"], foreground: true, raw: "token=synthetic",
+      }] } });
+    }
+    if (pathname === "/android/conflicts") return route.fulfill({
+      json: { items: [{ id, title, format: "pdf", local: { page: 4, fraction: 0.2 }, server: { page: 7, fraction: 0.35 } }] },
+    });
+    if (pathname === "/android/conflicts/" + id) {
+      assert.equal(route.request().method(), "POST");
+      assert.deepEqual(route.request().postDataJSON(), { keep: "local" });
+      resolutions++;
+      return route.fulfill({ status: 500, json: { code: "storage", error: "Не удалось сохранить выбор" } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android + "/#library");
+  const notice = page.getByRole("alert").filter({ hasText: "Foliowake соңғы ақау туралы деректерді сақтады" });
+  await notice.getByRole("button", { name: "Қарау", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Ақау туралы хабарлау", exact: true });
+  const preview = await dialog.getByRole("textbox", { name: "Ақауды диагностикалау деректері", exact: true }).inputValue();
+  assert.match(preview, /Android WebView процесі аяқталды/);
+  assert.match(preview, /Соңғы әрекет: Дыбыстау кідіртілді/);
+  assert.match(preview, /WebView: killed/);
+  assert.match(preview, /libreshelf\/reader.Open/);
+  assert.doesNotMatch(preview, /private|token=/);
+  const draft = new URL(await dialog.getByRole("link", { name: "GitHub-та нобайды ашу", exact: true }).getAttribute("href"));
+  assert.equal(draft.searchParams.get("template"), "bug.yml");
+  assert.equal(draft.searchParams.get("result"), "Процесс Android WebView завершился");
+  assert.match(draft.searchParams.get("attachments"), /Последнее действие: Пауза озвучки/);
+  assert.doesNotMatch(draft.href, /private|synthetic/);
+  await dialog.getByRole("button", { name: "Жабу", exact: true }).last().click();
+  assert.equal(drafts, 0);
+
+  await page.getByRole("button", { name: "Құрылғылардағы өзгерістер әртүрлі", exact: true }).click();
+  const conflict = page.getByRole("dialog", { name: "Екі құрылғыдағы өзгерістер", exact: true });
+  await conflict.getByText(title, { exact: true }).waitFor();
+  await conflict.getByText("Бет 4 · 20%", { exact: true }).waitFor();
+  await conflict.getByText("Бет 7 · 35%", { exact: true }).waitFor();
+  await conflict.getByRole("button", { name: "Құрылғыдағы нұсқаны сақтау", exact: true }).click();
+  await page.getByRole("alert").getByText("Таңдалған нұсқаны сақтау мүмкін болмады", { exact: true }).waitFor();
+  assert.equal(await conflict.isVisible(), true);
+  assert.equal(resolutions, 1);
+  assert.equal(drafts, 0);
+});
+
 test("browser-crash-report Диагностика видна до перехода к черновику Issue", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 744 } });
   await drawerToggle(page).click();

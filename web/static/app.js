@@ -142,26 +142,26 @@ async function localCrashReport() {
         return response.ok ? response.json() : null;
       })
     : window.mygo.call("DesktopCrash.History")).catch(() => null);
-  return crashReport({ ...history, platform });
+  return crashReport({ ...history, platform }, undefined, tr);
 }
 
 async function notifyAboutCrash() {
   if (!canReportCrash()) return;
   const report = await localCrashReport();
-  if (report.recent) toast(tr("Foliowake сохранил сведения о недавнем сбое", "Foliowake saved diagnostics from a recent crash"),
-    "error", showCrashReport, tr("Посмотреть", "Review"));
+  if (report.recent) toast(tr("Foliowake сохранил сведения о недавнем сбое", "Foliowake saved diagnostics from a recent crash", "Foliowake соңғы ақау туралы деректерді сақтады"),
+    "error", showCrashReport, tr("Посмотреть", "Review", "Қарау"));
 }
 
 async function showCrashReport() {
   const report = await localCrashReport();
   showModal(
     tr("Сообщить о сбое", "Report a crash", "Ақау туралы хабарлау"),
-    tr("Откроется черновик публичного Issue. На GitHub можно проверить данные, дописать шаги и отправить сообщение.", "A public GitHub issue draft will open. Review the details and add steps before submitting."),
-    (report.hasEvent ? "" : `<p class="muted">${esc(tr("Сохранённой записи о сбое нет. Случившееся можно описать в черновике.", "No crash was recorded. You can describe what happened in the draft."))}</p>`) +
-    field(tr("Диагностические данные", "Crash diagnostics"),
-      `<textarea readonly rows="7" aria-label="${esc(tr("Диагностические данные", "Crash diagnostics"))}">${esc(report.preview)}</textarea>`),
+    tr("Откроется черновик публичного Issue. На GitHub можно проверить данные, дописать шаги и отправить сообщение.", "A public GitHub issue draft will open. Review the details and add steps before submitting.", "GitHub-та ашық мәселенің нобайы ашылады. Жібермес бұрын деректерді қарап, ақауды қайталау қадамдарын жазыңыз."),
+    (report.hasEvent ? "" : `<p class="muted">${esc(tr("Сохранённой записи о сбое нет. Случившееся можно описать в черновике.", "No crash was recorded. You can describe what happened in the draft.", "Ақау жазбасы сақталмады. Не болғанын нобайда сипаттай аласыз."))}</p>`) +
+    field(tr("Диагностические данные", "Crash diagnostics", "Ақауды диагностикалау деректері"),
+      `<textarea readonly rows="7" aria-label="${esc(tr("Диагностические данные", "Crash diagnostics", "Ақауды диагностикалау деректері"))}">${esc(report.preview)}</textarea>`),
     null,
-    tr("Открыть черновик на GitHub", "Open GitHub draft"),
+    tr("Открыть черновик на GitHub", "Open GitHub draft", "GitHub-та нобайды ашу"),
     { confirmLink: report.issue, cancelText: tr("Закрыть", "Close", "Жабу") },
   );
 }
@@ -837,7 +837,7 @@ function toast(message, kind = "success", onAction, actionLabel = tr("Отмен
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.setAttribute("role", kind === "error" ? "alert" : "status");
-  el.innerHTML = `${icon(kind === "error" ? "warning" : "check")}<span class="toast-text">${esc(message)}</span>${onAction ? `<button class="btn ghost small" type="button">${esc(actionLabel)}</button>` : ""}<button class="icon-btn" type="button" aria-label="${esc(tr("Закрыть", "Dismiss"))}">${icon("close")}</button>`;
+  el.innerHTML = `${icon(kind === "error" ? "warning" : "check")}<span class="toast-text">${esc(message)}</span>${onAction ? `<button class="btn ghost small" type="button">${esc(actionLabel)}</button>` : ""}<button class="icon-btn" type="button" aria-label="${esc(tr("Закрыть", "Dismiss", "Жабу"))}">${icon("close")}</button>`;
   let timer;
   const schedule = () => {
     clearTimeout(timer);
@@ -3438,18 +3438,18 @@ const mobileServerState = { current: null, pending: false, error: "", address: "
 const canManageLocalServer = () => location.protocol === "http:" &&
   ["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function";
 async function showAndroidConflicts() {
-  const response = await fetch("/android/conflicts", { cache: "no-store" });
-  if (!response.ok) throw new Error(tr("Не удалось загрузить изменения", "Could not load changes"));
+  const response = await fetch("/android/conflicts", { cache: "no-store" }).catch(() => null);
+  if (!response?.ok) throw new Error(tr("Не удалось загрузить изменения", "Could not load changes", "Өзгерістерді жүктеу мүмкін болмады"));
   const { items } = await response.json();
-  const caption = [tr("На устройстве", "On this device"), tr("На сервере", "On the server")];
+  const caption = [tr("На устройстве", "On this device", "Осы құрылғыда"), tr("На сервере", "On the server", "Серверде")];
   const value = (item, side) => {
     if (item.kind === "collection") {
       const shelf = item[side + "_collection"];
-      return shelf ? [shelf.name, shelf.description].filter(Boolean).join(" · ") : tr("Коллекция удалена", "Collection removed");
+      return shelf ? [shelf.name, shelf.description].filter(Boolean).join(" · ") : tr("Коллекция удалена", "Collection removed", "Жинақ жойылған");
     }
     if (item.kind === "annotation") {
       const note = item[side + "_note"];
-      return note ? [note.title, note.text, note.position?.quote].filter(Boolean).join(" · ") || tr("Закладка", "Bookmark", "Бетбелгі") : tr("Запись удалена", "Entry removed");
+      return note ? [note.title, note.text, note.position?.quote].filter(Boolean).join(" · ") || tr("Закладка", "Bookmark", "Бетбелгі") : tr("Запись удалена", "Entry removed", "Жазба жойылған");
     }
     const state = item[side + "_state"], position = state?.position || item[side];
     const paged = ["pdf", "djvu", "cbr", "cbz"].includes(item.format);
@@ -3457,11 +3457,11 @@ async function showAndroidConflicts() {
       ? `${tr("Страница", "Page", "Бет")} ${n(position.page)}`
       : `${tr("Глава", "Chapter", "Тарау")} ${n((position.chapter || 0) + 1)}`;
     const progress = position ? `${n(Math.round((position.fraction || 0) * 100))}%` : "";
-    return [location, progress, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
+    return [location, progress, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite", "Таңдаулы") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
   };
-  showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${item.kind === "study_note"
-    ? btn("study-note-edit", tr("Сверить конспект", "Review study note"), "notes", "outline", `data-id="${esc(item.collection_id)}" data-note="${esc(item.id)}"`)
-    : ["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
+  showModal(tr("Изменения на двух устройствах", "Changes on two devices", "Екі құрылғыдағы өзгерістер"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${item.kind === "study_note"
+    ? btn("study-note-edit", tr("Сверить конспект", "Review study note", "Конспектіні салыстыру"), "notes", "outline", `data-id="${esc(item.collection_id)}" data-note="${esc(item.id)}"`)
+    : ["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version", "Құрылғыдағы нұсқаны сақтау") : tr("Оставить вариант сервера", "Keep server version", "Сервердегі нұсқаны сақтау"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
 }
 function importStage(progress) {
   return progress?.total > 0 && progress.bytes >= progress.total
@@ -11196,8 +11196,21 @@ async function action(name, el, event) {
       return toast(tr("Новых обновлений нет", "No updates available"));
     }
     case "android-keep-change": {
-      const response = await fetch("/android/conflicts/" + encodeURIComponent(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep: el.dataset.keep }) });
-      if (!response.ok) throw new Error((await response.json()).error);
+      const response = await fetch("/android/conflicts/" + encodeURIComponent(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep: el.dataset.keep }) }).catch(() => null);
+      if (!response?.ok) {
+        const failure = await response?.json().catch(() => null);
+        const message = tr("Не удалось сохранить выбранную версию", "Could not save the chosen version", "Таңдалған нұсқаны сақтау мүмкін болмады");
+        switch (failure?.code) {
+          case "invalid_request":
+            throw new Error(tr("Выберите версию устройства или сервера", "Choose the device or server version", "Құрылғыдағы немесе сервердегі нұсқаны таңдаңыз"));
+          case "not_found":
+            throw new Error(tr("Конфликт уже разрешён", "The conflict has already been resolved", "Қайшылық шешіліп қойған"));
+          case "storage":
+            throw new Error(tr(failure.error || message, message, message));
+          default:
+            throw new Error(failure?.error || message);
+        }
+      }
       closeModal();
       await refreshAndroidStatus();
       if (S.android?.conflicts) await showAndroidConflicts();
