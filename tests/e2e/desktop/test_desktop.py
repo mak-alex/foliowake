@@ -1,4 +1,5 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 
 
@@ -13,6 +15,10 @@ BOOK_TITLE = "Нативная проверка Foliowake"
 PROBE = "nativeprobe"
 BOOK_TEXT = f"Текст проверен в нативном ридере Foliowake. {PROBE}"
 NOTE_TEXT = "Foliowake native annotation"
+OPDS_TITLE = "Книга из тестового OPDS"
+OPDS_QUERY = "opdsprobe"
+OPDS_TEXT = "Эта строка пришла из каталога OPDS."
+OPDS_BOOK = f"{OPDS_TITLE}\n\n{OPDS_TEXT}\n".encode()
 AX_UNAVAILABLE = 77
 
 
@@ -22,7 +28,7 @@ def run_cli(binary, *args):
     ).stdout
 
 
-def linux_driver(pid, pdf):
+def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False):
     import pyatspi
 
     def wait_for(pattern, text=False, expected_role=None):
@@ -77,7 +83,23 @@ def linux_driver(pid, pdf):
             time.sleep(0.05)
         pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
 
-    if pdf:
+    if reopen_opds:
+        wait_for("Foliowake — Чтение")
+        wait_for(OPDS_TEXT, text=True)
+        click(wait_for("Закладки", expected_role="toggle button"))
+        wait_for("Изменить запись", expected_role="push button")
+        return
+    if search_opds:
+        wait_for("Foliowake — Библиотека")
+        type_into(wait_for("Название, автор или серия", expected_role="entry"), OPDS_QUERY)
+        wait_for("Найдено в OPDS", expected_role="heading")
+        wait_for(OPDS_TITLE, expected_role="heading")
+        click(wait_for("Скачать TXT", expected_role="push button"))
+        wait_for("Предпросмотр книги")
+        click(wait_for("Читать", expected_role="push button"))
+        wait_for("Foliowake — Чтение")
+        wait_for(OPDS_TEXT, text=True)
+    elif pdf:
         wait_for("Foliowake — Чтение")
         wait_for("Страница 2", expected_role="image")
     else:
@@ -93,7 +115,7 @@ def linux_driver(pid, pdf):
     click(wait_for("Закладки", expected_role="toggle button"))
     click(wait_for("Добавить закладку", expected_role="push button"))
     wait_for("Изменить запись", expected_role="push button")
-    if not pdf:
+    if not pdf and not search_opds:
         click(wait_for("Заметки", expected_role="toggle button"))
         click(wait_for("Новая заметка", expected_role="push button"))
         type_into(wait_for("Заметка", expected_role="entry"), NOTE_TEXT)
@@ -140,6 +162,73 @@ def run_desktop(desktop, profile, log_file, driver, *args):
         assert process.returncode == 0, f"MyGo завершился с кодом {process.returncode}"
 
 
+def test_linux_opds(cli, desktop, stage, profile):
+    feed = '<feed xmlns="http://www.w3.org/2005/Atom">'
+    paths = {
+        "/opds": (
+            'application/atom+xml',
+            (feed + '<title>Тестовый OPDS</title><link rel="search" href="/search?q={searchTerms}"/></feed>').encode(),
+        ),
+        f"/search?q={OPDS_QUERY}": (
+            'application/atom+xml',
+            (feed + f'<title>Результаты</title><entry><id>urn:book:native-opds</id><title>{OPDS_TITLE}</title>'
+             '<link rel="http://opds-spec.org/acquisition/open-access" href="/book.txt" type="text/plain"/>'
+             '</entry></feed>').encode(),
+        ),
+        "/book.txt": ("text/plain", OPDS_BOOK),
+    }
+    visits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            visits.append(self.path)
+            if self.path not in paths:
+                self.send_error(404)
+                return
+            content_type, body = paths[self.path]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as catalog:
+        serving = Thread(target=catalog.serve_forever, daemon=True)
+        serving.start()
+        try:
+            settings = profile / "settings.json"
+            config = json.loads(settings.read_text())
+            config["default_opds_disabled"] = True
+            settings.write_text(json.dumps(config), encoding="utf-8")
+            run_cli(
+                cli, "import", "--data", profile, "--kind", "opds", "--name", "Тестовый OPDS",
+                "--url", f"http://127.0.0.1:{catalog.server_port}/opds", "--register-only",
+            )
+            run_desktop(desktop, profile, stage / "opds.log", lambda pid, pdf: linux_driver(pid, pdf, search_opds=True))
+        finally:
+            catalog.shutdown()
+            serving.join()
+    assert [path for path in visits if path.startswith("/search?")] == [f"/search?q={OPDS_QUERY}"], visits
+    assert visits.count("/book.txt") == 1, visits
+    content_id = "sha256:" + hashlib.sha256(OPDS_BOOK).hexdigest()
+    notes = json.loads(run_cli(cli, "export-notes", "--data", profile))
+    bookmarks = [note for note in notes if note["kind"] == "bookmark" and note["book_title"] == OPDS_TITLE]
+    assert len(bookmarks) == 1 and bookmarks[0]["position"]["content_id"] == content_id, (
+        f"Закладка книги из OPDS не сохранена: {notes!r}"
+    )
+    run_desktop(
+        desktop, profile, stage / "opds-offline.log",
+        lambda pid, _pdf: linux_driver(pid, False, reopen_opds=True),
+        "--book-id", bookmarks[0]["book_id"],
+    )
+    reopened = json.loads(run_cli(cli, "export-notes", "--data", profile))
+    assert [note for note in reopened if note["id"] == bookmarks[0]["id"]] == bookmarks
+    print("Native OPDS PASS (Linux): поиск, скачивание и прежняя закладка после запуска без каталога.")
+
+
 def test_native(cli, desktop):
     platform_name = platform.system()
     driver = macos_driver() if platform_name == "Darwin" else linux_driver
@@ -179,6 +268,8 @@ def test_native(cli, desktop):
             for note in notes
         ), f"Закладка на физической странице 2 не сохранена: {notes!r}"
         assert pdf.read_bytes() == pdf_bytes
+        if platform_name == "Linux":
+            test_linux_opds(cli, desktop, stage, profile)
         run_cli(cli, "verify", "--data", profile)
         checks = "текст TXT, страница 2 PDF и закладки после выхода"
         if platform_name == "Linux":
