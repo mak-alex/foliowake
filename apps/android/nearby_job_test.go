@@ -71,7 +71,11 @@ func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 			select {
 			case <-tick.C:
 			case <-deadline.C:
-				t.Fatalf("не дождались шага %s: %+v", phase, status.Nearby)
+				var current string
+				if status.Nearby != nil {
+					current = status.Nearby.Phase
+				}
+				t.Fatalf("не дождались шага %s, текущее состояние %q", phase, current)
 			}
 		}
 	}
@@ -98,6 +102,10 @@ func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 	receiver.local.mu.Unlock()
 	if offer.Sending || offer.Title != "Передача" || offer.Format != "txt" || offer.Total != int64(len(contents)) || offer.Bytes != 0 || savedBeforeApproval != 0 {
 		t.Fatalf("предложение до согласия: %+v, сохранено %d", offer, savedBeforeApproval)
+	}
+	waiting := wait(sender, "awaiting_consent")
+	if waiting.ID != invite.ID || !waiting.Sending || waiting.QR != "" || waiting.Link != "" || waiting.Bytes != 0 || waiting.Total != offer.Total {
+		t.Fatal("отправитель показывает использованное приглашение или неподтверждённые байты")
 	}
 	post(receiver, map[string]string{"action": "accept", "job": invite.ID}, true, http.StatusConflict)
 	post(receiver, map[string]string{"action": "accept", "job": offer.ID}, true, http.StatusNoContent)

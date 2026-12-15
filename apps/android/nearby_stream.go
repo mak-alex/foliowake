@@ -176,6 +176,9 @@ func (s *readerSession) sendNearbyBook(ctx context.Context, wire nearbyWire, act
 	if err := wire.write(append(binary.BigEndian.AppendUint16(nil, uint16(len(data))), data...)); err != nil {
 		return err
 	}
+	if action.Offered != nil {
+		action.Offered()
+	}
 	if err := wire.expectStatus(nearbyConsent + nearbyHandshake); err != nil {
 		return err
 	}
