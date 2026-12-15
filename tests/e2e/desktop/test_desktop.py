@@ -134,9 +134,16 @@ def macos_driver():
     if available.returncode == AX_UNAVAILABLE:
         raise SystemExit(AX_UNAVAILABLE)
     available.check_returncode()
-    return lambda pid, pdf: subprocess.run(
-        ["swift", helper, str(pid), BOOK_TITLE, BOOK_TEXT, "pdf" if pdf else "txt"], check=True, timeout=55
-    )
+    def drive(pid, pdf, *, search_opds=False, reopen_opds=False):
+        if search_opds:
+            arguments = [OPDS_TITLE, OPDS_TEXT, "opds-search", OPDS_QUERY]
+        elif reopen_opds:
+            arguments = [OPDS_TITLE, OPDS_TEXT, "opds-offline"]
+        else:
+            arguments = [BOOK_TITLE, BOOK_TEXT, "pdf" if pdf else "txt"]
+        subprocess.run(["swift", helper, str(pid), *arguments], check=True, timeout=70)
+
+    return drive
 
 
 def run_desktop(desktop, profile, log_file, driver, *args):
@@ -162,7 +169,7 @@ def run_desktop(desktop, profile, log_file, driver, *args):
         assert process.returncode == 0, f"MyGo завершился с кодом {process.returncode}"
 
 
-def test_linux_opds(cli, desktop, stage, profile):
+def test_native_opds(cli, desktop, stage, profile, driver, platform_name):
     feed = '<feed xmlns="http://www.w3.org/2005/Atom">'
     paths = {
         "/opds": (
@@ -207,7 +214,10 @@ def test_linux_opds(cli, desktop, stage, profile):
                 cli, "import", "--data", profile, "--kind", "opds", "--name", "Тестовый OPDS",
                 "--url", f"http://127.0.0.1:{catalog.server_port}/opds", "--register-only",
             )
-            run_desktop(desktop, profile, stage / "opds.log", lambda pid, pdf: linux_driver(pid, pdf, search_opds=True))
+            run_desktop(
+                desktop, profile, stage / "opds.log",
+                lambda pid, pdf: driver(pid, pdf, search_opds=True),
+            )
         finally:
             catalog.shutdown()
             serving.join()
@@ -221,12 +231,12 @@ def test_linux_opds(cli, desktop, stage, profile):
     )
     run_desktop(
         desktop, profile, stage / "opds-offline.log",
-        lambda pid, _pdf: linux_driver(pid, False, reopen_opds=True),
+        lambda pid, _pdf: driver(pid, False, reopen_opds=True),
         "--book-id", bookmarks[0]["book_id"],
     )
     reopened = json.loads(run_cli(cli, "export-notes", "--data", profile))
     assert [note for note in reopened if note["id"] == bookmarks[0]["id"]] == bookmarks
-    print("Native OPDS PASS (Linux): поиск, скачивание и прежняя закладка после запуска без каталога.")
+    print(f"Native OPDS PASS ({platform_name}): поиск, скачивание и прежняя закладка после запуска без каталога.")
 
 
 def test_native(cli, desktop):
@@ -268,8 +278,7 @@ def test_native(cli, desktop):
             for note in notes
         ), f"Закладка на физической странице 2 не сохранена: {notes!r}"
         assert pdf.read_bytes() == pdf_bytes
-        if platform_name == "Linux":
-            test_linux_opds(cli, desktop, stage, profile)
+        test_native_opds(cli, desktop, stage, profile, driver, platform_name)
         run_cli(cli, "verify", "--data", profile)
         checks = "текст TXT, страница 2 PDF и закладки после выхода"
         if platform_name == "Linux":
