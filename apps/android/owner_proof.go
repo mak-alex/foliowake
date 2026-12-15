@@ -33,7 +33,7 @@ func (s *readerSession) secureShareOwner(ctx context.Context) (pairing, *http.Cl
 	}
 	pin, err := verifyOwnerProof(ctx, s.client, target.origin, p.token)
 	if err != nil {
-		return pairing{}, nil, err
+		return pairing{}, nil, errSecureShareOwner
 	}
 	p.origin, p.pin = target.origin, pin
 	return p, pairingClient(s.client, p), nil
@@ -74,7 +74,7 @@ func verifyOwnerProof(ctx context.Context, base *http.Client, address *url.URL, 
 	defer client.CloseIdleConnections()
 	response, err := client.Do(req)
 	if err != nil {
-		return "", errSecureShareOwner
+		return "", err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.TLS == nil {
