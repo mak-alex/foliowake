@@ -36,29 +36,44 @@ func (s *Store) streamBookFacets(ctx context.Context, out *Facets) (bool, error)
 		counts[value] = count + 1
 		return true
 	}
+	const maxCachedGenreJSON = 128
 	var values []string
+	decoded := make(map[string][]string)
 	var language, format, source string
 	var raw sql.RawBytes
 	for rows.Next() {
 		if err := rows.Scan(&language, &format, &source, &raw); err != nil {
 			return false, err
 		}
-		// Необычная запись или слишком много значений возвращают запрос к прежней агрегации SQLite.
-		clear(values) // JSON null оставляет прежнее значение строки.
-		values = values[:0]
-		if len(raw) > 64<<10 || !utf8.Valid(raw) || json.Unmarshal(raw, &values) != nil {
+		if len(raw) > 64<<10 || !add(languages, language) || !add(formats, format) || !add(sources, source) {
 			return false, nil
 		}
-		if !add(languages, language) || !add(formats, format) || !add(sources, source) {
-			return false, nil
+		var genresInBook []string
+		var known bool
+		if len(raw) <= maxCachedGenreJSON {
+			genresInBook, known = decoded[string(raw)]
 		}
-		hasUnicodeEscape := bytes.Contains(raw, []byte(`\u`))
-		slices.Sort(values)
-		for _, genre := range slices.Compact(values) {
-			// Go и SQLite могут по-разному прочитать такие последовательности.
-			if hasUnicodeEscape && strings.ContainsAny(genre, "\x00\uFFFD") {
+		if !known {
+			clear(values) // JSON null оставляет прежнее значение строки.
+			values = values[:0]
+			if !utf8.Valid(raw) || json.Unmarshal(raw, &values) != nil {
 				return false, nil
 			}
+			slices.Sort(values)
+			genresInBook = slices.Compact(values)
+			if bytes.Contains(raw, []byte(`\u`)) {
+				for _, genre := range genresInBook {
+					// Go и SQLite могут по-разному прочитать такие последовательности.
+					if strings.ContainsAny(genre, "\x00\uFFFD") {
+						return false, nil
+					}
+				}
+			}
+			if len(decoded) < 4096 && len(raw) <= maxCachedGenreJSON {
+				decoded[string(raw)] = slices.Clone(genresInBook)
+			}
+		}
+		for _, genre := range genresInBook {
 			if genre != "" && !add(genres, genre) {
 				return false, nil
 			}
