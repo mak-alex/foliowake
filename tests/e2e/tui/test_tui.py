@@ -16,10 +16,10 @@ import unittest
 
 
 class Terminal:
-    def __init__(self, binary, profile):
+    def __init__(self, binary, profile, locale="C.UTF-8"):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.environ.update(TERM="xterm-256color", LC_ALL="C.UTF-8")
+            os.environ.update(TERM="xterm-256color", LC_ALL=locale)
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
             os.execl(binary, binary, "tui", "--data", str(profile))
         self.output = b""
@@ -93,6 +93,26 @@ class TUITests(unittest.TestCase):
         terminal.wait_for("TestAuditBook")
         terminal.send(b"\r")
         terminal.wait_for("Marker 000")
+
+    def test_update_command_uses_terminal_or_saved_language(self):
+        for preference, command in (
+            ("system", "Foliowake жаңартуларын тексеру"),
+            ("en", "Check for Foliowake updates"),
+        ):
+            with self.subTest(preference=preference), tempfile.TemporaryDirectory() as directory:
+                profile = self.prepare(directory)
+                settings = profile / "settings.json"
+                config = json.loads(settings.read_text())
+                config["appearance"]["language"] = preference
+                settings.write_text(json.dumps(config))
+                with Terminal(BINARY, profile, locale="kk_KZ.UTF-8") as terminal:
+                    terminal.wait_for("TestAuditBook")
+                    terminal.send(b"\x0b")
+                    terminal.wait_for(command)
+                    terminal.send(b"\x11")
+                    terminal.wait_for("Завершить работу?")
+                    terminal.send(b"y")
+                    self.assertEqual(terminal.finish(), 0)
 
     def test_position_survives_external_shutdown_signals(self):
         for signum in (signal.SIGTERM, signal.SIGINT):

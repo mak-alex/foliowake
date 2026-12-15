@@ -13,8 +13,41 @@ import (
 	"libreshelf/service"
 )
 
+type updateLabels struct {
+	entry, retry, release, bytes, confirm, confirmButton string
+}
+
 func TestSimulationReleaseCheckRetryAndConfirmedHandoff(t *testing.T) {
+	for _, test := range []struct {
+		language string
+		labels   updateLabels
+	}{
+		{"ru", updateLabels{
+			"Проверить обновления Foliowake", "Повторить проверку", "Обновление Foliowake", "12345 байт",
+			"Завершить работу и обновить Foliowake?", "Подтвердить",
+		}},
+		{"en", updateLabels{
+			"Check for Foliowake updates", "Retry check", "Foliowake update", "12345 bytes",
+			"Quit and update Foliowake?", "Confirm",
+		}},
+		{"kk", updateLabels{
+			"Foliowake жаңартуларын тексеру", "Қайта тексеру", "Foliowake жаңартуы", "12345 байт",
+			"Foliowake қолданбасын жауып, жаңарту керек пе?", "Растау",
+		}},
+	} {
+		t.Run(test.language, func(t *testing.T) {
+			testReleaseScreen(t, test.language, test.labels)
+		})
+	}
+}
+
+func testReleaseScreen(t *testing.T, language string, labels updateLabels) {
 	app, id := newApp(t)
+	settings := app.Config()
+	settings.Appearance.Language = language
+	if err := app.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 	release := releaseupdate.Result{
 		Version: "88.0.0", URL: "https://github.com/mak-alex/foliowake/releases/tag/v88.0.0", Newer: true,
 		Notes:   "Проверочное описание изменений на русском.",
@@ -32,6 +65,9 @@ func TestSimulationReleaseCheckRetryAndConfirmedHandoff(t *testing.T) {
 			return release, nil
 		},
 		portableTarget: func() (string, error) { return "synthetic-portable", nil },
+		translate: func(preference, ru, en, kk string) string {
+			return map[string]string{"ru": ru, "en": en, "kk": kk}[preference]
+		},
 	}
 	screen := newObserved(120, 34)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -50,22 +86,22 @@ func TestSimulationReleaseCheckRetryAndConfirmedHandoff(t *testing.T) {
 	check := func() {
 		t.Helper()
 		screen.key(tcell.KeyCtrlK)
-		waitFrame(t, screen, "Проверить обновления Foliowake")
+		waitFrame(t, screen, labels.entry)
 		for range viewNames {
 			screen.key(tcell.KeyDown)
 		}
 		screen.key(tcell.KeyEnter)
 	}
 	check()
-	failed := waitFrame(t, screen, "Повторить проверку")
+	failed := waitFrame(t, screen, labels.retry)
 	if !strings.Contains(failed, "сеть недоступна") {
 		t.Fatalf("нет причины сбоя:\n%s", failed)
 	}
 	screen.key(tcell.KeyEnter)
-	waitFrame(t, screen, "Обновление Foliowake "+service.Version+" → "+release.Version)
+	waitFrame(t, screen, labels.release+" "+service.Version+" → "+release.Version)
 	screen.key(tcell.KeyEnter)
 	notes := waitFrame(t, screen, release.Notes)
-	for _, fragment := range []string{release.Package.Name, "12345 байт", release.URL} {
+	for _, fragment := range []string{release.Package.Name, labels.bytes, release.URL} {
 		if !strings.Contains(notes, fragment) {
 			t.Fatalf("в описании отсутствует %q:\n%s", fragment, notes)
 		}
@@ -75,14 +111,16 @@ func TestSimulationReleaseCheckRetryAndConfirmedHandoff(t *testing.T) {
 	screen.key(tcell.KeyEnter)
 	waitFrame(t, screen, "Читаемая строка")
 	check()
-	waitFrame(t, screen, "Обновление Foliowake "+service.Version+" → "+release.Version)
+	waitFrame(t, screen, labels.release+" "+service.Version+" → "+release.Version)
 	screen.key(tcell.KeyDown)
 	screen.key(tcell.KeyEnter)
-	waitFrame(t, screen, "Завершить работу и обновить Foliowake?")
+	if frame := waitFrame(t, screen, labels.confirm); !strings.Contains(frame, labels.confirmButton) {
+		t.Fatalf("missing confirmation control %q:\n%s", labels.confirmButton, frame)
+	}
 	screen.key(tcell.KeyEnter)
-	waitFrame(t, screen, "Обновление Foliowake "+service.Version+" → "+release.Version)
+	waitFrame(t, screen, labels.release+" "+service.Version+" → "+release.Version)
 	screen.key(tcell.KeyEnter)
-	waitFrame(t, screen, "Завершить работу и обновить Foliowake?")
+	waitFrame(t, screen, labels.confirm)
 	screen.typeText("y")
 	if err := waitDone(t, done); err != nil {
 		t.Fatal(err)

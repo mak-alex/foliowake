@@ -986,15 +986,15 @@ func (m *model) renderDialog() {
 		if len(d.choices) == 0 {
 			m.put(body.x, body.y, body.w, "Список пуст", p.muted)
 		}
-		m.put(body.x, r.y+r.h-3, body.w, truncate(d.help+" · i сведения", body.w), p.muted)
+		m.put(body.x, r.y+r.h-3, body.w, truncate(d.help+m.updateText(" · i сведения", " · i details", " · i мәліметтер"), body.w), p.muted)
 	case "confirm":
 		m.paragraph(body, d.help, p.base, 0)
 		no, yes := p.selected, p.base
 		if d.accepted {
 			no, yes = p.base, p.selected
 		}
-		m.put(body.x, r.y+r.h-4, 14, "  Отмена  ", no)
-		m.put(body.x+16, r.y+r.h-4, 22, "  Подтвердить  ", yes)
+		m.put(body.x, r.y+r.h-4, 14, m.updateText("  Отмена  ", "  Cancel  ", "  Бас тарту  "), no)
+		m.put(body.x+16, r.y+r.h-4, 22, m.updateText("  Подтвердить  ", "  Confirm  ", "  Растау  "), yes)
 	case "help":
 		m.paragraph(body, d.help, p.base, d.index)
 	}
@@ -1003,13 +1003,13 @@ func (m *model) renderDialog() {
 		bottom = "Ctrl+P предпросмотр · " + bottom
 	}
 	if d.kind == "choices" {
-		bottom = "↑↓ выбрать · Enter открыть · i сведения · Esc назад"
+		bottom = m.updateText("↑↓ выбрать · Enter открыть · i сведения · Esc назад", "↑↓ select · Enter open · i details · Esc back", "↑↓ таңдау · Enter ашу · i мәліметтер · Esc артқа")
 	}
 	if d.kind == "confirm" {
-		bottom = "←/→ выбор · Enter · Esc отмена"
+		bottom = m.updateText("←/→ выбор · Enter · Esc отмена", "←/→ select · Enter · Esc cancel", "←/→ таңдау · Enter · Esc бас тарту")
 	}
 	if d.kind == "help" {
-		bottom = "↑↓ / PgUp/PgDn прокрутка · Enter/Esc назад"
+		bottom = m.updateText("↑↓ / PgUp/PgDn прокрутка · Enter/Esc назад", "↑↓ / PgUp/PgDn scroll · Enter/Esc back", "↑↓ / PgUp/PgDn айналдыру · Enter/Esc артқа")
 	}
 	if d.err != "" {
 		bottom = d.err

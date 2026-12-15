@@ -15,17 +15,17 @@ import (
 
 // Run создаёт терминальный экран и при отмене контекста сохраняет позицию перед выходом.
 func Run(ctx context.Context, app *service.App) error {
-	_, err := RunWithUpdate(ctx, app, nil)
+	_, err := RunWithUpdate(ctx, app, nil, nil)
 	return err
 }
 
 // RunWithUpdate возвращает подтверждённый выпуск после штатного закрытия экрана.
-func RunWithUpdate(ctx context.Context, app *service.App, portableTarget func() (string, error)) (*UpdateSelection, error) {
+func RunWithUpdate(ctx context.Context, app *service.App, portableTarget func() (string, error), translate func(preference, ru, en, kk string) string) (*UpdateSelection, error) {
 	screen, err := tcell.NewScreen()
 	if err != nil {
 		return nil, err
 	}
-	updates := &updateFlow{check: releaseupdate.Check, portableTarget: portableTarget}
+	updates := &updateFlow{check: releaseupdate.Check, portableTarget: portableTarget, translate: translate}
 	if err := runScreen(ctx, app, screen, true, updates); err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func (m *model) quit() {
 func (m *model) startQuit() {
 	m.quitting = true
 	m.cancelWork()
-	m.toast("Сохранение позиции и завершение…", false)
+	m.toast(m.updateText("Сохранение позиции и завершение…", "Saving position and exiting…", "Оқу орны сақталып, қолданба жабылуда…"), false)
 	if m.session.ID == "" || !m.cfg.Reader.RememberPosition || !m.positionDirty {
 		m.finished = true
 		return

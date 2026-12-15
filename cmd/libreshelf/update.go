@@ -239,17 +239,28 @@ func portableUpdateInstallDir(language cliLanguage) (string, error) {
 }
 
 func runTUIWithUpdate(ctx context.Context, app *service.App, language cliLanguage) error {
-	tr := language.tr
+	preferred := func(value string) cliLanguage {
+		switch cliLanguage(value) {
+		case "ru", "en", "kk":
+			return cliLanguage(value)
+		default:
+			return language
+		}
+	}
 	selection, err := tui.RunWithUpdate(ctx, app, func() (string, error) {
-		directory, err := portableUpdateInstallDir(language)
+		directory, err := portableUpdateInstallDir(preferred(app.Config().Appearance.Language))
 		if err != nil {
 			return "", err
 		}
 		return directory, app.CheckPortableUpdateLayout(directory)
+	}, func(preference, ru, en, kk string) string {
+		return preferred(preference).tr(ru, en, kk)
 	})
 	if err != nil || selection == nil {
 		return err
 	}
+	language = preferred(app.Config().Appearance.Language)
+	tr := language.tr
 	if err := app.Close(); err != nil {
 		return fmt.Errorf(tr(
 			"не удалось закрыть профиль перед обновлением: %w",

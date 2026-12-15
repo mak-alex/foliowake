@@ -492,7 +492,7 @@ func (m *model) help() {
 		"Настройки: Tab группы/поля · Enter изменить · j JSON группы",
 		"J полный JSON · Ctrl+S сохранить с проверкой общей схемы",
 		"F9 резервная копия и восстановление отдельного профиля",
-		"Ctrl+K → Проверить обновления Foliowake",
+		m.updateText("Ctrl+K → Проверить обновления Foliowake", "Ctrl+K → Check for Foliowake updates", "Ctrl+K → Foliowake жаңартуларын тексеру"),
 		"Редактор: Ctrl+A выделить всё · Ctrl+S сохранить · Esc отменить",
 		"Пользовательские данные и исходные книги хранятся общим ядром.",
 	}, "\n")}
@@ -504,7 +504,7 @@ func (m *model) commandPalette() {
 		v := view(i)
 		items = append(items, choice{label: fmt.Sprintf("F%d  %s", i+2, name), action: func() { m.show(v) }})
 	}
-	items = append(items, choice{label: "Проверить обновления Foliowake", action: m.checkUpdates})
+	items = append(items, choice{label: m.updateText("Проверить обновления Foliowake", "Check for Foliowake updates", "Foliowake жаңартуларын тексеру"), action: m.checkUpdates})
 	items = append(items, choice{label: "Фильтры библиотеки", action: m.filterForm},
 		choice{label: "Действия с отмеченными книгами", action: m.bulkMenu},
 		choice{label: "Оценить выбранную книгу", action: func() {
@@ -529,5 +529,5 @@ func (m *model) commandPalette() {
 		}},
 		choice{label: "Индексировать текст источника", action: m.selectTextIndexSource},
 		choice{label: "Фильтр: жанры", action: func() { m.facetPicker("genres") }}, choice{label: "Фильтр: языки", action: func() { m.facetPicker("languages") }}, choice{label: "Фильтр: форматы", action: func() { m.facetPicker("formats") }}, choice{label: "Фильтр: источники", action: func() { m.facetPicker("sources") }}, choice{label: "Добавить источник", action: func() { m.sourceForm(nil) }}, choice{label: "Экспортировать заметки", action: m.exportNotesForm}, choice{label: "Справка по клавишам", action: m.help}, choice{label: "Завершить работу", action: m.quit})
-	m.choices("Команды", "↑/↓ — выбрать · Enter — выполнить", items)
+	m.choices(m.updateText("Команды", "Commands", "Пәрмендер"), m.updateText("↑/↓ — выбрать · Enter — выполнить", "↑/↓ — select · Enter — run", "↑/↓ — таңдау · Enter — орындау"), items)
 }
