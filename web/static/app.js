@@ -251,10 +251,10 @@ let androidAPKAvailable = false;
 let androidUpdate = null, nextAndroidUpdate = 0, androidUpdateCheck = null, androidUpdateFailures = 0, androidInstall = null;
 const hasAndroidUpdateSource = (status = S.android) => androidClient && !!(status?.connected || status?.update_source || status?.github_updates);
 const currentAndroidInstall = () => androidInstall?.started && (androidInstall.active || !androidUpdate || androidInstall.build.version === androidUpdate.version) ? androidInstall : null;
-const androidUpdateHTML = () => currentAndroidInstall() ? btn("android-update-details", tr("Ход обновления", "Update progress"), "download", "small outline")
+const androidUpdateHTML = () => currentAndroidInstall() ? btn("android-update-details", tr("Ход обновления", "Update progress", "Жаңарту барысы"), "download", "small outline")
   : !hasAndroidUpdateSource() ? "" : androidUpdate
-  ? btn("android-update-details", tr("Что нового", "What's new"), "download", "small outline")
-  : btn("android-check-update", tr("Проверить обновления", "Check for updates"), "refresh", "small outline");
+  ? btn("android-update-details", tr("Что нового", "What's new", "Жаңалықтар"), "download", "small outline")
+  : btn("android-check-update", tr("Проверить обновления", "Check for updates", "Жаңартуларды тексеру"), "refresh", "small outline");
 const androidDownloadHTML = () => androidAPKAvailable
   ? `<a class="btn outline" href="/downloads/libreshelf.apk" download>${icon("download")}${esc(tr("Скачать APK", "Download APK", "APK жүктеп алу"))}</a>`
   : "";
@@ -756,16 +756,16 @@ function updateConnection() {
     const status = S.android;
     const imports = status?.imports;
     const label = status?.conflicts
-      ? tr("Есть различия между устройствами", "Changes differ across devices")
-      : imports?.auth ? tr("Проверьте вход на сервер", "Check your server sign-in")
-        : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device")
-        : imports?.active ? tr("Отправляем книги", "Uploading books") + ` · ${n(imports.pending)}`
+      ? tr("Есть различия между устройствами", "Changes differ across devices", "Құрылғылардағы өзгерістер әртүрлі")
+      : imports?.auth ? tr("Проверьте вход на сервер", "Check your server sign-in", "Серверге кіру деректерін тексеріңіз")
+        : !status?.online ? tr("Офлайн · книги на устройстве", "Offline · books on this device", "Офлайн · осы құрылғыдағы кітаптар")
+        : imports?.active ? tr("Отправляем книги", "Uploading books", "Кітаптар жіберіліп жатыр") + ` · ${n(imports.pending)}`
           : imports?.pending && (imports.rejected || imports.access || imports.file || status.offline_writes === false)
-            ? tr("Есть неотправленные книги", "Some books were not uploaded")
-            : status.pending ? tr("Синхронизация изменений", "Syncing changes") : "";
+            ? tr("Есть неотправленные книги", "Some books were not uploaded", "Кейбір кітаптар жіберілмеді")
+            : status.pending ? tr("Синхронизация изменений", "Syncing changes", "Өзгерістер синхрондалып жатыр") : "";
     const found = status?.server_found && !status.connected && !status.online;
     const brief = S.view !== "library" ? "" : status?.conflicts ? btn("android-conflicts", label, "refresh", "small outline")
-      : found ? `<span>${esc(tr("Foliowake найден в локальной сети", "Foliowake found on this network"))}</span><a class="btn small outline" href="/android/connect">${esc(tr("Подключить", "Connect"))}</a>`
+      : found ? `<span>${esc(tr("Foliowake найден в локальной сети", "Foliowake found on this network", "Жергілікті желіден Foliowake табылды"))}</span><a class="btn small outline" href="/android/connect">${esc(tr("Подключить", "Connect", "Қосылу"))}</a>`
         : status?.connected && imports?.pending ? btn("android-import-status", label, "refresh", "small ghost")
           : status?.pending ? esc(label) : "";
     const markup = brief ? `<div class="android-connection row wrap" role="status">${brief}</div>` : "";
@@ -3465,43 +3465,43 @@ async function showAndroidConflicts() {
 }
 function importStage(progress) {
   return progress?.total > 0 && progress.bytes >= progress.total
-    ? tr("Ждём подтверждения сервера", "Waiting for server confirmation")
-    : tr("Отправляем книгу…", "Uploading a book…");
+    ? tr("Ждём подтверждения сервера", "Waiting for server confirmation", "Сервердің растауын күтіп тұрмыз")
+    : tr("Отправляем книгу…", "Uploading a book…", "Кітап жіберіліп жатыр…");
 }
 function androidImportStatusLines(status) {
   const imports = status?.imports;
   if (!imports?.pending) return [];
   return [
-    tr("Книг ждут отправки", "Books waiting to upload") + ` · ${n(imports.pending)}`,
-    !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.") : "",
-    imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.")
-      : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.") : "",
-    status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.") : "",
+    tr("Книг ждут отправки", "Books waiting to upload", "Жіберуді күтіп тұрған кітаптар") + ` · ${n(imports.pending)}`,
+    !status.connected ? tr("Подключите домашний сервер для синхронизации оригиналов.", "Connect a home server to sync original files.", "Түпнұсқа файлдарды синхрондау үшін үй серверіне қосылыңыз.") : "",
+    imports.auth ? tr("Сервер отклонил вход. Проверьте настройки подключения.", "The server denied access. Check your connection settings.", "Сервер кіруге рұқсат бермеді. Қосылым баптауларын тексеріңіз.")
+      : status.connected && !status.online ? tr("Отправка продолжится после восстановления соединения.", "Uploads resume when the connection returns.", "Байланыс қалпына келгенде жіберу жалғасады.") : "",
+    status.online && status.offline_writes === false ? tr("Обновите сервер, чтобы включить отправку книг.", "Update the server to enable book uploads.", "Кітаптарды жіберу үшін серверді жаңартыңыз.") : "",
     imports.active ? importStage(status.import_progress) : "",
-    imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.") : "",
-    imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.") + ` · ${n(imports.rejected)}` : "",
-    imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.") + ` · ${n(imports.access)}` : "",
-    imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.") + ` · ${n(imports.file)}` : "",
+    imports.retry ? tr("Отправка не завершилась. Повторим автоматически.", "The upload did not finish. Retrying automatically.", "Жіберу аяқталмады. Әрекет автоматты түрде қайталанады.") : "",
+    imports.rejected ? tr("Сервер отклонил файлы. Проверьте его версию, поддерживаемые форматы и размер файлов.", "The server rejected files. Check its version, supported formats, and file sizes.", "Сервер файлдарды қабылдамады. Сервер нұсқасын, қолдау көрсетілетін пішімдерді және файл өлшемдерін тексеріңіз.") + ` · ${n(imports.rejected)}` : "",
+    imports.access ? tr("Сервер запретил отправку. Проверьте подключение в настройках.", "The server denied uploads. Check your connection settings.", "Сервер файл жіберуге рұқсат бермеді. Қосылым баптауларын тексеріңіз.") + ` · ${n(imports.access)}` : "",
+    imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.", "Осы құрылғыдағы түпнұсқаны оқу мүмкін болмады. Файлды тексеріңіз.") + ` · ${n(imports.file)}` : "",
   ].filter(Boolean);
 }
 function mobileServerHTML() {
   if (androidClient) {
     const status = S.android;
-    const label = status?.online ? tr("Сервер подключён", "Server connected")
-      : status?.connected ? tr("Офлайн · сервер недоступен", "Offline · server unavailable")
-        : status?.server_found ? tr("Найден сервер Foliowake в локальной сети", "Foliowake server found on this network")
-          : tr("Работа на устройстве", "Reading on this device");
+    const label = status?.online ? tr("Сервер подключён", "Server connected", "Сервер қосылды")
+      : status?.connected ? tr("Офлайн · сервер недоступен", "Offline · server unavailable", "Офлайн · сервер қолжетімсіз")
+        : status?.server_found ? tr("Найден сервер Foliowake в локальной сети", "Foliowake server found on this network", "Жергілікті желіден Foliowake сервері табылды")
+          : tr("Работа на устройстве", "Reading on this device", "Осы құрылғыда оқу");
     const imports = status?.imports;
     const importStatus = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
-    return `<section id="android-server-settings" class="panel settings-section stack"><h3>${esc(tr("Домашний сервер", "Home server"))}</h3><p role="status">${esc(label)}</p>
-      ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device"))} · ${n(status.downloaded)}</p>` : ""}
+    return `<section id="android-server-settings" class="panel settings-section stack"><h3>${esc(tr("Домашний сервер", "Home server", "Үй сервері"))}</h3><p role="status">${esc(label)}</p>
+      ${status?.downloaded ? `<p class="muted">${esc(tr("Книг на устройстве", "Books on this device", "Осы құрылғыдағы кітаптар"))} · ${n(status.downloaded)}</p>` : ""}
       ${importStatus}
-      ${status?.pending > (imports?.pending || 0) ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync"))} · ${n(status.pending - (imports?.pending || 0))}</p>` : ""}
-      ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
-      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection") : tr("Подключить сервер", "Connect a server"))}</a>
-      ${status?.connected ? `<a class="btn outline" href="/android/migrate-server">${esc(tr("Сменить адрес сервера", "Change server address"))}</a><a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake"), "share", "outline")}
-      ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "outline") : ""}
-      ${status?.online && status.device_admin ? btn("device-list", tr("Подключённые устройства", "Connected devices"), "globe", "outline") : ""}<div id="android-update-option">${androidUpdateHTML()}</div></section>`;
+      ${status?.pending > (imports?.pending || 0) ? `<p class="muted">${esc(tr("Изменений ждут синхронизации", "Changes pending sync", "Синхрондауды күтіп тұрған өзгерістер"))} · ${n(status.pending - (imports?.pending || 0))}</p>` : ""}
+      ${status?.conflicts ? btn("android-conflicts", tr("Сравнить изменения", "Compare changes", "Өзгерістерді салыстыру") + ` · ${n(status.conflicts)}`, "refresh", "small outline") : ""}
+      <a class="btn outline" href="/android/connect">${icon("globe")}${esc(status?.connected ? tr("Настроить подключение", "Manage connection", "Қосылымды басқару") : tr("Подключить сервер", "Connect a server", "Серверге қосылу"))}</a>
+      ${status?.connected ? `<a class="btn outline" href="/android/migrate-server">${esc(tr("Сменить адрес сервера", "Change server address", "Сервер мекенжайын өзгерту"))}</a><a class="btn ghost" href="/android/disconnect">${esc(tr("Отключиться", "Disconnect", "Ажырату"))}</a>` : ""}${btn("android-share-app", tr("Поделиться приложением", "Share Foliowake", "Foliowake қолданбасын бөлісу"), "share", "outline")}
+      ${status?.online && status.device_invites ? btn("device-invite", tr("Пригласить устройство", "Invite a device", "Құрылғыны шақыру"), "plus", "outline") : ""}
+      ${status?.online && status.device_admin ? btn("device-list", tr("Подключённые устройства", "Connected devices", "Қосылған құрылғылар"), "globe", "outline") : ""}<div id="android-update-option">${androidUpdateHTML()}</div></section>`;
   }
   if (!canManageLocalServer()) return androidDownloadHTML();
   const { current, pending, error, address, port } = mobileServerState;
