@@ -57,6 +57,14 @@ func TestBackupHTTPDownloadInspectAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shelf, err := app.Catalog.SaveCollection(t.Context(), catalog.Collection{Name: "Для учёбы"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notebook, err := app.Catalog.SaveStudyNote(t.Context(), shelf.ID, "", "Конспект", "Сохранённый текст", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	api := httpapi.New(app)
 	download := apiRequest(t, api, http.MethodGet, "/api/v1/backup", nil)
 	if download.Code != http.StatusOK || !strings.Contains(download.Header().Get("Content-Disposition"), "attachment") || download.Header().Get("Cache-Control") != "no-store" {
@@ -75,11 +83,19 @@ func TestBackupHTTPDownloadInspectAndRestore(t *testing.T) {
 	if err != nil || got.Text != note.Text {
 		t.Fatalf("восстановленная заметка: %+v, %v", got, err)
 	}
+	gotNotebook, err := restored.Catalog.StudyNote(t.Context(), shelf.ID, notebook.ID)
+	if err != nil || gotNotebook.Body != notebook.Body || gotNotebook.Revision != notebook.Revision {
+		t.Fatalf("восстановленный конспект: %+v, %v", gotNotebook, err)
+	}
 	if response := submitBackup(t, api, "/api/v1/backup/restore", content, target); response.Code < 400 {
 		t.Fatalf("повторная операция заменила существующий профиль: HTTP %d", response.Code)
 	}
 	got.Text = "Более поздняя запись"
 	if _, err := restored.Catalog.UpdateAnnotation(t.Context(), note.ID, got); err != nil {
+		t.Fatal(err)
+	}
+	editedNotebook, err := restored.Catalog.SaveStudyNote(t.Context(), shelf.ID, notebook.ID, notebook.Title, "Правка после восстановления", "", notebook.Revision)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := restored.Close(); err != nil {
@@ -95,5 +111,9 @@ func TestBackupHTTPDownloadInspectAndRestore(t *testing.T) {
 	merged, err := restored.Catalog.GetAnnotation(t.Context(), note.ID)
 	if err != nil || merged.Text != got.Text || preview.PreviousProfile == "" {
 		t.Fatalf("слияние заметки: %+v, %v, прежний профиль %q", merged, err, preview.PreviousProfile)
+	}
+	gotNotebook, err = restored.Catalog.StudyNote(t.Context(), shelf.ID, notebook.ID)
+	if err != nil || gotNotebook.Body != editedNotebook.Body || gotNotebook.Revision != editedNotebook.Revision {
+		t.Fatalf("слияние затёрло текущий конспект: %+v, %v", gotNotebook, err)
 	}
 }
