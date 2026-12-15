@@ -239,6 +239,10 @@ def run_smoke(args, report):
         find(TITLE, class_name="android.widget.Image", part=True)
         tap("Начать чтение", "Start reading")
         find(MARKERS[0], part=True)
+        adb("shell", "input", "keyevent", "KEYCODE_PAGE_DOWN")
+        find(MARKERS[1], part=True)
+        adb("shell", "input", "keyevent", "KEYCODE_PAGE_UP")
+        find(MARKERS[0], part=True)
         tap("Следующая", "Next")
         find(MARKERS[1], part=True)
         report["stage"] = "reading"
