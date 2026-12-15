@@ -16,8 +16,8 @@ func prepareBookSearch(q *Query, aliasRules map[string][]book.ComicSeriesAlias) 
 		if !issueSearch {
 			key = book.ComicSeriesNameKey(q.Q)
 		}
-		q.comicAliasMatches = confirmedComicMatches(aliasRules, key)
-		q.comicLiteralAliasMatches = confirmedComicMatches(aliasRules, issue.LiteralSeries)
+		q.comicAliasMatches = confirmedComicMatches(aliasRules, key, false)
+		q.comicLiteralAliasMatches = confirmedComicMatches(aliasRules, issue.LiteralSeries, true)
 	}
 	if !issueSearch && len(q.comicAliasMatches) == 0 && strings.TrimSpace(q.Q) != "" {
 		q.metadataMatch, exact, prefix = metadataSearchMatch(q.Q)

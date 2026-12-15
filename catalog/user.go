@@ -173,9 +173,13 @@ func (s *Store) SetReadingStatusListener(listener func(profile string)) {
 
 // PatchState сохраняет пользовательскую правку после проверки последней позиции.
 func (s *Store) PatchState(ctx context.Context, id string, p StatePatch) (Record, error) {
+	return s.withRecordAliases(s.patchState(ctx, id, p))
+}
+
+func (s *Store) patchState(ctx context.Context, id string, p StatePatch) (Record, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	current, err := s.Get(ctx, id)
+	current, err := s.getRecord(ctx, id)
 	if err != nil {
 		return Record{}, err
 	}
