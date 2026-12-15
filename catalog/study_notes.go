@@ -206,7 +206,10 @@ func (s *Store) ApplyStudyNote(ctx context.Context, collectionID string, create 
 				return n, errors.New("цитата уже есть в конспекте")
 			}
 		}
-		n.Citations = append(n.Citations, StudyQuote{a.ID, a.Position.Quote, a.BookTitle, a.BookAuthor, a.BookFormat, a.Position.Chapter, a.Position.Page})
+		n.Citations = append(n.Citations, StudyQuote{
+			AnnotationID: a.ID, Quote: a.Position.Quote, Title: a.BookTitle, Author: a.BookAuthor,
+			Format: a.BookFormat, Chapter: a.Position.Chapter, Page: a.Position.Page,
+		})
 	}
 	if err := n.Validate(); err != nil {
 		return n, err
