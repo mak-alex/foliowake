@@ -82,13 +82,16 @@ jobs:
           (set +o pipefail; yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
           "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-      - name: Build Android APK with ARM64 Phonon
+      - name: Build Android APK with DjVu and ARM64 Phonon
         shell: bash
         env:
           RUSTUP_TOOLCHAIN: '1.99.1'
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo test --locked --manifest-path apps/android/internal/djvuandroid/decoder/Cargo.toml
           phonon=$(sh scripts/build-phonon-android.sh "$RUNNER_TEMP/phonon-android")
+          djvu=$(sh scripts/build-djvu-android.sh "$RUNNER_TEMP/djvu-android")
+          export ANDROID_DJVU_LIBS="$djvu"
           for attempt in 1 2 3; do
             log="$RUNNER_TEMP/android-build-$attempt.log"
             if make android ANDROID_MYGO_FLAGS= ANDROID_PHONON_ARCHIVE="$phonon" ANDROID_APK="$RUNNER_TEMP/build/foliowake.apk" 2>&1 | tee "$log"; then
@@ -120,6 +123,11 @@ jobs:
             --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/build/foliowake.apk"
           "$tools/apksigner" verify "$apk"
           "$tools/zipalign" -c -P 16 4 "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/android-archive-contents.txt"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fx "lib/$abi/libfoliowake_djvu.so" "$RUNNER_TEMP/android-archive-contents.txt"
+          done
+          grep -Fx 'assets/third-party/djvu/djvu-rs-0.46.0/LICENSE' "$RUNNER_TEMP/android-archive-contents.txt"
           python3 scripts/android-update-manifest.py apps/android/mygo.json "$apk" > "$apk.json"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/foliowake-badging.txt"
           python3 - "$apk.json" "$RUNNER_TEMP/foliowake-badging.txt" <<'PY'

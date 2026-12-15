@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"libreshelf-android/internal/djvuandroid"
 	"libreshelf-android/internal/pdfandroid"
 	"libreshelf-android/internal/phononandroid"
 	"libreshelf/book"
@@ -22,6 +23,7 @@ import (
 	"libreshelf/format"
 	"libreshelf/format/audio"
 	"libreshelf/format/cbr"
+	"libreshelf/format/djvu"
 	"libreshelf/format/epub"
 	"libreshelf/format/fb2"
 	"libreshelf/format/mobi"
@@ -292,6 +294,16 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 			return nil, err
 		}
 	}
+	if decoder, err := djvuandroid.NewDecoder(); err == nil {
+		if program, err := decoder.Program(); err == nil && program != "" {
+			handler, err := djvu.NewExecutable(opts, program)
+			if err == nil {
+				if err := registry.Register(handler); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	l.formats = registry
 	l.reader, err = reader.New(registry, source.NewResolver(source.ResolveOptions{MaxBytes: offlineBookBytes}), reader.Options{
 		CacheDir: filepath.Join(dir, "render"), MaxFileBytes: offlineBookBytes, MaxCacheBytes: 256 << 20, MaxDocuments: 2,
@@ -310,7 +322,7 @@ func validBookID(id string) bool {
 func localBookName(id, kind string) string {
 	if validBookID(id) {
 		switch kind {
-		case "fb2", "epub", "mobi", "azw", "prc", "azw3", "kf8", "txt", "pdf", "cbr", "cbz", "mp3", "m4b", "audiobook", "cover":
+		case "fb2", "epub", "mobi", "azw", "prc", "azw3", "kf8", "txt", "pdf", "djvu", "cbr", "cbz", "mp3", "m4b", "audiobook", "cover":
 			return id + "." + kind
 		}
 	}

@@ -612,7 +612,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	toc := doc.TOC
 	capabilities := doc.Capabilities
 	nativePDF, pdf := opened.Handler.(*pdfandroid.Handler)
-	localText := pdf && nativePDF.SupportsLocalText(r.Context())
+	localText := pdf && nativePDF.SupportsLocalText(r.Context()) || doc.Format == "djvu" && capabilities.Text
 	capabilities.Text = capabilities.Text || localText
 	pairedPDF := doc.Format == "pdf" && s.pair.origin != nil && validBookID(b.remoteID()) &&
 		(!b.Record.DeviceBook || b.ImportTarget == l.profileKey)

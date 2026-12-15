@@ -147,6 +147,8 @@ gh attestation verify FILE --repo mak-alex/foliowake \
 
 Для настольного приложения и CLI нужен Go 1.27.3 или новее. Команда `bash scripts/build-releases.sh` формирует релизные архивы. Для сборки APK нужны Android SDK 36, NDK 28.2.13676358 и JDK 22. Укажите их пути через `ANDROID_HOME`, `ANDROID_NDK_HOME` и `JAVA_HOME`, затем запустите `make android`. Для Shtorm на Android ARM64 можно собрать Phonon через `scripts/build-phonon-android.sh` и передать полученную библиотеку в `make android ANDROID_PHONON_ARCHIVE=/путь/libptts_ffi.a`.
 
+Для локальной сборки APK с офлайн-декодером DjVu установите Rust 1.99.1 и выполните `export ANDROID_DJVU_LIBS="$(sh scripts/build-djvu-android.sh)"` перед `make android`. Сценарий использует Android NDK 28 и проверяет версии и контрольные суммы зависимостей по Cargo.lock.
+
 ```bash
 make build desktop
 go test -race ./...
