@@ -22,17 +22,18 @@ import (
 )
 
 type localAnnotation struct {
-	ID        string        `json:"id"`
-	BookID    string        `json:"book_id"`
-	BookTitle string        `json:"book_title"`
-	Kind      string        `json:"kind"`
-	Title     string        `json:"title"`
-	Text      string        `json:"text"`
-	Color     string        `json:"color"`
-	Tags      []string      `json:"tags,omitempty"`
-	Position  book.Position `json:"position"`
-	CreatedAt int64         `json:"created_at"`
-	UpdatedAt int64         `json:"updated_at"`
+	ID        string           `json:"id"`
+	BookID    string           `json:"book_id"`
+	BookTitle string           `json:"book_title"`
+	Kind      string           `json:"kind"`
+	Title     string           `json:"title"`
+	Text      string           `json:"text"`
+	Color     string           `json:"color"`
+	Tags      []string         `json:"tags,omitempty"`
+	Review    *book.ReviewCard `json:"review,omitempty"`
+	Position  book.Position    `json:"position"`
+	CreatedAt int64            `json:"created_at"`
+	UpdatedAt int64            `json:"updated_at"`
 }
 
 type localNoteChange struct {
@@ -56,6 +57,16 @@ func localAnnotations(b localBook) []localAnnotation {
 
 func annotationIndex(items []localAnnotation, id string) int {
 	return slices.IndexFunc(items, func(item localAnnotation) bool { return item.ID == id })
+}
+
+func localReviewCards(b localBook) map[string]*book.ReviewCard {
+	cards := make(map[string]*book.ReviewCard)
+	for _, note := range localAnnotations(b) {
+		if note.Review != nil {
+			cards[note.ID] = note.Review
+		}
+	}
+	return cards
 }
 
 func (s *readerSession) deviceNotes(w http.ResponseWriter, r *http.Request) bool {
@@ -156,7 +167,11 @@ func (l *localLibrary) storeCachedNote(b localBook, id string, note *localAnnota
 		}
 		items = slices.Delete(items, index, index+1)
 	} else if index >= 0 {
-		items[index] = b.localNote(*note)
+		updated := b.localNote(*note)
+		if updated.Review == nil {
+			updated.Review = items[index].Review
+		}
+		items[index] = updated
 	} else if len(items) < 10000 {
 		items = append(items, b.localNote(*note))
 	} else {
@@ -240,6 +255,7 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 		id = query.Get("book_id")
 	}
 	kind, term, tag := query.Get("kind"), strings.ToLower(query.Get("q")), strings.TrimSpace(query.Get("tag"))
+	cards := query.Get("cards") == "true" || query.Get("format") == "tsv"
 	var pending map[string]localNoteChange
 	if query.Get("notes_scope") == "device" || id != "" {
 		pending = l.pendingNoteChangesLocked(id)
@@ -250,6 +266,9 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 			continue
 		}
 		for _, note := range localAnnotations(b) {
+			if cards && note.Review == nil {
+				continue
+			}
 			if change, ok := pending[note.ID]; ok && (change.Delete || note.UpdatedAt != change.Revision) {
 				continue
 			}
@@ -261,7 +280,25 @@ func (s *readerSession) listLocalNotes(w http.ResponseWriter, r *http.Request, i
 	}
 	slices.SortFunc(items, func(a, b localAnnotation) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 	if r.URL.Path == "/api/v1/annotations/export" {
-		if query.Get("format") == "json" {
+		switch query.Get("format") {
+		case "tsv":
+			w.Header().Set("Content-Disposition", `attachment; filename="foliowake-cards.tsv"`)
+			w.Header().Set("Content-Type", "text/tab-separated-values; charset=utf-8")
+			if _, err := io.WriteString(w, web.ReviewTSVHeader); err != nil {
+				return
+			}
+			seen := map[string]bool{}
+			for _, note := range items {
+				if seen[note.ID] {
+					continue
+				}
+				seen[note.ID] = true
+				if err := web.WriteReviewTSV(w, note.Review, note.Tags, web.ExportAnnotationLink(r, note.ID)); err != nil {
+					return
+				}
+			}
+			return
+		case "json":
 			w.Header().Set("Content-Disposition", `attachment; filename="libreshelf-notes.json"`)
 			offlineJSON(w, 200, items)
 			return
@@ -298,9 +335,8 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 	} else {
 		for id, saved := range l.books {
 			notes := localAnnotations(saved)
-			if at := annotationIndex(notes, noteID); at >= 0 {
+			if at := annotationIndex(notes, noteID); at >= 0 && (index < 0 || notes[at].UpdatedAt > items[index].UpdatedAt) {
 				bookID, item, items, index = id, saved, notes, at
-				break
 			}
 		}
 	}
@@ -375,7 +411,16 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 				return true
 			}
 		} else {
-			err = decoder.Decode(&note)
+			patch := struct {
+				localAnnotation
+				Base *int64 `json:"updated_at_base"`
+			}{localAnnotation: note}
+			err = decoder.Decode(&patch)
+			if err == nil && patch.Base != nil && *patch.Base != original.UpdatedAt {
+				offlineError(w, http.StatusConflict, "annotation_conflict", "Заметка уже изменена в другом сеансе")
+				return true
+			}
+			note = patch.localAnnotation
 			if original.Position.HasPageRegion() && !note.Position.HasPageRegion() {
 				note.Position = original.Position
 			}
@@ -420,7 +465,7 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 }
 
 func validateLocalNote(note *localAnnotation, format string) bool {
-	if !slices.Contains([]string{"bookmark", "note", "highlight"}, note.Kind) || len(note.Title) > 4096 || len(note.Text) > 1<<20 || len(note.Tags) > 16 || len(note.Color) > 64 {
+	if !note.Review.Valid() || !slices.Contains([]string{"bookmark", "note", "highlight"}, note.Kind) || len(note.Title) > 4096 || len(note.Text) > 1<<20 || len(note.Tags) > 16 || len(note.Color) > 64 {
 		return false
 	}
 	p := note.Position
@@ -452,12 +497,17 @@ func (s *readerSession) syncLocalNotes() {
 	l := s.local
 	l.mu.Lock()
 	var dirty []pair
+	reviewRemote := s.reviewCardsRemote.Load()
 	for id, b := range l.books {
-		if b.remoteID() == "" {
+		if b.remoteID() == "" || len(b.NoteChanges) == 0 {
 			continue
 		}
+		var cards map[string]*book.ReviewCard
+		if !reviewRemote {
+			cards = localReviewCards(b)
+		}
 		for noteID, change := range b.NoteChanges {
-			if !change.Conflict && len(dirty) < 50 {
+			if !change.Conflict && len(dirty) < 50 && (change.Delete || cards[noteID] == nil) {
 				dirty = append(dirty, pair{id, noteID})
 			}
 		}
@@ -498,6 +548,9 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 			method, path = http.MethodPost, "/api/v1/books/"+remoteID+"/annotations"
 		}
 		note := items[index]
+		if note.Review != nil && !s.reviewCardsRemote.Load() {
+			return
+		}
 		note.BookID, note.Position = remoteID, b.serverAnchor(note.Position)
 		encoded, _ := json.Marshal(struct {
 			localAnnotation
@@ -533,6 +586,10 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 		if change.Base == 0 && !sameLocalNote(items[index], b.localNote(*remote)) {
 			code = http.StatusConflict
 		}
+	}
+	if !change.Delete && items[index].Review != nil && (code == http.StatusOK || code == http.StatusNoContent) &&
+		(remote == nil || remote.Review == nil) {
+		return
 	}
 	if code != http.StatusOK && code != http.StatusNoContent && code != http.StatusConflict && !(code == http.StatusNotFound && change.Delete) {
 		return
@@ -593,5 +650,6 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 }
 
 func sameLocalNote(a, b localAnnotation) bool {
-	return a.Kind == b.Kind && a.Title == b.Title && a.Text == b.Text && a.Color == b.Color && a.Position == b.Position && slices.Equal(a.Tags, b.Tags)
+	return a.Kind == b.Kind && a.Title == b.Title && a.Text == b.Text && a.Color == b.Color && a.Position == b.Position && slices.Equal(a.Tags, b.Tags) &&
+		(a.Review == b.Review || a.Review != nil && b.Review != nil && *a.Review == *b.Review)
 }

@@ -160,6 +160,16 @@ func TestPDFRegionNotePreservesPhysicalPageAndVersion(t *testing.T) {
 	if note.Position != position || note.Text != "Уточнённая пометка" {
 		t.Fatalf("редактирование потеряло область: %+v", note)
 	}
+	card := book.ReviewCard{Question: "Что на схеме?", Answer: "Маяк"}
+	baseRevision := note.UpdatedAt
+	patch := map[string]any{"review": card, "updated_at_base": baseRevision}
+	decodeResponse(t, apiRequest(t, handler, http.MethodPatch, path, patch), &note)
+	if note.Review == nil || *note.Review != card || note.Position != position {
+		t.Fatalf("карточка потеряла область PDF: %+v", note)
+	}
+	if response := apiRequest(t, handler, http.MethodPatch, path, patch); response.Code != http.StatusConflict {
+		t.Fatalf("устаревшая правка карточки принята: HTTP %d", response.Code)
+	}
 	locate := func(want string, anchor book.Position) {
 		t.Helper()
 		var located reader.AnnotationLocation

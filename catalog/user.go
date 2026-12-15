@@ -12,16 +12,21 @@ import (
 	"unicode"
 )
 
-func ensureAnnotationTags(ctx context.Context, db *sql.DB) error {
-	var present int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('annotations') WHERE name='tags'`).Scan(&present); err != nil {
-		return err
+func ensureAnnotationFields(ctx context.Context, db *sql.DB) error {
+	for _, field := range []struct{ name, declaration string }{
+		{"tags", "TEXT NOT NULL DEFAULT '[]'"}, {"review", "TEXT"},
+	} {
+		var present bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('annotations') WHERE name=?)`, field.name).Scan(&present); err != nil {
+			return err
+		}
+		if !present {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE annotations ADD COLUMN `+field.name+" "+field.declaration); err != nil {
+				return err
+			}
+		}
 	}
-	if present != 0 {
-		return nil
-	}
-	_, err := db.ExecContext(ctx, `ALTER TABLE annotations ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`)
-	return err
+	return nil
 }
 
 // NormalizeAnnotationTags сохраняет написание первого вхождения каждого тега.
@@ -48,12 +53,13 @@ func NormalizeAnnotationTags(input []string) ([]string, error) {
 	return tags, nil
 }
 
-const annotationColumns = `a.id,a.book_id,b.title,b.author_text,b.format,a.kind,a.title,a.text,a.color,a.tags,a.position,a.created_at,a.updated_at`
+const annotationColumns = `a.id,a.book_id,b.title,b.author_text,b.format,a.kind,a.title,a.text,a.color,a.tags,a.position,a.created_at,a.updated_at,a.review`
 
 func scanAnnotation(row scanner) (Annotation, error) {
 	var a Annotation
 	var tags, position string
-	err := row.Scan(&a.ID, &a.BookID, &a.BookTitle, &a.BookAuthor, &a.BookFormat, &a.Kind, &a.Title, &a.Text, &a.Color, &tags, &position, &a.CreatedAt, &a.UpdatedAt)
+	var review sql.NullString
+	err := row.Scan(&a.ID, &a.BookID, &a.BookTitle, &a.BookAuthor, &a.BookFormat, &a.Kind, &a.Title, &a.Text, &a.Color, &tags, &position, &a.CreatedAt, &a.UpdatedAt, &review)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &a.Tags)
 	}
@@ -63,7 +69,21 @@ func scanAnnotation(row scanner) (Annotation, error) {
 	if err == nil {
 		err = json.Unmarshal([]byte(position), &a.Position)
 	}
+	if err == nil && review.Valid {
+		err = json.Unmarshal([]byte(review.String), &a.Review)
+	}
 	return a, err
+}
+
+func annotationReview(card *book.ReviewCard) (sql.NullString, error) {
+	if !card.Valid() {
+		return sql.NullString{}, errors.New("некорректная карточка повторения")
+	}
+	if card == nil {
+		return sql.NullString{}, nil
+	}
+	raw, err := json.Marshal(card)
+	return sql.NullString{String: string(raw), Valid: true}, err
 }
 
 // GetAnnotation читает одну пользовательскую запись вместе с названием книги.
@@ -102,6 +122,10 @@ func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annota
 	if err != nil {
 		return a, err
 	}
+	review, err := annotationReview(a.Review)
+	if err != nil {
+		return a, err
+	}
 	tagData, _ := json.Marshal(tags)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -117,9 +141,9 @@ func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annota
 		return a, errAnnotationRegion
 	}
 	p, _ := json.Marshal(a.Position)
-	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET kind=?,title=?,text=?,color=?,tags=?,position=?,updated_at=MAX(updated_at+1,?)
+	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET kind=?,title=?,text=?,color=?,tags=?,position=?,review=COALESCE(?,review),updated_at=MAX(updated_at+1,?)
 		WHERE id=? AND account_id=? AND (? IS NULL OR updated_at=?)`, a.Kind, a.Title, a.Text, a.Color,
-		string(tagData), string(p), time.Now().UnixMilli(), id, ProfileID(ctx), base, base)
+		string(tagData), string(p), review, time.Now().UnixMilli(), id, ProfileID(ctx), base, base)
 	if err != nil {
 		return a, err
 	}
@@ -276,11 +300,15 @@ func (s *Store) AddAnnotation(ctx context.Context, id string, a Annotation) (Ann
 	if err != nil {
 		return a, err
 	}
+	review, err := annotationReview(a.Review)
+	if err != nil {
+		return a, err
+	}
 	tags, _ := json.Marshal(a.Tags)
 	position, _ := json.Marshal(a.Position)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	result, err := s.db.ExecContext(ctx, `INSERT INTO annotations(id,account_id,book_id,kind,title,text,color,tags,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, a.ID, ProfileID(ctx), id, a.Kind, a.Title, a.Text, a.Color, string(tags), string(position), a.CreatedAt, a.UpdatedAt)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO annotations(id,account_id,book_id,kind,title,text,color,tags,position,created_at,updated_at,review) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, a.ID, ProfileID(ctx), id, a.Kind, a.Title, a.Text, a.Color, string(tags), string(position), a.CreatedAt, a.UpdatedAt, review)
 	if err != nil {
 		return a, err
 	}
@@ -297,8 +325,23 @@ func (s *Store) Annotations(ctx context.Context, bookID, kind, q string) ([]Anno
 
 // AnnotationsWithTag ограничивает поиск заметок указанным тегом и полкой.
 func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag, collectionID string) ([]Annotation, error) {
-	query := `SELECT ` + annotationColumns + ` FROM annotations a JOIN books b ON b.id=a.book_id WHERE a.account_id=?`
+	return s.findAnnotations(ctx, bookID, kind, q, tag, collectionID, false)
+}
+
+func (s *Store) ReviewCards(ctx context.Context, bookID, kind, q, tag, collectionID string) ([]Annotation, error) {
+	return s.findAnnotations(ctx, bookID, kind, q, tag, collectionID, true)
+}
+
+func (s *Store) findAnnotations(ctx context.Context, bookID, kind, q, tag, collectionID string, cards bool) ([]Annotation, error) {
+	columns := annotationColumns
+	if cards && q == "" {
+		columns = strings.Replace(columns, "a.text,a.color,a.tags,a.position", "'','',a.tags,'{}'", 1)
+	}
+	query := `SELECT ` + columns + ` FROM annotations a JOIN books b ON b.id=a.book_id WHERE a.account_id=?`
 	args := []any{ProfileID(ctx)}
+	if cards {
+		query += ` AND a.review IS NOT NULL`
+	}
 	if bookID != "" {
 		query += ` AND a.book_id=?`
 		args = append(args, bookID)
@@ -311,7 +354,12 @@ func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag, co
 	if err != nil {
 		return nil, err
 	}
-	query += scope + ` ORDER BY a.updated_at DESC LIMIT 10000`
+	query += scope
+	if cards {
+		query += ` ORDER BY json_extract(a.review,'$.due_at'),a.id`
+	} else {
+		query += ` ORDER BY a.updated_at DESC LIMIT 10000`
+	}
 	rows, err := s.db.QueryContext(ctx, query, append(args, scopeArgs...)...)
 	if err != nil {
 		return nil, err
@@ -331,6 +379,9 @@ func (s *Store) AnnotationsWithTag(ctx context.Context, bookID, kind, q, tag, co
 		}
 		if matched && (q == "" || strings.Contains(strings.ToLower(a.Title+" "+a.Text+" "+a.BookTitle+" "+strings.Join(a.Tags, " ")), q)) {
 			out = append(out, a)
+			if cards && len(out) > 10000 {
+				return nil, errors.New("слишком много карточек. Укажите тег или поисковый запрос")
+			}
 		}
 	}
 	return out, rows.Err()

@@ -153,7 +153,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			s.listLocal(w, r, true)
 			return true
 		}
-	case "/api/v1/annotations":
+	case "/api/v1/annotations", "/api/v1/annotations/export":
 		if r.Method == http.MethodGet && r.URL.Query().Get("notes_scope") == "device" {
 			s.listLocalNotes(w, r, "")
 			return true

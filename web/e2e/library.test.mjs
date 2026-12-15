@@ -1890,6 +1890,137 @@ function citationPDF(title, author, secondPageGeometry = "") {
   return pdf + `xref\n0 10\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 10 /Root 1 0 R /Info 9 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
 }
 
+test("browser-review-cards Карточки заметок сохраняют источник, очередь и Anki TSV", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const bookID = await (await findBook(page, fixture)).getAttribute("data-book");
+  const headers = { "X-LibreShelf-Client": "web" };
+  const titles = ["Первая запись", "Вторая запись"];
+  const notes = [];
+  for (const title of titles) {
+    const response = await page.request.post(`${origin}/api/v1/books/${bookID}/annotations`, {
+      headers, data: { title, kind: "note", text: "Исходная заметка", tags: ["курс истории"], position: {} },
+    });
+    assert.ok(response.ok(), await response.text());
+    notes.push(await response.json());
+  }
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.locator(".annotation footer").first().waitFor();
+  assert.ok(await page.locator(".annotation footer").evaluateAll((footers) =>
+    footers.every((footer) => footer.scrollWidth <= footer.clientWidth)));
+  await page.setViewportSize(wide);
+  const question = "# Маяк?\nВторая строка";
+  const answers = ['Ответ: "Маяк".\nВкладка\t<свет>', "Другой ответ"];
+  for (const [index, title] of titles.entries()) {
+    const item = page.locator("article.annotation").filter({ has: page.getByRole("heading", { name: title }) });
+    await item.getByRole("button", { name: "Сделать карточку", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Карточка для повторения" });
+    await editor.getByRole("textbox", { name: "Вопрос" }).fill(question);
+    await editor.getByRole("textbox", { name: "Ответ" }).fill(answers[index]);
+    await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    await item.getByRole("button", { name: "Изменить карточку" }).waitFor();
+  }
+  const response = await page.request.patch(`${origin}/api/v1/annotations/${notes[0].id}`, {
+    headers, data: { text: "Старая форма сохраняет запись" },
+  });
+  assert.ok(response.ok(), await response.text());
+  assert.equal((await response.json()).review.answer, answers[0]);
+  await page.reload();
+  const open = page.getByRole("button", { name: "Повторить карточки" });
+  await open.click();
+  const review = page.getByRole("dialog", { name: "Повторение карточек" });
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByRole("button", { name: "Открыть источник" }).click();
+  await page.locator("#book-frame").waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  await open.click();
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByText("курс истории", { exact: true }).waitFor();
+  assert.equal(await review.getByText(/Ответ:|Другой ответ/).count(), 0);
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByText(/Ответ:|Другой ответ/).waitFor();
+  await review.getByRole("button", { name: "Запомнил" }).click();
+  await review.getByText("К повторению · 1", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByRole("button", { name: "Повторить позже" }).click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+  const file = page.waitForEvent("download");
+  await review.getByRole("button", { name: "Экспорт Anki TSV" }).click();
+  const exportFile = await file;
+  assert.equal(exportFile.suggestedFilename(), "foliowake-cards.tsv");
+  const tsv = await readFile(await exportFile.path(), "utf8");
+  assert.ok(tsv.startsWith("#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n#tags column:3\n"));
+  assert.equal(tsv.split(question).length - 1, 2);
+  assert.ok(tsv.includes('Ответ: ""Маяк"".\nВкладка\t<свет>'));
+  for (const note of notes) assert.ok(tsv.includes(`${origin}/#annotation=${note.id}"\t"курс_истории"`));
+  const cards = await (await page.request.get(`${origin}/api/v1/annotations?cards=true`)).json();
+  assert.deepEqual(cards.items.map(({ review }) => review.step), [0, 1]);
+  assert.ok(cards.items.every(({ review }) => review.due_at > Date.now()));
+
+  await page.reload();
+  await open.click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+});
+
+test("browser-android-review-cards Карточки устройства доступны до ответа сервера", { timeout: 20000 }, async (t) => {
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(release.resolve);
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const cards = ["Первый вопрос", "Второй вопрос", "Вопрос с сервера"].map((question, i) => ({
+    id: String(i + 1).repeat(32), kind: "note", title: question, updated_at: 1000,
+    review: { question, answer: question + " — ответ", due_at: i < 2 ? i : 0, step: 0 },
+  }));
+  const saved = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/annotations") {
+      if (searchParams.get("notes_scope") === "device") {
+        return route.fulfill({ json: { items: cards.slice(0, 2) } });
+      }
+      if (searchParams.has("cards")) {
+        pending.resolve();
+        await release.promise;
+      }
+      return route.fulfill({ json: { items: [{ ...cards[0], updated_at: 2000 }, cards[2]] } });
+    }
+    if (pathname.startsWith("/api/v1/annotations/") && route.request().method() === "PATCH") {
+      const id = pathname.split("/").pop();
+      const body = route.request().postDataJSON();
+      assert.equal(body.updated_at_base, 1000);
+      assert.ok(body.review.due_at > Date.now());
+      saved.push(id);
+      return route.fulfill({ json: { ...cards.find((item) => item.id === id), updated_at: 3000, review: body.review } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByRole("button", { name: "Повторить карточки", exact: true }).click();
+  await pending.promise;
+  const dialog = page.getByRole("dialog", { name: "Повторение карточек" });
+  const reveal = dialog.getByRole("button", { name: "Показать ответ", exact: true });
+  const remember = dialog.getByRole("button", { name: "Запомнил", exact: true });
+  await dialog.getByRole("heading", { name: cards[0].review.question, exact: true }).waitFor({ timeout: 4000 });
+  await reveal.click();
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[1].review.question, exact: true }).waitFor();
+  await reveal.click();
+  await remember.focus();
+  release.resolve();
+  await dialog.getByText("К повторению · 2", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText(cards[1].review.answer, { exact: true }).isVisible(), true);
+  assert.equal(await remember.evaluate((button) => button === document.activeElement), true);
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[2].review.question, exact: true }).waitFor();
+  assert.deepEqual(saved, cards.slice(0, 2).map((item) => item.id));
+});
+
 test("browser-annotation-links Цитаты EPUB и PDF сохраняют источник и ссылку на исходный фрагмент", { timeout: 50000 }, async (t) => {
   const { page, temp } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

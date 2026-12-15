@@ -83,13 +83,16 @@ func (s *Store) PersonalSnapshot(ctx context.Context, coverRoot string, maxBytes
 	if err != nil {
 		return data, 0, err
 	}
-	var tagsColumn bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('annotations') WHERE name='tags')`).Scan(&tagsColumn); err != nil {
+	var tagsColumn, reviewColumn bool
+	if err := tx.QueryRowContext(ctx, `SELECT count(CASE WHEN name='tags' THEN 1 END),count(CASE WHEN name='review' THEN 1 END) FROM pragma_table_info('annotations')`).Scan(&tagsColumn, &reviewColumn); err != nil {
 		return data, 0, err
 	}
 	noteColumns := strings.Replace(annotationColumns, "b.title,b.author_text,b.format", "'','',''", 1)
 	if !tagsColumn {
 		noteColumns = strings.Replace(noteColumns, "a.tags", "'[]'", 1)
+	}
+	if !reviewColumn {
+		noteColumns = strings.Replace(noteColumns, "a.review", "NULL", 1)
 	}
 	data.Annotations, err = backupRows(ctx, tx, &maxBytes, scanAnnotation, `SELECT `+noteColumns+` FROM annotations a`+annotations+` ORDER BY a.id`)
 	if err != nil {
@@ -206,11 +209,15 @@ func (s *Store) applyPersonalData(ctx context.Context, data PersonalData, merge 
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO annotations(id,book_id,kind,title,text,color,tags,position,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,text=excluded.text,
-			color=excluded.color,tags=excluded.tags,position=excluded.position,updated_at=excluded.updated_at
+		review, err := annotationReview(a.Review)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO annotations(id,book_id,kind,title,text,color,tags,position,created_at,updated_at,review)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,text=excluded.text,
+			color=excluded.color,tags=excluded.tags,position=excluded.position,updated_at=excluded.updated_at,review=COALESCE(excluded.review,annotations.review)
 			WHERE annotations.account_id='' AND excluded.book_id=annotations.book_id AND excluded.updated_at>annotations.updated_at`,
-			a.ID, a.BookID, a.Kind, a.Title, a.Text, a.Color, string(tagData), string(position), a.CreatedAt, a.UpdatedAt); err != nil {
+			a.ID, a.BookID, a.Kind, a.Title, a.Text, a.Color, string(tagData), string(position), a.CreatedAt, a.UpdatedAt, review); err != nil {
 			return err
 		}
 	}
