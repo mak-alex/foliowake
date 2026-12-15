@@ -67,6 +67,17 @@
       "description": "Connect your Android device over Wi-Fi using the server address or a QR code. Reading positions, notes, and collections sync when your server is reachable."
     }
   },
+  "quote": {
+    "title": "Save a quote and return to its source",
+    "steps": [
+      "Open a book, select a passage, and choose Note. Add a comment and save.",
+      "In Notes, choose Copy quote and source. Export Markdown saves the notes that match your current filters.",
+      "Open the link in the exported note to return to the original passage in the same library and profile."
+    ],
+    "guide": "Bookmarks, quotes, and notes",
+    "caption": "Notes in Foliowake 0.3.5 with a book from the demo library.",
+    "alt": "Notes shows a saved passage, a comment, and the Export Markdown action"
+  },
   "downloads": {
     "title": "Download Foliowake",
     "description": "Choose your operating system and processor. GitHub Releases hosts the archives, APK, SPK, and checksums.",
