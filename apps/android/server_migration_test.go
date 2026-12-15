@@ -299,7 +299,7 @@ func TestServerMigrationForLegacyOwnerProvesNewAddressBeforeBearer(t *testing.T)
 	}
 	incorrect := old
 	incorrect.token = strings.Repeat("A", 43)
-	if next, err := prepareServerMigration(t.Context(), t.Context(), client, incorrect, migrationNewHost); next != nil || err == nil || authorized.Load() != 0 {
+	if next, err := prepareServerMigration(t.Context(), t.Context(), client, incorrect, migrationNewHost); next != nil || !errors.Is(err, errMigrationOwnerProof) || authorized.Load() != 0 {
 		t.Fatal("неподтверждённый адрес получил доступ владельца")
 	}
 	next, err := prepareServerMigration(t.Context(), t.Context(), client, old, migrationNewHost)
@@ -309,5 +309,41 @@ func TestServerMigrationForLegacyOwnerProvesNewAddressBeforeBearer(t *testing.T)
 	defer next.close()
 	if next.pair.pin != pin || next.pair.storageOrigin() != old.origin.String() || anonymous.Load() != 2 || authorized.Load() != 2 {
 		t.Fatal("перенос владельца не сохранил прежний каталог после проверки")
+	}
+}
+
+func TestServerMigrationReportsHTTPPortAndUnavailableAddress(t *testing.T) {
+	const httpEndpoint = "192.168.50.37:7410"
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("HTTP endpoint received an application request")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer plain.Close()
+	client := migrationClient(t, map[string]string{httpEndpoint: plain.Listener.Addr().String()})
+	old, err := parsePairing("http://192.168.50.21:7410", strings.Repeat("A", 43))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := parsePairing("https://"+migrationOldHost, old.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned.pin = strings.Repeat("0", 64)
+	messages := serverMigrationText("en")
+	for _, tc := range []struct {
+		name, address, message string
+		previous               pairing
+	}{
+		{"legacy owner, HTTP port", httpEndpoint, "This port serves HTTP. Use the HTTPS address from your server settings.", old},
+		{"legacy owner, unreachable", migrationNewHost, messages.unavailable, old},
+		{"pinned profile, HTTP port", httpEndpoint, messages.httpPort, pinned},
+		{"pinned profile, unreachable", migrationNewHost, messages.unavailable, pinned},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next, err := prepareServerMigration(t.Context(), t.Context(), client, tc.previous, tc.address)
+			if next != nil || err == nil || messages.connectionError(err) != tc.message {
+				t.Errorf("expected %q, got %q", tc.message, messages.connectionError(err))
+			}
+		})
 	}
 }

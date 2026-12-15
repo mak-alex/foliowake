@@ -1,13 +1,16 @@
 package main
 
-import "errors"
+import (
+	"errors"
+	"net/http"
+)
 
 type migrationText struct {
-	title, description, address, submit              string
-	checking, opening, importing                     string
-	noConnection, invalidAddress, sameAddress        string
-	missingKey, changedKey, ownerProof, wrongProfile string
-	unavailable, openFailed, switchFailed            string
+	title, description, address, submit                 string
+	checking, opening, importing                        string
+	noConnection, invalidAddress, sameAddress, httpPort string
+	missingKey, changedKey, ownerProof, wrongProfile    string
+	unavailable, openFailed, switchFailed               string
 }
 
 func serverMigrationText(language androidLanguage) migrationText {
@@ -24,6 +27,7 @@ func serverMigrationText(language androidLanguage) migrationText {
 			noConnection:   "Connect to your library first.",
 			invalidAddress: "Enter only a local HTTPS address with a private IPv4 address, such as https://192.168.1.12:7411.",
 			sameAddress:    "This address is already in use.",
+			httpPort:       "This port serves HTTP. Use the HTTPS address from your server settings.",
 			missingKey:     "The previous connection has no verified server key.",
 			changedKey:     "The server key differs from the saved key. Check the address and the server.",
 			ownerProof:     "The new server could not verify the previous owner's access key.",
@@ -44,6 +48,7 @@ func serverMigrationText(language androidLanguage) migrationText {
 			noConnection:   "Алдымен кітапханаңызға қосылыңыз.",
 			invalidAddress: "Жеке IPv4 мекенжайы бар жергілікті HTTPS мекенжайын ғана енгізіңіз. Мысалы, https://192.168.1.12:7411.",
 			sameAddress:    "Бұл мекенжай қолданыста.",
+			httpPort:       "Бұл порт HTTP арқылы жауап береді. Сервер баптауларындағы HTTPS мекенжайын пайдаланыңыз.",
 			missingKey:     "Бұрынғы байланыста сервердің расталған кілті жоқ.",
 			changedKey:     "Сервер кілті сақталған кілтке сәйкес келмейді. Мекенжай мен серверді тексеріңіз.",
 			ownerProof:     "Жаңа сервер иесінің бұрынғы кіру кілтін растай алмады.",
@@ -64,6 +69,7 @@ func serverMigrationText(language androidLanguage) migrationText {
 			noConnection:   "Сначала подключитесь к своей библиотеке.",
 			invalidAddress: "Введите только локальный HTTPS-адрес с частным IPv4, например https://192.168.1.12:7411.",
 			sameAddress:    "Этот адрес уже используется.",
+			httpPort:       "Этот порт отвечает по HTTP. Укажите HTTPS-адрес из настроек сервера.",
 			missingKey:     "В прежнем подключении отсутствует проверенный ключ сервера.",
 			changedKey:     "Ключ сервера отличается от сохранённого. Проверьте адрес и сервер.",
 			ownerProof:     "Новый сервер не подтвердил прежний ключ доступа владельца.",
@@ -83,6 +89,8 @@ func (text migrationText) connectionError(err error) string {
 		return text.invalidAddress
 	case errors.Is(err, errMigrationSameAddress):
 		return text.sameAddress
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return text.httpPort
 	case errors.Is(err, errMigrationMissingKey):
 		return text.missingKey
 	case errors.Is(err, errServerKeyChanged):

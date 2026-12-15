@@ -43,8 +43,11 @@ func prepareServerMigration(ctx context.Context, appCtx context.Context, client 
 			return nil, errMigrationMissingKey
 		}
 		pair.pin, err = verifyOwnerProof(ctx, client, pair.origin, pair.token)
-		if err != nil {
+		if errors.Is(err, errSecureShareOwner) {
 			return nil, errMigrationOwnerProof
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -69,10 +72,7 @@ func (s *readerSession) verifyMigrationProfile(ctx context.Context) error {
 	}
 	response, err := s.client.Do(request)
 	if err != nil {
-		if errors.Is(err, errServerKeyChanged) {
-			return errServerKeyChanged
-		}
-		return errors.New("Не удалось проверить защищённое подключение по новому адресу")
+		return err
 	}
 	defer response.Body.Close()
 	var profile struct {
