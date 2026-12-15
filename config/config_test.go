@@ -156,6 +156,28 @@ func TestStrictConfigurationInput(t *testing.T) {
 	}
 }
 
+func TestExistingInterfaceLanguageSurvivesConfigurationLoad(t *testing.T) {
+	for original, expected := range map[string]string{"": "system", "en": "en", "ru": "ru", "kk": "kk"} {
+		t.Run(expected, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			data := `{"version":1}`
+			if original != "" {
+				data = `{"version":1,"appearance":{"language":"` + original + `"}}`
+			}
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := config.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.Snapshot().Appearance.Language; got != expected {
+				t.Fatalf("language %q, want %q", got, expected)
+			}
+		})
+	}
+}
+
 func TestReaderPreferencesAcceptLegacyFilesAndPersistNewValues(t *testing.T) {
 	for _, test := range []struct{ name, reader, theme string }{
 		{"без темы", `{"width":640,"line_height":1.45}`, "system"},

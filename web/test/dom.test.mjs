@@ -16,6 +16,7 @@ test("каталог, фильтры, чтение, настройки, заме
     pretendToBeVisual: true,
   });
   const w = dom.window;
+  Object.defineProperty(w.navigator, "languages", { value: ["ru-RU"] });
   w.structuredClone = structuredClone;
   w.fetch = null;
   w.Headers = Headers;

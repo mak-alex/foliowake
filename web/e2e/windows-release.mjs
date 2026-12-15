@@ -170,6 +170,10 @@ try {
   await writeFile(book, original);
   await run(cli, ["import", "--data", profile, "--id", "windows-smoke", "--path", book]);
   let page;
+  const settingsPath = join(profile, "settings.json");
+  const preferences = JSON.parse(await readFile(settingsPath, "utf8"));
+  preferences.appearance.language = "ru";
+  await writeFile(settingsPath, JSON.stringify(preferences));
   if (arch === "386") {
     const launcher = join(packageDir, "Foliowake.cmd");
     await readFile(launcher);

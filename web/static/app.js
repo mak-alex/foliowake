@@ -1,4 +1,4 @@
-import { applyDocumentLanguage, rememberStartupLanguage, startupText } from "./startup.js";
+import { applyDocumentLanguage, interfaceLanguage, rememberStartupLanguage, startupLanguage, startupText } from "./startup.js";
 import { icon } from "./icons.js";
 import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
@@ -123,7 +123,12 @@ let queryTimer,
   readerGeneration = 0;
 const pageSize = () =>
   Math.round(clamp(S.config.library.page_size || 60, 12, 200));
-const tr = (ru, en) => (S.config.appearance.language === "en" ? en : ru);
+const systemLanguage = interfaceLanguage("system");
+const uiLanguage = () => Object.hasOwn(startupText, S.config.appearance.language) ? S.config.appearance.language : systemLanguage;
+const tr = (ru, en, kk = ru) => {
+  const language = uiLanguage();
+  return language === "en" ? en : language === "kk" ? kk : ru;
+};
 const androidClient = location.protocol === "mygo:" || location.hostname.endsWith(".mygo.localhost");
 function canReportCrash() {
   return androidClient || (["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function");
@@ -182,16 +187,14 @@ function readLocalJSON(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 const n = (value) =>
-  new Intl.NumberFormat(
-    S.config.appearance.language === "en" ? "en" : "ru",
-  ).format(Number(value) || 0);
+  new Intl.NumberFormat(uiLanguage()).format(Number(value) || 0);
 const date = (value) => {
   if (!value) return "—";
   const d = new Date(value);
   return Number.isNaN(d.valueOf())
     ? "—"
     : new Intl.DateTimeFormat(
-        S.config.appearance.language === "en" ? "en" : "ru",
+        uiLanguage(),
         { day: "numeric", month: "short", year: "numeric" },
       ).format(d);
 };
@@ -216,29 +219,29 @@ const textEncodingButton = (book, compact = false) => !S.mobileAccess && isPlain
   : "";
 const stateLabel = (s) =>
   ({
-    unread: tr("Не начато", "Unread"),
-    reading: tr("Читаю", "Reading"),
-    planned: tr("Планирую", "To read"),
-    finished: tr("Прочитано", "Finished"),
-  })[s] || tr("Не начато", "Unread");
+    unread: tr("Не начато", "Unread", "Басталмаған"),
+    reading: tr("Читаю", "Reading", "Оқып жүрмін"),
+    planned: tr("Планирую", "To read", "Оқуды жоспарлаймын"),
+    finished: tr("Прочитано", "Finished", "Оқылды"),
+  })[s] || tr("Не начато", "Unread", "Басталмаған");
 const viewLabel = (v) =>
   ({
-    library: tr("Библиотека", "Library"),
-    home: tr("Главная", "Home"),
-    reader: tr("Чтение", "Reading"),
-    notes: tr("Заметки", "Notes"),
-    collections: tr("Коллекции", "Collections"),
-    stats: tr("Статистика", "Statistics"),
-    sources: tr("Источники", "Sources"),
-    jobs: tr("Центр задач", "Background tasks"),
-    settings: tr("Настройки", "Settings"),
-    metadata: tr("Обложки и описания", "Covers & descriptions"),
-    health: tr("Состояние коллекции", "Collection health"),
-    opds: tr("Сетевой каталог", "Network catalog"),
-    "text-search": tr("Поиск по текстам", "Text search"),
-    authors: tr("Авторы", "Authors"),
-    series: tr("Серии", "Series"),
-    "series-order": tr("Порядок серии", "Series reading order"),
+    library: tr("Библиотека", "Library", "Кітапхана"),
+    home: tr("Главная", "Home", "Басты бет"),
+    reader: tr("Чтение", "Reading", "Оқу"),
+    notes: tr("Заметки", "Notes", "Жазбалар"),
+    collections: tr("Коллекции", "Collections", "Жинақтар"),
+    stats: tr("Статистика", "Statistics", "Статистика"),
+    sources: tr("Источники", "Sources", "Дереккөздер"),
+    jobs: tr("Центр задач", "Background tasks", "Тапсырмалар"),
+    settings: tr("Настройки", "Settings", "Баптаулар"),
+    metadata: tr("Обложки и описания", "Covers & descriptions", "Мұқабалар мен сипаттамалар"),
+    health: tr("Состояние коллекции", "Collection health", "Жинақ күйі"),
+    opds: tr("Сетевой каталог", "Network catalog", "Желілік каталог"),
+    "text-search": tr("Поиск по текстам", "Text search", "Мәтіннен іздеу"),
+    authors: tr("Авторы", "Authors", "Авторлар"),
+    series: tr("Серии", "Series", "Сериялар"),
+    "series-order": tr("Порядок серии", "Series reading order", "Сериядағы рет"),
   })[v] || v;
 const sectionTitle = (title, subtitle = "", actions = "") =>
   `<div class="page-head"><div><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>${actions ? `<div class="row wrap">${actions}</div>` : ""}</div>`;
@@ -817,7 +820,7 @@ function applyAppearance(config = S.config) {
     document.documentElement.style.removeProperty("--accent");
     document.documentElement.style.removeProperty("--accent-rgb");
   }
-  applyDocumentLanguage(a.language || "ru");
+  applyDocumentLanguage(uiLanguage());
   document.title = `Foliowake — ${viewLabel(S.view)}`;
 }
 function toast(message, kind = "success", onAction, actionLabel = tr("Отменить", "Undo")) {
@@ -1480,8 +1483,8 @@ function render({ keepCatalog = false, animateCatalog = false, keepScroll = fals
   if (imageCache.size || S.view === "library") scheduleImageObservation();
 }
 function topbar() {
-  const drawerLabel = esc(`Foliowake · ${tr("Фильтры и навигация", "Filters and navigation")}`);
-  return `<header class="topbar"><button type="button" class="brand" id="catalog-sidebar-toggle" data-action="toggle-sidebar" aria-label="${drawerLabel}" title="${drawerLabel}" aria-controls="catalog-sidebar" aria-expanded="${S.sidebar}"><img class="brand-mark" src="/brand-icon.png" alt="" width="30" height="30"><span>Foliowake</span></button><nav class="topnav" aria-label="${esc(tr("Основные разделы", "Main navigation"))}">${[
+  const drawerLabel = esc(`Foliowake · ${tr("Фильтры и навигация", "Filters and navigation", "Сүзгілер мен навигация")}`);
+  return `<header class="topbar"><button type="button" class="brand" id="catalog-sidebar-toggle" data-action="toggle-sidebar" aria-label="${drawerLabel}" title="${drawerLabel}" aria-controls="catalog-sidebar" aria-expanded="${S.sidebar}"><img class="brand-mark" src="/brand-icon.png" alt="" width="30" height="30"><span>Foliowake</span></button><nav class="topnav" aria-label="${esc(tr("Основные разделы", "Main navigation", "Негізгі бөлімдер"))}">${[
     ["home", "home"],
     ["library", "book"],
     ["reader", "read"],
@@ -1496,7 +1499,7 @@ function topbar() {
     )
     .join(
       "",
-    )}</nav><div class="top-actions">${ib("command", shortcutsEnabled() ? tr("Командная палитра · Ctrl+K", "Command palette · Ctrl+K") : tr("Командная палитра", "Command palette"), "search", "full-action")}${activityBell()}${quickThemeButton()}${ib("fullscreen", tr("Полный экран", "Full screen"), "fullscreen", "full-action")}</div></header>`;
+    )}</nav><div class="top-actions">${ib("command", shortcutsEnabled() ? tr("Командная палитра · Ctrl+K", "Command palette · Ctrl+K", "Пәрмендер тақтасы · Ctrl+K") : tr("Командная палитра", "Command palette", "Пәрмендер тақтасы"), "search", "full-action")}${activityBell()}${quickThemeButton()}${ib("fullscreen", tr("Полный экран", "Full screen", "Толық экран"), "fullscreen", "full-action")}</div></header>`;
 }
 async function updateReadingPreferences(update) {
   const settings = S.lanReader ? structuredClone(S.config) : await api("/settings");
@@ -1512,7 +1515,7 @@ function isDayTheme() {
 }
 function quickThemeButton() {
   const day = isDayTheme();
-  return ib("quick-theme", day ? tr("Ночной режим · графит", "Night theme · graphite") : tr("Дневной режим · сепия", "Day theme · sepia"), day ? "moon" : "sun", "", `id="quick-theme" ${quickThemePending ? "disabled" : ""}`);
+  return ib("quick-theme", day ? tr("Ночной режим · графит", "Night theme · graphite", "Түнгі режим · графит") : tr("Дневной режим · сепия", "Day theme · sepia", "Күндізгі режим · сепия"), day ? "moon" : "sun", "", `id="quick-theme" ${quickThemePending ? "disabled" : ""}`);
 }
 async function toggleQuickTheme() {
   if (quickThemePending) return;
@@ -1629,38 +1632,38 @@ function facetHTML(kind, title, ic, items, limit = 9) {
     )
     .join(
       "",
-    )}${(items || []).length > limit ? `<button class="btn small ghost wide" data-action="filters">${esc(tr("Все значения…", "All values…"))}</button>` : ""}</details>`;
+    )}${(items || []).length > limit ? `<button class="btn small ghost wide" data-action="filters">${esc(tr("Все значения…", "All values…", "Барлық мәндер…"))}</button>` : ""}</details>`;
 }
 function sidebarFacetStatus() {
   const fromDevice = androidClient && facetOnline && S.facets.offline === true;
   const status = (message) => `<p class="muted" role="status">${esc(message)}</p>`;
-  const device = fromDevice ? status(tr("Показаны значения с устройства", "Showing values from this device")) : "";
+  const device = fromDevice ? status(tr("Показаны значения с устройства", "Showing values from this device", "Құрылғыдағы мәндер көрсетілген")) : "";
   if (facetFailed) return device + status(fromDevice
-    ? tr("Фильтры сервера временно недоступны", "Server filters are temporarily unavailable")
-    : tr("Не удалось загрузить фильтры", "Could not load filters")) +
-    btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters"), "refresh", "small ghost", 'id="retry-facets"');
-  if (fromDevice) return device + status(tr("Загружаем фильтры сервера…", "Loading server filters…"));
-  if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…"))}</p>`;
+    ? tr("Фильтры сервера временно недоступны", "Server filters are temporarily unavailable", "Сервер сүзгілері уақытша қолжетімсіз")
+    : tr("Не удалось загрузить фильтры", "Could not load filters", "Сүзгілерді жүктеу мүмкін болмады")) +
+    btn("retry-facets", tr("Повторить загрузку фильтров", "Retry loading filters", "Сүзгілерді қайта жүктеу"), "refresh", "small ghost", 'id="retry-facets"');
+  if (fromDevice) return device + status(tr("Загружаем фильтры сервера…", "Loading server filters…", "Сервер сүзгілері жүктелуде…"));
+  if (S.facets.total == null) return `<p class="muted" role="status">${esc(tr("Загружаем фильтры…", "Loading filters…", "Сүзгілер жүктелуде…"))}</p>`;
   if (![S.facets.genres, S.facets.languages, S.facets.formats].some((items) => items.length))
-    return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet"))}</p>`;
-  if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device"));
+    return `<p class="muted" role="status">${esc(tr("В каталоге пока нет значений фильтров", "No filter values in this library yet", "Каталогта сүзгі мәндері әлі жоқ"))}</p>`;
+  if (androidClient && S.filter.device) return status(tr("Фильтры по книгам на устройстве", "Filters for books on this device", "Құрылғыдағы кітап сүзгілері"));
   return "";
 }
 const sourceFolders = (source) => androidClient ? [] : source?.folders || [];
 function sidebar() {
   const online = serverVisible();
   const deviceTotal = S.filter.device ? S.facets.total ?? S.android?.downloaded : S.android?.downloaded;
-  const personalSections = S.lanReader ? "" : navItem("reading", tr("Читаю", "Reading"), "read", S.stats.reading) +
-    (androidClient ? navItem("device", tr("На устройстве", "On this device"), "download", deviceTotal) : "") +
-    navItem("planned", tr("Планирую", "To read"), "calendar") + navItem("finished", tr("Прочитано", "Finished"), "check", S.stats.finished) +
-    navItem("favorites", tr("Избранное", "Favorites"), "heart", S.stats.favorites);
+  const personalSections = S.lanReader ? "" : navItem("reading", tr("Читаю", "Reading", "Оқып жүрмін"), "read", S.stats.reading) +
+    (androidClient ? navItem("device", tr("На устройстве", "On this device", "Құрылғыда"), "download", deviceTotal) : "") +
+    navItem("planned", tr("Планирую", "To read", "Оқуды жоспарлаймын"), "calendar") + navItem("finished", tr("Прочитано", "Finished", "Оқылды"), "check", S.stats.finished) +
+    navItem("favorites", tr("Избранное", "Favorites", "Таңдаулылар"), "heart", S.stats.favorites);
   const disconnected = androidClient && S.android?.connected && !online;
   const localSources = online || !opdsAvailable() ? [] : (offlineDiscoverySources || (onlineDiscoverySources ? [] : S.sources))
     .filter((source) => source.kind === "opds" && source.enabled);
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters", "Навигация және сүзгілер"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library", "Кітапхана"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close", "Жабу"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash", "Ақау туралы хабарлау"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books", "Барлық кітаптар"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added", "Соңғы қосылғандар"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series", "Авторлар мен сериялар"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library", "Нәтижелерді нақтылау"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres", "Жанрлар"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages", "Тілдер"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats", "Пішімдер"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources", "Дереккөздер"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -1669,7 +1672,7 @@ function sidebar() {
     )
     .join(
       "",
-    )}${online && viewAvailable("sources") ? btn("navigate", tr("Управление источниками", "Manage sources"), "plus", "small ghost wide", 'data-view="sources"') : ""}</details>` : ""}</div><div class="sidebar-foot"><span class="dot ${S.offline || disconnected ? "error" : S.jobs.some((j) => j.state === "running") ? "busy" : ""}"></span><span>${esc(disconnected ? tr("Сервер недоступен", "Server unavailable") : S.offline ? tr("Нет связи", "Disconnected") : S.jobs.some((j) => j.state === "running") ? tr("Обработка в фоне", "Working in background") : S.lanReader ? tr("Локальный доступ · чтение", "Local access · reading") : tr("Всё под рукой", "Your library, at hand"))}</span>${online && viewAvailable("health") ? ib("navigate", tr("Состояние коллекции", "Collection health"), "info", "", 'data-view="health"') : ""}</div></aside>`;
+    )}${online && viewAvailable("sources") ? btn("navigate", tr("Управление источниками", "Manage sources", "Дереккөздерді басқару"), "plus", "small ghost wide", 'data-view="sources"') : ""}</details>` : ""}</div><div class="sidebar-foot"><span class="dot ${S.offline || disconnected ? "error" : S.jobs.some((j) => j.state === "running") ? "busy" : ""}"></span><span>${esc(disconnected ? tr("Сервер недоступен", "Server unavailable", "Сервер қолжетімсіз") : S.offline ? tr("Нет связи", "Disconnected", "Байланыс жоқ") : S.jobs.some((j) => j.state === "running") ? tr("Обработка в фоне", "Working in background", "Фондық өңдеу") : S.lanReader ? tr("Локальный доступ · чтение", "Local access · reading", "Жергілікті қолжетімділік · оқу") : tr("Всё под рукой", "Your library, at hand", "Кітапхана қолыңызда"))}</span>${online && viewAvailable("health") ? ib("navigate", tr("Состояние коллекции", "Collection health", "Жинақ күйі"), "info", "", 'data-view="health"') : ""}</div></aside>`;
 }
 function activeChips() {
   const chips = [];
@@ -1692,7 +1695,7 @@ function activeChips() {
       if (k === "source_id")
         label = S.sources.find((x) => x.id === label)?.name || label;
       if (k === "folder_id")
-        label = sourceFolders(S.sources.find((x) => x.id === S.filter.source_id)).find((folder) => folder.id === label)?.label || tr("Подпапка", "Subfolder");
+        label = sourceFolders(S.sources.find((x) => x.id === S.filter.source_id)).find((folder) => folder.id === label)?.label || tr("Подпапка", "Subfolder", "Ішкі қалта");
       if (k === "collection_id")
         label = S.collections.find((x) => x.id === label)?.name || label;
       if (k === "availability")
@@ -1724,35 +1727,35 @@ function setCatalogScaleOpen(open, focus = false) {
 }
 function libraryHTML(keepCatalog = false) {
   const selection = S.selectedIDs.size;
-  const filtersLabel = tr("Все фильтры", "All filters");
+  const filtersLabel = tr("Все фильтры", "All filters", "Барлық сүзгілер");
   const pageKnown = catalogPageKey === catalogScope(queryString(S.filter));
   const { books, total } = visibleCatalogPage();
   const clearReading = onReadingList() && ((pageKnown && total) || S.stats.reading > 0)
-    ? btn("clear-reading-list", tr("Очистить «Читаю»", "Clear reading list"), "", "small ghost") : "";
+    ? btn("clear-reading-list", tr("Очистить «Читаю»", "Clear reading list", "Оқу тізімін тазалау"), "", "small ghost") : "";
   const chips = activeChips();
   const reset = !clearReading || chips || S.filter.q
-    ? btn("reset-filters", tr("Сбросить", "Reset"), "", "small ghost") : "";
-  return `<section class="catalog-main" aria-label="${esc(tr("Каталог книг", "Book catalog"))}">
+    ? btn("reset-filters", tr("Сбросить", "Reset", "Қалпына келтіру"), "", "small ghost") : "";
+  return `<section class="catalog-main" aria-label="${esc(tr("Каталог книг", "Book catalog", "Кітаптар каталогы"))}">
     <div class="catalog-toolbar">
-      <div class="segmented catalog-wide-action" aria-label="${esc(tr("Вид каталога", "Catalog view"))}">${["grid", "list"].map((v) => `<button data-action="catalog-view" data-view="${v}" class="${S.config.library.view === v ? "active" : ""}" aria-label="${esc(v === "grid" ? tr("Обложки", "Covers") : tr("Список", "List"))}">${icon(v)}</button>`).join("")}</div>
-      <label class="sr-only hidden" for="catalog-sort">${esc(tr("Сортировка", "Sort"))}</label><select class="toolbar-select" id="catalog-sort" aria-label="${esc(tr("Сортировка", "Sort"))}">${option("added", tr("Недавно добавленные", "Recently added"), S.filter.sort)}${option("title", tr("По названию", "Title"), S.filter.sort)}${option("author", tr("По автору", "Author"), S.filter.sort)}${S.lanReader ? "" : option("progress", tr("По прогрессу", "Reading progress"), S.filter.sort)}${S.filter.series ? option("series", tr("Порядок серии", "Series order"), S.filter.sort) : ""}</select>
+      <div class="segmented catalog-wide-action" aria-label="${esc(tr("Вид каталога", "Catalog view", "Каталог көрінісі"))}">${["grid", "list"].map((v) => `<button data-action="catalog-view" data-view="${v}" class="${S.config.library.view === v ? "active" : ""}" aria-label="${esc(v === "grid" ? tr("Обложки", "Covers", "Мұқабалар") : tr("Список", "List", "Тізім"))}">${icon(v)}</button>`).join("")}</div>
+      <label class="sr-only hidden" for="catalog-sort">${esc(tr("Сортировка", "Sort", "Сұрыптау"))}</label><select class="toolbar-select" id="catalog-sort" aria-label="${esc(tr("Сортировка", "Sort", "Сұрыптау"))}">${option("added", tr("Недавно добавленные", "Recently added", "Жақында қосылғандар"), S.filter.sort)}${option("title", tr("По названию", "Title", "Атауы бойынша"), S.filter.sort)}${option("author", tr("По автору", "Author", "Авторы бойынша"), S.filter.sort)}${S.lanReader ? "" : option("progress", tr("По прогрессу", "Reading progress", "Оқу барысы бойынша"), S.filter.sort)}${S.filter.series ? option("series", tr("Порядок серии", "Series order", "Сериядағы рет"), S.filter.sort) : ""}</select>
       ${catalogScaleHTML()}
-      <div class="searchbox">${icon("search")}<input id="catalog-search" type="search" placeholder="${esc(tr("Поиск по библиотеке", "Search your library"))}" aria-label="${esc(tr("Название, автор или серия", "Title, author or series"))}" value="${esc(S.filter.q)}"><kbd class="keyhint">⌘ F</kbd></div>
-      ${ib("saved-views", tr("Представления", "Saved views"), "layers", "catalog-wide-action")}
-      ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns"), "list", "catalog-wide-action") : ""}
+      <div class="searchbox">${icon("search")}<input id="catalog-search" type="search" placeholder="${esc(tr("Поиск по библиотеке", "Search your library", "Кітапханадан іздеу"))}" aria-label="${esc(tr("Название, автор или серия", "Title, author or series", "Атауы, авторы немесе сериясы"))}" value="${esc(S.filter.q)}"><kbd class="keyhint">⌘ F</kbd></div>
+      ${ib("saved-views", tr("Представления", "Saved views", "Сақталған көріністер"), "layers", "catalog-wide-action")}
+      ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns", "Кесте бағандары"), "list", "catalog-wide-action") : ""}
       ${viewAvailable("text-search") ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
-      <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters"))}</span></button>
-      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
-      ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files"), "plus", "catalog-wide-action")}
+      <button type="button" class="icon-btn catalog-filters" id="catalog-filters" data-action="filters" title="${esc(filtersLabel)}" aria-label="${esc(filtersLabel)}">${icon("filter")}<span>${esc(tr("Фильтры", "Filters", "Сүзгілер"))}</span></button>
+      ${serverVisible() ? ib("advanced-filter", tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі"), "layers", "catalog-wide-action", 'id="catalog-advanced-filter"') : ""}
+      ${S.mobileAccess ? "" : ib("import-files", tr("Импортировать файлы", "Import files", "Файлдарды импорттау"), "plus", "catalog-wide-action")}
       ${S.audiobookFolder && (S.facets.total || S.stats.books) ? ib("import-audiobook-folder", audiobookFolderLabel(), "folder", "catalog-wide-action") : ""}
-      ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library"), "refresh", "catalog-wide-action") : ""}
-      ${ib("catalog-actions", tr("Действия каталога", "Catalog actions"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
+      ${serverVisible() ? ib("refresh-library", tr("Обновить каталог", "Refresh library", "Каталогты жаңарту"), "refresh", "catalog-wide-action") : ""}
+      ${ib("catalog-actions", tr("Действия каталога", "Catalog actions", "Каталог әрекеттері"), "more", "catalog-actions", 'aria-haspopup="menu" aria-expanded="false" aria-controls="context-menu"')}
     </div>
-    <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected"))}</span>` : ""}</div>
-      <div class="catalog-filter-actions">${S.filter.rules && !S.filter.folder_id ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear"), "close", "small ghost")}` : clearReading + reset}</div>
-      <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books"))}` : S.loading ? esc(tr("Загружаем…", "Loading…")) : ""}</span></div>
+    <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected", "таңдалды"))}</span>` : ""}</div>
+      <div class="catalog-filter-actions">${S.filter.rules && !S.filter.folder_id ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf", "Шартты сөре ретінде сақтау"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf", "Сөреге қосу"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite", "Таңдаулыларға қосу"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear", "Таңдауды алып тастау"), "close", "small ghost")}` : clearReading + reset}</div>
+      <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books", "кітап"))}` : S.loading ? esc(tr("Загружаем…", "Loading…", "Жүктелуде…")) : ""}</span></div>
     ${androidClient ? '<div id="connection-state"></div>' : ""}
-    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidCatalogGrouped() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
+    <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidCatalogGrouped() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books", "Барлық кітаптар"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
 function catalogContent(books, total) {
   if (androidCatalogGrouped()) return androidSearchHTML();
@@ -1767,72 +1770,72 @@ function catalogContent(books, total) {
   if (S.error)
     return noData(
       "warning",
-      tr("Не удалось открыть каталог", "Could not load your library"),
+      tr("Не удалось открыть каталог", "Could not load your library", "Каталогты ашу мүмкін болмады"),
       S.error,
-      btn("refresh-library", tr("Повторить", "Retry"), "refresh", "primary"),
+      btn("refresh-library", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"),
     );
   if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
   return (
     catalogBooksHTML(books, androidClient && !!S.filter.device) +
-    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
+    `<div class="pagination">${btn("previous-page", tr("Назад", "Previous", "Артқа"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next", "Келесі"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
     (!androidClient && S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
   );
 }
 function catalogEmptyHTML() {
   if (S.librarySection === "reading" && !S.filter.q && !activeChips())
-    return noData("read", tr("В списке «Читаю» пока пусто", "Your reading list is empty"),
-      tr("Откройте книгу в библиотеке, чтобы добавить её в этот список.", "Open a book from your library to add it to this list."),
-      btn("library-section", tr("Все книги", "All books"), "book", "outline", 'data-section="all"'));
+    return noData("read", tr("В списке «Читаю» пока пусто", "Your reading list is empty", "Оқу тізімі әзірге бос"),
+      tr("Откройте книгу в библиотеке, чтобы добавить её в этот список.", "Open a book from your library to add it to this list.", "Кітапты осы тізімге қосу үшін оны кітапханадан ашыңыз."),
+      btn("library-section", tr("Все книги", "All books", "Барлық кітаптар"), "book", "outline", 'data-section="all"'));
   if (S.filter.source_id && S.jobs.some((job) => job.kind === "scan" && job.source_id === S.filter.source_id &&
     ["queued", "running"].includes(job.state)))
-    return noData("refresh", tr("Индексируем книги источника", "Indexing the source"),
-      tr("Книги появляются по мере обработки.", "Books appear as they are indexed."));
+    return noData("refresh", tr("Индексируем книги источника", "Indexing the source", "Дереккөздегі кітаптар индекстелуде"),
+      tr("Книги появляются по мере обработки.", "Books appear as they are indexed.", "Кітаптар өңделген сайын көрсетіледі."));
   const exists = Number(S.facets.total || S.stats.books) > 0;
   if (androidClient && (S.filter.device || !S.android?.online) && !S.android?.downloaded && !S.filter.q)
-    return noData("book", tr("На устройстве пока нет книг", "No books on this device yet"),
-      tr("Добавьте файл. Книги из «Читаю» загружаются, когда домашний сервер доступен.", "Add a file. Books in Reading download when your home server is available."), androidImportHTML());
+    return noData("book", tr("На устройстве пока нет книг", "No books on this device yet", "Құрылғыда әзірге кітап жоқ"),
+      tr("Добавьте файл. Книги из «Читаю» загружаются, когда домашний сервер доступен.", "Add a file. Books in Reading download when your home server is available.", "Файл қосыңыз. Оқу тізіміндегі кітаптар үй сервері қолжетімді болғанда жүктеледі."), androidImportHTML());
   if (!exists && S.mobileAccess)
-    return noData("book", tr("В библиотеке пока нет книг", "There are no books yet"), S.lanReader
-      ? tr("Здесь появятся книги из доступных источников домашней библиотеки.", "Books from shared home library sources will appear here.")
-      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app."), audiobookFolderButton());
+    return noData("book", tr("В библиотеке пока нет книг", "There are no books yet", "Кітапханада әзірге кітап жоқ"), S.lanReader
+      ? tr("Здесь появятся книги из доступных источников домашней библиотеки.", "Books from shared home library sources will appear here.", "Үй кітапханасындағы қолжетімді дереккөздердің кітаптары осында көрсетіледі.")
+      : tr("Добавьте книги в настольном Foliowake.", "Add books in the Foliowake desktop app.", "Кітаптарды Foliowake қолданбасының компьютерлік нұсқасында қосыңыз."), audiobookFolderButton());
   return exists
     ? noData(
         "search",
-        tr("Пока ничего не нашлось", "No matching books"),
+        tr("Пока ничего не нашлось", "No matching books", "Сұрауға сай кітаптар табылмады"),
         tr(
           "Попробуйте другой запрос или снимите часть фильтров. Книги на остальных языках остаются в каталоге.",
           "Try another query or remove a filter. Books in other languages remain in your catalog.",
         ),
         btn(
           "clear-search",
-          tr("Очистить поиск", "Clear search"),
+          tr("Очистить поиск", "Clear search", "Іздеуді тазалау"),
           "close",
           "primary",
         ) +
           btn(
             "all-languages",
-            tr("Показать все языки", "Show all languages"),
+            tr("Показать все языки", "Show all languages", "Барлық тілдерді көрсету"),
             "globe",
           ),
       )
     : noData(
         "book",
-        tr("Здесь начинается ваша библиотека", "Your library begins here"),
+        tr("Здесь начинается ваша библиотека", "Your library begins here", "Кітапханаңыз осы жерден басталады"),
         tr(
           "Подключите папку с книгами или коллекцию ZIP + INPX. Искать и читать можно уже во время индексации.",
           "Connect a book folder or a ZIP + INPX collection. Search and read while indexing continues.",
         ),
         btn(
           "add-source",
-          tr("Подключить коллекцию", "Connect collection"),
+          tr("Подключить коллекцию", "Connect collection", "Жинақты қосу"),
           "plus",
           "primary",
         ) +
-          btn("import-files", tr("Добавить файлы", "Add files"), "download") + audiobookFolderButton() +
+          btn("import-files", tr("Добавить файлы", "Add files", "Файлдарды қосу"), "download") + audiobookFolderButton() +
           btn(
             "demo",
-            tr("Попробовать демоколлекцию", "Try demo library"),
+            tr("Попробовать демоколлекцию", "Try demo library", "Үлгі жинақты көру"),
             "book",
           ),
       );
@@ -2051,12 +2054,12 @@ function bookCard(b) {
     selected = S.selected?.id === b.id || S.selectedIDs.has(b.id);
   const saving = !!bookStateChange(b.id)?.writing;
   const detail = comicSeriesText(b) || audiobookDetails(b);
-  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue") : tr("Читать", "Read"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown"))}</div>${detail ? `<div class="book-author" title="${esc(detail)}">${esc(detail)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
+  return `<article class="book-card ${selected ? "selected" : ""}" aria-busy="${saving}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" role="group" aria-label="${esc(bookTitle(b) + ". " + bookAuthors(b))}" aria-current="${S.selected?.id === b.id ? "true" : "false"}"><div class="cover-wrap"><img src="${cover(b)}" alt="${esc(tr("Обложка: ", "Cover: ", "Мұқаба: ") + bookTitle(b))}" loading="lazy" decoding="async">${p ? `<span class="cover-progress">${p}%</span>` : ""}${b.index_deleted ? `<span class="cover-mark">${esc(tr("Исключена", "Excluded", "Алып тасталған"))}</span>` : b.availability === "missing" ? `<span class="cover-mark">${esc(tr("Нет файла", "Missing", "Файл жоқ"))}</span>` : ""}<div class="cover-hover">${btn("open-book", p ? tr("Продолжить", "Continue", "Жалғастыру") : tr("Читать", "Read", "Оқу"), "play", "primary small", `data-id="${esc(b.id)}" tabindex="-1"`)}</div></div><div class="book-meta"><div class="book-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><div class="book-author" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown", "Автор көрсетілмеген"))}</div>${detail ? `<div class="book-author" title="${esc(detail)}">${esc(detail)}</div>` : ""}<div class="book-bottom"><div class="book-format"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><span class="lang-label">${esc(b.metadata?.language || "")}</span></div><div class="book-card-actions">${ib("favorite", tr("Избранное", "Favorite", "Таңдаулылар"), "star", b.state?.favorite ? "favorite" : "", `data-id="${esc(b.id)}" aria-pressed="${!!b.state?.favorite}" ${saving ? "disabled" : ""}`)}${ib("book-menu", tr("Действия с книгой", "Book actions", "Кітап әрекеттері"), "more", "touch-book-menu", `data-id="${esc(b.id)}"`)}</div></div></div></article>`;
 }
 function columnLabels() {
   return {
-    title: tr("Книга", "Book"), language: tr("Язык", "Language"), format: tr("Формат", "Format"),
-    progress: tr("Чтение", "Reading"), year: tr("Год", "Year"), source: tr("Источник", "Source"),
+    title: tr("Книга", "Book", "Кітап"), language: tr("Язык", "Language", "Тіл"), format: tr("Формат", "Format", "Пішім"),
+    progress: tr("Чтение", "Reading", "Оқу"), year: tr("Год", "Year", "Жыл"), source: tr("Источник", "Source", "Дереккөз"),
   };
 }
 function tableColumns() {
@@ -2072,7 +2075,7 @@ function bookTable(books, loading = false) {
       '<div class="row list-book"><span class="list-cover skeleton"></span><div class="list-book-copy"><div class="list-title"><span class="skeleton"></span></div><small class="list-author"><span class="skeleton"></span></small></div></div>' :
       '<span class="skeleton"></span>'}</td>`).join("")}<td class="list-col-actions"></td></tr>`.repeat(8)
     : books.map((book) => bookRow(book, columns)).join("");
-  return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="book-list${loading ? ' catalog-placeholder" aria-hidden="true' : ""}" style="--cover-width:${catalogCoverSize()}px"><colgroup>${widths}<col class="list-col-actions"></colgroup><thead><tr>${headings}<th scope="col" class="list-col-actions" aria-label="${esc(tr("Действия", "Actions", "Әрекеттер"))}"></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function bookRow(b, columns) {
   const detail = comicSeriesText(b) || audiobookDetails(b);
@@ -2087,7 +2090,7 @@ function bookRow(b, columns) {
   cells.title = `<div class="row list-book"><img class="list-cover" src="${cover(b)}" alt="" loading="lazy" decoding="async"><div class="list-book-copy"><div class="list-title" title="${esc(bookTitle(b))}">${esc(bookTitle(b))}</div><small class="list-author truncate" title="${esc(bookAuthors(b))}">${esc(bookAuthors(b))}</small>${detail ? `<small class="list-author truncate" title="${esc(detail)}">${esc(detail)}</small>` : ""}${details ? `<div class="list-book-details">${details}</div>` : ""}</div></div>`;
   const values = columns.map(({ key }) => `<td class="list-col-${esc(key)}">${cells[key]}</td>`).join("");
   const selected = S.selected?.id === b.id;
-  return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
+  return `<tr aria-busy="${!!bookStateChange(b.id)?.writing}" data-book="${esc(b.id)}" id="book-${esc(b.id)}" tabindex="0" class="${selected || S.selectedIDs.has(b.id) ? "selected" : ""}" aria-current="${selected}" aria-label="${esc(bookTitle(b))}">${values}<td class="list-col-actions">${ib("book-menu", tr("Действия", "Actions", "Әрекеттер"), "more", "", `data-id="${esc(b.id)}"`)}</td></tr>`;
 }
 function columnsForm() {
   const labels = columnLabels();
@@ -2096,11 +2099,11 @@ function columnsForm() {
   const rows = keys.map((key, i) => {
     const current = columns.find((column) => column.key === key);
     const visible = `<label class="check"><input name="visible" type="checkbox" value="${key}" ${current ? "checked" : ""} ${key === "title" ? "disabled" : ""}>${esc(labels[key])}</label>`;
-    const label = esc(`${tr("Порядок", "Order")} ${labels[key]}`);
-    const width = esc(`${tr("Ширина", "Width")} ${labels[key]}`);
-    return `<div class="form-grid">${visible}<input aria-label="${label}" name="order-${key}" type="number" min="1" max="${keys.length}" value="${i + 1}"><input aria-label="${width}" name="width-${key}" type="number" min="52" max="1200" value="${current?.width || ""}" placeholder="${esc(tr("Авто", "Auto"))}"></div>`;
+    const label = esc(`${tr("Порядок", "Order", "Рет")} ${labels[key]}`);
+    const width = esc(`${tr("Ширина", "Width", "Ені")} ${labels[key]}`);
+    return `<div class="form-grid">${visible}<input aria-label="${label}" name="order-${key}" type="number" min="1" max="${keys.length}" value="${i + 1}"><input aria-label="${width}" name="width-${key}" type="number" min="52" max="1200" value="${current?.width || ""}" placeholder="${esc(tr("Авто", "Auto", "Автоматты"))}"></div>`;
   }).join("");
-  showModal(tr("Столбцы таблицы", "Table columns"), tr("Порядок слева направо и ширина в пикселях. Пустая ширина подбирается автоматически.", "Order from left to right and width in pixels. Leave a width blank to size it automatically."), rows,
+  showModal(tr("Столбцы таблицы", "Table columns", "Кесте бағандары"), tr("Порядок слева направо и ширина в пикселях. Пустая ширина подбирается автоматически.", "Order from left to right and width in pixels. Leave a width blank to size it automatically."), rows,
     async (data) => {
       const selected = ["title", ...data.getAll("visible")];
       selected.sort((a, b) => Number(data.get(`order-${a}`)) - Number(data.get(`order-${b}`)));
@@ -3364,19 +3367,69 @@ const groupIcons = {
   advanced: "code",
 };
 const groupLabels = {
-  appearance: ["Внешний вид", "Appearance"],
-  library: ["Библиотека", "Library"],
-  reader: ["Чтение", "Reading"],
-  indexing: ["Индексация", "Indexing"],
-  storage: ["Данные и кеш", "Storage & cache"],
-  pdf: ["Обработка PDF", "PDF tools"],
-  network: ["Сеть и метаданные", "Network & metadata"],
-  server: ["Сервер", "Server"],
-  sources: ["Источники", "Sources"],
-  languages: ["Языки книг", "Book languages"],
-  genres: ["Жанры", "Genres"],
-  advanced: ["Редактор JSON", "JSON editor"],
+  appearance: ["Внешний вид", "Appearance", "Сыртқы көрініс"],
+  library: ["Библиотека", "Library", "Кітапхана"],
+  reader: ["Чтение", "Reading", "Оқу"],
+  indexing: ["Индексация", "Indexing", "Индекстеу"],
+  storage: ["Данные и кеш", "Storage & cache", "Деректер мен кэш"],
+  pdf: ["Обработка PDF", "PDF tools", "PDF құралдары"],
+  network: ["Сеть и метаданные", "Network & metadata", "Желі және метадеректер"],
+  server: ["Сервер", "Server", "Сервер"],
+  sources: ["Источники", "Sources", "Дереккөздер"],
+  languages: ["Языки книг", "Book languages", "Кітап тілдері"],
+  genres: ["Жанры", "Genres", "Жанрлар"],
+  advanced: ["Редактор JSON", "JSON editor", "JSON өңдегіші"],
 };
+const appearanceThemes = {
+  graphite: ["Графит", "Graphite", "Графит"],
+  light: ["Светлая", "Light", "Ашық"],
+  sepia: ["Сепия", "Sepia", "Сепия"],
+  gruvbox: ["Gruvbox", "Gruvbox", "Gruvbox"],
+  monochrome: ["Монохромная", "Monochrome", "Монохромды"],
+  eink: ["Электронные чернила (E‑Ink)", "E‑Ink", "Электрондық сия (E‑Ink)"],
+};
+const appearanceFields = {
+  "appearance.theme": {
+    label: ["Тема", "Theme", "Тақырып"],
+    choices: appearanceThemes,
+  },
+  "appearance.accent": {
+    label: ["Акцент", "Accent", "Екпін түсі"],
+    choices: { blue: ["Синий", "Blue", "Көк"], amber: ["Янтарный", "Amber", "Сары"], green: ["Зелёный", "Green", "Жасыл"] },
+  },
+  "appearance.density": {
+    label: ["Плотность", "Density", "Тығыздық"],
+    choices: { comfortable: ["Обычная", "Comfortable", "Қалыпты"], compact: ["Компактная", "Compact", "Ықшам"] },
+  },
+  "appearance.ui_scale": { label: ["Масштаб", "Interface scale", "Интерфейс масштабы"] },
+  "appearance.language": {
+    label: ["Язык интерфейса", "Interface language", "Интерфейс тілі"],
+    choices: {
+      system: ["Как в системе", "System language", "Жүйе тілі"],
+      en: ["English", "English", "English"],
+      ru: ["Русский", "Русский", "Русский"],
+      kk: ["Қазақша", "Қазақша", "Қазақша"],
+    },
+  },
+  "appearance.reduce_motion": {
+    label: ["Уменьшить движение", "Reduce motion", "Қозғалысты азайту"],
+    description: ["Отключает декоративную анимацию", "Turns off decorative animations", "Сәндік анимацияны өшіреді"],
+  },
+};
+function localizedSetting(field) {
+  const text = appearanceFields[field.path];
+  if (!text) return field;
+  return {
+    ...field,
+    label: tr(...text.label),
+    description: text.description ? tr(...text.description) : field.description,
+    options: field.options?.map((option) => {
+      const value = typeof option === "object" ? option.value : option;
+      const choice = text.choices?.[value];
+      return choice ? { value, label: tr(...choice) } : option;
+    }),
+  };
+}
 const mobileServerState = { current: null, pending: false, error: "", address: "", port: 7410 };
 const canManageLocalServer = () => location.protocol === "http:" &&
   ["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function";
@@ -3778,15 +3831,15 @@ function settingsHTML() {
     !fromSchema.size || fromSchema.has(id) || ["languages", "genres"].includes(id) || id === "advanced" && fromSchema.has("server"))
     .filter((id) => !androidClient || ["appearance", "reader", "languages", "library", "server"].includes(id));
   if (profileSettingsAvailable()) groups.push("account");
-  const label = (id) => id === "account" ? tr("Учётная запись", "Account") : groupLabels[id] ? tr(...groupLabels[id]) : S.schema.groups.find((group) => group.id === id)?.title || id;
-  return `<aside class="settings-nav" aria-label="${esc(tr("Разделы настроек", "Settings sections"))}">
-    <div class="searchbox">${icon("search")}<input id="settings-search" placeholder="${esc(tr("Найти настройку…", "Find a setting…"))}" aria-label="${esc(tr("Поиск настроек", "Search settings"))}" value="${esc(S.settingsSearch)}"></div>
-    <select id="settings-group-picker" aria-label="${esc(tr("Разделы настроек", "Settings sections"))}">${groups.map((id) => option(id, label(id), S.settingsGroup)).join("")}</select>
-    <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts"), "key", "small ghost wide") : ""}</div>
-    ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates"), "refresh", "small ghost wide") : ""}
-    ${S.lanReaderPolicy ? btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP"), "folder", "small ghost wide") : ""}
-    ${S.opdsPublication && S.mobileAccess ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue"), "book", "small ghost wide") : ""}
-  </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes") : tr("Изменения применяются после сохранения", "Changes take effect when saved"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings"), "check", "primary")}</footer>` : ""}</div></section>`;
+  const label = (id) => id === "account" ? tr("Учётная запись", "Account", "Есептік жазба") : groupLabels[id] ? tr(...groupLabels[id]) : S.schema.groups.find((group) => group.id === id)?.title || id;
+  return `<aside class="settings-nav" aria-label="${esc(tr("Разделы настроек", "Settings sections", "Баптаулар бөлімдері"))}">
+    <div class="searchbox">${icon("search")}<input id="settings-search" placeholder="${esc(tr("Найти настройку…", "Find a setting…", "Баптауды табу…"))}" aria-label="${esc(tr("Поиск настроек", "Search settings", "Баптаулардан іздеу"))}" value="${esc(S.settingsSearch)}"></div>
+    <select id="settings-group-picker" aria-label="${esc(tr("Разделы настроек", "Settings sections", "Баптаулар бөлімдері"))}">${groups.map((id) => option(id, label(id), S.settingsGroup)).join("")}</select>
+    <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts", "Пернетақта тіркесімдері"), "key", "small ghost wide") : ""}</div>
+    ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates", "Жаңартулар"), "refresh", "small ghost wide") : ""}
+    ${S.lanReaderPolicy ? btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP", "HTTP арқылы оқуға арналған дереккөздер"), "folder", "small ghost wide") : ""}
+    ${S.opdsPublication && S.mobileAccess ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "small ghost wide") : ""}
+  </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results", "Іздеу нәтижелері") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own", "Кітапханаңызды өзіңізге ыңғайлаңыз") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces.", "Баптауларыңыз графикалық интерфейсте де, терминалда да қолжетімді."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview", "Алдын ала қарау"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one", "Бірінші тарау"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields.", "Жаздың тынық кеші еді. Күндіз қызған жердің иісі аңқып, дала үстіндегі алтын сәуле біртіндеп сөніп бара жатты."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes", "Сақталмаған өзгерістер бар") : tr("Изменения применяются после сохранения", "Changes take effect when saved", "Өзгерістер сақтағаннан кейін қолданылады"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes", "Өзгерістерден бас тарту"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings", "Баптауларды сақтау"), "check", "primary")}</footer>` : ""}</div></section>`;
 }
 function settingsContent(draft) {
   if (S.settingsSearch) {
@@ -3794,10 +3847,13 @@ function settingsContent(draft) {
     const fields = (S.schema.groups || [])
       .filter((g) => !androidClient || ["appearance", "reader", "library"].includes(g.id))
       .flatMap((g) => g.fields || [])
-      .filter((f) =>
-        `${f.path} ${f.label} ${f.description}`.toLowerCase().includes(q),
-      );
-    return `<div class="panel">${fields.length ? fields.map((f) => settingField(f, draft)).join("") : `<p class="muted">${esc(tr("Ничего не найдено. Попробуйте «шрифт», «кеш» или название параметра.", "No settings found. Try “font”, “cache”, or a setting name."))}</p>`}</div>`;
+      .flatMap((field) => {
+        const localized = localizedSetting(field);
+        const terms = [field.path, field.label, field.description, localized.label, localized.description,
+          ...(localized.options || []).flatMap((option) => [option.value ?? option, option.label])];
+        return terms.join(" ").toLowerCase().includes(q) ? [localized] : [];
+      });
+    return `<div class="panel">${fields.length ? fields.map((f) => settingField(f, draft)).join("") : `<p class="muted">${esc(tr("Ничего не найдено. Попробуйте «шрифт», «кеш» или название параметра.", "No settings found. Try “font”, “cache”, or a setting name.", "Ештеңе табылмады. «Қаріп», «кэш» немесе баптау атауын енгізіп көріңіз."))}</p>`}</div>`;
   }
   const id = S.settingsGroup;
   if (id === "account" && profileSettingsAvailable()) return profilePanel(tr, S.profile, androidClient, btn);
@@ -3821,23 +3877,16 @@ function settingsContent(draft) {
   let html = id === "server" ? mobileServerHTML() : "";
   if (id === "server" && S.opdsPublication) {
     html += `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers"))}</h3>
-      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue"), "book", "outline")}</section>`;
+      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline")}</section>`;
   }
   if (id === "storage") {
     html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile"), "undo", "outline")}</div></div>`;
   }
   if (id === "appearance") {
-    html = `<h3>${esc(tr("Тема оформления", "Appearance theme"))}</h3><div class="theme-grid">${[
-      ["graphite", "Графит", "Graphite"],
-      ["light", "Светлая", "Light"],
-      ["sepia", "Сепия", "Sepia"],
-      ["gruvbox", "Gruvbox", "Gruvbox"],
-      ["monochrome", "Монохромная", "Monochrome"],
-      ["eink", "Электронные чернила (E‑Ink)", "E‑Ink"],
-    ]
+    html = `<h3>${esc(tr("Тема оформления", "Appearance theme", "Безендіру тақырыбы"))}</h3><div class="theme-grid">${Object.entries(appearanceThemes)
       .map(
-        ([v, ru, en]) =>
-          `<button class="theme-card ${draft.appearance.theme === v ? "selected" : ""}" data-action="set-theme" data-theme="${v}" aria-pressed="${draft.appearance.theme === v}"><div class="theme-preview ${v}"><div class="mini-sidebar"><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book"></i><i class="mini-book"></i><i class="mini-book"></i></div></div><span class="theme-name">${esc(tr(ru, en))}</span>${draft.appearance.theme === v ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`,
+        ([v, labels]) =>
+          `<button class="theme-card ${draft.appearance.theme === v ? "selected" : ""}" data-action="set-theme" data-theme="${v}" aria-pressed="${draft.appearance.theme === v}"><div class="theme-preview ${v}"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book"></i><i class="mini-book"></i><i class="mini-book"></i></div></div><span class="theme-name">${esc(tr(...labels))}</span>${draft.appearance.theme === v ? `<span class="checkmark">${icon("check")}</span>` : ""}</button>`,
       )
       .join("")}</div>`;
   }
@@ -3864,9 +3913,11 @@ function settingsContent(draft) {
         ["library.genre_mapping", "library.languages"].includes(f.path)
       ),
   );
+  const description = id === "appearance" && group?.description
+    ? tr(group.description, "Appearance and accessibility", "Сыртқы көрініс және қолжетімділік") : group?.description;
   return (
     html +
-    `<section class="panel settings-section">${group?.description ? `<p class="muted" style="font-size:12px">${esc(group.description)}</p>` : ""}${fields.map((f) => settingField(f, draft)).join("") || `<p class="muted">${esc(tr("Схема настроек загружается…", "Loading settings schema…"))}</p>`}</section>`
+    `<section class="panel settings-section">${description ? `<p class="muted" style="font-size:12px">${esc(description)}</p>` : ""}${fields.map((f) => settingField(localizedSetting(f), draft)).join("") || `<p class="muted">${esc(tr("Схема настроек загружается…", "Loading settings schema…", "Баптау сұлбасы жүктелуде…"))}</p>`}</section>`
   );
 }
 function settingField(f, draft) {
@@ -3878,7 +3929,7 @@ function settingField(f, draft) {
     control = `<select ${attrs} aria-label="${esc(f.label)}">${readerWeights.map(([weight, label]) => option(weight, label, value ?? 0)).join("")}</select>`;
   } else if (f.options?.length) {
     const labels = f.path === "library.start_screen" ? {
-      library: tr("Библиотека", "Library"), home: tr("Главная", "Home"), continue: tr("Продолжить чтение", "Continue reading"),
+      library: tr("Библиотека", "Library", "Кітапхана"), home: tr("Главная", "Home", "Басты бет"), continue: tr("Продолжить чтение", "Continue reading"),
     } : Object.fromEntries(Object.entries(readerChoices[f.path] || {}).map(([v, label]) => [v, tr(...label)]));
     control = `<select ${attrs} aria-label="${esc(f.label)}">${f.options.map((o) => (typeof o === "object" ? option(o.value, o.label || o.value, value) : option(o, labels[o] || o, value))).join("")}</select>`;
   } else if (type === "boolean" || type === "bool") {
@@ -3893,7 +3944,7 @@ function settingField(f, draft) {
     control = `<textarea ${attrs} data-json="true" rows="3" spellcheck="false" aria-label="${esc(f.label)}">${esc(JSON.stringify(value ?? (type === "array" ? [] : {}), null, 2))}</textarea>`;
   } else
     control = `<input type="${type === "password" ? "password" : "text"}" ${attrs} value="${esc(value ?? "")}" aria-label="${esc(f.label)}">`;
-  return `<label class="setting-row"><span class="setting-description"><strong>${esc(f.label || f.path)} ${f.restart ? `<span class="pill warn">${esc(tr("После перезапуска", "Restart required"))}</span>` : ""}</strong>${f.description ? `<small>${esc(f.description)}</small>` : ""}<small><code>${esc(f.path)}</code></small></span><span class="setting-control">${control}</span></label>`;
+  return `<label class="setting-row"><span class="setting-description"><strong>${esc(f.label || f.path)} ${f.restart ? `<span class="pill warn">${esc(tr("После перезапуска", "Restart required", "Қайта іске қосқаннан кейін"))}</span>` : ""}</strong>${f.description ? `<small>${esc(f.description)}</small>` : ""}<small><code>${esc(f.path)}</code></small></span><span class="setting-control">${control}</span></label>`;
 }
 function setDraft(path, value) {
   S.settingsDraft ||= structuredClone(S.config);
@@ -4032,8 +4083,7 @@ async function saveSettings() {
   });
   const previousPreferences = libraryPreferences(S.config.library);
   const previousSize = pageSize();
-  if (saved.appearance.language !== S.config.appearance.language)
-    rememberStartupLanguage(saved.appearance.language);
+  rememberStartupLanguage(saved.appearance.language);
   S.config = saved;
   S.settingsDraft = structuredClone(saved);
   S.settingsDirty = false;
@@ -4054,7 +4104,7 @@ async function saveSettings() {
   }
   applyAppearance();
   render();
-  toast(tr("Настройки сохранены", "Settings saved"));
+  toast(tr("Настройки сохранены", "Settings saved", "Баптаулар сақталды"));
   await refreshOverview();
 }
 const comicAliasesLabel = () => tr("Варианты названий серий комиксов", "Comic series aliases");
@@ -5907,7 +5957,7 @@ function mountLibraryDiscovery() {
   }
   const reveal = root.hidden && discoveryVisible();
   root.hidden = !discoveryVisible();
-  const auth = discoveryAccount(), online = S.android?.online, language = S.config.appearance.language;
+  const auth = discoveryAccount(), online = S.android?.online, language = uiLanguage();
   const scope = JSON.stringify([auth, language, S.filter.language, S.filter.availability]);
   const remote = discoveryRemoteAvailable(), opdsReachable = remote || androidClient && !online && opdsAvailable();
   const sources = discoverySources();
@@ -9847,7 +9897,7 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
     const folderAttrs = folder ? ` data-folder="${esc(folder.id)}" aria-label="${esc(label + " · " + folder.path)}"` : "";
     return `<div class="row between wrap"><div>
       <strong>${esc(item.kind)}.inpx</strong><p>${esc(labels[item.state] || labels.pending)}</p>
-      ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(S.config.appearance.language))}</small>` : ""}</div>
+      ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(uiLanguage()))}</small>` : ""}</div>
       ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
   }).join("");
   const grouped = (folders || []).map((folder) => {
@@ -12214,7 +12264,7 @@ function loadSettingsSchema() {
   return schemaRequest;
 }
 async function bootstrap() {
-  let language = document.documentElement.lang;
+  let language = startupLanguage();
   clearFailedImages();
   clearTimeout(pollTimer);
   S.loading = true;
@@ -12251,7 +12301,8 @@ async function bootstrap() {
       }
     }
     S.config = settings || await api("/settings");
-    language = S.config.appearance.language || "ru";
+    rememberStartupLanguage(S.config.appearance.language);
+    language = uiLanguage();
     if (S.lanReader) {
       const prefs = readLocalJSON(lanPreferencesKey);
       if (prefs) {

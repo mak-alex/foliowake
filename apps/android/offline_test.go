@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"libreshelf/book"
+	"libreshelf/config"
 )
 
 func TestAndroidFacetsDistinguishServerAndDevice(t *testing.T) {
@@ -450,6 +451,31 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
+	const settingsPath = "/api/v1/settings"
+	readSettings := func(reader *readerSession) config.Config {
+		t.Helper()
+		w := httptest.NewRecorder()
+		reader.ServeHTTP(w, httptest.NewRequest(http.MethodGet, reader.androidOrigin()+settingsPath, nil))
+		var settings config.Config
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &settings) != nil {
+			t.Fatalf("settings: %d %s", w.Code, w.Body.String())
+		}
+		return settings
+	}
+	settings := readSettings(s)
+	if settings.Appearance.Language != "system" {
+		t.Fatal(settings.Appearance.Language)
+	}
+	settings.Appearance.Language = "kk"
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodPut, s.androidOrigin()+settingsPath, strings.NewReader(string(payload))))
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
+	}
 	s.close()
 	origin, err := url.Parse("http://127.0.0.1:1")
 	if err != nil {
@@ -460,6 +486,9 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer paired.close()
+	if got := readSettings(paired).Appearance.Language; got != "kk" {
+		t.Fatal(got)
+	}
 	for _, path := range []string{"/api/v1/books?device=true", "/api/v1/books/" + id + "/excerpt"} {
 		w := httptest.NewRecorder()
 		paired.ServeHTTP(w, httptest.NewRequest(http.MethodGet, paired.androidOrigin()+path, nil))

@@ -150,6 +150,10 @@ def test_native(cli, desktop):
         original = f"{BOOK_TITLE}\n\n{BOOK_TEXT}\n".encode()
         book.write_bytes(original)
         run_cli(cli, "import", "--data", profile, "--id", "native", "--path", book)
+        settings = profile / "settings.json"
+        config = json.loads(settings.read_text(encoding="utf-8"))
+        config["appearance"]["language"] = "ru"
+        settings.write_text(json.dumps(config), encoding="utf-8")
         run_desktop(desktop, profile, stage / "txt.log", driver)
         notes = json.loads(run_cli(cli, "export-notes", "--data", profile))
         content_id = "sha256:" + hashlib.sha256(original).hexdigest()
