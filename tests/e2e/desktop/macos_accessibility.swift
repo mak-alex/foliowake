@@ -12,7 +12,7 @@ guard AXIsProcessTrusted() else {
 if CommandLine.arguments == [CommandLine.arguments[0], "--check"] {
     exit(0)
 }
-guard CommandLine.arguments.count == 5, let pid = Int32(CommandLine.arguments[1]) else {
+guard (5...6).contains(CommandLine.arguments.count), let pid = Int32(CommandLine.arguments[1]) else {
     fail("Ожидались PID, название книги, проверяемый текст и формат.")
 }
 
@@ -57,7 +57,40 @@ func click(_ caption: String) {
     }
 }
 
-if CommandLine.arguments[4] == "pdf" {
+let mode = CommandLine.arguments[4]
+let bookTitle = CommandLine.arguments[2]
+let bookText = CommandLine.arguments[3]
+if mode == "opds-search" {
+    guard CommandLine.arguments.count == 6 else {
+        fail("Ожидался поисковый запрос для OPDS.")
+    }
+    _ = find("Foliowake — Библиотека", role: kAXWindowRole)
+    let field = find("Название, автор или серия", role: kAXTextFieldRole)
+    guard AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+        fail("AX: не удалось сфокусировать поиск по каталогу.")
+    }
+    let search = Array(CommandLine.arguments[5].utf16)
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
+        fail("AX: не удалось создать событие ввода для поиска.")
+    }
+    keyDown.keyboardSetUnicodeString(stringLength: search.count, unicodeString: search)
+    keyUp.keyboardSetUnicodeString(stringLength: search.count, unicodeString: search)
+    keyDown.postToPid(pid)
+    keyUp.postToPid(pid)
+    _ = find("Найдено в OPDS")
+    _ = find(bookTitle)
+    click("Скачать TXT")
+    _ = find("Предпросмотр книги")
+    click("Читать")
+    _ = find("Foliowake — Чтение", role: kAXWindowRole)
+    _ = find(bookText)
+} else if mode == "opds-offline" {
+    _ = find("Foliowake — Чтение", role: kAXWindowRole)
+    _ = find(bookTitle)
+    _ = find(bookText)
+    exit(0)
+} else if mode == "pdf" {
     _ = find("Foliowake — Чтение", role: kAXWindowRole)
     _ = find("Страница 2 / 2")
     _ = find("Страница 2", role: kAXImageRole)
