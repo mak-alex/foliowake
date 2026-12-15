@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"libreshelf/book"
 )
 
 const (
 	maxStudyNotes      = 1000
-	maxStudyRevision   = 1<<53 - 1
 	studyReceiptWindow = 64
 )
 
@@ -21,59 +22,9 @@ var (
 	ErrStudyQuoteConflict = errors.New("выбранная цитата изменилась или недоступна")
 )
 
-type StudyNoteMutation struct {
-	NoteID         string `json:"note_id,omitempty"`
-	OperationID    string `json:"operation_id,omitempty"`
-	Title          string `json:"title"`
-	Body           string `json:"body"`
-	CitationID     string `json:"citation_id"`
-	CitationSHA256 string `json:"citation_sha256,omitempty"`
-	Revision       int64  `json:"revision"`
-}
-
-type StudyQuote struct {
-	AnnotationID string `json:"annotation_id"`
-	Quote        string `json:"quote"`
-	Title        string `json:"book_title"`
-	Author       string `json:"author"`
-	Format       string `json:"format"`
-	Chapter      int    `json:"chapter"`
-	Page         int    `json:"page"`
-}
-
-type StudyNote struct {
-	ID           string       `json:"id"`
-	CollectionID string       `json:"collection_id"`
-	Title        string       `json:"title"`
-	Body         string       `json:"body"`
-	Citations    []StudyQuote `json:"citations,omitempty"`
-	Revision     int64        `json:"revision"`
-}
-
-func (n StudyNote) Validate() error {
-	if !validStudyID(n.ID) || n.Revision < 1 || n.Revision > maxStudyRevision {
-		return errors.New("неверный идентификатор или версия конспекта")
-	}
-	if strings.TrimSpace(n.Title) == "" || len(n.Title) > 512 || len(n.Body) > 128<<10 ||
-		strings.ContainsAny(n.Title, "\r\n\x00") || strings.ContainsRune(n.Body, 0) {
-		return errors.New("нужен заголовок до 512 байт и текст до 128 КиБ")
-	}
-	if len(n.Citations) > 30 {
-		return errors.New("в конспекте допускается до 30 цитат")
-	}
-	for _, c := range n.Citations {
-		if !validStudyID(c.AnnotationID) || strings.TrimSpace(c.Quote) == "" || len(c.Quote) > 8192 ||
-			c.Page < 0 || c.Chapter < 0 {
-			return errors.New("в записи нет доступной цитаты")
-		}
-	}
-	return nil
-}
-
-func validStudyID(id string) bool {
-	_, err := hex.DecodeString(id)
-	return len(id) == 32 && strings.ToLower(id) == id && err == nil
-}
+type StudyNoteMutation = book.StudyNoteMutation
+type StudyQuote = book.StudyQuote
+type StudyNote = book.StudyNote
 
 const studyNoteColumns = `n.id,n.collection_id,n.title,n.body,n.citations,n.revision`
 const studyNotesProfile = ` FROM study_notes n JOIN collections c ON c.id=n.collection_id
@@ -140,7 +91,7 @@ func (s *Store) ApplyStudyNote(ctx context.Context, collectionID string, create 
 	n := StudyNote{ID: m.NoteID, CollectionID: collectionID, Title: m.Title, Body: m.Body, Revision: m.Revision + 1}
 	idempotent := m.OperationID != ""
 	if idempotent {
-		if !validStudyID(m.NoteID) || !validStudyID(m.OperationID) || create && m.Revision != 0 {
+		if !book.ValidStudyID(m.NoteID) || !book.ValidStudyID(m.OperationID) || create && m.Revision != 0 {
 			return n, errors.New("неверный идентификатор или основание операции конспекта")
 		}
 	} else if create && m.NoteID != "" || m.CitationSHA256 != "" {

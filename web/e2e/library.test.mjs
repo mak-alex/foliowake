@@ -8382,3 +8382,79 @@ test("browser-crash-report Диагностика видна до переход
   assert.match(result.searchParams.get("attachments"), /libreshelf\/reader.Open/);
   assert.equal(drafts, 1);
 });
+
+test("browser-android-study-notes Черновик редактируется без сети, конфликт показывает обе версии", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "a".repeat(32), name: "Семинар" };
+  const root = `/api/v1/collections/${shelf.id}/study-notes`;
+  let online = false, draft, edits = 0;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, study_notes: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: [shelf] } });
+    if (pathname === root && route.request().method() === "GET")
+      return route.fulfill({ json: { items: draft ? [draft] : [], cached: !online } });
+    if (pathname === root && route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      draft = { id: "c".repeat(32), title: input.title, body: input.body, revision: 0, sync_pending: true, draft_version: "first" };
+      return route.fulfill({ json: draft });
+    }
+    if (draft && pathname === root + "/" + draft.id) {
+      if (route.request().method() === "PATCH") {
+        const input = route.request().postDataJSON();
+        assert.equal(input.draft_version, draft.draft_version);
+        if (online) {
+          assert.equal(input.resolve, "merge");
+          assert.equal(input.revision, 2);
+          assert.match(input.body, /Локальная правка[\s\S]+Правка с другого устройства/);
+          draft = { id: draft.id, title: input.title, body: input.body, revision: 3 };
+        } else {
+          assert.equal(input.revision, 0);
+          draft = { ...draft, body: input.body, draft_version: "second" };
+        }
+        edits++;
+      }
+      return route.fulfill({ json: draft });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const openNotes = async () => {
+    await page.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Учебные конспекты" }).tap();
+  };
+  const list = page.getByRole("dialog", { name: "Учебные конспекты" });
+  await page.goto(android + "/#collections");
+  await openNotes();
+  await list.getByRole("button", { name: "Новый конспект" }).tap();
+  const create = page.getByRole("dialog", { name: "Новый конспект" });
+  await create.getByRole("textbox", { name: "Заголовок" }).fill("Офлайн конспект");
+  await create.getByRole("textbox", { name: "Текст", exact: true }).fill("Исходный текст");
+  await create.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  const editor = page.getByRole("dialog", { name: "Изменить конспект" });
+  const body = editor.getByRole("textbox", { name: "Текст", exact: true });
+  await body.fill("Локальная правка");
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).waitFor();
+  assert.equal(edits, 1);
+
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  assert.equal(await body.inputValue(), "Локальная правка");
+  online = true;
+  draft = { ...draft, revision: 1, sync_conflict: "study_note_conflict",
+    server_note: { title: draft.title, body: "Правка с другого устройства", revision: 2 } };
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Нужна сверка/ }).tap();
+  await editor.getByText("Правка с другого устройства", { exact: true }).waitFor();
+  assert.match(await body.inputValue(), /Локальная правка[\s\S]+Правка с другого устройства/);
+  await editor.getByRole("checkbox", { name: "Подтверждаю объединение текста и цитат" }).check();
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: "Офлайн конспект", exact: true }).waitFor();
+  assert.equal(edits, 2);
+});

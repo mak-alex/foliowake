@@ -11,9 +11,18 @@ import (
 const maxNotesExportBytes = 256 << 20
 
 func (s *readerSession) saveNotesExport(w http.ResponseWriter, r *http.Request, saveCopy func(string, string) (string, error)) {
-	const endpoint = "/api/v1/annotations/export"
+	endpoint, pattern := "/api/v1/annotations/export", "GET /api/v1/annotations/export"
+	studyShelf, studyID := "", ""
 	var name, expectedType string
 	switch r.URL.Query().Get("format") {
+	case "study-markdown":
+		studyShelf, studyID = r.URL.Query().Get("collection_id"), r.URL.Query().Get("note_id")
+		if !validBookID(studyShelf) || !validBookID(studyID) {
+			offlineError(w, http.StatusBadRequest, "invalid_study_note", "Некорректный конспект")
+			return
+		}
+		endpoint, pattern = studyPath(studyShelf, studyID)+"/markdown", "GET /api/v1/collections/{id}/study-notes/{note_id}/markdown"
+		name, expectedType = "foliowake-study-note.md", "text/markdown"
 	case "markdown":
 		name, expectedType = "foliowake-notes.md", "text/markdown"
 	case "json":
@@ -40,7 +49,11 @@ func (s *readerSession) saveNotesExport(w http.ResponseWriter, r *http.Request, 
 	request := &http.Request{
 		Method:  http.MethodGet,
 		URL:     &url.URL{Path: endpoint, RawQuery: r.URL.RawQuery},
-		Pattern: "GET " + endpoint,
+		Pattern: pattern,
+	}
+	if studyID != "" {
+		request.SetPathValue("id", studyShelf)
+		request.SetPathValue("note_id", studyID)
 	}
 	output := &noteExportFile{file: file, header: make(http.Header), remaining: maxNotesExportBytes, status: http.StatusOK}
 	streamErr := s.forwardResponse(output, request.WithContext(r.Context()))
