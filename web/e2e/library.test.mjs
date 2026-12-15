@@ -8726,3 +8726,35 @@ test("browser-android-study-notes Черновик редактируется б
   await list.getByRole("button", { name: "Офлайн конспект", exact: true }).waitFor();
   assert.equal(edits, 2);
 });
+
+test("browser-android-reading-conflicts Различает главы EPUB при одинаковой странице экрана", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") {
+      return route.fulfill({ json: { online: true, connected: true, conflicts: 2 } });
+    }
+    if (pathname === "/android/conflicts") {
+      return route.fulfill({ json: { items: [
+        { id: "a".repeat(32), title: "Проверочный EPUB", format: "epub",
+          local: { chapter: 0, page: 1, fraction: 0 }, server: { chapter: 2, page: 1, fraction: 2 / 3 } },
+        { id: "b".repeat(32), title: "Проверочный PDF", format: "pdf",
+          local: { chapter: 3, page: 4, fraction: 0.4 }, server: { chapter: 8, page: 9, fraction: 0.9 } },
+      ] } });
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(android + "/#settings");
+  await page.locator('[data-action="settings-group"][data-group="server"]').click();
+  await page.getByRole("button", { name: /Сравнить изменения/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Изменения на двух устройствах" });
+  const epub = dialog.locator("article").filter({ hasText: "Проверочный EPUB" });
+  await epub.getByText("Глава 1 · 0%", { exact: true }).waitFor();
+  await epub.getByText("Глава 3 · 67%", { exact: true }).waitFor();
+  const pdf = dialog.locator("article").filter({ hasText: "Проверочный PDF" });
+  await pdf.getByText("Страница 4 · 40%", { exact: true }).waitFor();
+  await pdf.getByText("Страница 9 · 90%", { exact: true }).waitFor();
+});

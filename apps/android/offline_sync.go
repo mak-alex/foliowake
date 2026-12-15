@@ -329,7 +329,7 @@ func (s *readerSession) localConflicts(w http.ResponseWriter, r *http.Request) {
 	for id, b := range l.books {
 		if b.Conflict {
 			server := b.localState(b.Remote)
-			items = append(items, map[string]any{"id": id, "title": b.Record.Metadata.Title, "local": b.Record.State.Position, "server": server.Position,
+			items = append(items, map[string]any{"id": id, "title": b.Record.Metadata.Title, "format": b.Record.Format, "local": b.Record.State.Position, "server": server.Position,
 				"local_state": b.Record.State, "server_state": server})
 		}
 		for noteID, change := range b.NoteChanges {
