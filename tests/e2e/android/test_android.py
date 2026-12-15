@@ -190,6 +190,36 @@ def run_smoke(args, report):
         layout = ET.parse(args.artifacts / "last-window.xml")
         assert next(catalog_book_nodes(layout, excluded), None) is None, f"Чужая книга на полке {name}: {excluded}"
 
+    def check_crash_preview():
+        previous = adb("shell", "pidof", PACKAGE).decode().strip()
+        assert re.fullmatch(r"[1-9]\d*", previous), "Ожидался один PID проверяемого приложения"
+        adb("shell", "am", "crash", previous)
+        event = re.compile(rf"\bpid={previous}\b[^\r\n]*\r?\n\s*process={re.escape(PACKAGE)}\s+reason=4\b")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            history = adb("shell", "dumpsys", "activity", "exit-info", PACKAGE).decode()
+            if event.search(history):
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError("Android не зарегистрировал сбой тестового процесса")
+
+        launch()
+        current = adb("shell", "pidof", PACKAGE).decode().strip()
+        assert re.fullmatch(r"[1-9]\d*", current) and current != previous, "APK не запустил новый процесс"
+        tap("Посмотреть", "Review", "Қарау", class_name="android.widget.Button")
+        find("Диагностические данные", "Crash diagnostics", "Ақауды диагностикалау деректері", part=True)
+        root = ET.parse(args.artifacts / "last-window.xml")
+        preview = next((node.get("text", "") for node in root.iter("node")
+                        if node.get("class") == "android.widget.EditText" and node.get("text", "").startswith("Foliowake ")), "")
+        assert f"Foliowake {report['version']}" in preview and f"(API {report['sdk']})" in preview
+        assert any(reason in preview for reason in ("Необработанное исключение Android",
+                     "Unhandled Android exception", "Өңделмеген Android ерекшелігі")), "Нет причины системного сбоя"
+        assert ("UTC" in preview and not re.search(
+            rf"{re.escape(TITLE)}|{re.escape(SHELF_CONTROL)}|/data/|/sdcard/|\.epub\b|\btoken=|RemoteServiceException",
+            preview, re.IGNORECASE)), "Предпросмотр содержит сырые данные или не показывает время сбоя"
+        find("Открыть черновик на GitHub", "Open GitHub draft", "GitHub-та нобайды ашу")
+
     if not args.serial.startswith("emulator-") or adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise ValueError("Требуется отдельный одноразовый Android emulator")
     try:
@@ -284,6 +314,9 @@ def run_smoke(args, report):
         check_shelf(SMART_SHELF, SHELF_CONTROL, TITLE)
         check_airplane_mode()
         report["stage"] = "restored_book_bookmark_and_shelves"
+        check_crash_preview()
+        check_airplane_mode()
+        report["stage"] = "restored_offline_and_previewed_crash"
     except Exception:
         for filename, command in (
             ("screenshot.png", ("exec-out", "screencap", "-p")),
