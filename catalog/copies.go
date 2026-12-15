@@ -25,7 +25,7 @@ func restrictHiddenCopies(ctx context.Context, query string, args []any, onlyHid
 func (s *Store) SetCopyHidden(ctx context.Context, id string, hidden bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.Get(ctx, id); err != nil {
+	if _, err := s.getRecord(ctx, id); err != nil {
 		return err
 	}
 	statement := `DELETE FROM hidden_copies WHERE account_id=? AND book_id=?`

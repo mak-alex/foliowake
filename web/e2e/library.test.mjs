@@ -1577,6 +1577,62 @@ with ZipFile(argv[1], 'w') as book:
   });
 });
 
+test("browser-djvu Импорт DjVu с обложкой и переход к физической странице", {
+  timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
+}, async (t) => {
+  const { page } = await openLibrary(t);
+  const file = new URL("../../tests/testdata/synthetic-pages.djvu", import.meta.url);
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "Скан.djvu", mimeType: "image/vnd.djvu", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  const cover = await page.request.get(new URL(`/api/v1/books/${id}/cover`, page.url()).href);
+  assert.ok(cover.ok(), await cover.text());
+  assert.equal(cover.headers()["content-type"], "image/png");
+  const api = new URL("/api/v1/", page.url());
+  const headers = { "X-LibreShelf-Client": "test" };
+  const indexing = await page.request.post(new URL("text-index", api).href, { headers, data: { book_ids: [id] } });
+  assert.ok(indexing.ok(), await indexing.text());
+  const job = await indexing.json();
+  let snapshot;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const response = await page.request.get(new URL("jobs", api).href);
+    assert.ok(response.ok(), await response.text());
+    snapshot = (await response.json()).items.find((item) => item.id === job.id);
+    if (["failed", "completed", "cancelled"].includes(snapshot?.state)) break;
+    await delay(100);
+  }
+  assert.equal(snapshot?.state, "completed", JSON.stringify(snapshot));
+  const search = await page.request.get(new URL("text-search?q=Synthetic+page+number+2", api).href);
+  assert.ok(search.ok(), await search.text());
+  const hits = await search.json();
+  assert.ok(hits.items.some((hit) => hit.book_id === id && hit.position.page === 3), JSON.stringify({ hits, index: snapshot }));
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const waitPage = (number) => page.waitForFunction((expected) => {
+    const image = document.getElementById("pdf-page-image");
+    return image?.parentElement.dataset.sheetPage === String(expected) && image.naturalWidth > 0;
+  }, number);
+  await waitPage(1);
+  const next = page.locator(".reader-toolbar [data-action=reader-next]");
+  await next.click();
+  await waitPage(2);
+  await next.click();
+  await waitPage(3);
+  await page.getByRole("button", { name: "Текст", exact: true }).click();
+  await page.frameLocator("#book-frame").getByText("Synthetic page number 2", { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  const annotationURL = new URL(`books/${id}/annotations`, api).href;
+  const bookmark = await page.request.post(annotationURL, { headers, data: { kind: "bookmark", title: "Страница 3", position: { chapter: 2, page: 3 } } });
+  assert.ok(bookmark.ok(), await bookmark.text());
+  await page.reload();
+  await waitPage(3);
+  const annotations = await page.request.get(annotationURL);
+  assert.ok(annotations.ok(), await annotations.text());
+  assert.ok((await annotations.json()).items.some((item) => item.kind === "bookmark" && item.position.page === 3));
+});
+
 test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "архив страниц.cbz");
@@ -2484,12 +2540,13 @@ test("browser-comic-preview Проверка источника, исправл�
   const root = join(temp, "Тихий порт");
   const names = ["Тихий порт 02-03.cbz", "Тихий порт #04 и #05.cbz"];
   const seventh = "Тихий порт #7";
+  const legacy = "Injustice - Year Three 002";
   await mkdir(root);
   await runCLI("python3", ["-c", `import base64, sys, zipfile
 for filename in sys.argv[1:]:
     with zipfile.ZipFile(filename, "w") as archive:
         archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII="))
-`, ...[...names, seventh + ".cbz"].map((name) => join(root, name))]);
+`, ...[...names, seventh + ".cbz", legacy + ".cbr"].map((name) => join(root, name))]);
   const origin = new URL(page.url()).origin;
   const catalog = async () => (await (await page.request.get(origin + "/api/v1/books")).json()).items;
   await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
@@ -2509,6 +2566,9 @@ for filename in sys.argv[1:]:
   assert.equal((await catalog()).length, 0);
   await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
   const bookID = await (await findBook(page, names[0].slice(0, -4))).getAttribute("data-book");
+  const oldComic = (await catalog()).find((item) => item.metadata.title === legacy);
+  assert.ok(oldComic);
+  assert.equal(oldComic.metadata.series_number, undefined);
   await page.goto(origin + "/#sources");
   const openSource = async () => {
     await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
@@ -2615,7 +2675,7 @@ for filename in sys.argv[1:]:
   await protectedEditor.click();
   assert.equal(await card.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
   assert.equal(await aliases.inputValue(), rule);
-  const newRule = "Quiet Inlet => Тихий порт";
+  const newRule = "Quiet Inlet => Тихий порт\nInjustice - Year Three => Injustice - Year Three";
   await aliases.fill(newRule);
   const apply = dialog.getByRole("button", { name: "Обновить по именам файлов", exact: true });
   await apply.click();
@@ -2627,8 +2687,21 @@ for filename in sys.argv[1:]:
   assert.equal(await aliases.inputValue(), newRule);
   const rescan = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/comic-aliases/scan"));
   await apply.click();
-  assert.ok((await rescan).ok());
+  const repair = await rescan;
+  assert.ok(repair.ok());
   await dialog.waitFor({ state: "hidden" });
+  const { id: repairID } = await repair.json();
+  await page.waitForFunction(async (id) => {
+    const response = await fetch("/api/v1/jobs");
+    return (await response.json()).items.some((job) => job.id === id && job.state === "completed");
+  }, repairID);
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  const repaired = await searchAlias("Injustice Year Three #2");
+  assert.equal(repaired.total, 1);
+  assert.equal(repaired.items[0].id, oldComic.id);
+  assert.equal(repaired.items[0].metadata.series_number, "002");
+  await page.locator(".book-card").getByText(legacy, { exact: true }).waitFor();
+  await page.goto(origin + "/#sources");
 
   await page.route("**/api/v1/sources", async (route) => {
     const response = await route.fetch();

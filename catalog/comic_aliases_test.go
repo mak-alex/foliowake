@@ -106,7 +106,7 @@ func TestComicAliasSearchSeeksExpressionIndex(t *testing.T) {
 	}
 	defer store.Close()
 	rules := map[string][]book.ComicSeriesAlias{"comics": {{Variant: "Sky Harbor", Series: "Тихий порт"}}}
-	aliases := confirmedComicMatches(rules, "sky harbor")
+	aliases := confirmedComicMatches(rules, "sky harbor", false)
 	for _, tc := range []struct {
 		query   string
 		literal bool

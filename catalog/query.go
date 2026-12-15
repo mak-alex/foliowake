@@ -51,8 +51,16 @@ func scanRecord(row scanner) (Record, error) {
 
 // Get возвращает конкретный ресурс и независимое состояние чтения.
 func (s *Store) Get(ctx context.Context, id string) (Record, error) {
+	return s.withRecordAliases(s.getRecord(ctx, id))
+}
+
+// getRecord не читает настройки вариантов названий под блокировкой записи.
+func (s *Store) getRecord(ctx context.Context, id string) (Record, error) {
 	query, args := restrictLocalBooks(ctx, getRecordSQL, []any{ProfileID(ctx), id, ProfileID(ctx)})
-	record, err := scanRecord(s.db.QueryRowContext(ctx, query, args...))
+	return scanRecord(s.db.QueryRowContext(ctx, query, args...))
+}
+
+func (s *Store) withRecordAliases(record Record, err error) (Record, error) {
 	if err == nil && (record.Format == "cbz" || record.Format == "cbr") {
 		attachComicAliases(&record, s.comicAliasRules())
 	}

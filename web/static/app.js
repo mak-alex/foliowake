@@ -4024,7 +4024,7 @@ const comicAliasesLabel = () => tr("Варианты названий серий
 const comicAliasLines = (rules = []) => rules.map((rule) => rule.variant + " => " + rule.series).join("\n");
 function comicAliasesField(source) {
   return field(comicAliasesLabel(), `<textarea name="comic_series_aliases" rows="3">${esc(comicAliasLines(source.comic_series_aliases || []))}</textarea>`,
-    tr("По одному соответствию на строке: вариант => точное название серии из каталога. Для применения к именам файлов обновите источник.", "One pair per line: alias => exact series name from the catalog. Rescan the source to apply rules to filenames."));
+    tr("По одному соответствию на строке: вариант => название серии. Для подтверждения названия повторите его с обеих сторон. Обновление по именам заполнит пропуски у добавленных выпусков и уточнит названия, взятые из имён файлов.", "One pair per line: alias => series name. Repeat a name on both sides to confirm it. Applying filenames fills gaps in existing issues and updates series names inferred from filenames."));
 }
 function parseComicAliasLines(text) {
   return String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
@@ -9685,7 +9685,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.djvu,.djv,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(
