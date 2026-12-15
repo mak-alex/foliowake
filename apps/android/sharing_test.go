@@ -305,6 +305,8 @@ func sharingSession(t *testing.T, pair pairing, upstream shareTestTransport) *re
 	t.Helper()
 	session, err := newOfflineSession(t.Context(), pair, &http.Client{Transport: shareTestTransport(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Path {
+		case "/api/v1/settings":
+			return shareResponse(http.StatusUnauthorized, ""), nil
 		case "/api/v1/health":
 			return shareResponse(http.StatusOK, `{"ready":true,"version":"0.2.1"}`), nil
 		case "/api/v1/reading/continue":
@@ -317,7 +319,11 @@ func sharingSession(t *testing.T, pair pairing, upstream shareTestTransport) *re
 		t.Fatal(err)
 	}
 	t.Cleanup(session.close)
-	session.online.Store(pair.origin != nil)
+	if pair.origin != nil {
+		if err := session.probe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return session
 }
 

@@ -76,7 +76,11 @@ func TestDesktopInstallHandoffAcrossProcesses(t *testing.T) {
 		if err := waitForDesktopProfile(ctx, plan.Profile); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(plan.Profile, "worker-ready"), []byte(plan.Version), 0600); err != nil {
+		ready := filepath.Join(plan.Profile, "worker-ready")
+		if err := os.WriteFile(ready+".tmp", []byte(plan.Version), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(ready+".tmp", ready); err != nil {
 			t.Fatal(err)
 		}
 		return
