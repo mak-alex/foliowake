@@ -82,14 +82,15 @@ type Chapter struct {
 
 // FixedPage описывает объявленный автором размер страницы и её место в режиме разворотов.
 type FixedPage struct {
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	Direction    string `json:"direction,omitempty"`
-	Spread       string `json:"spread,omitempty"`
-	Placement    string `json:"placement,omitempty"`
-	Auxiliary    bool   `json:"auxiliary,omitempty"`
-	InlineLayout bool   `json:"inline_layout,omitempty"`
-	BodyStyle    string `json:"body_style,omitempty"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
+	Direction     string `json:"direction,omitempty"`
+	Spread        string `json:"spread,omitempty"`
+	Placement     string `json:"placement,omitempty"`
+	SpreadPartner int    `json:"spread_partner,omitempty"` // Номер соседней страницы, начиная с 1.
+	Auxiliary     bool   `json:"auxiliary,omitempty"`
+	InlineLayout  bool   `json:"inline_layout,omitempty"`
+	BodyStyle     string `json:"body_style,omitempty"`
 }
 
 // TOCEntry связывает заголовок оглавления с устойчивой позицией документа.

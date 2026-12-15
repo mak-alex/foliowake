@@ -43,6 +43,37 @@ func spinePage(page book.FixedPage, ref *content.Node) book.FixedPage {
 	return page
 }
 
+// pairFixedPages связывает соседние страницы, не переставляя spine.
+func pairFixedPages(chapters []book.Chapter, direction string) {
+	leading, trailing := "left", "right"
+	if direction == "rtl" {
+		leading, trailing = trailing, leading
+	}
+	pending := -1
+	next := trailing // Первая страница без указания стороны занимает место обложки.
+	for index, chapter := range chapters {
+		page := chapter.FixedPage
+		if page == nil || !page.InlineLayout || page.Auxiliary || page.Spread == "none" || page.Placement == "center" {
+			pending, next = -1, leading
+			continue
+		}
+		side := page.Placement
+		if side == "" {
+			side = next
+		}
+		if side == leading {
+			pending, next = index, trailing
+			continue
+		}
+		if pending == index-1 && pending >= 0 {
+			previous := chapters[pending].FixedPage
+			previous.Placement, page.Placement = leading, trailing
+			previous.SpreadPartner, page.SpreadPartner = index+1, pending+1
+		}
+		pending, next = -1, leading
+	}
+}
+
 func xhtmlViewport(ctx context.Context, raw []byte) (int, int) {
 	decoder := xml.NewDecoder(content.Reader{Context: ctx, Source: bytes.NewReader(raw)})
 	depth, inHead := 0, false
