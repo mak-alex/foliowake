@@ -103,19 +103,33 @@ func (s *readerSession) syncOffline() {
 	}
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
+	if !s.online.Load() || s.nextAliasRefresh.IsZero() && s.comicAliasCursor == "" {
+		s.verifyComicDetails, s.comicAliasCursor = s.pair.origin.Scheme == "https", ""
+		if !s.online.Load() {
+			s.comicProofRetry = comicProofRetry{}
+		}
+	}
 	var comicIDs []string
-	refreshAliases := time.Now().After(s.nextAliasRefresh)
+	refreshAliases := s.verifyComicDetails || time.Now().After(s.nextAliasRefresh)
 	if refreshAliases {
 		comicIDs = l.comicAliasBatch(s.comicAliasCursor)
 	}
-	if err := s.probe(s.ctx, comicIDs...); err != nil {
+	series, err := s.probeCatalog(s.ctx, comicIDs)
+	if err != nil {
 		return
 	}
-	if len(comicIDs) == comicAliasBatchSize {
-		s.comicAliasCursor = comicIDs[len(comicIDs)-1]
-	} else if refreshAliases {
+	checked := len(comicIDs)
+	retry := false
+	if s.verifyComicDetails && len(series) != 0 {
+		checked, retry = s.verifyOneComic(comicIDs, series)
+	}
+	if checked > 0 && (checked < len(comicIDs) || len(comicIDs) == comicAliasBatchSize) {
+		s.comicAliasCursor = comicIDs[checked-1]
+	} else if refreshAliases && !retry {
 		s.comicAliasCursor = ""
 		s.nextAliasRefresh = time.Now().Add(time.Minute)
+		s.verifyComicDetails = false
+		s.comicProofRetry = comicProofRetry{}
 	}
 	if s.offlineWrites.Load() {
 		for _, id := range s.pendingImports() {

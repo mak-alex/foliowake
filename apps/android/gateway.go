@@ -18,6 +18,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"libreshelf-android/internal/platformandroid"
+	"libreshelf/book"
 	"libreshelf/web"
 )
 
@@ -62,6 +63,8 @@ type readerSession struct {
 	offlineAuthFailed  atomic.Bool
 	comicAliasCursor   string
 	nextAliasRefresh   time.Time
+	verifyComicDetails bool
+	comicProofRetry    comicProofRetry
 	syncReady          <-chan struct{}
 	compatibilityAudio bool
 	narrationMu        sync.Mutex
@@ -112,7 +115,12 @@ func newReaderSession(parent context.Context, pair pairing, client *http.Client)
 	return s
 }
 
-func (s *readerSession) probe(ctx context.Context, comicIDs ...string) (err error) {
+func (s *readerSession) probe(ctx context.Context) error {
+	_, err := s.probeCatalog(ctx, nil)
+	return err
+}
+
+func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ map[string]book.ComicIssueDetails, err error) {
 	authFailed := false
 	defer func() {
 		s.offlineAuthFailed.Store(authFailed)
@@ -123,42 +131,47 @@ func (s *readerSession) probe(ctx context.Context, comicIDs ...string) (err erro
 	query := ""
 	var limit int64 = 4096
 	if len(comicIDs) > 0 {
-		query = url.Values{"comic_alias_book": comicIDs}.Encode()
+		values := url.Values{"comic_alias_book": comicIDs}
+		if s.verifyComicDetails {
+			values.Set("comic_issue_details", "1")
+		}
+		query = values.Encode()
 		limit = 1 << 20
 	}
 	req, err := s.newRequest(ctx, http.MethodGet, "/api/v1/health", query, nil)
 	if err != nil {
 		authFailed = errors.Is(err, errLANReaderOnly)
-		return err
+		return nil, err
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		return errors.New("Сервер недоступен. Проверьте адрес и подключение к той же сети")
+		return nil, errors.New("Сервер недоступен. Проверьте адрес и подключение к той же сети")
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusUnauthorized:
 		authFailed = true
-		return errors.New("Сеанс доступа недействителен. Войдите снова в настройках сервера")
+		return nil, errors.New("Сеанс доступа недействителен. Войдите снова в настройках сервера")
 	case http.StatusForbidden:
 		authFailed = true
-		return errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
+		return nil, errors.New("Сервер отклонил доступ. Проверьте настройки мобильного сервера")
 	case http.StatusOK:
 		var health struct {
-			Version       string              `json:"version"`
-			Ready         bool                `json:"ready"`
-			OfflineWrites bool                `json:"offline_writes"`
-			ComicAliases  map[string][]string `json:"comic_aliases"`
+			Version       string                            `json:"version"`
+			Ready         bool                              `json:"ready"`
+			OfflineWrites bool                              `json:"offline_writes"`
+			ComicAliases  map[string][]string               `json:"comic_aliases"`
+			ComicDetails  map[string]book.ComicIssueDetails `json:"comic_issue_details"`
 		}
 		if json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&health) == nil && health.Ready && health.Version != "" {
 			if len(comicIDs) > 0 && health.ComicAliases != nil {
 				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
 			}
 			s.offlineWrites.Store(health.OfflineWrites)
-			return nil
+			return health.ComicDetails, nil
 		}
 	}
-	return errors.New("По указанному адресу не отвечает мобильный сервер LibreShelf")
+	return nil, errors.New("По указанному адресу не отвечает мобильный сервер LibreShelf")
 }
 
 func (s *readerSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {

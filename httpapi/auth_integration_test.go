@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"libreshelf/catalog"
 	"libreshelf/service"
 	"libreshelf/source"
+	"libreshelf/web"
 )
 
 func TestReadingStatusChangesRefreshProfileFacets(t *testing.T) {
@@ -308,23 +311,58 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := source.Entry{SourceID: comicDef.ID, Key: "private", Format: "cbz", Metadata: book.Metadata{Title: "Выпуск", Series: "Берег"}}
+	comicFile := filepath.Join(comicDef.Path, "private.cbz")
+	comicBytes := []byte("Проверочный исходник комикса")
+	if err := os.WriteFile(comicFile, comicBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := source.Entry{SourceID: comicDef.ID, Key: "private", Format: "cbz", Location: source.Locator{Path: comicFile},
+		Size: int64(len(comicBytes)), Metadata: book.Metadata{Title: "Выпуск", Series: "Берег", SeriesNumber: "012"}}
 	if err := app.Catalog.UpsertBatch(catalog.WithProfile(ctx, first.Profile.ID), []source.Entry{entry}, 1); err != nil {
 		t.Fatal(err)
 	}
 	comicID := catalog.ID(entry.SourceID, entry.Key)
-	checkAliases := "/health?comic_alias_book=" + comicID
+	checkAliases := "/health?comic_issue_details=1&comic_alias_book=" + comicID
 	request("GET", checkAliases, "", nil, http.StatusUnauthorized, nil)
 	for _, token := range []string{first.Token, second.Token, owner} {
 		var health struct {
-			Aliases map[string][]string `json:"comic_aliases"`
+			Aliases map[string][]string               `json:"comic_aliases"`
+			Details map[string]book.ComicIssueDetails `json:"comic_issue_details"`
 		}
 		request("GET", checkAliases, token, nil, 200, &health)
 		aliases, present := health.Aliases[comicID]
 		if health.Aliases == nil || present != (token == first.Token) || present && (len(aliases) != 1 || aliases[0] != "Night Coast") {
 			t.Fatalf("проверка вариантов нарушила границу профиля: %+v", health.Aliases)
 		}
+		if issue, present := health.Details[comicID]; present != (token == first.Token) || present && issue.Number != "012" {
+			t.Fatalf("сведения о выпуске нарушили границу профиля: %+v", health.Details)
+		}
 	}
+	verify := func(token, proof string, status int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/books/"+comicID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(web.ComicContentProofHeader, proof)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		echo := resp.Header.Get(web.ComicContentProofHeader)
+		if resp.StatusCode != status || status == http.StatusOK && echo != proof || status != http.StatusOK && echo != "" {
+			t.Fatalf("сверка скачанного выпуска: HTTP %d, ожидалось %d, подтверждение %q", resp.StatusCode, status, echo)
+		}
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(comicBytes))
+	verify(first.Token, digest, http.StatusOK)
+	verify(first.Token, "invalid", http.StatusBadRequest)
+	verify("", digest, http.StatusUnauthorized)
+	verify(first.Token, strings.Repeat("0", 64), http.StatusConflict)
+	verify(second.Token, digest, http.StatusNotFound)
+	verify(owner, digest, http.StatusNotFound)
 
 	server.Close()
 	if err := app.Close(); err != nil {
