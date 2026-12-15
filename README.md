@@ -79,6 +79,8 @@ Start the web interface from the extracted package:
 
 Open the [local web interface](http://127.0.0.1:7410). On Windows, use `.\foliowake-cli.exe` in PowerShell for both commands. The web interface is bundled with Foliowake.
 
+[Save a quote and return to its source](https://mak-alex.github.io/foliowake/#quote)
+
 ## Packages
 
 | Platform | Architecture | Entry point |

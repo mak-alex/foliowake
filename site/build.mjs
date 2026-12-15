@@ -10,11 +10,11 @@ const previews = {
   web: ["reader-web.webp", "web-reader.gif", 1240, 820],
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
-const media = new Set(Object.values(previews).flatMap(([poster, clip]) => [poster, clip]));
+const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes-0.3.5.webp"];
 const wikiPages = {
-  en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android" },
-  ru: { guide: "Home", installation: "Установка-и-первый-запуск", desktop: "Библиотека-и-поиск", web: "Домашний-сервер", android: "Чтение-на-Android" },
-  kk: { guide: "KK-Home", installation: "KK-Installation", desktop: "KK-Library", web: "KK-Home-Server", android: "KK-Android" },
+  en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android", notes: "EN-Collections" },
+  ru: { guide: "Home", installation: "Установка-и-первый-запуск", desktop: "Библиотека-и-поиск", web: "Домашний-сервер", android: "Чтение-на-Android", notes: "Коллекции-и-заметки" },
+  kk: { guide: "KK-Home", installation: "KK-Installation", desktop: "KK-Library", web: "KK-Home-Server", android: "KK-Android", notes: "KK-Collections" },
 };
 const roadmap = repository + "/issues/13";
 const arrows = {
@@ -133,6 +133,19 @@ function render(t, locale, release) {
         <div class="feature-grid">${featureCards}</div>
       </div>
     </section>
+    <section class="section container" id="quote">
+      <div class="section-heading"><h2>${esc(t.quote.title)}</h2></div>
+      <div class="quote-guide">
+        <div>
+          <ol>${t.quote.steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
+          <a class="text-link" href="${wiki + encodeURIComponent(wikiPages[locale].notes)}">${esc(t.quote.guide)}${icon("right")}</a>
+        </div>
+        <figure>
+          <img src="${asset("notes-0.3.5.webp")}" alt="${esc(t.quote.alt)}" width="980" height="540" loading="lazy">
+          <figcaption>${esc(t.quote.caption)}</figcaption>
+        </figure>
+      </div>
+    </section>
     <section class="section container" id="downloads">
       <div class="downloads">
         <div class="section-heading">
@@ -166,7 +179,7 @@ function render(t, locale, release) {
 const release = await latestRelease();
 await mkdir(new URL("assets/", output), { recursive: true });
 const files = [
-  ...[...media].map((name) => ["docs/media/" + name, name]),
+  ...media.map((name) => ["docs/media/" + name, name]),
   ...["favicon.svg", "touch-icon.png"].map((name) => ["web/static/" + name, name]),
   ...["roboto-flex-latin.woff2", "roboto-flex-latin-ext.woff2", "roboto-flex-cyrillic.woff2", "roboto-flex-cyrillic-ext.woff2", "OFL.txt"]
     .map((name) => ["web/static/reader-font/" + name, name]),

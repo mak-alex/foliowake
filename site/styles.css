@@ -120,6 +120,12 @@ svg { flex: none; }
 .section-heading { margin-bottom: 2rem; }
 .section-heading h2 { font-size: clamp(2.3rem, 5vw, 4.25rem); line-height: 1.04; text-wrap: balance; }
 .section-heading p { margin-top: .9rem; max-width: 64ch; color: var(--muted); }
+.quote-guide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; gap: 1.5rem; }
+.quote-guide ol { margin: 0; padding-inline-start: 1.3rem; }
+.quote-guide li + li { margin-top: .8rem; }
+.quote-guide figure { margin: 0; }
+.quote-guide img { height: auto; border: 1px solid var(--edge); border-radius: 10px; }
+.quote-guide figcaption { margin-top: .4rem; color: var(--muted); font-size: .84rem; }
 .demo-grid, .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .demo-card { display: flex; flex-direction: column; padding: 1.15rem; border: 1px solid var(--edge); border-radius: 15px; background: var(--surface); }
 .demo-card-copy { margin-bottom: 1rem; }
@@ -199,7 +205,7 @@ svg { flex: none; }
   .hero-description { margin-top: 1.05rem; }
   .hero-actions { margin-top: 1.15rem; }
   .hero-media { max-width: 555px; padding-top: 0; }
-  .demo-grid, .feature-grid { grid-template-columns: 1fr; }
+  .demo-grid, .feature-grid, .quote-guide { grid-template-columns: 1fr; }
   .demo-card { padding: 1rem; }
   .demo-visual { aspect-ratio: 1.75; }
   .feature-grid { gap: .75rem; }
