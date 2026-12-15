@@ -45,6 +45,31 @@ func TestFixedLayoutSpineAndViewport(t *testing.T) {
 	}
 }
 
+func TestFixedLayoutPairsAdjacentSpinePages(t *testing.T) {
+	for _, tc := range []struct{ direction, lead, tail string }{
+		{"ltr", "left", "right"}, {"rtl", "right", "left"},
+	} {
+		t.Run(tc.direction, func(t *testing.T) {
+			var chapters []book.Chapter
+			for _, placement := range []string{"", tc.lead, tc.tail, "center", "", "", tc.tail, tc.tail, tc.lead, tc.tail, tc.lead, tc.tail} {
+				chapters = append(chapters, book.Chapter{FixedPage: &book.FixedPage{InlineLayout: true, Placement: placement}})
+			}
+			chapters[8].FixedPage.Auxiliary = true
+			chapters[11].FixedPage.Spread = "none"
+			pairFixedPages(chapters, tc.direction)
+			want := []int{0, 3, 2, 0, 6, 5, 0, 0, 0, 0, 0, 0}
+			for i, c := range chapters {
+				if c.FixedPage.SpreadPartner != want[i] {
+					t.Fatalf("страница %d: соседняя %d, нужно %d", i+1, c.FixedPage.SpreadPartner, want[i])
+				}
+			}
+			if chapters[4].FixedPage.Placement != tc.lead || chapters[5].FixedPage.Placement != tc.tail {
+				t.Fatal("у разворота без явных сторон нарушено направление")
+			}
+		})
+	}
+}
+
 func TestFixedLayoutIgnoresInvalidViewports(t *testing.T) {
 	for _, markup := range []string{
 		`<html><head/><body><meta name="viewport" content="width=900,height=600"/></body></html>`,
