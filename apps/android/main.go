@@ -574,11 +574,16 @@ func (a *mobileApp) disconnect() {
 	}
 	a.switching = true
 	previous, parent := a.session, a.library
+	tr := nativeAndroidLanguage().tr
 	go func() {
 		// Несинхронизированные данные остаются доступны после повторного входа в тот же профиль.
 		answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageQuestion,
-			Title: "Отключиться от сервера?", Message: "Файлы и прогресс этого профиля сохранятся на устройстве.",
-			Buttons: []string{"Отключиться", "Отмена"}, DefaultButton: 1, CancelButton: 1})
+			Title: tr("Отключиться от сервера?", "Disconnect from the server?", "Серверден ажырау керек пе?"),
+			Message: tr("Файлы и прогресс этого профиля сохранятся на устройстве.",
+				"This profile’s files and reading progress will stay on this device.",
+				"Бұл профильдің файлдары мен оқу барысы құрылғыда сақталады."),
+			Buttons:       []string{tr("Отключиться", "Disconnect", "Ажырату"), tr("Отмена", "Cancel", "Бас тарту")},
+			DefaultButton: 1, CancelButton: 1})
 		if err != nil || answer.Button != 0 {
 			mygo.RunOnMain(func() {
 				a.switching = false
@@ -626,8 +631,9 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 				setup.Update(func() {})
 			} else {
 				parent := a.library
+				message := nativeAndroidLanguage().connectionStatus(switchLibraryChangeFailed)
 				go func() {
-					_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageError, Title: "Foliowake", Message: "Не удалось переключить библиотеку."})
+					_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageError, Title: "Foliowake", Message: message})
 				}()
 			}
 			return
