@@ -21,6 +21,40 @@ import (
 	"libreshelf/reader"
 )
 
+func TestFixedEPUBHasLocalChaptersOffline(t *testing.T) {
+	path, _ := writeAnchorTestEPUB(t, `<meta property="rendition:layout">pre-paginated</meta>`)
+	s := newReaderSession(t.Context(), pairing{}, nil)
+	t.Cleanup(s.close)
+	var err error
+	s.local, err = openLocalLibrary(t.TempDir(), "local", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.local.reader.Close)
+	id, err := s.importLocal(t.Context(), path, "Книга.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodPost, s.androidOrigin()+"/api/v1/books/"+id+"/open", nil))
+	var opened struct {
+		onlineReader
+		LocalText bool `json:"local_text"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &opened) != nil {
+		t.Fatalf("открытие EPUB без сервера, HTTP %d: %s", w.Code, w.Body.String())
+	}
+	if !opened.Capabilities.Text || !opened.Capabilities.FixedLayout || !opened.LocalText {
+		t.Fatalf("офлайн-ридеру не объявлены локальные главы EPUB: %+v", opened)
+	}
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/reader/"+opened.ID+"/chapters/0", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Повторяющаяся фраза.") {
+		t.Fatalf("глава EPUB без сервера, HTTP %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestSyncedEPUBKeepsExactAnchorsForEachOriginal(t *testing.T) {
 	const remoteID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const profile = "equivalent-epub-profile"
