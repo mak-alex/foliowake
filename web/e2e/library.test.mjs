@@ -1640,6 +1640,7 @@ test("browser-comic-series Тома комиксов показывают пор
     ["Выпуск с буквой", "Третий автор", "0", "2A", "cbr"],
     ["Десятый выпуск", "Другой автор", "0", "10", "cbz"],
     ["Отдельный том", "Первый автор", "1", "001", "cbz"],
+    ["Космический порт: справочник", "Первый автор", "0", "1", "cbz", "Космический порт архив"],
   ];
   const files = issues.map(([title, , , , format]) => join(temp, `${title}.${format}`));
   await runCLI("python3", ["-c", `
@@ -1648,16 +1649,34 @@ from json import loads
 from sys import argv
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
-for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2])):
+for file, (title, writer, volume, number, _, *series) in zip(loads(argv[1]), loads(argv[2])):
     with ZipFile(file, 'w') as archive:
         archive.writestr('001.png', b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2aQAAAAASUVORK5CYII='))
-        archive.writestr('ComicInfo.xml', f'<ComicInfo><Title>{escape(title)}</Title><Series>Космический порт</Series><Volume>{volume}</Volume><Number>{number}</Number><Writer>{escape(writer)}</Writer><LanguageISO>ru</LanguageISO></ComicInfo>')`, JSON.stringify(files), JSON.stringify(issues)]);
+        archive.writestr('ComicInfo.xml', f'<ComicInfo><Title>{escape(title)}</Title><Series>{escape(series[0] if series else "Космический порт")}</Series><Volume>{volume}</Volume><Number>{number}</Number><Writer>{escape(writer)}</Writer><LanguageISO>ru</LanguageISO></ComicInfo>')`, JSON.stringify(files), JSON.stringify(issues)]);
   const chooser = page.waitForEvent("filechooser");
   const upload = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/imports/books"));
   await page.getByRole("button", { name: "Импортировать файлы", exact: true }).click();
   await (await chooser).setFiles(files);
   const imported = await (await upload).json();
   assert.equal(imported.items.length, issues.length);
+  await catalogSearch(page).fill("космический-порт");
+  const searchGroups = page.locator(".comic-search-group");
+  const firstResults = searchGroups.filter({ has: page.getByRole("button", { name: "Космический порт · Том 0", exact: true }) });
+  const secondResults = searchGroups.filter({ has: page.getByRole("button", { name: "Космический порт · Том 1", exact: true }) });
+  await firstResults.getByText("Второй выпуск", { exact: true }).waitFor();
+  await secondResults.getByText("Отдельный том", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Другие результаты", exact: true }).waitFor();
+  assert.equal(await searchGroups.getByText("Космический порт: справочник", { exact: true }).count(), 0);
+  assert.equal(await searchGroups.count(), 2);
+  assert.equal(await firstResults.locator("[data-book]").count(), 4);
+  await firstResults.getByRole("button", { name: "Космический порт · Том 0", exact: true }).click();
+  await page.locator(".series-order-book h3").getByText("Десятый выпуск", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "К библиотеке", exact: true }).click();
+  await catalogSearch(page).fill("Отдельный том");
+  await searchGroups.first().waitFor({ state: "detached" });
+  await findBook(page, "Отдельный том");
+  assert.equal(await page.locator("#catalog-scroll [data-book]").count(), 1);
+
   const seriesURL = new URL("/#series", page.url());
   await page.goto(seriesURL.href);
   const groups = page.locator(".directory-row").filter({ has: page.getByRole("button", { name: "Космический порт", exact: true }) });
@@ -1685,6 +1704,7 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   assert.equal(matches.items[0].metadata.series_number, "002");
   await page.locator(".book-card").getByText("Второй выпуск", { exact: true }).waitFor();
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await searchGroups.count(), 0);
 });
 
 test("browser-epub-linked-css Локальные стили EPUB сохраняют координаты без загрузок", { timeout: 35000 }, async (t) => {
@@ -3297,6 +3317,7 @@ for filename in sys.argv[1:]:
   assert.equal(matches.total, 2);
   const anotherIssue = page.locator(".book-card").getByText(seventh, { exact: true });
   await anotherIssue.waitFor();
+  await page.locator(".comic-search-group").getByRole("button", { name: "Тихий порт · Том 1", exact: true }).waitFor();
   const exact = await searchAlias(variant + " #2");
   assert.equal(exact.total, 1);
   assert.equal(exact.items[0].id, bookID);
@@ -3304,6 +3325,7 @@ for filename in sys.argv[1:]:
   assert.equal(exact.items[0].metadata.series_number, "02");
   await page.locator(".book-card").getByText(corrected.metadata.title, { exact: true }).waitFor();
   await anotherIssue.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".comic-search-group").count(), 0);
 
   await page.route("**/api/v1/settings", async (route) => {
     const response = await route.fetch();
@@ -5836,6 +5858,62 @@ test("browser-android-grouped-search Поиск отделяет устройс�
   await catalogSearch(page).fill(failedDeviceQuery);
   await device.getByText("Поиск на устройстве недоступен", { exact: true }).waitFor();
   await network.getByRole("heading", { name: "Комета из OPDS", exact: true }).waitFor();
+});
+
+test("browser-android-comic-series Группы томов сохраняют порядок источников и остаются офлайн", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { listDefault: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const comic = (id, title, volume) => ({
+    id: id.repeat(32), format: "cbz", availability: "present", series_group: "fixture-volume-" + volume,
+    metadata: { title, series: "Тихая орбита", series_volume: volume, series_number: "002", language: "ru" },
+  });
+  const local = { ...comic("a", "Орбита на устройстве", "1"), downloaded: true };
+  const remote = comic("b", "Орбита на сервере", "1");
+  const second = comic("c", "Новая орбита на сервере", "2");
+  const opds = { id: "comic-search-fixture", name: "Проверочный OPDS", kind: "opds", enabled: true, url: "https://catalog.example.test/opds" };
+  const delayedServer = Promise.withResolvers();
+  let online = true;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, auth_mode: "token", opds_available: true, downloaded: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/sources") return route.fulfill({ json: { items: [opds] } });
+    if (pathname === "/api/v1/books") {
+      if (searchParams.get("search_scope") === "server") {
+        await delayedServer.promise;
+        return route.fulfill({ json: { items: [remote, second], total: 2 } });
+      }
+      return route.fulfill({ json: { items: [local], total: 1 } });
+    }
+    if (pathname === "/api/v1/sources/" + opds.id + "/browse")
+      return route.fulfill({ json: { entries: [{ key: "issue", metadata: { title: "Орбита из OPDS" }, links: [{ format: "cbr", url: opds.url + "/issue" }] }] } });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(android);
+  await page.getByRole("row", { name: local.metadata.title, exact: true }).waitFor();
+  const device = page.locator('[data-search-group="device"]');
+  const server = page.locator('[data-search-group="server"]');
+  const network = page.locator('[data-search-group="opds"]');
+  const volume = device.getByRole("button", { name: "Тихая орбита · Том 1", exact: true });
+  try {
+    await catalogSearch(page).fill("Тихая орбита");
+    await volume.waitFor();
+    assert.equal(await volume.getAttribute("data-discovery-device"), "true");
+    assert.equal(await server.locator(".comic-search-group").count(), 0);
+  } finally {
+    delayedServer.resolve();
+  }
+  await server.getByRole("button", { name: "Тихая орбита · Том 2", exact: true }).waitFor();
+  await network.getByRole("heading", { name: "Орбита из OPDS", exact: true }).waitFor();
+  assert.equal(await server.getByRole("button", { name: "Тихая орбита · Том 1", exact: true }).getAttribute("data-discovery-device"), "false");
+  assert.equal(await network.locator(".comic-search-group").count(), 0);
+  assert.deepEqual(await page.locator("[data-search-group]").evaluateAll((groups) => groups.map((group) => group.dataset.searchGroup)), ["device", "server", "opds"]);
+
+  online = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await server.getByText("Сервер недоступен", { exact: true }).waitFor();
+  await volume.waitFor();
+  assert.equal(await server.locator(".comic-search-group").count(), 0);
 });
 
 test("browser-android-shelf-opds OPDS проверяет правила полки и не ждёт серверную группу", { timeout: 35000 }, async (t) => {
