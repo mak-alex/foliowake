@@ -4,16 +4,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"libreshelf/book"
+	"libreshelf/catalog"
+	"libreshelf/config"
 	"libreshelf/internal/releaseupdate"
 )
 
@@ -83,11 +89,8 @@ func TestWindowsPublishedPortableUpdate(t *testing.T) {
 	if got := strings.TrimSpace(string(run(previous, "version"))); got != "Foliowake 0.3.4" {
 		t.Fatal(got)
 	}
-	run(previous, "demo", "--data", profile)
-	oldBooks := run(previous, "list", "--data", profile)
-	if !bytes.Contains(oldBooks, []byte(`"id"`)) {
-		t.Fatalf("исходный выпуск не прочитал проверочные книги: %s", oldBooks)
-	}
+	fixture, originalPath, original := seedPublishedWindowsProfile(t, run, previous, profile)
+	assertPublishedWindowsProfile(t, run, previous, profile, fixture)
 	before := map[string][]byte{}
 	for _, name := range []string{"catalog.sqlite", "settings.json"} {
 		before[name] = readUpdateRecoveryTestFile(t, filepath.Join(profile, name))
@@ -126,9 +129,8 @@ func TestWindowsPublishedPortableUpdate(t *testing.T) {
 		t.Fatal(got)
 	}
 	run(next, "verify", "--data", profile)
-	if newBooks := run(next, "list", "--data", profile); !bytes.Equal(oldBooks, newBooks) {
-		t.Fatalf("каталог изменился после обновления:\n%s\n%s", oldBooks, newBooks)
-	}
+	assertPublishedWindowsProfile(t, run, next, profile, fixture)
+	assertPublishedWindowsProfile(t, run, next, profile, fixture)
 	if err := os.Rename(profile, filepath.Join(root, "upgraded profile")); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +138,110 @@ func TestWindowsPublishedPortableUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(previous, "verify", "--data", profile)
-	if restoredBooks := run(previous, "list", "--data", profile); !bytes.Equal(oldBooks, restoredBooks) {
-		t.Fatalf("прежний выпуск вернул другой каталог из снимка:\n%s\n%s", oldBooks, restoredBooks)
+	assertPublishedWindowsProfile(t, run, previous, profile, fixture)
+	if !bytes.Equal(readUpdateRecoveryTestFile(t, originalPath), original) {
+		t.Fatal("исходный файл книги изменился")
+	}
+	t.Logf("%s: официальный 0.3.4 → 0.3.5, повторное открытие и откат сохранили книгу, позицию, заметку, полку и настройки", target)
+}
+
+func seedPublishedWindowsProfile(t *testing.T, run func(string, ...string) []byte, binary, profile string) (backupPayload, string, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	originalPath := filepath.Join(dir, "Книга для проверки обновления.txt")
+	original := []byte("Проверка обновления\n\nЭтот абзац сохранится после обновления.\n")
+	if err := os.WriteFile(originalPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(dir, "seed")
+	run(binary, "import", "--data", seed, "--path", originalPath)
+	var list struct {
+		Items []catalog.Record `json:"items"`
+	}
+	if err := json.Unmarshal(run(binary, "list", "--data", seed), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("исходный выпуск не прочитал проверочную книгу: %d (%v)", len(list.Items), err)
+	}
+	var settings config.Config
+	if err := json.Unmarshal(readUpdateRecoveryTestFile(t, filepath.Join(seed, "settings.json")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.Appearance.Theme = "sepia"
+	settings.Appearance.Language = "en"
+	settings.Reader.FontSize = 29
+
+	record := list.Items[0]
+	position := book.Position{
+		ContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(original)),
+		Block:     1,
+		Offset:    4,
+		Fraction:  0.625,
+	}
+	savedAt := time.Now().UnixMilli()
+	record.State = catalog.State{Status: "reading", Favorite: true, Rating: 4, Position: position, UpdatedAt: savedAt}
+	note := catalog.Annotation{
+		ID: catalog.NewID(), BookID: record.ID, BookTitle: record.Metadata.Title,
+		Kind: "note", Title: "Проверка обновления", Text: "Заметка из старого профиля",
+		Position: position, Tags: []string{"проверка"}, CreatedAt: savedAt, UpdatedAt: savedAt,
+	}
+	shelf := catalog.Collection{ID: catalog.NewID(), Name: "Полка прежнего профиля", CreatedAt: savedAt}
+	fixture := backupPayload{
+		Settings: settings,
+		Catalog: catalog.PersonalData{
+			Books:       []catalog.Record{record},
+			Annotations: []catalog.Annotation{note},
+			Collections: []catalog.Collection{shelf},
+			Members:     []catalog.Membership{{CollectionID: shelf.ID, BookID: record.ID}},
+		},
+	}
+	payload, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := json.Marshal(backupEnvelope{Version: backupVersion, SHA256: fmt.Sprintf("%x", sha256.Sum256(payload)), Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "seed.json")
+	if err := os.WriteFile(path, backup, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(binary, "restore", "--data", profile, "--from", path)
+	return fixture, originalPath, original
+}
+
+func assertPublishedWindowsProfile(t *testing.T, run func(string, ...string) []byte, binary, profile string, fixture backupPayload) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "profile.json")
+	run(binary, "backup", "--data", profile, "--output", path)
+	actual, err := decodeBackup(t.Context(), bytes.NewReader(readUpdateRecoveryTestFile(t, path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fixture.Catalog
+	got := actual.Catalog
+	if len(got.Books) != 1 || len(got.Annotations) != 1 || len(got.Collections) != 1 || len(got.Members) != 1 {
+		t.Fatalf("неполный профиль: книг %d, заметок %d, полок %d, связей %d",
+			len(got.Books), len(got.Annotations), len(got.Collections), len(got.Members))
+	}
+	record, expected := got.Books[0], want.Books[0]
+	if record.ID != expected.ID || record.Metadata.Title != expected.Metadata.Title || record.Location.Path != expected.Location.Path ||
+		record.State.Favorite != expected.State.Favorite || record.State.Status != expected.State.Status ||
+		record.State.Rating != expected.State.Rating || record.State.Position != expected.State.Position {
+		t.Fatalf("книга или прогресс изменились: %s %+v", record.ID, record.State)
+	}
+	note, expectedNote := got.Annotations[0], want.Annotations[0]
+	if note.ID != expectedNote.ID || note.BookID != expectedNote.BookID || note.Kind != expectedNote.Kind ||
+		note.Text != expectedNote.Text || note.Title != expectedNote.Title || note.Position != expectedNote.Position ||
+		!slices.Equal(note.Tags, expectedNote.Tags) {
+		t.Fatalf("заметка изменилась: %+v", note)
+	}
+	if got.Collections[0].ID != want.Collections[0].ID || got.Collections[0].Name != want.Collections[0].Name ||
+		got.Members[0] != want.Members[0] {
+		t.Fatalf("полка или принадлежность книги изменились: %+v %+v", got.Collections, got.Members)
+	}
+	if actual.Settings.Appearance.Theme != fixture.Settings.Appearance.Theme ||
+		actual.Settings.Appearance.Language != fixture.Settings.Appearance.Language ||
+		actual.Settings.Reader.FontSize != fixture.Settings.Reader.FontSize {
+		t.Fatal("тема, язык или размер шрифта изменились")
 	}
 }
