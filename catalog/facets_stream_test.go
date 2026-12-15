@@ -34,7 +34,10 @@ func TestWideGuestFacetsMatchSQLResponse(t *testing.T) {
 			Metadata: book.Metadata{Title: "Архив", Language: "ru", Genres: genres}},
 		{SourceID: published.ID, Key: "loose", Format: "epub", Location: source.Locator{Path: filepath.Join(published.Path, "loose.epub")},
 			Metadata: book.Metadata{Title: "Книга", Language: "en", Genres: []string{"shared-tag"}}, Availability: "missing"},
-		{SourceID: comics.ID, Key: "comic", Format: "cbz", Location: source.Locator{Path: filepath.Join(comics.Path, "issue.cbz")}},
+		{SourceID: comics.ID, Key: "comic", Format: "cbz", Location: source.Locator{Path: filepath.Join(comics.Path, "issue.cbz")},
+			Metadata: book.Metadata{Genres: []string{"comic-tag"}}},
+		{SourceID: published.ID, Key: "another", Format: "epub", Location: source.Locator{Path: filepath.Join(published.Path, "another.epub")},
+			Metadata: book.Metadata{Genres: []string{"shared-tag"}}},
 		{SourceID: published.ID, Key: "stale", Format: "fb2", Location: source.Locator{Path: filepath.Join(published.Path+"-old", "old.fb2")},
 			Metadata: book.Metadata{Title: "Старый корень", Genres: []string{"excluded"}}},
 		{SourceID: published.ID, Key: "remote", Format: "fb2", Location: source.Locator{URL: "https://example.invalid/1.fb2", Path: filepath.Join(published.Path, "remote.fb2")},
@@ -45,7 +48,8 @@ func TestWideGuestFacetsMatchSQLResponse(t *testing.T) {
 	if err := store.UpsertBatch(ctx, entries, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE books SET genres='["shared-tag",null]' WHERE id=?`, ID(published.ID, "loose")); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE books SET genres='["shared-tag",null]' WHERE id IN (?,?)`,
+		ID(published.ID, "loose"), ID(published.ID, "another")); err != nil {
 		t.Fatal(err)
 	}
 	profile := WithProfile(ctx, "guest-facet-test")
@@ -69,7 +73,7 @@ func TestWideGuestFacetsMatchSQLResponse(t *testing.T) {
 		t.Fatalf("ожидалась широкая выборка: %q %v", from, err)
 	}
 	fast, err := store.Facets(guest)
-	if err != nil || fast.Total != 4 || len(fast.Genres) != 1000 || fast.Genres[0].Value != "shared-tag" {
+	if err != nil || fast.Total != 5 || len(fast.Genres) != 1000 || fast.Genres[0] != (Facet{Value: "shared-tag", Label: "shared-tag", Count: 3}) {
 		t.Fatalf("неверный результат широкой выборки: книг=%d жанров=%d, %v", fast.Total, len(fast.Genres), err)
 	}
 
