@@ -8195,6 +8195,51 @@ test("browser-android-sources-scroll Фоновое обновление сох�
   assert.equal(await scroll.evaluate((element) => element.scrollTop), 0);
 });
 
+test("browser-android-server-kazakh Подключение и состояние Android на казахском", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 320, height: 720 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  let status;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: status });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+
+  const panel = page.locator("#android-server-settings");
+  const openServer = async (message, connection) => {
+    await page.getByRole("combobox", { name: "Баптаулар бөлімдері", exact: true }).selectOption("server");
+    await panel.getByRole("heading", { name: "Үй сервері", exact: true }).waitFor();
+    await panel.getByRole("status").getByText(message, { exact: true }).waitFor();
+    assert.equal(await panel.getByRole("link", { name: connection, exact: true }).getAttribute("href"), "/android/connect");
+  };
+
+  status = { online: false, connected: false, server_found: true };
+  await page.goto(`${android}/#library`);
+  const connect = page.getByRole("link", { name: "Қосылу", exact: true });
+  assert.equal(await connect.getAttribute("href"), "/android/connect");
+  await connect.locator("..").getByText("Жергілікті желіден Foliowake табылды", { exact: true }).waitFor();
+  await page.goto(`${android}/#settings`);
+  await openServer("Жергілікті желіден Foliowake сервері табылды", "Серверге қосылу");
+  assert.equal(await panel.getByRole("link", { name: "Ажырату", exact: true }).count(), 0);
+
+  status = { online: false, connected: true, downloaded: 3, pending: 3, imports: { pending: 2 } };
+  await page.reload();
+  await openServer("Офлайн · сервер қолжетімсіз", "Қосылымды басқару");
+  await panel.getByText("Осы құрылғыдағы кітаптар · 3", { exact: true }).waitFor();
+  await panel.getByText("Жіберуді күтіп тұрған кітаптар · 2", { exact: true }).waitFor();
+  await panel.getByText("Байланыс қалпына келгенде жіберу жалғасады.", { exact: true }).waitFor();
+  assert.equal(await panel.getByRole("link", { name: "Сервер мекенжайын өзгерту", exact: true }).getAttribute("href"), "/android/migrate-server");
+  assert.equal(await panel.getByRole("link", { name: "Ажырату", exact: true }).getAttribute("href"), "/android/disconnect");
+
+  status = { online: true, connected: true, device_invites: true, device_admin: true, imports: { pending: 1, active: true }, import_progress: { bytes: 24, total: 24 } };
+  await page.reload();
+  await openServer("Сервер қосылды", "Қосылымды басқару");
+  await panel.getByText("Сервердің растауын күтіп тұрмыз", { exact: true }).waitFor();
+  for (const name of ["Құрылғыны шақыру", "Қосылған құрылғылар", "Жаңартуларды тексеру"])
+    await panel.getByRole("button", { name, exact: true }).waitFor();
+});
+
 test("browser-android-import-status Android объясняет отказ сервера и обновляет форматы после отправки", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
