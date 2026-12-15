@@ -1578,6 +1578,72 @@ with ZipFile(argv[1], 'w') as book:
   });
 });
 
+test("browser-epub-spread Разворот EPUB соблюдает стороны, ориентацию и позицию", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const file = join(temp, "spread.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    sides = ['page-spread-left','page-spread-right','page-spread-left','rendition:page-spread-center']
+    manifest = ''.join(f'<item id="p{i}" href="p{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(1, 5))
+    refs = ''.join(f'<itemref idref="p{i}" properties="{side}"/>' for i, side in enumerate(sides, 1))
+    book.writestr('package.opf', f'<package version="3.0" unique-identifier="uuid" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Разворот EPUB</dc:title><dc:identifier id="uuid">urn:uuid:a2f5a042-7c06-4b6c-84bb-0743da17470b</dc:identifier><dc:language>ru</dc:language><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">landscape</meta></metadata><manifest>{manifest}</manifest><spine page-progression-direction="rtl">{refs}</spine></package>')
+    for i in range(1, 5):
+        book.writestr(f'p{i}.xhtml', f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Лист {i}</title><meta name="viewport" content="width=600,height=900"/></head><body style="margin:0"><p>Лист {i}</p></body></html>')
+`, file]);
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "spread.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL("/?book=" + id, page.url()).href);
+  const primary = page.frameLocator("#book-frame");
+  const other = page.frameLocator("#book-spread-frame");
+  await primary.getByText("Лист 1", { exact: true }).waitFor();
+  assert.equal(await page.locator("#book-spread-frame").count(), 0);
+  const cover = await page.locator("#book-frame").boundingBox(), strip = await page.locator(".fixed-reader-strip").boundingBox();
+  assert.equal(cover.x, strip.x);
+  assert.ok(Math.abs(strip.width - 2 * cover.width) < 1, "справа от обложки оставлен пустой слот");
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  const left = await page.locator("#book-spread-frame").boundingBox(), right = await page.locator("#book-frame").boundingBox();
+  assert.ok(left.x < right.x, "первый лист разворота RTL находится справа");
+  assert.ok(Math.abs(left.x + left.width - right.x) < 1, "между листами нет зазора");
+  assert.equal(left.width, right.width);
+  await other.getByText("Лист 3", { exact: true }).evaluate((el) => {
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    el.ownerDocument.defaultView.getSelection().addRange(range);
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const savedHighlight = page.waitForResponse((response) => response.request().method() === "POST" &&
+    response.url().endsWith("/annotations"));
+  await page.locator('.selection-bar [data-action="highlight"]').first().click();
+  const annotation = await savedHighlight;
+  assert.ok(annotation.ok(), await annotation.text());
+  const { position } = await annotation.json();
+  assert.deepEqual([position.page, position.chapter, position.quote], [3, 2, "Лист 3"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#book-spread-frame").waitFor({ state: "hidden" });
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  await page.reload();
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await primary.getByText("Лист 3", { exact: true }).waitFor();
+  await other.getByText("Лист 2", { exact: true }).waitFor();
+});
+
 test("browser-djvu Импорт DjVu с обложкой и переход к физической странице", {
   timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
 }, async (t) => {
