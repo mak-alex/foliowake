@@ -495,7 +495,7 @@ test("каталог, фильтры, чтение, настройки, заме
     await w.__test.loadBooks({ background: true });
     assert.equal(bookRequests(), beforeTimeout + 1);
     assert.ok(w.document.querySelector(".book-card"));
-    assert.equal(w.document.querySelector(".result-count").textContent, "1 книг");
+    assert.equal(w.document.querySelector(".result-count").textContent, "1 книга");
 
     beforeTimeout = bookRequests();
     catalogTimeouts = 2;
