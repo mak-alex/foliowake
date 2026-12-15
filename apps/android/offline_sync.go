@@ -103,19 +103,20 @@ func (s *readerSession) syncOffline() {
 	}
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
+	if !s.online.Load() {
+		s.comicAliasCursor = ""
+		s.nextAliasRefresh = time.Time{}
+		s.comicProofRetry = comicProofRetry{}
+	}
 	var comicIDs []string
-	refreshAliases := time.Now().After(s.nextAliasRefresh)
+	refreshAliases := s.verifyComicDetails || time.Now().After(s.nextAliasRefresh)
 	if refreshAliases {
+		s.verifyComicDetails = s.pair.origin.Scheme == "https"
 		comicIDs = l.comicAliasBatch(s.comicAliasCursor)
 	}
-	if err := s.probe(s.ctx, comicIDs...); err != nil {
+	series, err := s.probeCatalog(s.ctx, comicIDs)
+	if err != nil {
 		return
-	}
-	if len(comicIDs) == comicAliasBatchSize {
-		s.comicAliasCursor = comicIDs[len(comicIDs)-1]
-	} else if refreshAliases {
-		s.comicAliasCursor = ""
-		s.nextAliasRefresh = time.Now().Add(time.Minute)
 	}
 	if s.offlineWrites.Load() {
 		for _, id := range s.pendingImports() {
@@ -143,6 +144,23 @@ func (s *readerSession) syncOffline() {
 		s.syncLocalNotes()
 		s.adoptShelves()
 		s.syncLocalShelves()
+	}
+	// Сверка файла не должна задерживать отправку позиции и других пользовательских правок.
+	if !s.online.Load() || s.ctx.Err() != nil {
+		return
+	}
+	checked := len(comicIDs)
+	retry := false
+	if s.verifyComicDetails && len(series) != 0 {
+		checked, retry = s.verifyOneComic(comicIDs, series)
+	}
+	if checked > 0 && (checked < len(comicIDs) || len(comicIDs) == comicAliasBatchSize) {
+		s.comicAliasCursor = comicIDs[checked-1]
+	} else if refreshAliases && !retry {
+		s.comicAliasCursor = ""
+		s.nextAliasRefresh = time.Now().Add(time.Minute)
+		s.verifyComicDetails = false
+		s.comicProofRetry = comicProofRetry{}
 	}
 }
 
