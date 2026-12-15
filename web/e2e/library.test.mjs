@@ -8669,9 +8669,10 @@ test("browser-profile-kazakh Регистрация по приглашению 
   const loginContexts = [];
   let server;
   t.after(async () => {
-    await page.unrouteAll({ behavior: "wait" });
-    await Promise.all(loginContexts.map((session) => session.close()));
-    await context.close();
+    const contexts = [context, ...loginContexts];
+    await Promise.all(contexts.flatMap((session) => session.pages().map((tab) =>
+      tab.unrouteAll({ behavior: "wait" }))));
+    await Promise.all(contexts.map((session) => session.close()));
     await server?.stop();
     await rm(profile, { recursive: true, force: true });
   });
