@@ -46,7 +46,7 @@ func (a *mobileApp) recoverLibrary(window *mygo.Window, reason string) {
 		return
 	}
 	var fallback *mygo.Window
-	tr := nativeAndroidLanguage().tr
+	tr := a.nativeAndroidLanguage().tr
 	fallback = mygo.NewWindow(mygo.WindowOptions{Title: "Foliowake", Content: ui.View(func(c *ui.Context) {
 		ui.Column(c).Padding(20).Gap(12).Children(func() {
 			ui.Text(c, tr("Экран библиотеки остановлен", "The library screen stopped", "Кітапхана экраны тоқтады")).Bold()

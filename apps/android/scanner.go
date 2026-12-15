@@ -30,7 +30,7 @@ func (a *mobileApp) scanQR() {
 	}
 	setup := a.setup
 	var found pairing
-	tr := nativeAndroidLanguage().tr
+	tr := a.nativeAndroidLanguage().tr
 	scan := &qrScanner{
 		prompt: tr("Наведите камеру на QR-код в LibreShelf на компьютере.",
 			"Point the camera at the QR code in Foliowake on your computer.", "Камераны компьютердегі Foliowake QR кодына бағыттаңыз."),
@@ -142,7 +142,7 @@ func (a *mobileApp) scanNearbyQR(bookID string) {
 func (a *mobileApp) openQRScanner(parent context.Context, window *mygo.Window, scan *qrScanner, accepted func()) {
 	ctx, cancel := context.WithCancel(parent)
 	a.scanner = scan
-	title := nativeAndroidLanguage().tr("Сканировать QR-код", "Scan QR code", "QR кодын сканерлеу")
+	title := a.nativeAndroidLanguage().tr("Сканировать QR-код", "Scan QR code", "QR кодын сканерлеу")
 	scan.window = mygo.NewWindow(mygo.WindowOptions{Title: title, Hidden: true, Content: ui.View(scan.view)})
 	scan.window.OnClosed(func() {
 		cancel()

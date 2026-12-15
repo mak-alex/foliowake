@@ -27,7 +27,7 @@ func TestServerMigrationTextFollowsSupportedSystemLanguage(t *testing.T) {
 		{[]string{"fr-FR", "kk-KZ"}, "Мекенжайды өзгерту", "Жеке IPv4 мекенжайы"},
 		{[]string{"fr-FR"}, "Сменить адрес", "частным IPv4"},
 	} {
-		text := serverMigrationText(test.preferred)
+		text := serverMigrationText(androidScreenLanguage(test.preferred))
 		if text.title != test.wantTitle || !strings.Contains(text.connectionError(invalidAddress), test.wantError) ||
 			text.connectionError(errServerKeyChanged) == text.connectionError(errMigrationProfile) {
 			t.Fatalf("неверный перевод для %v: %+v", test.preferred, text)

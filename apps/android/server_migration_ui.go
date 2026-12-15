@@ -12,7 +12,7 @@ func (a *mobileApp) showServerMigration() {
 		return
 	}
 	previous := a.session
-	text := serverMigrationText(mygo.App.PreferredLanguages())
+	text := serverMigrationText(a.nativeAndroidLanguage())
 	address := ""
 	a.message = ""
 	var window *mygo.Window

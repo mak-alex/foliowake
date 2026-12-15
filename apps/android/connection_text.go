@@ -13,8 +13,18 @@ func androidScreenLanguage(preferred []string) androidLanguage {
 	return androidLanguage(i18n.Match(preferred, []string{"ru", "en", "kk"}))
 }
 
-func nativeAndroidLanguage() androidLanguage {
-	return androidScreenLanguage(mygo.App.PreferredLanguages())
+func (a *mobileApp) nativeAndroidLanguage() androidLanguage {
+	return a.screenLanguage(androidScreenLanguage(mygo.App.PreferredLanguages()))
+}
+
+func (a *mobileApp) screenLanguage(system androidLanguage) androidLanguage {
+	if a.session != nil && a.session.local != nil {
+		switch language := a.session.local.preferences.Snapshot().Appearance.Language; language {
+		case "en", "ru", "kk":
+			return androidLanguage(language)
+		}
+	}
+	return system
 }
 
 func (language androidLanguage) tr(ru, en, kk string) string {
