@@ -213,4 +213,5 @@ jobs:
           Set-Content -LiteralPath (Join-Path $proof 'SHA256SUMS') -Value "$hash  $stem.zip" -Encoding utf8NoBOM
           $gh = Join-Path $env:RUNNER_TEMP 'foliowake-published-windows-update/github-cli/bin'
           $env:Path = "$gh;$env:Path"
-          node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target
+          $published = Join-Path $env:RUNNER_TEMP "foliowake-published-windows-update/$stem"
+          node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target $published

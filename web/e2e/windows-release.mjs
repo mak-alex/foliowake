@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { request as httpsRequest } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { connect as tlsConnect } from "node:tls";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
 
-const [artifact, version, arch, updateTo] = process.argv.slice(2);
+const [artifact, version, arch, updateTo, published] = process.argv.slice(2);
 const machine = { amd64: 0x8664, arm64: 0xaa64, "386": 0x014c }[arch];
 assert.ok(artifact && /^\d+\.\d+\.\d+$/.test(version) && machine, "Укажите папку артефакта, версию и архитектуру ZIP.");
-assert.ok(!updateTo || (arch !== "386" && /^\d+\.\d+\.\d+$/.test(updateTo)), "Укажите целевой нативный выпуск.");
+assert.ok(!updateTo || (arch !== "386" && published && /^\d+\.\d+\.\d+$/.test(updateTo)), "Укажите исходный и целевой нативные выпуски.");
 assert.equal(process.platform, "win32", "Проверка готового ZIP требует Windows.");
 assert.equal(process.arch, arch === "arm64" ? "arm64" : "x64", "Раннер не соответствует архитектуре пакета.");
 
@@ -30,12 +32,28 @@ async function assertMachine(executable) {
   assert.equal(bytes.readUInt16LE(header + 4), machine, executable);
 }
 
-async function freePort() {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address();
-  await new Promise((done) => probe.close(done));
-  return port;
+async function freePort(home = false) {
+  const host = home ? "0.0.0.0" : "127.0.0.1";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const probe = createServer().listen(0, host);
+    await once(probe, "listening");
+    try {
+      const { port } = probe.address();
+      if (!home) return port;
+      const adjacent = createServer().listen(port - 1, host);
+      try {
+        await once(adjacent, "listening");
+        return port;
+      } catch (error) {
+        if (error.code !== "EADDRINUSE" && error.code !== "EACCES") throw error;
+      } finally {
+        if (adjacent.listening) await new Promise((done) => adjacent.close(done));
+      }
+    } finally {
+      await new Promise((done) => probe.close(done));
+    }
+  }
+  throw new Error("Не удалось выделить два соседних порта домашнего сервера.");
 }
 
 function launch(program, args, options = {}) {
@@ -82,7 +100,111 @@ async function readJSON(url) {
   return null;
 }
 
-async function installFromWindow(page, app, profile, install, target) {
+function homeCertificate(port) {
+  return new Promise((resolve, reject) => {
+    // Первый обмен получает только сертификат. Токены отправляются после проверки ключа.
+    const socket = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false });
+    socket.setTimeout(1500, () => socket.destroy(new Error("Не отвечает HTTPS домашнего сервера.")));
+    socket.once("error", reject);
+    socket.once("secureConnect", () => {
+      const certificate = socket.getPeerX509Certificate();
+      socket.destroy();
+      if (certificate) resolve(certificate);
+      else reject(new Error("Домашний сервер не вернул сертификат."));
+    });
+  });
+}
+
+function homeRequest(port, certificate, path, { token, method = "GET", body, status = 200 } = {}) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const headers = { "X-LibreShelf-Client": "android" };
+    if (token) headers.Authorization = "Bearer " + token;
+    if (payload !== undefined) {
+      headers["Content-Type"] = "application/json";
+      headers["Content-Length"] = Buffer.byteLength(payload);
+    }
+    const req = httpsRequest({
+      host: "127.0.0.1", port, path: "/api/v1" + path, method, headers,
+      ca: certificate.toString(), agent: false, signal: AbortSignal.timeout(6000),
+    }, async (res) => {
+      try {
+        assert.equal(res.statusCode, status, method + " " + path);
+        if (status !== 200) {
+          res.resume();
+          resolve(null);
+          return;
+        }
+        let contents = "";
+        for await (const chunk of res.setEncoding("utf8")) contents += chunk;
+        resolve(JSON.parse(contents));
+      } catch (error) {
+        res.destroy();
+        reject(error);
+      }
+    });
+    req.once("error", reject);
+    req.end(payload);
+  });
+}
+
+async function homeKey(profile, certificate) {
+  const key = createPublicKey(await readFile(join(profile, ".mobile-tls-key"))).export({ type: "spki", format: "der" });
+  const presented = certificate.publicKey.export({ type: "spki", format: "der" });
+  assert.equal(sha256(presented), sha256(key), "HTTPS не использует ключ тестового профиля.");
+  return sha256(key);
+}
+
+async function withPublishedHome(profile, address, port, verify) {
+  const homeApp = launch(join(published, "Foliowake.exe"), ["--data-dir", profile, "--mobile-listen", address], { cwd: published });
+  try {
+    await homeApp.started;
+    const certificate = await waitFor(homeApp, "Опубликованный Windows не запустил домашний HTTPS.",
+      () => homeCertificate(port).catch(() => null));
+    return await verify(certificate);
+  } finally {
+    await homeApp.stop();
+  }
+}
+
+async function seedHomeProfile(profile, address, port, contentID) {
+  return withPublishedHome(profile, address, port, async (certificate) => {
+    const fingerprint = await homeKey(profile, certificate);
+    const owner = (await readFile(join(profile, ".mobile-access"), "utf8")).trim();
+    const home = (path, options) => homeRequest(port, certificate, path, options);
+    assert.equal((await home("/health", { token: owner })).version, version);
+    assert.equal((await home("/auth/profile", { token: owner })).id, "owner");
+    const { invite } = await home("/auth/device-invites", { token: owner, method: "POST" });
+    const device = await home("/auth/device-redeem", { method: "POST", body: { invite } });
+    assert.ok(device.profile.device && device.token, "Опубликованный выпуск не подключил тестовое устройство.");
+    const { items } = await home("/books?limit=2", { token: device.token });
+    assert.equal(items.length, 1);
+    const bookID = items[0].id;
+    const position = { content_id: contentID, chapter: 0, block: 1, offset: 4, fraction: 0.625 };
+    const { state } = await home("/books/" + bookID + "/state", {
+      token: device.token, method: "PATCH", body: { status: "reading", position },
+    });
+    assert.equal(state.position.fraction, position.fraction);
+    return { address, port, fingerprint, owner, device, bookID, position: state.position };
+  });
+}
+
+async function assertHomeProfile(profile, home, installedVersion, certificate) {
+  certificate ??= await homeCertificate(home.port);
+  assert.equal(await homeKey(profile, certificate), home.fingerprint, "Изменился ключ домашнего HTTPS.");
+  const request = (path, options) => homeRequest(home.port, certificate, path, options);
+  assert.equal((await request("/health", { token: home.owner })).version, installedVersion);
+  await request("/auth/profile", { status: 401 });
+  assert.equal((await request("/auth/profile", { token: home.owner })).id, "owner");
+  const account = await request("/auth/profile", { token: home.device.token });
+  assert.equal(account.id, home.device.profile.id);
+  assert.equal(account.device, true);
+  const book = await request("/books/" + home.bookID, { token: home.device.token });
+  assert.equal(book.state.status, "reading");
+  assert.deepEqual(book.state.position, home.position);
+}
+
+async function installFromWindow(page, app, profile, install, target, home) {
   await page.locator("#catalog-sidebar-toggle").click();
   await page.locator('[data-action="navigate"][data-view="settings"]').click();
   await page.locator('[data-action="release-check"]').click();
@@ -127,7 +249,9 @@ async function installFromWindow(page, app, profile, install, target) {
   const recoveryPath = relative(await realpath(temp), recovery);
   assert.ok(recoveryPath && recoveryPath !== ".." && !recoveryPath.startsWith("..\\") && !isAbsolute(recoveryPath));
 
-  console.log(`Установщик подтвердил запуск ${target}.`);
+
+  await assertHomeProfile(profile, home, target);
+  console.log(`Установщик подтвердил запуск ${target} с прежним домашним подключением.`);
   // Завершаем дочернее окно, принадлежащее только этому временному профилю.
   const { stdout } = await windowsShell(
     "Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | " +
@@ -160,15 +284,25 @@ const title = "Проверка Windows Foliowake";
 const passage = "Текст книги из архива Windows доступен в читалке.";
 const book = join(temp, title + ".txt");
 const original = Buffer.from(`${title}\n\n${passage}\n`);
-let app, browser, failure;
+let app, browser, failure, home;
 try {
   await windowsShell("Expand-Archive -LiteralPath $env:FOLIOWAKE_SMOKE_ZIP -DestinationPath $env:FOLIOWAKE_SMOKE_DIR -ErrorAction Stop", {
     ...process.env, FOLIOWAKE_SMOKE_ZIP: zip, FOLIOWAKE_SMOKE_DIR: temp,
   });
   await assertMachine(cli);
   assert.equal((await run(cli, ["version"])).stdout.trim(), "Foliowake " + version);
+  const importer = published ? join(published, "foliowake-cli.exe") : cli;
+  if (importer !== cli) {
+    await assertMachine(importer);
+    assert.equal((await run(importer, ["version"])).stdout.trim(), "Foliowake " + version);
+  }
   await writeFile(book, original);
-  await run(cli, ["import", "--data", profile, "--id", "windows-smoke", "--path", book]);
+  await run(importer, ["import", "--data", profile, "--id", "windows-smoke", "--path", book]);
+  if (updateTo) {
+    await assertMachine(join(published, "Foliowake.exe"));
+    const port = await freePort(true);
+    home = await seedHomeProfile(profile, "0.0.0.0:" + (port - 1), port, "sha256:" + sha256(original));
+  }
   let page;
   if (arch === "386") {
     const launcher = join(packageDir, "Foliowake.cmd");
@@ -194,7 +328,7 @@ try {
       WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
     };
-    app = launch(desktop, ["--data-dir", profile, "--mobile-listen="], { cwd: packageDir, env: updateEnvironment });
+    app = launch(desktop, ["--data-dir", profile, "--mobile-listen", home?.address || ""], { cwd: packageDir, env: updateEnvironment });
     await app.started;
     await waitFor(app, "Нативный WebView2 не открыл тестовый CDP.", () => readJSON(endpoint + "/json/version"));
     browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
@@ -220,11 +354,14 @@ try {
   };
   if (updateTo) {
     const previousBinary = sha256(await readFile(desktop));
-    const { updatedCLI, recovery } = await installFromWindow(page, app, profile, packageDir, updateTo);
+    await assertHomeProfile(profile, home, version);
+    const { updatedCLI, recovery } = await installFromWindow(page, app, profile, packageDir, updateTo, home);
     assert.equal(sha256(await readFile(desktop)), previousBinary);
     await assertBookmark(updatedCLI, profile);
-    await assertBookmark(cli, recovery);
-    console.log(`${stem}: ${version} → ${updateTo} из окна WebView2, перезапуск и восстановление закладки подтверждены.`);
+    await assertBookmark(importer, recovery);
+    await withPublishedHome(recovery, home.address, home.port,
+      (certificate) => assertHomeProfile(recovery, home, version, certificate));
+    console.log(`${stem}: подтверждены закладка, авторизация устройства и прежний ключ HTTPS после обновления и отката.`);
   } else {
     await app.stop();
     await assertBookmark(cli, profile);
