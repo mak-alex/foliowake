@@ -11,6 +11,7 @@
     <link rel="apple-touch-icon" href="/touch-icon.png" />
     <link rel="stylesheet" href="/app.css" />
     <link rel="stylesheet" href="/reader-font/face.css" />
+    <script type="module" src="/startup.js"></script>
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -18,7 +19,7 @@
       >Перейти к содержимому / Skip to content</a
     >
     <div id="app">
-      <main class="boot">
+      <main class="boot" data-startup-loading id="workspace" tabindex="-1">
         <img class="brand-symbol" src="/brand-icon.png" alt="" width="62" height="62" />
         <h1>Foliowake</h1>
         <p>Открываем вашу библиотеку…</p>

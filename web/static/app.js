@@ -1,3 +1,4 @@
+import { applyDocumentLanguage, rememberStartupLanguage, startupText } from "./startup.js";
 import { icon } from "./icons.js";
 import { crashReport } from "./crash-report.js";
 import { profileRequest, profileSignInFields, profilePanel, configureProfileTOTP } from "./profile.js";
@@ -816,7 +817,7 @@ function applyAppearance(config = S.config) {
     document.documentElement.style.removeProperty("--accent");
     document.documentElement.style.removeProperty("--accent-rgb");
   }
-  document.documentElement.lang = a.language || "ru";
+  applyDocumentLanguage(a.language || "ru");
   document.title = `Foliowake — ${viewLabel(S.view)}`;
 }
 function toast(message, kind = "success", onAction, actionLabel = tr("Отменить", "Undo")) {
@@ -4001,6 +4002,8 @@ async function saveSettings() {
   });
   const previousPreferences = libraryPreferences(S.config.library);
   const previousSize = pageSize();
+  if (saved.appearance.language !== S.config.appearance.language)
+    rememberStartupLanguage(saved.appearance.language);
   S.config = saved;
   S.settingsDraft = structuredClone(saved);
   S.settingsDirty = false;
@@ -12156,6 +12159,7 @@ function loadSettingsSchema() {
   return schemaRequest;
 }
 async function bootstrap() {
+  let language = document.documentElement.lang;
   clearFailedImages();
   clearTimeout(pollTimer);
   S.loading = true;
@@ -12192,6 +12196,7 @@ async function bootstrap() {
       }
     }
     S.config = settings || await api("/settings");
+    language = S.config.appearance.language || "ru";
     if (S.lanReader) {
       const prefs = readLocalJSON(lanPreferencesKey);
       if (prefs) {
@@ -12274,7 +12279,11 @@ async function bootstrap() {
   } catch (e) {
     S.loading = false;
     S.error = e.message;
-    app.innerHTML = `<main class="boot">${noData("warning", tr("Не удалось подключиться к Foliowake", "Could not connect to Foliowake"), e.message, btn("retry", tr("Повторить", "Retry"), "refresh", "primary"))}</main>`;
+    const text = startupText[language];
+    applyDocumentLanguage(language);
+    document.title = text.title;
+    const details = e.message ? `<details><summary>${esc(text.details)}</summary><p>${esc(e.message)}</p></details>` : "";
+    app.innerHTML = `<main class="boot" id="workspace" tabindex="-1">${noData("warning", text.failure, text.advice, btn("retry", text.retry, "refresh", "primary") + details)}</main>`;
   } finally {
     pollTimer = setTimeout(pollJobs, 2000);
   }

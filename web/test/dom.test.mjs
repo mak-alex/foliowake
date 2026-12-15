@@ -307,7 +307,7 @@ test("каталог, фильтры, чтение, настройки, заме
   const source =
     (
       await Promise.all(
-        ["core.js", "icons.js", "advanced-filter.js", "app.js"].map((x) =>
+        ["core.js", "icons.js", "advanced-filter.js", "startup.js", "app.js"].map((x) =>
           readFile(new URL("../static/" + x, import.meta.url), "utf8"),
         ),
       )

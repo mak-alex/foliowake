@@ -77,7 +77,7 @@ const source =
   (
     await Promise.all(
       ["core.js", "icons.js", "advanced-filter.js", "reading-layout.js",
-        "narration.js", "native-narration.js", "app.js"].map(async (file) =>
+        "narration.js", "native-narration.js", "startup.js", "app.js"].map(async (file) =>
         (await fetch(base + "/" + file)).text(),
       ),
     )
