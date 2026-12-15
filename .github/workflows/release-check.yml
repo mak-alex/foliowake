@@ -164,3 +164,53 @@ jobs:
           $env:PATH = (Join-Path $proof 'github-cli/bin') + ';' + $env:PATH
           $env:FOLIOWAKE_PUBLISHED_WINDOWS_BASELINE = $proof
           go test -v -buildvcs=false -count=1 -timeout 5m -run '^TestWindowsPublishedPortableUpdate$' ./service
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: inputs.published_windows_update && matrix.arch != '386'
+        with:
+          node-version: '26.14.0'
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Update from a native WebView2 window
+        if: inputs.published_windows_update && matrix.arch != '386'
+        shell: pwsh
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+          GH_PROMPT_DISABLED: '1'
+          GH_CONFIG_DIR: ${{ runner.temp }}/foliowake-native-update/gh
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proof = Join-Path $env:RUNNER_TEMP 'foliowake-native-update'
+          $stem = "foliowake-0.3.4-windows-$env:GOARCH"
+          $package = Join-Path $proof $stem
+          New-Item -ItemType Directory -Path $package | Out-Null
+          $release = Invoke-RestMethod 'https://api.github.com/repos/mak-alex/foliowake/releases/latest' -Headers @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            'X-GitHub-Api-Version' = '2026-03-10'
+          }
+          Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          if ($release.tag_name -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $release.draft -or $release.prerelease) {
+            throw 'GitHub не вернул стабильный выпуск Foliowake.'
+          }
+          $target = $release.tag_name.Substring(1)
+          npm --prefix web ci
+
+          # Исходная стабильная 0.3.4 предшествует встроенному установщику.
+          $versionSource = 'service/app.go'
+          $current = Get-Content -LiteralPath $versionSource -Raw
+          $baseline = $current -replace '(?m)^const Version = "[0-9]+\.[0-9]+\.[0-9]+"\r?$', 'const Version = "0.3.4"'
+          if ($baseline -eq $current) { throw 'Не удалось выставить версию тестовой установки.' }
+          Set-Content -LiteralPath $versionSource -Value $baseline -NoNewline -Encoding utf8NoBOM
+          go build -buildvcs=false -trimpath -o (Join-Path $package 'foliowake-cli.exe') ./cmd/libreshelf
+          go -C apps/desktop build -buildvcs=false -trimpath '-ldflags=-H=windowsgui' -o (Join-Path $package 'Foliowake.exe') .
+          Set-Content -LiteralPath (Join-Path $package 'BUILD-INFO.txt') -Value "Foliowake 0.3.4 · windows-$env:GOARCH" -Encoding utf8NoBOM
+          $zip = Join-Path $proof "$stem.zip"
+          Compress-Archive -LiteralPath $package -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath (Join-Path $proof 'SHA256SUMS') -Value "$hash  $stem.zip" -Encoding utf8NoBOM
+          $gh = Join-Path $env:RUNNER_TEMP 'foliowake-published-windows-update/github-cli/bin'
+          $env:Path = "$gh;$env:Path"
+          node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target
