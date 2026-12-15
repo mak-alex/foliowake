@@ -4034,6 +4034,32 @@ test("browser-16 Стартовый экран и скрытие статист�
   assert.equal(await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Статистика", exact: true }).count(), 0);
 });
 
+test("browser-book-count-language Счётчик одной книги учитывает язык интерфейса", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 320, height: 720 } });
+  const origin = new URL(page.url()).origin;
+  const headers = { "X-LibreShelf-Client": "test" };
+  const imported = await page.request.post(origin + "/api/v1/imports/books", { headers, multipart: {
+    files: { name: "book-count.txt", mimeType: "text/plain", buffer: Buffer.from("Одна книга в тестовом каталоге.\n") },
+  } });
+  assert.ok(imported.ok(), await imported.text());
+
+  const settings = origin + "/api/v1/settings";
+  const config = await (await page.request.get(settings)).json();
+  const expected = [["ru", "1 книга"], ["en", "1 book"], ["kk", "1 кітап"]];
+  const results = [];
+  await page.goto(origin + "/#library");
+  for (const [language] of expected) {
+    config.appearance.language = language;
+    const saved = await page.request.put(settings, { headers, data: config });
+    assert.ok(saved.ok(), await saved.text());
+    await page.reload();
+    await page.waitForFunction((code) => document.documentElement.lang === code, language);
+    await page.locator(".result-count").getByText(/^1 /).waitFor();
+    results.push([language, await page.locator(".result-count").textContent()]);
+  }
+  assert.deepEqual(results, expected);
+});
+
 test("browser-collection-stats-kazakh Статистика и проверка коллекции на казахском", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 320, height: 720 } });
   await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
@@ -4325,6 +4351,7 @@ test("browser-20 Сложный фильтр показывает предвар
   const preview = dialog.getByText(/Книг в выдаче: [1-9]/);
   await preview.waitFor();
   const count = (await preview.textContent()).split(": ").at(-1);
+  const resultCount = page.locator(".result-count").getByText(new RegExp(`^${count} книг(?:а|и)?$`));
   const checking = Promise.withResolvers(), release = Promise.withResolvers();
   await page.route("**/api/v1/books?*", async (route) => {
     const query = new URL(route.request().url()).searchParams;
@@ -4343,7 +4370,7 @@ test("browser-20 Сложный фильтр показывает предвар
   } finally {
     release.resolve();
   }
-  await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+  await resultCount.waitFor();
   const formats = await page.locator(".book-card .pill").allTextContents();
   assert.ok(formats.includes("FB2") && formats.includes("TXT"));
   assert.ok(formats.every((format) => ["FB2", "TXT"].includes(format)), JSON.stringify(formats));
@@ -4367,7 +4394,7 @@ test("browser-20 Сложный фильтр показывает предвар
     deferredRead.resolve();
     await timeout;
     await receipt.getByRole("button", { name: "Открыть коллекцию", exact: true }).click();
-    await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+    await resultCount.waitFor();
   } finally {
     deferredRead.resolve();
   }
@@ -4375,7 +4402,7 @@ test("browser-20 Сложный фильтр показывает предвар
   await page.locator(".book-card .pill").getByText("EPUB", { exact: true }).first().waitFor();
   await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).click();
   await page.getByRole("button", { name: "Только FB2 и TXT", exact: true }).click();
-  await page.locator(".result-count").getByText(`${count} книг`, { exact: true }).waitFor();
+  await resultCount.waitFor();
   assert.deepEqual((await page.locator(".book-card .pill").allTextContents()).sort(), formats.sort());
 });
 
@@ -4405,7 +4432,7 @@ test("browser-shelf-removal Подтверждение, отказ и удале
   await page.goto(new URL("/#collections", page.url()).href);
   const card = page.locator(".collection-card").filter({ has: page.getByRole("button", { name: shelf.name, exact: true }) });
   const section = page.locator(".page");
-  await card.getByText("1 книг", { exact: true }).waitFor();
+  await card.getByText("1 книга", { exact: true }).waitFor();
   await section.evaluate((el) => { el.dataset.scrollMarker = "same"; el.scrollTop = 110; });
   const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
   const confirm = dialog.getByRole("button", { name: "Удалить полку", exact: true });
@@ -4433,14 +4460,14 @@ test("browser-shelf-removal Подтверждение, отказ и удале
     await open();
     await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
     assert.equal(calls, 0);
-    await card.getByText("1 книг", { exact: true }).waitFor();
+    await card.getByText("1 книга", { exact: true }).waitFor();
 
     await open();
     await confirm.click();
     await refused.promise;
     await dialog.waitFor({ state: "hidden", timeout: 2000 });
     await card.getByRole("status").getByText("Удаляем…", { exact: true }).waitFor();
-    assert.equal(await card.getByText("1 книг", { exact: true }).count(), 1);
+    assert.equal(await card.getByText("1 книга", { exact: true }).count(), 1);
     permitRefusal.resolve();
     await page.getByRole("alert").getByText("Полку временно нельзя удалить", { exact: true }).waitFor();
     await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).waitFor();
@@ -4515,7 +4542,7 @@ test("browser-android-shelf-removal Офлайн-удаление последн
   try {
     await page.goto(`${android}/#collections`);
     const card = page.locator(".collection-card");
-    await card.getByText("1 книг", { exact: true }).waitFor();
+    await card.getByText("1 книга", { exact: true }).waitFor();
     await card.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
     await page.getByRole("menuitem", { name: "Удалить полку", exact: true }).tap();
     const dialog = page.getByRole("dialog", { name: "Удалить полку?", exact: true });
@@ -7043,10 +7070,10 @@ test("browser-filtered-drawer-count Все книги в шторке учиты
     await waitTotal(3);
     await side.locator('[data-filter="format"][value="fb2"]').check();
     await waitTotal(2);
-    assert.equal(await catalogCount.textContent(), "2 книг");
+    assert.equal(await catalogCount.textContent(), "2 книги");
 
     await side.locator('[data-section="reading"]').tap();
-    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await catalogCount.getByText("1 книга", { exact: true }).waitFor();
     await drawerToggle(page).tap();
     await waitTotal(2);
     assert.equal(await side.locator('[data-section="reading"] .count').textContent(), "1");
@@ -7070,7 +7097,7 @@ test("browser-filtered-drawer-count Все книги в шторке учиты
 
     await drawerToggle(page).tap();
     await catalogSearch(page).fill("");
-    await catalogCount.getByText("1 книг", { exact: true }).waitFor();
+    await catalogCount.getByText("1 книга", { exact: true }).waitFor();
     await drawerToggle(page).tap();
     await waitTotal(2);
     online = false;
@@ -7082,7 +7109,7 @@ test("browser-filtered-drawer-count Все книги в шторке учиты
     await drawerToggle(page).tap();
     await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
     await page.getByRole("menuitem", { name: "Сбросить фильтры", exact: true }).tap();
-    await catalogCount.getByText("3 книг", { exact: true }).waitFor();
+    await catalogCount.getByText("3 книги", { exact: true }).waitFor();
     await drawerToggle(page).tap();
     await waitTotal(3);
 
@@ -8343,7 +8370,7 @@ test("browser-reading-state Задержанный ответ не возвра�
     await page.locator(".toast").filter({ hasText: /Не удалось сохранить состояние/ }).waitFor();
     await card.waitFor();
     assert.equal(await counter("reading").textContent(), "1");
-    assert.equal(await count.textContent(), "1 книг");
+    assert.equal(await count.textContent(), "1 книга");
 
     fail = false;
     patchStarted = new Promise((resolve) => { signalPatch = resolve; });
@@ -8358,7 +8385,7 @@ test("browser-reading-state Задержанный ответ не возвра�
     await page.getByText("Убрано из «Читаю»: 1", { exact: true }).waitFor();
     assert.equal(await counter("reading").textContent(), "0");
     assert.equal(await counter("favorites").textContent(), "1");
-    assert.equal(await count.textContent(), "1 книг");
+    assert.equal(await count.textContent(), "1 книга");
     await card.getByRole("button", { name: "Избранное", exact: true }).click();
     await card.waitFor({ state: "hidden" });
     assert.equal(await counter("favorites").textContent(), "0");
