@@ -457,7 +457,7 @@ func formatFor(mime, address string) string {
 		return "mobi"
 	case "application/fb2+xml", "application/x-fictionbook+xml", "application/fb2+zip":
 		return "fb2"
-	case "application/vnd.comicbook-rar":
+	case "application/vnd.comicbook-rar", "application/x-cbr":
 		return "cbr"
 	case "application/vnd.comicbook+zip", "application/x-cbz":
 		return "cbz"
