@@ -415,7 +415,8 @@ test("browser-opds-long-label Длинные ссылки и несколько 
     data: { kind: "opds", name: "Проверочный каталог", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
   });
   assert.ok(created.ok(), await created.text());
-  await page.goto(`${origin}/#library`);
+  // После записи через API запускаем приложение заново с актуальным списком источников.
+  await page.reload();
   await catalogSearch(page).fill(query);
   await page.getByRole("heading", { name: "Найдено в OPDS", exact: true }).waitFor();
   const verifyCard = async (scope, wraps) => {
