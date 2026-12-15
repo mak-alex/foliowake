@@ -60,6 +60,21 @@ func click(_ caption: String) {
 let mode = CommandLine.arguments[4]
 let bookTitle = CommandLine.arguments[2]
 let bookText = CommandLine.arguments[3]
+if mode == "crash-preview" {
+    _ = find("Foliowake — Библиотека", role: kAXWindowRole)
+    click("Foliowake · Фильтры и навигация")
+    click("Сообщить о сбое")
+    let diagnostics = find(bookText, role: kAXTextAreaRole)
+    guard let preview = attribute(diagnostics, kAXValueAttribute) as? String,
+          preview.contains(bookText), preview.contains("macOS · arm64"),
+          !preview.contains("PRIVATE-TEST-PATH"),
+          !preview.contains("synthetic-opaque-panic-message") else {
+        fail("AX: неверный локальный предпросмотр отчёта.")
+    }
+    _ = find("Открыть черновик на GitHub", role: "AXLink")
+    click("Закрыть")
+    exit(0)
+}
 if mode == "opds-search" {
     guard CommandLine.arguments.count == 6 else {
         fail("Ожидался поисковый запрос для OPDS.")
