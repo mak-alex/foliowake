@@ -3,6 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, createPublicKey } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer as createHTTPServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -264,7 +265,115 @@ async function installFromWindow(page, app, profile, install, target, home) {
   const publishedCLI = join(updated, "foliowake-cli.exe");
   await assertMachine(publishedCLI);
   assert.equal((await run(publishedCLI, ["version"])).stdout.trim(), "Foliowake " + target);
-  return { updatedCLI: publishedCLI, recovery };
+  return { updatedCLI: publishedCLI, recovery, installed: updated };
+}
+
+async function openPackage(install, profile, mobileAddress = "") {
+  let app, browser, page;
+  try {
+    if (arch === "386") {
+      const launcher = join(install, "Foliowake.cmd");
+      await readFile(launcher);
+      app = launch("pwsh", ["-NoProfile", "-NonInteractive", "-Command",
+        "& $env:FOLIOWAKE_SMOKE_LAUNCHER --data $env:FOLIOWAKE_SMOKE_PROFILE; exit $LASTEXITCODE"], {
+        cwd: install,
+        env: { ...process.env, FOLIOWAKE_SMOKE_LAUNCHER: launcher, FOLIOWAKE_SMOKE_PROFILE: profile },
+      });
+      await app.started;
+      const origin = await waitFor(app, "Браузерный запуск не сообщил адрес.", () => app.output().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]);
+      browser = await chromium.launch({ channel: "msedge", timeout: 15000 });
+      page = await browser.newPage();
+      await page.goto(origin);
+      const settings = await page.request.get(origin + "/api/v1/settings");
+      assert.equal(settings.headers()["x-libreshelf-release-automatic"], "1", "Foliowake.cmd должен запустить режим браузерной сборки.");
+    } else {
+      const desktop = join(install, "Foliowake.exe");
+      await assertMachine(desktop);
+      const port = await freePort();
+      const endpoint = `http://127.0.0.1:${port}`;
+      const updateEnvironment = {
+        ...process.env,
+        WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview"),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+      };
+      app = launch(desktop, ["--data-dir", profile, "--mobile-listen", mobileAddress], { cwd: install, env: updateEnvironment });
+      await app.started;
+      await waitFor(app, "Нативный WebView2 не открыл тестовый CDP.", () => readJSON(endpoint + "/json/version"));
+      browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
+      page = await waitFor(app, "В нативном WebView2 не появилось окно Foliowake.",
+        () => browser.contexts().flatMap((context) => context.pages()).find((tab) => /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url())));
+      await page.waitForFunction(() => typeof window.mygo?.call === "function", undefined, { timeout: 10000 });
+      await windowsShell("if ((Get-Process -Id $env:FOLIOWAKE_SMOKE_PID -ErrorAction Stop).MainWindowHandle -eq [IntPtr]::Zero) { throw 'Foliowake did not open a visible Windows window.' }", {
+        ...process.env, FOLIOWAKE_SMOKE_PID: String(app.child.pid),
+      });
+    }
+    page.setDefaultTimeout(10000);
+    return { app, browser, page };
+  } catch (error) {
+    if (app) console.error(app.output());
+    await browser?.close().catch(() => {});
+    await app?.stop().catch((stopError) => console.error("Не удалось остановить окно Windows:", stopError));
+    throw error;
+  }
+}
+
+const opdsTitle = "Книга из Windows OPDS";
+const opdsPassage = "Эта строка из тестового каталога доступна после его отключения.";
+const opdsQuery = "windowsopdsprobe";
+const opdsBook = Buffer.from(opdsTitle + "\n\n" + opdsPassage + "\n");
+
+async function startOPDS() {
+  const feed = (title, content) => '<feed xmlns="http://www.w3.org/2005/Atom"><title>' + title + "</title>" + content + "</feed>";
+  const paths = new Map([
+    ["/opds", ["application/atom+xml", feed("Проверочный OPDS", '<link rel="search" href="/search?q={searchTerms}"/>')]],
+    ["/search?q=" + opdsQuery, ["application/atom+xml", feed("Результаты",
+      "<entry><id>urn:book:windows-opds</id><title>" + opdsTitle + "</title>" +
+      '<link rel="http://opds-spec.org/acquisition/open-access" href="/book.txt" type="text/plain"/></entry>')]],
+    ["/book.txt", ["text/plain", opdsBook]],
+  ]);
+  const visits = [];
+  const server = createHTTPServer((req, res) => {
+    visits.push(req.url);
+    const reply = paths.get(req.url);
+    if (!reply) return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": reply[0] + "; charset=utf-8" }).end(reply[1]);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: "http://127.0.0.1:" + server.address().port + "/opds",
+    visits,
+    async stop() {
+      if (server.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    },
+  };
+}
+
+async function bookmark(page) {
+  const saved = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/annotations"));
+  await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
+  const response = await saved;
+  assert.ok(response.ok(), "Читалка не сохранила закладку.");
+  return response.json();
+}
+
+async function openCatalogBook(page, title, passage) {
+  await page.locator(".catalog-main [data-book]").filter({ has: page.getByText(title, { exact: true }) }).press("Enter");
+  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
+}
+
+async function downloadOPDSBook(page, opds) {
+  await page.goto(new URL("/#library", page.url()).href);
+  await page.getByRole("searchbox", { name: "Название, автор или серия" }).fill(opdsQuery);
+  const result = page.locator(".library-opds .opds-entry").filter({ has: page.getByRole("heading", { name: opdsTitle, exact: true }) });
+  await result.getByRole("button", { name: "Скачать TXT", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
+  await preview.getByRole("button", { name: "Читать", exact: true }).click();
+  await page.frameLocator("#book-frame").getByText(opdsPassage, { exact: true }).waitFor();
+  const note = await bookmark(page);
+  assert.ok(note.id && note.book_id && opds.visits.includes("/search?q=" + opdsQuery) && opds.visits.includes("/book.txt"),
+    "Книга и её закладка должны прийти из тестового каталога OPDS.");
+  await opds.stop();
+  return note;
 }
 
 const stem = `foliowake-${version}-windows-${arch}`;
@@ -284,7 +393,7 @@ const title = "Проверка Windows Foliowake";
 const passage = "Текст книги из архива Windows доступен в читалке.";
 const book = join(temp, title + ".txt");
 const original = Buffer.from(`${title}\n\n${passage}\n`);
-let app, browser, failure, home;
+let app, browser, failure, home, opds;
 try {
   await windowsShell("Expand-Archive -LiteralPath $env:FOLIOWAKE_SMOKE_ZIP -DestinationPath $env:FOLIOWAKE_SMOKE_DIR -ErrorAction Stop", {
     ...process.env, FOLIOWAKE_SMOKE_ZIP: zip, FOLIOWAKE_SMOKE_DIR: temp,
@@ -303,63 +412,35 @@ try {
     const port = await freePort(true);
     home = await seedHomeProfile(profile, "0.0.0.0:" + (port - 1), port, "sha256:" + sha256(original));
   }
-  let page;
+  opds = await startOPDS();
   const settingsPath = join(profile, "settings.json");
   const preferences = JSON.parse(await readFile(settingsPath, "utf8"));
   preferences.appearance.language = "ru";
+  preferences.default_opds_disabled = true;
   await writeFile(settingsPath, JSON.stringify(preferences));
-  if (arch === "386") {
-    const launcher = join(packageDir, "Foliowake.cmd");
-    await readFile(launcher);
-    app = launch("pwsh", ["-NoProfile", "-NonInteractive", "-Command",
-      "& $env:FOLIOWAKE_SMOKE_LAUNCHER --data $env:FOLIOWAKE_SMOKE_PROFILE; exit $LASTEXITCODE"], {
-      cwd: packageDir,
-      env: { ...process.env, FOLIOWAKE_SMOKE_LAUNCHER: launcher, FOLIOWAKE_SMOKE_PROFILE: profile },
-    });
-    await app.started;
-    const origin = await waitFor(app, "Браузерный запуск не сообщил адрес.", () => app.output().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]);
-    browser = await chromium.launch({ channel: "msedge", timeout: 15000 });
-    page = await browser.newPage();
-    await page.goto(origin);
-    const settings = await page.request.get(origin + "/api/v1/settings");
-    assert.equal(settings.headers()["x-libreshelf-release-automatic"], "1", "Foliowake.cmd должен запустить режим браузерной сборки.");
-  } else {
-    await assertMachine(desktop);
-    const port = await freePort();
-    const endpoint = `http://127.0.0.1:${port}`;
-    const updateEnvironment = {
-      ...process.env,
-      WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
-    };
-    app = launch(desktop, ["--data-dir", profile, "--mobile-listen", home?.address || ""], { cwd: packageDir, env: updateEnvironment });
-    await app.started;
-    await waitFor(app, "Нативный WebView2 не открыл тестовый CDP.", () => readJSON(endpoint + "/json/version"));
-    browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
-    page = await waitFor(app, "В нативном WebView2 не появилось окно Foliowake.",
-      () => browser.contexts().flatMap((context) => context.pages()).find((tab) => /^http:\/\/127\.0\.0\.1:\d+\//.test(tab.url())));
-    await page.waitForFunction(() => typeof window.mygo?.call === "function", undefined, { timeout: 10000 });
-    await windowsShell("if ((Get-Process -Id $env:FOLIOWAKE_SMOKE_PID -ErrorAction Stop).MainWindowHandle -eq [IntPtr]::Zero) { throw 'Foliowake did not open a visible Windows window.' }", {
-      ...process.env, FOLIOWAKE_SMOKE_PID: String(app.child.pid),
-    });
-  }
-  page.setDefaultTimeout(10000);
+  await run(cli, ["import", "--data", profile, "--kind", "opds", "--name", "Проверочный OPDS",
+    "--url", opds.url, "--register-only"]);
+  let page;
+  ({ app, browser, page } = await openPackage(packageDir, profile, home?.address));
   const health = await page.request.get(new URL("/api/v1/health", page.url()).href);
   assert.equal((await health.json()).version, version);
-  await page.locator(".catalog-main [data-book]").filter({ has: page.getByText(title, { exact: true }) }).press("Enter");
-  await page.frameLocator("#book-frame").getByText(passage, { exact: true }).waitFor();
-  const saved = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/annotations"));
-  await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
-  assert.ok((await saved).ok(), "Читалка не сохранила закладку.");
+  await openCatalogBook(page, title, passage);
+  await bookmark(page);
+  const opdsNote = await downloadOPDSBook(page, opds);
+  console.log(stem + ": тестовая книга скачана из OPDS, закладка поставлена.");
   const assertBookmark = async (binary, data) => {
     const notes = JSON.parse((await run(binary, ["export-notes", "--data", data])).stdout);
     assert.ok(notes.some((note) => note.kind === "bookmark" && note.book_title === title &&
       note.position?.content_id === "sha256:" + sha256(original)), "Закладка проверочной книги не сохранилась.");
   };
+  let reopenedInstall = packageDir;
+  let reopenedCLI = cli;
   if (updateTo) {
     const previousBinary = sha256(await readFile(desktop));
     await assertHomeProfile(profile, home, version);
-    const { updatedCLI, recovery } = await installFromWindow(page, app, profile, packageDir, updateTo, home);
+    const { updatedCLI, recovery, installed } = await installFromWindow(page, app, profile, packageDir, updateTo, home);
+    reopenedInstall = installed;
+    reopenedCLI = updatedCLI;
     assert.equal(sha256(await readFile(desktop)), previousBinary);
     await assertBookmark(updatedCLI, profile);
     await assertBookmark(importer, recovery);
@@ -370,6 +451,19 @@ try {
     await app.stop();
     await assertBookmark(cli, profile);
   }
+  await browser.close().catch(() => {});
+  ({ app, browser, page } = await openPackage(reopenedInstall, profile));
+  await page.getByRole("searchbox", { name: "Название, автор или серия" }).fill(opdsTitle);
+  await openCatalogBook(page, opdsTitle, opdsPassage);
+  const notesPanel = page.getByRole("button", { name: "Закладки и заметки", exact: true });
+  if (await notesPanel.getAttribute("aria-expanded") !== "true") await notesPanel.click();
+  await page.locator(".reader-aside").getByRole("button", { name: "Изменить запись", exact: true }).waitFor();
+  await app.stop();
+  const reopenedNotes = JSON.parse((await run(reopenedCLI, ["export-notes", "--data", profile])).stdout);
+  assert.ok(reopenedNotes.some((note) => note.id === opdsNote.id && note.book_id === opdsNote.book_id &&
+    note.kind === "bookmark" && note.position?.content_id === "sha256:" + sha256(opdsBook)),
+    "Закладка скачанной книги должна сохраниться после запуска без OPDS.");
+  console.log(stem + ": OPDS скачивание, холодный запуск без каталога и прежняя закладка проверены.");
   assert.deepEqual(await readFile(book), original);
   if (!updateTo) console.log(`${stem}: ${arch === "386" ? "Foliowake.cmd + Edge" : "Foliowake.exe + WebView2"}, чтение и сохранённая закладка проверены.`);
 } catch (error) {
@@ -383,6 +477,7 @@ try {
   throw error;
 } finally {
   try {
+    await opds?.stop();
     await app?.stop();
     await browser?.close().catch(() => {});
     if (updateTo) {
