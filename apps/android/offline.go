@@ -47,6 +47,8 @@ type localLibrary struct {
 	shelves         map[string]shelfSnapshot
 	shelvesReady    bool
 	shelfVersion    uint64
+	study           localStudyLibrary
+	studyErr        error
 	opds            []source.Definition
 	preferences     *config.Store
 	reader          *reader.Manager
@@ -164,6 +166,9 @@ func openOfflineSession(s *readerSession, dataDir string) (*readerSession, error
 		s.nearbyJobs.wait()
 		local.waitAudioDownload()
 		<-done
+		// Уже начатая запись конспекта должна завершиться до открытия новой сессии.
+		local.mu.Lock()
+		local.mu.Unlock()
 		if s.opdsHome != s.client {
 			s.opdsHome.CloseIdleConnections()
 		}
@@ -233,6 +238,7 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 		shelves = map[string]shelfSnapshot{}
 	}
 	l.shelves = shelves
+	l.study, l.studyErr = readStudyLibrary(dir)
 	l.opds = readOPDSCatalogs(dir)
 	directories := []string{deviceDir}
 	if dir != deviceDir {

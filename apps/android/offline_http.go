@@ -83,6 +83,14 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	for _, item := range l.study.Notes {
+		if item.Mutation != nil {
+			pending++
+		}
+		if item.Conflict != "" {
+			conflicts++
+		}
+	}
 	mode := ""
 	if imports["pending"] > 0 && s.offlineAuthFailed.Load() {
 		imports["auth"] = 1
@@ -98,7 +106,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "study_notes": l.study.Enabled && l.studyErr == nil, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {

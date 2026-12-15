@@ -3371,7 +3371,9 @@ async function showAndroidConflicts() {
     const location = position?.page ? tr("Страница ", "Page ") + position.page : position ? Math.round(100 * (position.fraction || 0)) + "%" : "—";
     return [location, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
   };
-  showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
+  showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${item.kind === "study_note"
+    ? btn("study-note-edit", tr("Сверить конспект", "Review study note"), "notes", "outline", `data-id="${esc(item.collection_id)}" data-note="${esc(item.id)}"`)
+    : ["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
 }
 function importStage(progress) {
   return progress?.total > 0 && progress.bytes >= progress.total
@@ -4778,11 +4780,13 @@ function collectionsHTML() {
 
 const studyNotesPath = (shelf, note = "") => "/collections/" + encodeURIComponent(shelf) +
   "/study-notes" + (note ? "/" + encodeURIComponent(note) : "");
+const studyNotesAccount = () => androidClient ? androidSearchAccount() : discoveryAccount();
+const studyNotesAvailable = () => !S.lanReader && (!androidClient || S.android?.study_notes);
 
 async function showStudyNotes(shelf) {
   const collection = S.collections.find((c) => c.id === shelf && !c.query);
-  if (androidClient || S.lanReader || !collection) return;
-  const profile = discoveryAccount();
+  if (!studyNotesAvailable() || !collection) return;
+  const profile = studyNotesAccount();
   const attrs = `data-id="${esc(shelf)}"`;
   const load = async (term, form) => {
     const path = studyNotesPath(shelf) + "?" + new URLSearchParams({ q: term });
@@ -4794,10 +4798,14 @@ async function showStudyNotes(shelf) {
       if (signal.aborted) return;
       throw error;
     }
-    if (signal.aborted || !form.isConnected || profile !== discoveryAccount()) return;
-    form.querySelector("#study-note-results").innerHTML = result.items.length
-      ? result.items.map((item) => btn("study-note-edit", item.title, "notes", "outline", attrs + ` data-note="${esc(item.id)}"`)).join("")
-      : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found"))}</p>`;
+    if (signal.aborted || !form.isConnected || profile !== studyNotesAccount()) return;
+    form.querySelector("#study-note-results").innerHTML =
+      (result.cached ? `<p class="muted">${esc(tr("Показаны конспекты, открытые или созданные на этом устройстве.", "Showing study notes opened or created on this device."))}</p>` : "") +
+      (result.items.length ? result.items.map((item) => {
+        const status = item.sync_conflict ? tr("Нужна сверка", "Review conflict")
+          : item.sync_pending ? tr("Ждёт отправки", "Waiting to sync") : "";
+        return btn("study-note-edit", [item.title, status].filter(Boolean).join(" · "), "notes", "outline", attrs + ` data-note="${esc(item.id)}"`);
+      }).join("") : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found"))}</p>`);
   };
   showModal(tr("Учебные конспекты", "Study notes"), collection.name,
     `<div class="stack">${field(tr("Поиск по заголовку и тексту", "Search title and text"), input("q", "", "search"))}
@@ -4810,28 +4818,53 @@ async function showStudyNotes(shelf) {
 }
 
 async function showStudyNoteEditor(shelf, noteID, origin) {
-  const profile = discoveryAccount();
+  if (!studyNotesAvailable()) return;
+  const profile = studyNotesAccount();
   const path = studyNotesPath(shelf, noteID);
   const note = noteID ? await api(path, { reauthenticate: false }) : {};
-  if (profile !== discoveryAccount() || origin && !origin.isConnected) return;
+  if (profile !== studyNotesAccount() || origin && !origin.isConnected) return;
   const attrs = `data-id="${esc(shelf)}" data-note="${esc(noteID || "")}"`;
-  const citations = (note.citations || []).map((c) => `<blockquote class="description">${esc(c.quote)}
+  const citations = (items) => (items || []).map((c) => `<blockquote class="description">${esc(c.quote)}
     <footer>${esc([c.author, c.book_title].filter(Boolean).join(" · "))}
       ${btn("study-note-source", tr("Открыть источник", "Open source"), "right", "small ghost", `data-id="${esc(c.annotation_id)}"`)}</footer></blockquote>`).join("");
+  const remote = note.server_note;
+  const changedQuote = note.sync_conflict === "study_quote_conflict";
+  const canResolve = note.sync_conflict && (remote || changedQuote && !note.revision);
+  const readonly = note.sync_conflict && !canResolve;
+  const reviewedBody = remote && remote.body !== note.body ? [note.body, remote.body].filter(Boolean).join("\n\n") : note.body || "";
+  const notice = remote ? `<section class="panel stack"><h3>${esc(tr("Версия на сервере", "Server version"))}</h3>
+    <strong>${esc(remote.title)}</strong><p style="white-space:pre-wrap">${esc(remote.body)}</p>${citations(remote.citations)}</section>`
+    : note.sync_conflict && !canResolve ? `<p role="status">${esc(tr("Серверная версия недоступна. Черновик сохранён и доступен для экспорта.", "The server version is unavailable. Your draft is saved and can be exported."))}</p>`
+    : note.sync_pending && !canResolve ? `<p role="status">${esc(tr("Черновик сохранён на устройстве и ждёт отправки.", "Your draft is saved on this device and waiting to sync."))}</p>` : "";
+  const resolution = canResolve ? `<label class="check"><input type="checkbox" name="resolve" value="${changedQuote ? "quote_as_text" : "merge"}" required>
+    <span>${esc(changedQuote ? tr("Сохранить исходную офлайн-цитату в тексте", "Keep the original offline quote as text")
+      : tr("Подтверждаю объединение текста и цитат", "I confirm the merge of text and quotes"))}</span></label>` : "";
+  const citationHint = androidClient
+    ? tr("Ссылка на сохранённую на устройстве цитату из «Заметок».", "A link to a quote saved on this device in Notes.")
+    : tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes.");
   showModal(noteID ? tr("Изменить конспект", "Edit study note") : tr("Новый конспект", "New study note"), "",
-    `<div class="stack">${field(tr("Заголовок", "Title"), input("title", note.title || "", "text", "required maxlength=512"))}
-      ${field(tr("Текст", "Text"), `<textarea name="body" rows="8" maxlength="131072">${esc(note.body || "")}</textarea>`)}
-      ${field(tr("Ссылка на цитату", "Link to quote"), input("citation", ""), tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes."))}
-      ${citations}
+    `<div class="stack">${notice}
+      ${note.sync_conflict ? `<h3>${esc(tr("Черновик на устройстве", "Draft on this device"))}</h3>` : ""}
+      ${field(tr("Заголовок", "Title"), input("title", note.title || "", "text", `required maxlength=512 ${readonly ? "readonly" : ""}`))}
+      ${field(tr("Текст", "Text"), `<textarea name="body" rows="8" maxlength="131072" ${readonly ? "readonly" : ""}>${esc(reviewedBody)}</textarea>`)}
+      ${note.sync_pending ? "" : field(tr("Ссылка на цитату", "Link to quote"), input("citation", ""), citationHint)}
+      ${citations(note.citations)}${resolution}
       ${noteID ? btn("study-note-markdown", tr("Экспорт Markdown", "Export Markdown"), "download", "outline", attrs) : ""}</div>`,
-    async (form, element) => {
-      if (profile !== discoveryAccount()) return;
+    readonly ? null : async (form, element) => {
+      if (profile !== studyNotesAccount()) return;
       const link = String(form.get("citation") || "").trim();
       const citationID = link ? annotationLinkID(link) : "";
       if (link && !citationID) throw new Error(tr("Вставьте ссылку на цитату из этой библиотеки", "Paste a quote link from this library"));
+      const body = { title: form.get("title"), body: form.get("body"), citation_id: citationID, revision: remote?.revision || note.revision || 0 };
+      if (note.draft_version) body.draft_version = note.draft_version;
+      if (canResolve) body.resolve = form.get("resolve");
       await api(path, { method: noteID ? "PATCH" : "POST", reauthenticate: false,
-        body: { title: form.get("title"), body: form.get("body"), citation_id: citationID, revision: note.revision || 0 } });
-      if (element.isConnected && profile === discoveryAccount()) await showStudyNotes(shelf);
+        body });
+      if (androidClient && profile === studyNotesAccount()) {
+        toast(tr("Черновик сохранён на устройстве", "Draft saved on this device"));
+        fire(refreshAndroidStatus());
+      }
+      if (element.isConnected && profile === studyNotesAccount()) await showStudyNotes(shelf);
     }, undefined, { wide: true });
   const form = layer.querySelector("form");
   form.studyNote = { profile, note };
@@ -9671,7 +9704,7 @@ function collectionMenu(id, anchor) {
   showMenu(
     [
       ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
-      ...(!androidClient && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
+      ...(studyNotesAvailable() && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "edit-collection",
         label: tr("Изменить коллекцию", "Edit collection"),
@@ -10385,16 +10418,20 @@ async function action(name, el, event) {
       return showStudyNoteEditor(id, el.dataset.note, el);
     case "study-note-source": {
       const form = el.closest("form"), editor = form?.studyNote;
-      if (!editor || editor.profile !== discoveryAccount()) return;
+      if (!editor || editor.profile !== studyNotesAccount()) return;
       const note = editor.note;
-      if (form.elements.title.value !== note.title || form.elements.body.value !== note.body || form.elements.citation.value.trim()) {
+      if (form.elements.title.value !== note.title || form.elements.body.value !== note.body || form.elements.citation?.value.trim()) {
         return toast(tr("Сохраните изменения, прежде чем открыть источник", "Save changes before opening the source"), "error");
       }
       closeModal();
       return openAnnotationLink(id);
     }
     case "study-note-markdown": {
-      if (el.closest("form")?.studyNote?.profile !== discoveryAccount()) return;
+      if (el.closest("form")?.studyNote?.profile !== studyNotesAccount()) return;
+      if (androidClient) {
+        const query = new URLSearchParams({ format: "study-markdown", collection_id: id, note_id: el.dataset.note });
+        return api("/android/notes-export?" + query, { method: "POST", reauthenticate: false });
+      }
       const query = new URLSearchParams();
       const base = annotationBrowserBase();
       if (base) query.set("annotation_base", base);
@@ -11830,6 +11867,7 @@ async function refreshAndroidStatus(checkNow = false) {
   if (S.view === "collections" && previous.online === next.online && !shelfChanged &&
     (previous.pending !== next.pending || previous.conflicts !== next.conflicts)) void refreshCollections();
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
+  if (pairingChanged && (layer.querySelector("form")?.studyNote || layer.querySelector("#study-note-results"))) closeModal();
   if (pairingChanged) {
     S.profile = null;
     if (layer.querySelector("#review-queue, .review-card-editor")) closeModal();
