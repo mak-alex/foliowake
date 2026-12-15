@@ -1774,9 +1774,7 @@ function catalogContent(books, total) {
   if (!books.length)
     return `<div id="catalog-empty">${libraryOPDSHTML() || catalogEmptyHTML()}</div>`;
   return (
-    (grid
-      ? `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`
-      : bookTable(books)) +
+    catalogBooksHTML(books, androidClient && !!S.filter.device) +
     `<div class="pagination">${btn("previous-page", tr("Назад", "Previous"), "left", "small", S.filter.offset === 0 ? "disabled" : "")}<span>${n(Math.floor(S.filter.offset / S.filter.limit) + 1)} / ${n(Math.max(1, Math.ceil(total / S.filter.limit)))}</span>${btn("next-page", tr("Далее", "Next"), "right", "small", S.filter.offset + S.filter.limit >= total ? "disabled" : "")}</div>` +
     (!androidClient && S.librarySection === "reading" ? `<div id="reading-recommendations">${recommendationsHTML()}</div>` : "")
   );
@@ -2006,6 +2004,35 @@ function comicSeriesText(book) {
   if (!isComicFormat(book.format)) return "";
   const metadata = book.metadata || {};
   return [metadata.series, ...comicSeriesParts(metadata)].filter(Boolean).join(" · ");
+}
+const comicSeriesKey = (name) => name?.normalize("NFC").replace(/[^\p{L}\p{Nd}]+/gu, " ").trim().toLowerCase();
+
+function catalogBooksHTML(books, device) {
+  const renderBooks = (items) => S.config.library.view === "list" ? bookTable(items)
+    : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${items.map(bookCard).join("")}</div>`;
+  const raw = S.filter.q?.trim();
+  const query = comicSeriesKey(raw);
+  if (!query || /(?:^|\s)[#№]\s*[0-9]{1,16}(?:\.[0-9]{1,16})?\p{L}{0,8}$/u.test(raw)) return renderBooks(books);
+
+  const groups = new Map(), other = [];
+  for (const book of books) {
+    const group = book.series_group;
+    const { series } = book.metadata || {};
+    if (!isComicFormat(book.format) || !isComicSeriesGroup(group) || !series ||
+      (comicSeriesKey(series) !== query && !book.series_aliases?.some((name) => comicSeriesKey(name) === query))) {
+      other.push(book);
+      continue;
+    }
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(book);
+  }
+  if (!groups.size) return renderBooks(books);
+  return `<div class="stack">${[...groups.values()].map((items) => {
+    const [first] = items;
+    const { series, series_volume, publisher } = first.metadata;
+    const title = [series, comicVolumeLabel(series_volume), publisher].filter(Boolean).join(" · ");
+    return `<section class="stack comic-search-group"><h3>${btn("open-series-order", title, "layers", "small ghost", seriesOrderAttrs(first, device))}</h3>${renderBooks(items)}</section>`;
+  }).join("")}${other.length ? `<section class="stack"><h3>${esc(tr("Другие результаты", "Other results"))}</h3>${renderBooks(other)}</section>` : ""}</div>`;
 }
 function audiobookDuration(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -2420,8 +2447,7 @@ function androidSearchHTML() {
       : waitingForDevice && !group.pending ? tr("Ждём книги на устройстве…", "Waiting for books on this device…")
       : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…") : tr("Ищем…", "Searching…"))
       : books.length ? "" : tr("Совпадений нет", "No matches");
-    const cards = books.length && (S.config.library.view === "list" ? bookTable(books)
-      : `<div class="book-grid" style="--cover-width:${catalogCoverSize()}px">${books.map(bookCard).join("")}</div>`);
+    const cards = books.length && catalogBooksHTML(books, group.id === "device");
     const pager = available && (group.offset > 0 || group.offset + group.limit < group.total)
       ? `<div class="pagination">
         ${btn("search-group-page", tr("Назад", "Previous"), "left", "small", `${attrs} data-delta="-1" ${!group.offset || group.pending ? "disabled" : ""}`)}
