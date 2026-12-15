@@ -8431,11 +8431,15 @@ function pronunciationForm(r, selected) {
     const values = [...new Set(current ? [...variants, current] : variants)];
     return field(title, `<select name="${name}" aria-label="${esc(title)}">${option("", tr("Без поправки", "No correction"), current)}${values.map((value) => option(value, value, current)).join("")}</select>`);
   };
-  const preview = narrationAvailable(r) && selectedNarrationVoice(r)?.language === "ru" && selected.position.chapter === r.chapter;
+  const voice = selectedNarrationVoice(r);
+  const localVoice = androidClient && chapterNarrationCache(r)?.voices.some((candidate) => candidate.id === voice?.id && candidate.on_device);
+  const preview = narrationAvailable(r) && voice?.language === "ru" && (!androidClient || localVoice) &&
+    selected.position.chapter === r.chapter;
   showModal(tr("Ударение", "Word stress"), word, `
     <div class="stack">
       ${scope(id, "book", tr("В этой книге", "In this book"))}
       ${scope("", "general", tr("Во всех книгах", "In all books"))}
+      ${androidClient && !localVoice ? `<p class="muted">${esc(tr("Чтобы услышать поправку на Android, сохраните книгу и выберите установленный голос Shtorm.", "To hear the correction on Android, save the book and choose an installed Shtorm voice."))}</p>` : ""}
       ${preview ? `<label class="check"><input type="checkbox" name="listen"><span>${esc(tr("После сохранения начать озвучку с выделения", "After saving, narrate from the selection"))}</span></label>` : ""}
     </div>`,
     async (data) => {

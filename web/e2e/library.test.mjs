@@ -8132,6 +8132,19 @@ test("browser-narration-native Android со старым WebView запуска�
   await page.goto(`${android}/?book=${id}`);
   await readText(page);
   const frame = await page.locator("#book-frame").elementHandle();
+  await page.frameLocator("#book-frame").getByText("Мы остались дома.", { exact: true }).evaluate((el) => {
+    const text = el.firstChild, start = text.textContent.indexOf("дома");
+    const range = el.ownerDocument.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + 4);
+    el.ownerDocument.defaultView.getSelection().addRange(range);
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Ударение", exact: true }).tap();
+  const settings = page.getByRole("dialog", { name: "Ударение", exact: true });
+  await settings.getByText(/выберите установленный голос Shtorm/).waitFor();
+  assert.equal(await settings.getByRole("checkbox", { name: /начать озвучку/ }).count(), 0);
+  await settings.getByRole("button", { name: "Отмена", exact: true }).tap();
   await page.getByRole("button", { name: "Слушать", exact: true }).tap();
   await expectNarrationHighlight(page, "Мы остались дома.");
   native = { ...native, position: { ...native.position, chapter: 1, block: 0, offset: 0, quote: "Наутро показалось солнце.", fraction: .5 }, phrase: "Наутро показалось солнце." };
