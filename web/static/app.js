@@ -5151,8 +5151,8 @@ async function editReviewCard(id) {
   if (!item || S.view !== "notes") return;
   const profile = reviewAccount();
   const review = item.review || { question: "", answer: item.text || item.position?.quote || "", due_at: 0, step: 0 };
-  showModal(tr("Карточка для повторения", "Review card"), item.book_title || "",
-    `<div class="stack">${field(tr("Вопрос", "Question"), `<textarea name="question" rows="3" maxlength="8192" required>${esc(review.question)}</textarea>`)}${field(tr("Ответ", "Answer"), `<textarea name="answer" rows="5" maxlength="32768" required>${esc(review.answer)}</textarea>`)}</div>`,
+  showModal(tr("Карточка для повторения", "Review card", "Қайталауға арналған карточка"), item.book_title || "",
+    `<div class="stack">${field(tr("Вопрос", "Question", "Сұрақ"), `<textarea name="question" rows="3" maxlength="8192" required>${esc(review.question)}</textarea>`)}${field(tr("Ответ", "Answer", "Жауап"), `<textarea name="answer" rows="5" maxlength="32768" required>${esc(review.answer)}</textarea>`)}</div>`,
     async (form) => {
       if (profile !== reviewAccount()) return;
       await saveReviewCard(item, { ...review, question: String(form.get("question")), answer: String(form.get("answer")) });
@@ -5163,6 +5163,9 @@ async function editReviewCard(id) {
 function saveReviewCard(item, review) {
   return api("/annotations/" + encodeURIComponent(item.id), {
     method: "PATCH", body: { review, updated_at_base: item.updated_at }, reauthenticate: false,
+  }).catch((error) => {
+    if (error.name === "AbortError") throw error;
+    throw new Error(`${tr("Не удалось сохранить карточку", "Could not save the card", "Карточканы сақтау мүмкін болмады")}. ${error.message}`, { cause: error });
   });
 }
 
@@ -5181,9 +5184,9 @@ async function showReviewQueue() {
     if (scope) query.set("notes_scope", scope);
     return api("/annotations?" + query, { signal, reauthenticate: false });
   };
-  showModal(tr("Повторение карточек", "Review cards"), "",
+  showModal(tr("Повторение карточек", "Review cards", "Карточкаларды қайталау"), "",
     '<div class="stack" id="review-queue"></div>', null, undefined, {
-      cancelText: tr("Закрыть", "Close"), onCancel: () => {
+      cancelText: tr("Закрыть", "Close", "Жабу"), onCancel: () => {
         if (reviewQueue === state) {
           reviewQueue = null;
           controllers.get("review-queue")?.abort();
@@ -5209,7 +5212,7 @@ async function showReviewQueue() {
           state.cards = due([...notes.visibleDevice, ...notes.visibleServer]);
           if (current) state.cards = [current, ...state.cards.filter((item) => item.id !== current.id)];
         } catch {
-          state.message = tr("Карточки сервера недоступны", "Server cards are unavailable");
+          state.message = tr("Карточки сервера недоступны", "Server cards are unavailable", "Сервердегі карточкалар қолжетімсіз");
         }
       }
     } else {
@@ -5217,7 +5220,7 @@ async function showReviewQueue() {
       state.cards = due(result.items || []);
     }
   } catch (error) {
-    state.message = error.message;
+    state.message = `${tr("Не удалось загрузить карточки", "Could not load the cards", "Карточкаларды жүктеу мүмкін болмады")}. ${error.message}`;
   } finally {
     state.loading = state.loadingServer = false;
     if (!signal.aborted) paintReviewQueue(state);
@@ -5231,21 +5234,22 @@ function paintReviewQueue(state, focus = false) {
   const focused = output.contains(document.activeElement) && document.activeElement.dataset;
   const exportButton = (scope, label) => btn("export-review-cards", label, "download", "small outline", `data-scope="${scope}"`);
   const exportActions = androidClient
-    ? exportButton("device", tr("Anki TSV с устройства", "Device Anki TSV")) + (serverVisible() && !state.loadingServer && !state.message ? exportButton("server", tr("Anki TSV с сервера", "Server Anki TSV")) : "")
-    : exportButton("", tr("Экспорт Anki TSV", "Export Anki TSV"));
+    ? exportButton("device", tr("Anki TSV с устройства", "Device Anki TSV", "Құрылғыдан Anki TSV")) +
+      (serverVisible() && !state.loadingServer && !state.message ? exportButton("server", tr("Anki TSV с сервера", "Server Anki TSV", "Серверден Anki TSV")) : "")
+    : exportButton("", tr("Экспорт Anki TSV", "Export Anki TSV", "Anki TSV экспорты"));
   const textStyle = 'style="white-space:pre-wrap;overflow-wrap:anywhere"';
   output.setAttribute("aria-busy", String(Boolean(state.loading || state.busy)));
   output.innerHTML = `${state.message ? `<p role="status">${esc(state.message)}</p>` : ""}
-    ${(state.loading || state.loadingServer) && !item ? `<p role="status">${esc(tr("Загружаем карточки…", "Loading cards…"))}</p>` : item ? `
-      <p class="muted">${esc(tr("К повторению", "Due"))} · ${n(state.cards.length)}</p>
+    ${(state.loading || state.loadingServer) && !item ? `<p role="status">${esc(tr("Загружаем карточки…", "Loading cards…", "Карточкалар жүктеліп жатыр…"))}</p>` : item ? `
+      <p class="muted">${esc(tr("К повторению", "Due", "Қайталау керек"))} · ${n(state.cards.length)}</p>
       <h3 ${textStyle}>${esc(item.review.question)}</h3>
       ${item.tags?.length ? `<p class="muted">${esc(item.tags.join(", "))}</p>` : ""}
       ${state.revealed ? `<p ${textStyle}>${esc(item.review.answer)}</p><div class="row wrap">
-        ${btn("review-grade", tr("Повторить позже", "Review later"), "", "outline", state.busy ? "disabled" : "")}
-        ${btn("review-grade", tr("Запомнил", "Remembered"), "", "primary", state.busy ? 'data-remembered="true" disabled' : 'data-remembered="true"')}</div>`
-        : btn("review-reveal", tr("Показать ответ", "Show answer"), "", "primary")}
-      ${btn("review-source", tr("Открыть источник", "Open source"), "right", "small ghost")}
-    ` : !state.message ? `<p role="status">${esc(tr("Карточек к повторению пока нет", "No cards due yet"))}</p>` : ""}
+        ${btn("review-grade", tr("Повторить позже", "Review later", "Кейін қайталау"), "", "outline", state.busy ? "disabled" : "")}
+        ${btn("review-grade", tr("Запомнил", "Remembered", "Есте сақтадым"), "", "primary", state.busy ? 'data-remembered="true" disabled' : 'data-remembered="true"')}</div>`
+        : btn("review-reveal", tr("Показать ответ", "Show answer", "Жауапты көрсету"), "", "primary")}
+      ${btn("review-source", tr("Открыть источник", "Open source", "Дереккөзді ашу"), "right", "small ghost")}
+    ` : !state.message ? `<p role="status">${esc(tr("Карточек к повторению пока нет", "No cards due yet", "Қайталауға арналған карточкалар әзірге жоқ"))}</p>` : ""}
     ${!state.loading && !state.busy ? `<div class="row wrap">${exportActions}</div>` : ""}`;
   if (focus) (output.querySelector("[data-action='review-grade'], [data-action='review-reveal'], [data-action='export-review-cards']") || layer.querySelector("button"))?.focus();
   else if (focused?.action) Array.from(output.querySelectorAll("button")).find(({ dataset }) =>

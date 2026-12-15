@@ -2632,6 +2632,74 @@ test("browser-review-cards Карточки заметок сохраняют и
   await review.getByText("Карточек к повторению пока нет").waitFor();
 });
 
+test("browser-review-card-locale Карточка и повторение на казахском", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 320, height: 720 } });
+  await page.getByRole("button", { name: "Үлгі жинақты көру" }).click();
+  await page.locator(".book-card[data-book]").first().waitFor();
+  const origin = new URL(page.url()).origin;
+  const book = await page.locator(".book-card[data-book]").first().getAttribute("data-book");
+  const headers = { "X-LibreShelf-Client": "web" };
+  const note = await page.request.post(`${origin}/api/v1/books/${book}/annotations`, {
+    headers, data: { title: "Пример заметки", text: "Текст заметки", kind: "note", tags: ["history"], position: {} },
+  });
+  assert.ok(note.ok(), await note.text());
+  const { id } = await note.json();
+  await page.goto(origin + "/#notes");
+  await page.getByRole("button", { name: "Карточка жасау", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Қайталауға арналған карточка" });
+  const question = "Вопрос из заметки";
+  const answer = "Mixed answer: жауап";
+  await editor.getByRole("textbox", { name: "Сұрақ", exact: true }).fill(question);
+  await editor.getByRole("textbox", { name: "Жауап", exact: true }).fill(answer);
+  await editor.getByRole("button", { name: "Сақтау", exact: true }).click();
+  await page.getByRole("button", { name: "Карточканы өңдеу", exact: true }).waitFor();
+
+  const review = page.getByRole("dialog", { name: "Карточкаларды қайталау" });
+  const open = page.getByRole("button", { name: "Карточкаларды қайталау", exact: true });
+  const failure = "Fixture unavailable";
+  const finish = Promise.withResolvers();
+  await page.route("**/api/v1/annotations?cards=true", async (route) => {
+    await finish.promise;
+    await route.fulfill({ status: 503, json: { error: failure } });
+  }, { times: 1 });
+  try {
+    await open.click();
+    await review.getByText("Карточкалар жүктеліп жатыр…", { exact: true }).waitFor();
+  } finally {
+    finish.resolve();
+  }
+  await review.getByText(`Карточкаларды жүктеу мүмкін болмады. ${failure}`, { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Жабу", exact: true }).last().click();
+  await open.click();
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByText("Қайталау керек · 1", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Дереккөзді ашу", exact: true }).waitFor();
+  await review.getByRole("button", { name: "Anki TSV экспорты", exact: true }).waitFor();
+  assert.equal(await review.getByText(answer, { exact: true }).count(), 0);
+  await review.getByRole("button", { name: "Жауапты көрсету", exact: true }).click();
+  await review.getByText(answer, { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Кейін қайталау", exact: true }).waitFor();
+  assert.ok(await review.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth));
+  await page.route(`**/api/v1/annotations/${id}`, (route) => route.fulfill({ status: 503, json: { error: failure } }), { times: 1 });
+  const remember = review.getByRole("button", { name: "Есте сақтадым", exact: true });
+  await remember.click();
+  await page.getByRole("alert").filter({ hasText: `Карточканы сақтау мүмкін болмады. ${failure}` }).waitFor();
+  await review.getByText(answer, { exact: true }).waitFor();
+  await remember.click();
+  const empty = review.getByText("Қайталауға арналған карточкалар әзірге жоқ", { exact: true });
+  await empty.waitFor();
+
+  await restart();
+  const currentOrigin = new URL(page.url()).origin;
+  await page.goto(currentOrigin + "/#notes");
+  await open.click();
+  await empty.waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
+  const cards = await (await page.request.get(`${currentOrigin}/api/v1/annotations?cards=true`)).json();
+  assert.deepEqual(cards.items.map(({ review }) => [review.question, review.answer, review.step]), [[question, answer, 1]]);
+  assert.ok(cards.items[0].review.due_at > Date.now());
+});
+
 test("browser-android-review-cards Карточки устройства доступны до ответа сервера", { timeout: 20000 }, async (t) => {
   const pending = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(release.resolve);
