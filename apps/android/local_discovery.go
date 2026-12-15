@@ -135,16 +135,16 @@ func (a *mobileApp) changeLANMode(mode string) {
 	}
 }
 
-func (a *mobileApp) lanFields(c *ui.Context) {
+func (a *mobileApp) lanFields(c *ui.Context, tr func(string, string, string) string) {
 	if a.last.origin != nil || a.linked.origin != nil {
 		return
 	}
 	theme := c.Theme()
 	switch {
 	case a.lan.pending:
-		ui.Text(c, "Ищем Foliowake в локальной сети…").TextColor(theme.TextMuted)
+		ui.Text(c, tr("Ищем Foliowake в локальной сети…", "Looking for Foliowake on the local network…", "Foliowake жергілікті желіден ізделіп жатыр…")).TextColor(theme.TextMuted)
 	case len(a.lan.servers) > 0:
-		ui.Text(c, "Foliowake найден в домашней сети.").TextColor(theme.TextMuted)
+		ui.Text(c, tr("Foliowake найден в домашней сети.", "Foliowake was found on the home network.", "Foliowake үй желісінен табылды.")).TextColor(theme.TextMuted)
 		for _, server := range a.lan.servers {
 			mode := a.mode
 			address := lanURL(server, mode)
@@ -164,7 +164,8 @@ func (a *mobileApp) lanFields(c *ui.Context) {
 			})
 		}
 	case a.lan.complete:
-		ui.Text(c, "Сервер не найден. Можно ввести адрес или отсканировать QR-код.").TextColor(theme.TextMuted)
+		ui.Text(c, tr("Сервер не найден. Можно ввести адрес или отсканировать QR-код.",
+			"No server was found. Enter its address or scan a QR code.", "Сервер табылмады. Мекенжайын енгізіңіз немесе QR кодын сканерлеңіз.")).TextColor(theme.TextMuted)
 	}
-	ui.Button(c, "Найти в локальной сети").Disabled(a.connecting || a.lan.pending).OnClick(a.discoverLAN)
+	ui.Button(c, tr("Найти в локальной сети", "Find on local network", "Жергілікті желіден іздеу")).Disabled(a.connecting || a.lan.pending).OnClick(a.discoverLAN)
 }

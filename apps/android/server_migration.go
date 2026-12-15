@@ -10,23 +10,29 @@ import (
 	"time"
 )
 
+var (
+	errMigrationNoConnection = errors.New("Сначала подключитесь к своей библиотеке")
+	errMigrationAddress      = errors.New("Укажите только новый HTTPS-адрес сервера")
+	errMigrationSameAddress  = errors.New("Этот адрес уже используется")
+	errMigrationMissingKey   = errors.New("В прежнем подключении отсутствует проверенный ключ сервера")
+	errMigrationOwnerProof   = errors.New("Новый адрес не подтвердил прежний ключ доступа владельца")
+	errMigrationProfile      = errors.New("Новый сервер не подтвердил ваш прежний профиль")
+)
+
 func prepareServerMigration(ctx context.Context, appCtx context.Context, client *http.Client, previous pairing, address string) (*readerSession, error) {
 	if previous.origin == nil || !validToken(previous.token) {
-		return nil, errors.New("Сначала подключитесь к своей библиотеке")
+		return nil, errMigrationNoConnection
 	}
 	address = strings.TrimSpace(address)
 	if !strings.Contains(address, "://") {
 		address = "https://" + address
 	}
 	target, err := parsePairing(address, "")
-	if err != nil {
-		return nil, err
-	}
-	if target.origin.Scheme != "https" || target.token != "" || target.pin != "" || target.invite != "" || target.book != "" {
-		return nil, errors.New("Укажите только новый HTTPS-адрес сервера")
+	if err != nil || target.origin.Scheme != "https" || target.token != "" || target.pin != "" || target.invite != "" || target.book != "" {
+		return nil, errMigrationAddress
 	}
 	if target.origin.String() == previous.origin.String() {
-		return nil, errors.New("Этот адрес уже используется")
+		return nil, errMigrationSameAddress
 	}
 
 	pair := previous
@@ -34,11 +40,11 @@ func prepareServerMigration(ctx context.Context, appCtx context.Context, client 
 	pair.cacheOrigin, pair.ownerHTTPCache = previous.storageOrigin(), false
 	if !validFingerprint(pair.pin) {
 		if previous.origin.Scheme != "http" || previous.accountID != "" || previous.device {
-			return nil, errors.New("В прежнем подключении отсутствует проверенный ключ сервера")
+			return nil, errMigrationMissingKey
 		}
 		pair.pin, err = verifyOwnerProof(ctx, client, pair.origin, pair.token)
 		if err != nil {
-			return nil, errors.New("Новый адрес не подтвердил прежний ключ доступа владельца")
+			return nil, errMigrationOwnerProof
 		}
 	}
 
@@ -79,7 +85,7 @@ func (s *readerSession) verifyMigrationProfile(ctx context.Context) error {
 	}
 	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&profile) != nil ||
 		profile.ID != id || profile.Device != s.pair.device {
-		return errors.New("Новый сервер не подтвердил ваш прежний профиль")
+		return errMigrationProfile
 	}
 	return nil
 }

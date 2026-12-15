@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -73,17 +74,22 @@ func (a *mobileApp) startDeviceInvitation(invitation pairing, confirm bool) {
 	if setup != nil {
 		setup.Update(func() {})
 	}
+	tr := nativeAndroidLanguage().tr
 	go func() {
 		defer cancel()
 		defer deferClose()
 		accepted := true
 		if confirmProfile {
-			message := "Подключиться к " + invitation.origin.Host + " с отдельным профилем этого устройства?"
+			message := fmt.Sprintf(tr("Подключиться к %s с отдельным профилем этого устройства?",
+				"Connect to %s with a separate profile for this device?", "Бұл құрылғының жеке профилімен %s серверіне қосылу керек пе?"), invitation.origin.Host)
 			if oldPair.origin != nil {
-				message += " Активное подключение сменится. Локальная библиотека и прогресс сохранятся."
+				message += " " + tr("Активное подключение сменится. Локальная библиотека и прогресс сохранятся.",
+					"The active connection will change. Your local library and reading progress will be kept.",
+					"Ағымдағы қосылым өзгереді. Жергілікті кітапхана мен оқу барысы сақталады.")
 			}
 			answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageQuestion,
-				Title: "Приглашение Foliowake", Message: message, Buttons: []string{"Подключить", "Отмена"},
+				Title: tr("Приглашение Foliowake", "Foliowake invitation", "Foliowake шақыруы"), Message: message,
+				Buttons:       []string{tr("Подключить", "Connect", "Қосу"), tr("Отмена", "Cancel", "Бас тарту")},
 				DefaultButton: 1, CancelButton: 1})
 			accepted = err == nil && answer.Button == 0 && ctx.Err() == nil
 		}
@@ -139,8 +145,10 @@ func (a *mobileApp) showDeviceInvitationError(setup *mygo.Window, err error) {
 		return
 	}
 	parent := a.library
+	language := nativeAndroidLanguage()
 	go func() {
 		_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageError,
-			Title: "Не удалось принять приглашение", Message: err.Error()})
+			Title:   language.tr("Не удалось принять приглашение", "Could not accept the invitation", "Шақыруды қабылдау мүмкін болмады"),
+			Message: language.connectionStatus(err.Error())})
 	}()
 }

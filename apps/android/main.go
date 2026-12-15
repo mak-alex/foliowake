@@ -32,6 +32,7 @@ type mobileApp struct {
 	recoveryWindow     *mygo.Window
 
 	mode             string
+	setupLanguage    androidLanguage
 	credentials      accountForm
 	needsCode        bool
 	showPassword     bool
@@ -127,10 +128,12 @@ func (a *mobileApp) startLibrary(dir string) {
 
 func (a *mobileApp) showStartupError(err error) {
 	log.Print(err)
+	tr := nativeAndroidLanguage().tr
 	mygo.NewWindow(mygo.WindowOptions{Title: "Foliowake", Content: ui.View(func(c *ui.Context) {
 		ui.Column(c).Padding(20).Gap(12).Children(func() {
-			ui.Text(c, "Не удалось открыть локальную библиотеку").Bold()
-			ui.Text(c, "Проверьте наличие свободного места и снова запустите приложение.")
+			ui.Text(c, tr("Не удалось открыть локальную библиотеку", "Could not open the local library", "Жергілікті кітапхананы ашу мүмкін болмады")).Bold()
+			ui.Text(c, tr("Проверьте наличие свободного места и снова запустите приложение.",
+				"Check the free space on this device, then restart the app.", "Құрылғыдағы бос орынды тексеріп, қолданбаны қайта іске қосыңыз."))
 		})
 	})})
 }
@@ -210,11 +213,13 @@ func (a *mobileApp) showConnection(account bool) {
 	if a.last.origin != nil {
 		a.address = a.last.origin.String()
 	}
-	title := "Сервер Foliowake"
+	a.setupLanguage = nativeAndroidLanguage()
+	tr := a.setupLanguage.tr
+	title := tr("Сервер Foliowake", "Foliowake server", "Foliowake сервері")
 	if account {
 		a.mode = "account"
 		a.address = accountSetupAddress(a.last.origin)
-		title = "Вход в Foliowake"
+		title = tr("Вход в Foliowake", "Sign in to Foliowake", "Foliowake жүйесіне кіру")
 	}
 	a.prefillLAN()
 	a.setup = mygo.NewWindow(mygo.WindowOptions{Title: title, Hidden: true, Content: ui.View(a.setupView)})
@@ -232,23 +237,25 @@ func (a *mobileApp) showConnection(account bool) {
 }
 
 func (a *mobileApp) setupView(c *ui.Context) {
+	language := a.setupLanguage
+	tr := language.tr
 	theme := c.Theme()
 	c.Root().Background(theme.Background)
 	deviceInvite := isDeviceInvitationAddress(strings.TrimSpace(a.address))
 	ui.Column(c).Fill().Children(func() {
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
-				instruction := "Запустите мобильный сервер в настройках Foliowake на компьютере. Подключите телефон к той же сети Wi-Fi."
+				instruction := tr("Запустите мобильный сервер в настройках Foliowake на компьютере. Подключите телефон к той же сети Wi-Fi.", "Start the mobile server in Foliowake on your computer and connect your phone to the same Wi-Fi.", "Компьютердегі Foliowake баптауларында мобильді серверді іске қосып, телефонды сол Wi-Fi желісіне қосыңыз.")
 				if a.mode == "device" {
-					instruction = "Выберите найденный сервер или введите адрес компьютера или NAS с портом. Телефон должен быть в той же домашней сети."
+					instruction = tr("Выберите найденный сервер или введите адрес компьютера или NAS с портом. Телефон должен быть в той же домашней сети.", "Choose a discovered server or enter the address and port of your computer or NAS. Connect your phone to the same network.", "Табылған серверді таңдаңыз немесе компьютердің не NAS құрылғысының мекенжайы мен портын енгізіңіз. Телефонды сол желіге қосыңыз.")
 				} else if a.mode == "account" {
-					instruction = "Введите никнейм или почту и пароль. При первом входе в домашней сети профиль создастся автоматически."
+					instruction = tr("Введите никнейм или почту и пароль. При первом входе в домашней сети профиль создастся автоматически.", "Enter your username or email and password. On your first sign-in from the home network, a profile is created automatically.", "Пайдаланушы атын немесе электрондық поштаны және құпиясөзді енгізіңіз. Үй желісінде алғаш кіргенде профиль автоматты түрде жасалады.")
 				}
 				ui.Text(c, instruction).TextColor(theme.TextMuted)
-				ui.PrimaryButton(c, "Сканировать QR-код").Disabled(a.connecting).OnClick(a.scanQR)
-				a.lanFields(c)
+				ui.PrimaryButton(c, tr("Сканировать QR-код", "Scan QR code", "QR кодын сканерлеу")).Disabled(a.connecting).OnClick(a.scanQR)
+				a.lanFields(c, tr)
 				ui.Divider(c)
-				addressLabel, example := "Адрес сервера или ссылка", "https://192.168.1.12:7411"
+				addressLabel, example := tr("Адрес сервера или ссылка", "Server address or link", "Сервер мекенжайы не сілтеме"), "https://192.168.1.12:7411"
 				if a.mode != "account" {
 					example = "192.168.1.12:7410"
 				}
@@ -264,14 +271,14 @@ func (a *mobileApp) setupView(c *ui.Context) {
 				if !deviceInvite {
 					ui.Row(c).Gap(8).Children(func() {
 						if a.mode != "device" {
-							ui.Button(c, "Как устройство").Disabled(a.connecting).OnClick(func() {
+							ui.Button(c, tr("Как устройство", "As a device", "Құрылғы ретінде")).Disabled(a.connecting).OnClick(func() {
 								a.changeLANMode("device")
 								a.resetAccountCode()
 								a.mode = "device"
 							})
 						}
 						if a.mode != "account" {
-							ui.Button(c, "Учётная запись").Disabled(a.connecting).OnClick(func() {
+							ui.Button(c, tr("Учётная запись", "Account", "Есептік жазба")).Disabled(a.connecting).OnClick(func() {
 								if a.last.origin != nil && a.address == a.last.origin.String() {
 									a.address = accountSetupAddress(a.last.origin)
 								}
@@ -281,7 +288,7 @@ func (a *mobileApp) setupView(c *ui.Context) {
 							})
 						}
 						if a.mode != "token" {
-							ui.Button(c, "По токену").Disabled(a.connecting).OnClick(func() {
+							ui.Button(c, tr("По токену", "Use token", "Токен арқылы")).Disabled(a.connecting).OnClick(func() {
 								if a.last.origin != nil && a.last.accountID == "" && a.address == accountSetupAddress(a.last.origin) {
 									a.address = a.last.origin.String()
 								}
@@ -292,63 +299,63 @@ func (a *mobileApp) setupView(c *ui.Context) {
 						}
 					})
 					if a.mode == "token" {
-						ui.Field(c, "Токен доступа", func() {
-							ui.TextInput(c, &a.token).FillWidth().Placeholder("Из настроек сервера").
+						ui.Field(c, tr("Токен доступа", "Access token", "Кіру токені"), func() {
+							ui.TextInput(c, &a.token).FillWidth().Placeholder(tr("Из настроек сервера", "From server settings", "Сервер баптауларынан")).
 								Disabled(a.connecting).Password().ReturnKey(ui.ReturnGo).OnSubmit(a.connect)
 						})
 					} else if a.mode == "account" {
-						a.accountFields(c)
+						a.accountFields(c, tr)
 					}
 				}
 				if a.linked.book != "" {
-					ui.Text(c, "После подключения откроется книга из QR-кода.").TextColor(theme.TextMuted)
+					ui.Text(c, tr("После подключения откроется книга из QR-кода.", "The book from the QR code will open after connecting.", "Қосылған соң QR кодтағы кітап ашылады.")).TextColor(theme.TextMuted)
 				}
 			})
 		})
 		ui.Divider(c)
 		ui.Column(c).FillWidth().Padding(12, 16).Gap(6).Children(func() {
-			label := "Подключиться"
+			label := tr("Подключиться", "Connect", "Қосылу")
 			if a.mode == "account" {
-				label = "Войти"
+				label = tr("Войти", "Sign in", "Кіру")
 				if a.credentials.Invite != "" {
-					label = "Создать учётную запись"
+					label = tr("Создать учётную запись", "Create account", "Есептік жазба жасау")
 				} else if strings.Contains(a.address, "invite=") {
-					label = "Открыть приглашение"
+					label = tr("Открыть приглашение", "Open invitation", "Шақыруды ашу")
 				}
 			}
 			if deviceInvite || a.mode == "device" {
-				label = "Подключить устройство"
+				label = tr("Подключить устройство", "Connect device", "Құрылғыны қосу")
 			}
 			if a.connecting {
-				label = "Подключаемся…"
+				label = tr("Подключаемся…", "Connecting…", "Қосылып жатыр…")
 			}
 			if a.message != "" {
-				ui.Text(c.Key("connection-status"), a.message).Role(ui.RoleStatus)
+				ui.Text(c.Key("connection-status"), language.connectionStatus(a.message)).Role(ui.RoleStatus)
 			}
 			ui.PrimaryButton(c, label).FillWidth().Disabled(a.connecting).OnClick(a.connect)
 		})
 	})
 }
 
-func (a *mobileApp) accountFields(c *ui.Context) {
+func (a *mobileApp) accountFields(c *ui.Context, tr func(string, string, string) string) {
 	if a.credentials.Invite != "" {
-		ui.Text(c, "Создание учётной записи по приглашению").Bold()
-		ui.Field(c, "Никнейм", func() {
+		ui.Text(c, tr("Создание учётной записи по приглашению", "Create an account from an invitation", "Шақыру арқылы есептік жазба жасау")).Bold()
+		ui.Field(c, tr("Никнейм", "Username", "Пайдаланушы аты"), func() {
 			ui.TextInput(c, &a.credentials.Nickname).FillWidth().Disabled(a.connecting).Capitalize(ui.CapitalizeNone).Autocorrect(false)
 		})
-		ui.Field(c, "Почта", func() {
+		ui.Field(c, tr("Почта", "Email", "Электрондық пошта"), func() {
 			ui.TextInput(c, &a.credentials.Email).FillWidth().Disabled(a.connecting).Keyboard(ui.KeyboardEmail).Capitalize(ui.CapitalizeNone).Autocorrect(false)
 		})
-		ui.Button(c, "Выбрать почту Google").Disabled(a.connecting).OnClick(a.chooseEmail)
-		ui.Button(c, "Сгенерировать пароль").Disabled(a.connecting).OnClick(func() { a.credentials.Password = accountPassword() })
+		ui.Button(c, tr("Выбрать почту Google", "Choose a Google email address", "Google поштасын таңдау")).Disabled(a.connecting).OnClick(a.chooseEmail)
+		ui.Button(c, tr("Сгенерировать пароль", "Generate password", "Құпиясөз жасау")).Disabled(a.connecting).OnClick(func() { a.credentials.Password = accountPassword() })
 	} else {
-		ui.Field(c, "Никнейм или почта", func() {
-			ui.TextInput(c, &a.credentials.Login).FillWidth().Placeholder("Ваш никнейм или адрес почты").
+		ui.Field(c, tr("Никнейм или почта", "Username or email", "Пайдаланушы аты не пошта"), func() {
+			ui.TextInput(c, &a.credentials.Login).FillWidth().Placeholder(tr("Ваш никнейм или адрес почты", "Your username or email address", "Пайдаланушы атыңыз немесе пошта мекенжайыңыз")).
 				Disabled(a.connecting).Capitalize(ui.CapitalizeNone).Autocorrect(false).ReturnKey(ui.ReturnNext).OnChange(a.resetAccountCode)
 		})
 	}
-	ui.Field(c, "Пароль", func() {
-		password := ui.TextInput(c, &a.credentials.Password).FillWidth().Placeholder("Пароль учётной записи").
+	ui.Field(c, tr("Пароль", "Password", "Құпиясөз"), func() {
+		password := ui.TextInput(c, &a.credentials.Password).FillWidth().Placeholder(tr("Пароль учётной записи", "Account password", "Есептік жазба құпиясөзі")).
 			Disabled(a.connecting).OnChange(a.resetAccountCode)
 		if a.needsCode {
 			password.ReturnKey(ui.ReturnNext)
@@ -360,15 +367,15 @@ func (a *mobileApp) accountFields(c *ui.Context) {
 		}
 	})
 	if a.credentials.Invite != "" {
-		label := "Показать пароль"
+		label := tr("Показать пароль", "Show password", "Құпиясөзді көрсету")
 		if a.showPassword {
-			label = "Скрыть пароль"
+			label = tr("Скрыть пароль", "Hide password", "Құпиясөзді жасыру")
 		}
 		ui.Button(c, label).Disabled(a.connecting).OnClick(func() { a.showPassword = !a.showPassword })
 	}
 	if a.needsCode {
-		ui.Field(c, "Одноразовый код", func() {
-			ui.TextInput(c, &a.credentials.Code).FillWidth().Placeholder("6 цифр из приложения-аутентификатора").
+		ui.Field(c, tr("Одноразовый код", "One-time code", "Бір реттік код"), func() {
+			ui.TextInput(c, &a.credentials.Code).FillWidth().Placeholder(tr("6 цифр из приложения-аутентификатора", "6 digits from your authenticator app", "Аутентификатор қолданбасындағы 6 цифр")).
 				Disabled(a.connecting).Keyboard(ui.KeyboardNumber).ReturnKey(ui.ReturnGo).OnSubmit(a.connect)
 		})
 	}
@@ -583,6 +590,11 @@ func (a *mobileApp) disconnect() {
 	}()
 }
 
+const (
+	switchLibraryOpenFailed   = "Не удалось открыть локальную библиотеку. Проверьте свободное место на устройстве."
+	switchLibraryChangeFailed = "Не удалось переключить библиотеку. Проверьте свободное место на устройстве."
+)
+
 func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSession) {
 	// Чтение на устройстве и синхронизация используют одни файлы состояния.
 	previous.close()
@@ -600,7 +612,7 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 		a.connecting, a.switching = false, false
 		if recoverErr != nil {
 			log.Print(recoverErr)
-			a.message = "Не удалось открыть локальную библиотеку. Проверьте свободное место на устройстве."
+			a.message = switchLibraryOpenFailed
 			if setup != nil && a.setup == setup {
 				setup.Update(func() {})
 			} else {
@@ -609,7 +621,7 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 			return
 		}
 		if loadErr := a.loadLibrary(session, pair); loadErr != nil || err != nil {
-			a.message = "Не удалось переключить библиотеку. Проверьте свободное место на устройстве."
+			a.message = switchLibraryChangeFailed
 			if setup != nil && a.setup == setup {
 				setup.Update(func() {})
 			} else {
