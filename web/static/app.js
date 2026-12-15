@@ -215,7 +215,7 @@ const option = (value, label, current) =>
   `<option value="${esc(value)}" ${String(value) === String(current) ? "selected" : ""}>${esc(label)}</option>`;
 const isPlainText = (book) => ["txt", "text"].includes(book?.format);
 const textEncodingButton = (book, compact = false) => !S.mobileAccess && isPlainText(book)
-  ? (compact ? ib : btn)("text-encoding", tr("Кодировка TXT", "TXT encoding"), "file", "small", `data-id="${esc(book.id)}"`)
+  ? (compact ? ib : btn)("text-encoding", tr("Кодировка TXT", "TXT encoding", "TXT кодтауы"), "file", "small", `data-id="${esc(book.id)}"`)
   : "";
 const stateLabel = (s) =>
   ({
@@ -866,7 +866,7 @@ function showModal(
   subtitle,
   body,
   submit,
-  submitText = tr("Сохранить", "Save"),
+  submitText = tr("Сохранить", "Save", "Сақтау"),
   options = {},
 ) {
   closeMenu();
@@ -877,7 +877,7 @@ function showModal(
   const confirm = options.confirmLink
     ? `<a class="btn primary" href="${esc(options.confirmLink)}">${esc(submitText)}</a>`
     : submit ? `<button class="btn primary" type="submit">${esc(submitText)}</button>` : "";
-  layer.innerHTML = `<div class="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal ${options.wide ? "wide" : ""} ${esc(options.className || "")}"><header class="modal-header"><div><h2 id="modal-title">${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>${ib("modal-close", tr("Закрыть", "Close"), "close")}</header><form id="modal-form" novalidate><div class="modal-body">${body}<div id="modal-error" class="error-box" hidden></div></div><footer class="modal-footer">${options.hint ? `<span class="modal-hint">${esc(options.hint)}</span>` : ""}${btn("modal-close", options.cancelText || tr("Отмена", "Cancel"), "", "ghost")}${confirm}</footer></form></section></div>`;
+  layer.innerHTML = `<div class="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="modal-title" class="modal ${options.wide ? "wide" : ""} ${esc(options.className || "")}"><header class="modal-header"><div><h2 id="modal-title">${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>${ib("modal-close", tr("Закрыть", "Close", "Жабу"), "close")}</header><form id="modal-form" novalidate><div class="modal-body">${body}<div id="modal-error" class="error-box" hidden></div></div><footer class="modal-footer">${options.hint ? `<span class="modal-hint">${esc(options.hint)}</span>` : ""}${btn("modal-close", options.cancelText || tr("Отмена", "Cancel", "Бас тарту"), "", "ghost")}${confirm}</footer></form></section></div>`;
   const form = document.getElementById("modal-form");
   form.style.display = "contents";
   form.addEventListener("submit", async (e) => {
@@ -2305,7 +2305,7 @@ function inspectorHTML() {
     )
     .join(
       "",
-    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading") : tr("Начать чтение", "Start reading"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
+    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру") : tr("Начать чтение", "Start reading", "Оқуды бастау"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
       ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
@@ -3263,7 +3263,7 @@ function androidHomeBooksHTML(key) {
 
 function homeSectionHTML(key) {
   const labels = {
-    reading: tr("Продолжить чтение", "Continue reading"),
+    reading: tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру"),
     recent: tr("Последние поступления", "Recent arrivals"),
     collections: tr("Закреплённые коллекции", "Pinned shelves"),
   };
@@ -3929,7 +3929,7 @@ function settingField(f, draft) {
     control = `<select ${attrs} aria-label="${esc(f.label)}">${readerWeights.map(([weight, label]) => option(weight, label, value ?? 0)).join("")}</select>`;
   } else if (f.options?.length) {
     const labels = f.path === "library.start_screen" ? {
-      library: tr("Библиотека", "Library", "Кітапхана"), home: tr("Главная", "Home", "Басты бет"), continue: tr("Продолжить чтение", "Continue reading"),
+      library: tr("Библиотека", "Library", "Кітапхана"), home: tr("Главная", "Home", "Басты бет"), continue: tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру"),
     } : Object.fromEntries(Object.entries(readerChoices[f.path] || {}).map(([v, label]) => [v, tr(...label)]));
     control = `<select ${attrs} aria-label="${esc(f.label)}">${f.options.map((o) => (typeof o === "object" ? option(o.value, o.label || o.value, value) : option(o, labels[o] || o, value))).join("")}</select>`;
   } else if (type === "boolean" || type === "bool") {
@@ -6320,7 +6320,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
     book: S.books.find((b) => b.id === id) ||
       (S.selected?.id === id && S.selected) || {
         id,
-        metadata: { title: tr("Открываем книгу…", "Opening book…") },
+        metadata: { title: tr("Открываем книгу…", "Opening book…", "Кітап ашылуда…") },
       },
     opening: true,
     error: "",
@@ -6391,7 +6391,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       if (fixed && startPage <= session.pages) {
         Object.assign(pos, { chapter: startPage - 1, block: 0, offset: 0, page: startPage, fraction: startPage / session.pages, quote: "" });
       } else {
-        toast(tr("Страница по ссылке недоступна", "Linked page is unavailable"), "error");
+        toast(tr("Страница по ссылке недоступна", "Linked page is unavailable", "Сілтемедегі бет қолжетімсіз"), "error");
       }
     }
     Object.assign(opening, {
@@ -7221,21 +7221,21 @@ function readerRTL(r) {
 
 function readerFrameHTML(fixed, companion) {
   const frame = (id, title) => '<iframe id="' + id + '" class="book-frame" sandbox="allow-same-origin allow-scripts" title="' + esc(title) + '"></iframe>';
-  const page = tr("Страница книги", "Book page");
-  const main = frame("book-frame", fixed ? page : tr("Текст книги", "Book text"));
+  const page = tr("Страница книги", "Book page", "Кітап беті");
+  const main = frame("book-frame", fixed ? page : tr("Текст книги", "Book text", "Кітап мәтіні"));
   if (!fixed) return main;
   const other = companion ? '<div class="fixed-reader-sheet" hidden>' +
-    frame("book-spread-frame", tr("Соседняя страница книги", "Facing book page")) + '</div>' : "";
+    frame("book-spread-frame", tr("Соседняя страница книги", "Facing book page", "Кітаптың көршілес беті")) + '</div>' : "";
   return '<div class="fixed-reader-viewport"><div class="fixed-reader-strip"><div class="fixed-reader-sheet">' + main + '</div>' + other + '</div></div>';
 }
 function readerHTML() {
   const r = S.reader;
   if (!r)
-    return `<section class="page">${noData("read", tr("Найдите свою следующую историю", "Find your next story"), S.lanReader ? tr("Откройте книгу. Позиция чтения сохранится в этом браузере.", "Open a book. Your reading position will be saved in this browser.") : tr("Откройте книгу из библиотеки. Прогресс, заметки и настройки чтения будут сохранены.", "Open a book from your library. Your position, notes, and reading preferences will be saved."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</section>`;
+    return `<section class="page">${noData("read", tr("Найдите свою следующую историю", "Find your next story", "Келесі оқитын кітабыңызды табыңыз"), S.lanReader ? tr("Откройте книгу. Позиция чтения сохранится в этом браузере.", "Open a book. Your reading position will be saved in this browser.", "Кітапты ашыңыз. Оқу орны осы браузерде сақталады.") : tr("Откройте книгу из библиотеки. Прогресс, заметки и настройки чтения будут сохранены.", "Open a book from your library. Your position, notes, and reading preferences will be saved.", "Кітапханадан кітап ашыңыз. Оқу барысы, жазбалар мен баптаулар сақталады."), btn("navigate", tr("Выбрать книгу", "Choose a book", "Кітап таңдау"), "book", "primary", 'data-view="library"'))}</section>`;
   if (r.opening)
-    return `<section class="page">${noData("read", tr("Готовим книгу к чтению", "Preparing your book"), bookTitle(r.book), '<span class="spinner"></span>' + btn("cancel-open", tr("Отменить", "Cancel"), "close"))}</section>`;
+    return `<section class="page">${noData("read", tr("Готовим книгу к чтению", "Preparing your book", "Кітап оқуға дайындалуда"), bookTitle(r.book), '<span class="spinner"></span>' + btn("cancel-open", tr("Отменить", "Cancel", "Бас тарту"), "close"))}</section>`;
   if (r.error)
-    return `<section class="page">${noData("warning", tr("Не удалось открыть книгу", "Could not open this book"), r.error, btn("open-book", tr("Повторить", "Retry"), "refresh", "primary", `data-id="${esc(r.book.id)}"`) + textEncodingButton(r.book) + btn("navigate", tr("В библиотеку", "Back to library"), "left", "", 'data-view="library"'))}</section>`;
+    return `<section class="page">${noData("warning", tr("Не удалось открыть книгу", "Could not open this book", "Кітапты ашу мүмкін болмады"), r.error, btn("open-book", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary", `data-id="${esc(r.book.id)}"`) + textEncodingButton(r.book) + btn("navigate", tr("В библиотеку", "Back to library", "Кітапханаға оралу"), "left", "", 'data-view="library"'))}</section>`;
   if (r.mode === "audio") return audiobookHTML(r);
   const session = r.session,
     pdf = r.mode === "pdf",
@@ -7243,51 +7243,51 @@ function readerHTML() {
     text = readerTextAvailable(session),
     searchable = readerSearchAvailable(r);
   const ocr = canRequestReaderOCR(r) && r.ocr?.languages.length
-    ? btn("reader-ocr", tr("Распознать скан", "Recognize scanned pages"), "file", "small ghost", 'aria-controls="reader-aside"')
+    ? btn("reader-ocr", tr("Распознать скан", "Recognize scanned pages", "Скандағы мәтінді тану"), "file", "small ghost", 'aria-controls="reader-aside"')
     : "";
   const chapterTitle =
     r.chapterData?.title ||
     session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title ||
     "";
   const review = r.annotationReview
-    ? `<div class="reader-anchor-review info-box"><span role="status"><strong>${esc(tr("Нужно проверить место", "Location needs review"))}</strong>${r.annotationReview.title ? ` · ${esc(r.annotationReview.title)}` : ""}</span>${btn("reattach-annotation", tr("Привязать к текущему месту", "Attach here"), "bookmark", "small outline")}${ib("dismiss-annotation-review", tr("Закрыть подсказку о привязке", "Dismiss location reminder"), "close")}</div>`
+    ? `<div class="reader-anchor-review info-box"><span role="status"><strong>${esc(tr("Нужно проверить место", "Location needs review", "Мәтіндегі орынды тексеру қажет"))}</strong>${r.annotationReview.title ? ` · ${esc(r.annotationReview.title)}` : ""}</span>${btn("reattach-annotation", tr("Привязать к текущему месту", "Attach here", "Осы орынға байланыстыру"), "bookmark", "small outline")}${ib("dismiss-annotation-review", tr("Закрыть подсказку о привязке", "Dismiss location reminder", "Орын туралы ескертуді жабу"), "close")}</div>`
     : "";
   const mobile = mobileReader();
-  const enterFocus = ib("reader-focus", mobile ? tr("Только книга", "Book only") : shortcutsEnabled() ? tr("Режим погружения · F11", "Focus mode · F11") : tr("Режим погружения", "Focus mode"), "fullscreen", `reader-focus-toggle ${r.focus ? "active" : ""}`, `aria-pressed="${!!r.focus}"`);
-  const exitFocus = mobile ? ib("reader-focus", tr("Показать интерфейс", "Show controls"), "fullscreen", "reader-exit-focus") + `<span class="reader-focus-hint" aria-hidden="true">${esc(tr("Коснитесь страницы, чтобы вернуть интерфейс", "Tap the page to show controls"))}</span>` : "";
-  const back = ib("navigate", tr("Вернуться в библиотеку", "Back to library"), "left", "", 'data-view="library"');
+  const enterFocus = ib("reader-focus", mobile ? tr("Только книга", "Book only", "Тек кітап") : shortcutsEnabled() ? tr("Режим погружения · F11", "Focus mode · F11", "Оқуға зейін қою режимі · F11") : tr("Режим погружения", "Focus mode", "Оқуға зейін қою режимі"), "fullscreen", `reader-focus-toggle ${r.focus ? "active" : ""}`, `aria-pressed="${!!r.focus}"`);
+  const exitFocus = mobile ? ib("reader-focus", tr("Показать интерфейс", "Show controls", "Басқару элементтерін көрсету"), "fullscreen", "reader-exit-focus") + `<span class="reader-focus-hint" aria-hidden="true">${esc(tr("Коснитесь страницы, чтобы вернуть интерфейс", "Tap the page to show controls", "Басқару элементтерін көрсету үшін бетті түртіңіз"))}</span>` : "";
+  const back = ib("navigate", tr("Вернуться в библиотеку", "Back to library", "Кітапханаға оралу"), "left", "", 'data-view="library"');
   const title = esc(bookTitle(r.book));
-  const searchLabel = tr("Поиск в книге", "Search in this book");
+  const searchLabel = tr("Поиск в книге", "Search in this book", "Кітаптан іздеу");
   const warnings = session.warnings || [];
   const djvuTextWarning = pdf && r.book.format === "djvu" && !searchable ? warnings[0] : "";
   const textNotice = djvuTextWarning ? `<span class="reader-text-notice muted">${esc(djvuTextWarning)}</span>` : "";
-  const searchBox = searchable || serverVisible() ? `<div class="searchbox">${icon("search")}<input id="reader-search" type="search" value="${esc(r.searchQuery)}" placeholder="${esc(searchable ? searchLabel : tr("Текстовый слой недоступен", "Text layer unavailable"))}" aria-label="${esc(searchLabel)}" ${searchable ? "" : "disabled"}><kbd class="keyhint">⌘ F</kbd></div>` : "";
-  const searchToggleLabel = r.searchOpen ? tr("Скрыть поиск в книге", "Hide search in book") : tr("Открыть поиск в книге", "Open search in book");
+  const searchBox = searchable || serverVisible() ? `<div class="searchbox">${icon("search")}<input id="reader-search" type="search" value="${esc(r.searchQuery)}" placeholder="${esc(searchable ? searchLabel : tr("Текстовый слой недоступен", "Text layer unavailable", "Мәтін қабаты қолжетімсіз"))}" aria-label="${esc(searchLabel)}" ${searchable ? "" : "disabled"}><kbd class="keyhint">⌘ F</kbd></div>` : "";
+  const searchToggleLabel = r.searchOpen ? tr("Скрыть поиск в книге", "Hide search in book", "Кітаптан іздеуді жасыру") : tr("Открыть поиск в книге", "Open search in book", "Кітаптан іздеуді ашу");
   const searchToggleAttrs = `aria-expanded="${!!r.searchOpen}" aria-controls="reader-search"`;
   const searchToggle = searchable ? ib("reader-search-toggle", searchToggleLabel, "search", "reader-mobile-search", searchToggleAttrs) : "";
-  const tocLabel = tr("Оглавление", "Contents");
+  const tocLabel = tr("Оглавление", "Contents", "Мазмұны");
   const toc = ib("reader-toc", tocLabel, "sidebar", "", 'aria-controls="reader-toc"');
-  const annotationsLabel = tr("Закладки и заметки", "Bookmarks & notes");
+  const annotationsLabel = tr("Закладки и заметки", "Bookmarks & notes", "Бетбелгілер мен жазбалар");
   const annotations = S.lanReader ? "" : ib("reader-aside", annotationsLabel, "notes", "", 'aria-controls="reader-aside"');
-  const zoom = pdf || fixed ? `${ib("pdf-zoom-out", tr("Уменьшить", "Zoom out"), "minus")}<span id="pdf-zoom-value">${r.zoom}%</span>${ib("pdf-zoom-in", tr("Увеличить", "Zoom in"), "plus")}` : "";
-  const mode = (classes = "") => r.comicMode ? comicModeSelect(r, classes) : hasCapability(session, "fixed_layout") && hasCapability(session, "page_rendering") ? `<div class="segmented ${classes}"><button data-action="reader-mode" data-mode="pdf" class="${pdf ? "active" : ""}" ${!hasCapability(session, "page_rendering") ? "disabled" : ""}>${icon("image")}<span>${esc(tr("Страница", "Page"))}</span></button><button data-action="reader-mode" data-mode="text" class="${!pdf ? "active" : ""}" ${!text ? "disabled" : ""}>${icon("file")}<span>${esc(tr("Текст", "Text"))}</span></button></div>` : "";
+  const zoom = pdf || fixed ? `${ib("pdf-zoom-out", tr("Уменьшить", "Zoom out", "Кішірейту"), "minus")}<span id="pdf-zoom-value">${r.zoom}%</span>${ib("pdf-zoom-in", tr("Увеличить", "Zoom in", "Үлкейту"), "plus")}` : "";
+  const mode = (classes = "") => r.comicMode ? comicModeSelect(r, classes) : hasCapability(session, "fixed_layout") && hasCapability(session, "page_rendering") ? `<div class="segmented ${classes}"><button data-action="reader-mode" data-mode="pdf" class="${pdf ? "active" : ""}" ${!hasCapability(session, "page_rendering") ? "disabled" : ""}>${icon("image")}<span>${esc(tr("Страница", "Page", "Бет"))}</span></button><button data-action="reader-mode" data-mode="text" class="${!pdf ? "active" : ""}" ${!text ? "disabled" : ""}>${icon("file")}<span>${esc(tr("Текст", "Text", "Мәтін"))}</span></button></div>` : "";
   const narration = narrationEntry(r);
-  const toolsLabel = esc(tr("Инструменты чтения", "Reading tools"));
-  const regionLabel = tr("Отметить область PDF", "Mark PDF area");
+  const toolsLabel = esc(tr("Инструменты чтения", "Reading tools", "Оқу құралдары"));
+  const regionLabel = tr("Отметить область PDF", "Mark PDF area", "PDF аймағын белгілеу");
   const regionButton = (compact = false) => pdf && r.book.format === "pdf" && !S.lanReader
     ? (compact ? btn : ib)("pdf-region-select", regionLabel, "region", r.selectPDFRegion ? "active" : "ghost", `aria-pressed="${!!r.selectPDFRegion}"`)
     : "";
-  const inkToggle = r.session.pdf_ink ? btn("pdf-ink", tr("Рисовать пером", "Draw with pen"), "edit", r.drawPDFInk ? "active" : "ghost", `aria-pressed="${!!r.drawPDFInk}"`) : "";
+  const inkToggle = r.session.pdf_ink ? btn("pdf-ink", tr("Рисовать пером", "Draw with pen", "Қаламмен сызу"), "edit", r.drawPDFInk ? "active" : "ghost", `aria-pressed="${!!r.drawPDFInk}"`) : "";
   const mobileToolbar = mobile ? `<div class="reader-heading reader-toolbar reader-mobile-toolbar ${r.searchOpen ? "search-open" : ""} ${textNotice ? "has-text-notice" : ""}">
     ${back}<strong class="truncate" title="${title}">${title}</strong><div id="reader-listen-entry">${narration.play}</div>${enterFocus}
     <details class="reader-tools"><summary class="icon-btn" aria-label="${toolsLabel}" title="${toolsLabel}">${icon("more")}</summary>
       <div class="panel reader-tools-panel">
-        ${btn("reader-toc", pdf && !session.toc?.length ? tr("Страницы", "Pages") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
+        ${btn("reader-toc", pdf && !session.toc?.length ? tr("Страницы", "Pages", "Беттер") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
         ${searchable ? btn("reader-search-toggle", searchToggleLabel, "search", "ghost", searchToggleAttrs) : ""}
         ${ocr}
-        ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}${regionButton(true)}${inkToggle}` : fixed ? `<div class="reader-mobile-zoom">${zoom}</div>` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
+        ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page", "Бетті бұру"), "rotate", "ghost")}${regionButton(true)}${inkToggle}` : fixed ? `<div class="reader-mobile-zoom">${zoom}</div>` : btn("typography", tr("Настройки чтения", "Reading settings", "Оқу баптаулары"), "", "ghost")}
         ${mode()}${textEncodingButton(r.book)}
-        ${btn("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "ghost")}
+        ${btn("reader-bookmark", tr("Поставить закладку", "Add bookmark", "Бетбелгі қою"), "bookmark", "ghost")}
         ${S.lanReader ? "" : btn("reader-aside", annotationsLabel, "notes", "ghost", 'aria-controls="reader-aside"')}
         <div id="reader-mobile-narration">${narration.options}</div>
       </div>
@@ -7296,24 +7296,24 @@ function readerHTML() {
   </div>` : "";
   const rtl = readerRTL(r);
   const turn = (next, disabled = "") => ib(next ? "reader-next" : "reader-prev",
-    next ? tr("Следующая", "Next") : tr("Предыдущая", "Previous"), next === rtl ? "left" : "right", "", disabled);
+    next ? tr("Следующая", "Next", "Келесі") : tr("Предыдущая", "Previous", "Алдыңғы"), next === rtl ? "left" : "right", "", disabled);
   const previousDisabled = pdf ? r.page === 1 : (!!fixed || S.config.reader.flow !== "pages") && nextTextChapter(r, -1) < 0;
   const nextDisabled = pdf ? r.page + (r.spread && !continuousPages(r) ? 1 : 0) >= session.pages : (!!fixed || S.config.reader.flow !== "pages") && nextTextChapter(r, 1) >= session.chapter_count;
   const firstTurn = turn(rtl, (rtl ? nextDisabled : previousDisabled) ? "disabled" : "");
   const lastTurn = turn(!rtl, (rtl ? previousDisabled : nextDisabled) ? "disabled" : "");
-  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${textNotice || searchBox}${searchToggle}${ocr}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "reader-wide")}${regionButton()}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : fixed ? zoom : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
+  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark", "Бетбелгі қою"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${textNotice || searchBox}${searchToggle}${ocr}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page", "Бетті бұру"), "rotate", "reader-wide")}${regionButton()}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread", "Қос бет"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : fixed ? zoom : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings", "Оқу баптаулары"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark", "Бетбелгі қою"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
   const inkControls = pdf && r.drawPDFInk ? `<div class="info-box pdf-ink-tools">
-    <span role="status">${esc(r.erasePDFInk ? tr("Коснитесь штриха пером, чтобы удалить его.", "Tap a stroke with your pen to delete it.") : tr("Пишите пером по странице.", "Write on the page with your pen."))}</span>
-    ${btn("pdf-ink-undo", tr("Отменить штрих", "Undo stroke"), "undo", "small ghost", lastPDFInk(r) && !r.inkSaving ? "" : "disabled")}
-    ${btn("pdf-ink-erase", tr("Стереть штрих", "Erase stroke"), "trash", r.erasePDFInk ? "small active" : "small ghost", `aria-pressed="${!!r.erasePDFInk}"`)}
-    ${btn("pdf-ink", tr("Готово", "Done"), "close", "small ghost")}
+    <span role="status">${esc(r.erasePDFInk ? tr("Коснитесь штриха пером, чтобы удалить его.", "Tap a stroke with your pen to delete it.", "Сызықты өшіру үшін оны қаламмен түртіңіз.") : tr("Пишите пером по странице.", "Write on the page with your pen.", "Бетке қаламмен жазыңыз."))}</span>
+    ${btn("pdf-ink-undo", tr("Отменить штрих", "Undo stroke", "Соңғы сызықты қайтару"), "undo", "small ghost", lastPDFInk(r) && !r.inkSaving ? "" : "disabled")}
+    ${btn("pdf-ink-erase", tr("Стереть штрих", "Erase stroke", "Сызықты өшіру"), "trash", r.erasePDFInk ? "small active" : "small ghost", `aria-pressed="${!!r.erasePDFInk}"`)}
+    ${btn("pdf-ink", tr("Готово", "Done", "Дайын"), "close", "small ghost")}
   </div>` : "";
-  return `<section class="reader-shell ${pdf ? "pdf-reader" : ""} ${mobile ? "touch-reader" : ""}">${mobileToolbar}${desktopToolbar}${review}${inkControls}${r.selectPDFRegion ? `<div class="info-box" role="status" id="pdf-region-help">${esc(tr("Выделите область на странице. Стрелки перемещают рамку, Shift со стрелками меняет размер, Enter открывает заметку.", "Drag to mark an area. Arrow keys move it, Shift + arrows resize it, and Enter opens the note."))}${btn("pdf-region-select", tr("Отменить", "Cancel"), "close", "small ghost")}</div>` : ""}<div class="reader-body ${!r.focus && r.compactPanel ? "compact-panel-open" : ""}">${r.toc || r.compactPanel === "toc" ? readerToc() : ""}<div class="reading-surface">${pdf ? pdfHTML() : r.chapterLoading ? `<div class="reader-fail"><span class="spinner"></span></div>` : r.chapterError ? `<div class="reader-fail">${noData("warning", tr("Глава недоступна", "Chapter unavailable"), r.chapterError, btn("reload-chapter", tr("Повторить", "Retry"), "refresh", "primary"))}</div>` : !text ? noData("file", tr("В этой книге нет текстового слоя", "No text layer in this book"), tr("Графическое представление доступно, если настроен обработчик PDF. Поиск и выделение требуют текста.", "Use page rendering when a PDF renderer is configured. Search and text selection require a text layer."), hasCapability(session, "page_rendering") ? btn("reader-mode", tr("Показать страницы", "Show pages"), "image", "primary", 'data-mode="pdf"') : "") : readerFrameHTML(fixed, r.spreadChapter)}</div>${r.aside || r.compactPanel === "aside" ? readerAside(djvuTextWarning ? warnings.slice(1) : warnings) : ""}</div><footer class="reader-footer">${turn(rtl)}<div class="reader-location"><span class="position">${esc(readerPositionLabel(r))}</span>${!pdf && !fixed && S.config.reader.flow === "pages" ? '<span id="reader-screen-pages"></span>' : ""}</div><input type="range" id="reader-progress" min="0" max="1000" value="${Math.round((r.position?.fraction || 0) * 1000)}" aria-label="${esc(tr("Позиция чтения", "Reading position"))}">${pdf ? `<input type="number" id="pdf-page" class="pdf-page-number" min="1" max="${session.pages}" value="${r.page}" aria-label="${esc(tr("Номер страницы", "Page number"))}">` : ""}<span id="reader-save-state" class="save-state">${esc(r.saveState || tr("Сохраняется автоматически", "Saves automatically"))}</span>${turn(!rtl)}</footer>${exitFocus}</section>`;
+  return `<section class="reader-shell ${pdf ? "pdf-reader" : ""} ${mobile ? "touch-reader" : ""}">${mobileToolbar}${desktopToolbar}${review}${inkControls}${r.selectPDFRegion ? `<div class="info-box" role="status" id="pdf-region-help">${esc(tr("Выделите область на странице. Стрелки перемещают рамку, Shift со стрелками меняет размер, Enter открывает заметку.", "Drag to mark an area. Arrow keys move it, Shift + arrows resize it, and Enter opens the note.", "Беттегі аймақты белгілеңіз. Көрсеткі пернелері жақтауды жылжытады, Shift пен көрсеткілер оның өлшемін өзгертеді, Enter жазбаны ашады."))}${btn("pdf-region-select", tr("Отменить", "Cancel", "Бас тарту"), "close", "small ghost")}</div>` : ""}<div class="reader-body ${!r.focus && r.compactPanel ? "compact-panel-open" : ""}">${r.toc || r.compactPanel === "toc" ? readerToc() : ""}<div class="reading-surface">${pdf ? pdfHTML() : r.chapterLoading ? `<div class="reader-fail"><span class="spinner"></span></div>` : r.chapterError ? `<div class="reader-fail">${noData("warning", tr("Глава недоступна", "Chapter unavailable", "Тарау қолжетімсіз"), r.chapterError, btn("reload-chapter", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"))}</div>` : !text ? noData("file", tr("В этой книге нет текстового слоя", "No text layer in this book", "Бұл кітапта мәтін қабаты жоқ"), tr("Графическое представление доступно, если настроен обработчик PDF. Поиск и выделение требуют текста.", "Use page rendering when a PDF renderer is configured. Search and text selection require a text layer.", "PDF өңдегіші бапталса, бет кескіндерін көруге болады. Іздеу мен ерекшелеу үшін мәтін қабаты қажет."), hasCapability(session, "page_rendering") ? btn("reader-mode", tr("Показать страницы", "Show pages", "Беттерді көрсету"), "image", "primary", 'data-mode="pdf"') : "") : readerFrameHTML(fixed, r.spreadChapter)}</div>${r.aside || r.compactPanel === "aside" ? readerAside(djvuTextWarning ? warnings.slice(1) : warnings) : ""}</div><footer class="reader-footer">${turn(rtl)}<div class="reader-location"><span class="position">${esc(readerPositionLabel(r))}</span>${!pdf && !fixed && S.config.reader.flow === "pages" ? '<span id="reader-screen-pages"></span>' : ""}</div><input type="range" id="reader-progress" min="0" max="1000" value="${Math.round((r.position?.fraction || 0) * 1000)}" aria-label="${esc(tr("Позиция чтения", "Reading position", "Оқу орны"))}">${pdf ? `<input type="number" id="pdf-page" class="pdf-page-number" min="1" max="${session.pages}" value="${r.page}" aria-label="${esc(tr("Номер страницы", "Page number", "Бет нөмірі"))}">` : ""}<span id="reader-save-state" class="save-state">${esc(r.saveState || tr("Сохраняется автоматически", "Saves automatically", "Автоматты түрде сақталады"))}</span>${turn(!rtl)}</footer>${exitFocus}</section>`;
 }
 function readerToc() {
   const r = S.reader;
   const toc = r.session.toc || [];
-  const title = r.mode === "pdf" && !toc.length ? tr("Страницы", "Pages") : tr("Оглавление", "Contents");
+  const title = r.mode === "pdf" && !toc.length ? tr("Страницы", "Pages", "Беттер") : tr("Оглавление", "Contents", "Мазмұны");
   const itemIndent = (entry, max) => `padding-inline-start:${10 + clamp(entry.level || 0, 0, max) * 12}px`;
   const heading = (entry) => `<div class="toc-item toc-group" style="${itemIndent(entry, 6)}">${esc(entry.title)}</div>`;
   let content;
@@ -7334,7 +7334,7 @@ function readerToc() {
     )
       .map(
         (page) =>
-          `<button class="${page === r.page ? "active" : ""}" data-action="pdf-goto" data-page="${page}"><img src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=72`)}" alt="${esc(tr("Страница", "Page"))} ${page}" loading="lazy"><span>${page}</span></button>`,
+          `<button class="${page === r.page ? "active" : ""}" data-action="pdf-goto" data-page="${page}"><img src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=72`)}" alt="${esc(tr("Страница", "Page", "Бет"))} ${page}" loading="lazy"><span>${page}</span></button>`,
       )
       .join("")}</div>`;
   } else {
@@ -7342,12 +7342,12 @@ function readerToc() {
       ? toc
           .map(
             (t) => t.group ? heading(t) :
-              `<button class="toc-item ${t.chapter === r.chapter ? "active" : ""}" data-action="reader-goto" data-chapter="${t.chapter}" data-anchor="${esc(t.anchor || "")}" style="${itemIndent(t, 4)}">${esc(t.title || `${tr("Глава", "Chapter")} ${t.chapter + 1}`)}</button>`,
+              `<button class="toc-item ${t.chapter === r.chapter ? "active" : ""}" data-action="reader-goto" data-chapter="${t.chapter}" data-anchor="${esc(t.anchor || "")}" style="${itemIndent(t, 4)}">${esc(t.title || `${tr("Глава", "Chapter", "Тарау")} ${t.chapter + 1}`)}</button>`,
           )
           .join("")
-      : `<p class="muted" style="padding:12px;font-size:12px">${esc(tr("Оглавление не задано.", "No table of contents."))}</p>`;
+      : `<p class="muted" style="padding:12px;font-size:12px">${esc(tr("Оглавление не задано.", "No table of contents.", "Мазмұны көрсетілмеген."))}</p>`;
   }
-  return `<aside id="reader-toc" class="reader-toc ${r.toc ? "" : "compact-only"} ${r.compactPanel === "toc" ? "compact-open" : ""}"><div class="panel-title"><span>${esc(title)}</span>${ib("reader-toc", tr("Скрыть оглавление", "Hide contents"), "close", "reader-panel-close")}</div>${content}</aside>`;
+  return `<aside id="reader-toc" class="reader-toc ${r.toc ? "" : "compact-only"} ${r.compactPanel === "toc" ? "compact-open" : ""}"><div class="panel-title"><span>${esc(title)}</span>${ib("reader-toc", tr("Скрыть оглавление", "Hide contents", "Мазмұнды жасыру"), "close", "reader-panel-close")}</div>${content}</aside>`;
 }
 function pdfRegionStyle(region) {
   return `left:${region.x * 100}%;top:${region.y * 100}%;width:${region.width * 100}%;height:${region.height * 100}%`;
@@ -7729,16 +7729,16 @@ function paintPDFText(layer, r, data) {
 function readerAside(warnings) {
   const r = S.reader;
   return `<aside id="reader-aside" class="reader-aside ${r.aside ? "" : "compact-only"} ${r.compactPanel === "aside" ? "compact-open" : ""}"><div class="reader-tabs">${[
-    ["bookmark", "bookmark", tr("Закладки", "Bookmarks")],
-    ["note", "notes", tr("Заметки", "Notes")],
-    ["search", "search", tr("Поиск", "Search")],
+    ["bookmark", "bookmark", tr("Закладки", "Bookmarks", "Бетбелгілер")],
+    ["note", "notes", tr("Заметки", "Notes", "Жазбалар")],
+    ["search", "search", tr("Поиск", "Search", "Іздеу")],
   ]
     .filter(([tab]) => tab === "search" ? readerSearchAvailable(r) || serverVisible() : !S.lanReader)
     .map(
       ([v, ic, label]) =>
         `<button data-action="reader-tab" data-tab="${v}" class="${r.tab === v ? "active" : ""}" aria-pressed="${r.tab === v}">${icon(ic)}<span>${esc(label)}</span></button>`,
     )
-    .join("")}${ib("reader-aside", tr("Вернуться к тексту", "Back to book text"), "close", "reader-panel-close compact-only")}</div><div class="reader-aside-content">${
+    .join("")}${ib("reader-aside", tr("Вернуться к тексту", "Back to book text", "Мәтінге оралу"), "close", "reader-panel-close compact-only")}</div><div class="reader-aside-content">${
     r.tab === "search"
       ? readerOCRHTML(r) + readerSearchHTML()
       : r.annotations
@@ -7749,8 +7749,8 @@ function readerAside(warnings) {
           )
           .map((a) => annotationHTML(a, true))
           .join("") ||
-        `<div class="center muted" style="padding:35px 10px;font-size:12px;line-height:1.7">${icon(r.tab === "bookmark" ? "bookmark" : "notes")}<p style="margin-top:12px">${esc(r.tab === "bookmark" ? tr("Место, к которому хочется вернуться. Поставьте первую закладку.", "A place worth returning to. Add your first bookmark.") : tr("Выделите фрагмент или запишите мысль о прочитанном.", "Select a passage or capture a thought about your reading."))}</p></div>`
-  }${warnings.length ? `<div class="info-box" style="font-size:11px">${icon("info")}<span>${warnings.map(esc).join("<br>")}</span></div>` : ""}</div><div class="reader-aside-foot">${btn(r.tab === "bookmark" ? "reader-bookmark" : "new-note", r.tab === "bookmark" ? tr("Добавить закладку", "Add bookmark") : tr("Новая заметка", "New note"), r.tab === "bookmark" ? "bookmark" : "edit", "outline wide")}${r.tab === "note" && canExportPDFAnnotations(r) ? btn("pdf-annotation-export", tr("Экспортировать PDF с пометками", "Export annotated PDF"), "download", "outline wide") : ""}</div></aside>`;
+        `<div class="center muted" style="padding:35px 10px;font-size:12px;line-height:1.7">${icon(r.tab === "bookmark" ? "bookmark" : "notes")}<p style="margin-top:12px">${esc(r.tab === "bookmark" ? tr("Место, к которому хочется вернуться. Поставьте первую закладку.", "A place worth returning to. Add your first bookmark.", "Осы жерге кейін оралу үшін алғашқы бетбелгіні қойыңыз.") : tr("Выделите фрагмент или запишите мысль о прочитанном.", "Select a passage or capture a thought about your reading.", "Үзіндіні белгілеңіз немесе оқығаныңыз туралы ойыңызды жазыңыз."))}</p></div>`
+  }${warnings.length ? `<div class="info-box" style="font-size:11px">${icon("info")}<span>${warnings.map(esc).join("<br>")}</span></div>` : ""}</div><div class="reader-aside-foot">${btn(r.tab === "bookmark" ? "reader-bookmark" : "new-note", r.tab === "bookmark" ? tr("Добавить закладку", "Add bookmark", "Бетбелгі қосу") : tr("Новая заметка", "New note", "Жаңа жазба"), r.tab === "bookmark" ? "bookmark" : "edit", "outline wide")}${r.tab === "note" && canExportPDFAnnotations(r) ? btn("pdf-annotation-export", tr("Экспортировать PDF с пометками", "Export annotated PDF", "Белгілері бар PDF файлын экспорттау"), "download", "outline wide") : ""}</div></aside>`;
 }
 function canExportPDFAnnotations(r) {
   return !androidClient && !S.lanReader && r?.session?.pdf_annotation_export && r.annotations.some(exportablePDFAnnotation);
@@ -7801,18 +7801,18 @@ function readerSearchHTML() {
   if (r.searchLoading)
     return '<div class="center" style="padding:35px"><span class="spinner"></span></div>';
   if (!r.searchQuery)
-    return `<p class="muted" style="font-size:12px">${esc(tr("Введите запрос в строке поиска над книгой.", "Enter a query in the search box above the book."))}</p>`;
+    return `<p class="muted" style="font-size:12px">${esc(tr("Введите запрос в строке поиска над книгой.", "Enter a query in the search box above the book.", "Сұрауды кітаптың үстіндегі іздеу жолағына енгізіңіз."))}</p>`;
   if (r.searchError)
     return `<div class="error-box">${esc(r.searchError)}</div>`;
   return (
-    `<p class="muted" style="font-size:11px">${n(r.searchResults.length)} ${esc(tr("совпадений", "matches"))}</p>` +
+    `<p class="muted" style="font-size:11px">${n(r.searchResults.length)} ${esc(tr("совпадений", "matches", "сәйкестік"))}</p>` +
     (r.searchResults
       .map(
         (x, i) =>
-          `<button class="reader-search-result" data-action="reader-result" data-index="${i}"><strong>${esc(r.session.capabilities?.fixed_layout ? tr("Страница", "Page") : tr("Глава", "Chapter"))} ${x.page || x.chapter + 1}</strong>${esc(x.text)}</button>`,
+          `<button class="reader-search-result" data-action="reader-result" data-index="${i}"><strong>${esc(r.session.capabilities?.fixed_layout ? tr("Страница", "Page", "Бет") : tr("Глава", "Chapter", "Тарау"))} ${x.page || x.chapter + 1}</strong>${esc(x.text)}</button>`,
       )
       .join("") ||
-      `<p class="muted">${esc(tr("Совпадений нет.", "No matches found."))}</p>`)
+      `<p class="muted">${esc(tr("Совпадений нет.", "No matches found.", "Сәйкестік табылмады."))}</p>`)
   );
 }
 async function loadChapter(index, position = null, anchor = "") {
@@ -8489,9 +8489,9 @@ function applyHighlights(doc, r, chapter = r.chapter) {
   }
 }
 function readerPositionLabel(r) {
-  if (r.mode === "pdf") return `${tr("Страница", "Page")} ${r.page} / ${r.session.pages || "?"}`;
-  if (fixedReaderPage(r)) return `${tr("Страница", "Page")} ${r.chapter + 1} / ${r.session.chapter_count}`;
-  return `${Math.round((r.position?.fraction || 0) * 100)}% · ${tr("Глава", "Chapter")} ${r.chapter + 1} / ${r.session.chapter_count || 1}`;
+  if (r.mode === "pdf") return `${tr("Страница", "Page", "Бет")} ${r.page} / ${r.session.pages || "?"}`;
+  if (fixedReaderPage(r)) return `${tr("Страница", "Page", "Бет")} ${r.chapter + 1} / ${r.session.chapter_count}`;
+  return `${Math.round((r.position?.fraction || 0) * 100)}% · ${tr("Глава", "Chapter", "Тарау")} ${r.chapter + 1} / ${r.session.chapter_count || 1}`;
 }
 function readCurrentPosition() {
   const r = S.reader;
@@ -8547,7 +8547,7 @@ function readCurrentPosition() {
     const pages = document.getElementById("reader-screen-pages");
     if (pages && layout.paged && sameSize) {
       const [page, count] = screenPages(frame);
-      pages.textContent = `${tr("Стр. в главе", "Chapter page")} ${page} / ${count}`;
+      pages.textContent = `${tr("Стр. в главе", "Chapter page", "Тараудағы бет")} ${page} / ${count}`;
     }
   }
   const footer = document.querySelector(".reader-footer .position");
@@ -8573,7 +8573,7 @@ async function saveReaderPosition(keepalive = false) {
   if (S.lanReader) {
     localStorage.setItem(lanPositionKey(r.book.id), key);
     r.lastSaved = key;
-    r.saveState = tr("Позиция сохранена в этом браузере", "Position saved in this browser");
+    r.saveState = tr("Позиция сохранена в этом браузере", "Position saved in this browser", "Оқу орны осы браузерде сақталды");
     const label = document.getElementById("reader-save-state");
     if (label) label.textContent = r.saveState;
     return;
@@ -8588,7 +8588,7 @@ async function saveReaderPosition(keepalive = false) {
       return saveReaderPosition();
     return;
   }
-  r.saveState = tr("Сохраняем…", "Saving…");
+  r.saveState = tr("Сохраняем…", "Saving…", "Сақталуда…");
   const el = document.getElementById("reader-save-state");
   if (el) el.textContent = r.saveState;
   r.inflightPosition = payload;
@@ -8601,12 +8601,12 @@ async function saveReaderPosition(keepalive = false) {
       r.lastSaved = JSON.stringify(r.confirmedPosition);
       if (localStorage.getItem(storageKey) === draft) localStorage.removeItem(storageKey);
       replaceBook(book);
-      r.saveState = tr("Позиция сохранена", "Position saved");
+      r.saveState = tr("Позиция сохранена", "Position saved", "Оқу орны сақталды");
     }).catch((e) => {
       r.positionConflict = e.code === "position_conflict";
       r.saveState = r.positionConflict
-        ? tr("Позиция изменена в другом окне · откройте книгу заново", "Position changed in another window · reopen the book")
-        : tr("Не сохранено · повторим", "Not saved · will retry");
+        ? tr("Позиция изменена в другом окне · откройте книгу заново", "Position changed in another window · reopen the book", "Оқу орны басқа терезеде өзгерді. Кітапты қайта ашыңыз.")
+        : tr("Не сохранено · повторим", "Not saved · will retry", "Сақталмады. Қайта сақтап көреміз.");
       if (!r.positionConflict && !keepalive && S.reader === r) queueSave();
     }).finally(() => {
       r.positionUpdate = null;
@@ -8948,7 +8948,7 @@ async function createAnnotation(kind, extra = {}, book = null) {
   const title =
     extra.title ||
     r?.chapterData?.title ||
-    (r ? `${tr("Страница", "Page")} ${r.page}` : "");
+    (r ? `${tr("Страница", "Page", "Бет")} ${r.page}` : "");
   const result = await api(
     `/books/${encodeURIComponent(target.id)}/annotations`,
     {
@@ -8975,8 +8975,8 @@ async function createAnnotation(kind, extra = {}, book = null) {
   await refresh();
   toast(
     kind === "bookmark"
-      ? tr("Закладка добавлена", "Bookmark added")
-      : tr("Заметка сохранена", "Annotation saved"),
+      ? tr("Закладка добавлена", "Bookmark added", "Бетбелгі қосылды")
+      : tr("Заметка сохранена", "Annotation saved", "Жазба сақталды"),
     "success",
     async () => {
       await api(`/annotations/${encodeURIComponent(result.id)}`, {
@@ -9029,36 +9029,36 @@ function noteForm(selection = false, book = null, exactPosition = null) {
 }
 const readerChoices = {
   "reader.theme": {
-    system: ["Как в интерфейсе", "Match the app"],
-    dark: ["Тёмная", "Dark"],
-    paper: ["Светлая", "Light"],
-    sepia: ["Сепия", "Sepia"],
+    system: ["Как в интерфейсе", "Match the app", "Интерфейстегідей"],
+    dark: ["Тёмная", "Dark", "Қараңғы"],
+    paper: ["Светлая", "Light", "Ашық"],
+    sepia: ["Сепия", "Sepia", "Сепия"],
   },
   "reader.alignment": {
-    left: ["По левому краю", "Left"],
-    center: ["По центру", "Center"],
-    right: ["По правому краю", "Right"],
-    justify: ["По ширине", "Justify"],
+    left: ["По левому краю", "Left", "Сол жақ шетімен"],
+    center: ["По центру", "Center", "Ортаға"],
+    right: ["По правому краю", "Right", "Оң жақ шетімен"],
+    justify: ["По ширине", "Justify", "Ені бойынша"],
   },
   "reader.flow": {
-    scroll: ["Непрерывная прокрутка", "Continuous scrolling"],
-    pages: ["Постранично", "Paginated"],
+    scroll: ["Непрерывная прокрутка", "Continuous scrolling", "Үздіксіз айналдыру"],
+    pages: ["Постранично", "Paginated", "Беттеп оқу"],
   },
   "reader.font_rendering": {
-    auto: ["Системная", "System default"],
-    optimizeLegibility: ["Приоритет читаемости", "Favor legibility"],
-    geometricPrecision: ["Точная геометрия", "Favor geometric precision"],
+    auto: ["Системная", "System default", "Жүйе бойынша"],
+    optimizeLegibility: ["Приоритет читаемости", "Favor legibility", "Оқылымдылық басым"],
+    geometricPrecision: ["Точная геометрия", "Favor geometric precision", "Геометрия дәлдігі басым"],
   },
   "reader.kerning": {
-    auto: ["Автоматически", "Auto"],
-    normal: ["Включён", "On"],
-    none: ["Выключен", "Off"],
+    auto: ["Автоматически", "Auto", "Автоматты"],
+    normal: ["Включён", "On", "Қосулы"],
+    none: ["Выключен", "Off", "Өшірулі"],
   },
 };
 const readerWeights = [[-1, "−1"], [-.5, "−½"], [0, "0"], [.5, "+½"], [1, "+1"], [1.5, "+1½"], [3, "+3"]];
 const readerScales = {
-  word_spacing: { min: -20, max: 40, options: [[-4, "Малый", "Small"], [0, "Средний", "Medium"], [8, "Большой", "Large"]] },
-  word_stretch: { min: -25, max: 25, options: [[0, "Нет", "None"], [5, "Немного", "Some"], [10, "Больше", "More"]] },
+  word_spacing: { min: -20, max: 40, options: [[-4, "Малый", "Small", "Аз"], [0, "Средний", "Medium", "Орташа"], [8, "Большой", "Large", "Көп"]] },
+  word_stretch: { min: -25, max: 25, options: [[0, "Нет", "None", "Жоқ"], [5, "Немного", "Some", "Аздап"], [10, "Больше", "More", "Көбірек"]] },
 };
 function typographyForm() {
   const draft = { ...S.config.reader, font_size: S.reader?.fontSize || S.config.reader.font_size };
@@ -9069,8 +9069,8 @@ function typographyForm() {
     const value = draft[name] ?? 0;
     const { options, min, max } = readerScales[name];
     const selected = options.some(([preset]) => preset === value) ? value : "custom";
-    const presets = picker(name + "_preset", label, options.map(([preset, ru, en]) => option(preset, tr(ru, en), selected)).join("")
-      + option("custom", tr("Свой вариант", "Custom"), selected));
+    const presets = picker(name + "_preset", label, options.map(([preset, ...labels]) => option(preset, tr(...labels), selected)).join("")
+      + option("custom", tr("Свой вариант", "Custom", "Өз мәніңіз"), selected));
     const number = input(name, value, "number", `min="${min}" max="${max}" step="any" required`);
     return `<div class="type-scale">${field(label, presets, hint)}<div data-type-custom="${name}" ${selected === "custom" ? "" : "hidden"}>${field(customLabel, number)}</div></div>`;
   };
@@ -9095,28 +9095,28 @@ function typographyForm() {
     };
   };
   const fonts = [...new Set([draft.font_family || "Georgia", "Georgia", "Roboto Flex", "Times New Roman", "Palatino", "Arial", "Verdana", "monospace"])];
-  const fontLabel = tr("Шрифт", "Font");
-  const weightLabel = tr("Насыщенность шрифта", "Font weight");
+  const fontLabel = tr("Шрифт", "Font", "Қаріп");
+  const weightLabel = tr("Насыщенность шрифта", "Font weight", "Қаріптің қалыңдығы");
   showModal(
-    tr("Удобное чтение", "Make yourself comfortable"),
+    tr("Удобное чтение", "Make yourself comfortable", "Ыңғайлы оқу"),
     null,
     `<div class="form-grid">
       ${field(fontLabel, picker("font_family", fontLabel, fonts.map((font) => option(font, font, draft.font_family)).join("")))}
-      ${field(tr("Размер, px", "Size, px"), input("font_size", draft.font_size, "number", 'min="12" max="48" step="1" required'))}
-      ${field(tr("Межстрочный интервал", "Line height"), input("line_height", draft.line_height, "number", 'min="1" max="2.5" step="any" required'))}
-      ${select("flow", tr("Режим чтения", "Reading mode"))}
-      ${scale("word_spacing", tr("Интервал между словами", "Word spacing"), tr("Свой интервал, % от кегля", "Custom spacing, % of font size"))}
-      ${scale("word_stretch", tr("Растяжка слов", "Word stretch"), tr("Своя растяжка, %", "Custom stretch, %"), tr("Roboto Flex меняет ширину букв. Системные шрифты меняют расстояние между буквами.", "Roboto Flex changes glyph widths. System fonts use letter spacing."))}
+      ${field(tr("Размер, px", "Size, px", "Өлшемі, пиксель"), input("font_size", draft.font_size, "number", 'min="12" max="48" step="1" required'))}
+      ${field(tr("Межстрочный интервал", "Line height", "Жол аралығы"), input("line_height", draft.line_height, "number", 'min="1" max="2.5" step="any" required'))}
+      ${select("flow", tr("Режим чтения", "Reading mode", "Оқу режимі"))}
+      ${scale("word_spacing", tr("Интервал между словами", "Word spacing", "Сөз аралығы"), tr("Свой интервал, % от кегля", "Custom spacing, % of font size", "Өз сөз аралығыңыз, қаріп өлшемінің %"))}
+      ${scale("word_stretch", tr("Растяжка слов", "Word stretch", "Сөз енін өзгерту"), tr("Своя растяжка, %", "Custom stretch, %", "Өз ен өзгерісіңіз, %"), tr("Roboto Flex меняет ширину букв. Системные шрифты меняют расстояние между буквами.", "Roboto Flex changes glyph widths. System fonts use letter spacing.", "Roboto Flex әріптердің енін өзгертеді. Жүйелік қаріптер әріптердің арасындағы қашықтықты өзгертеді."))}
       ${field(weightLabel, picker("font_weight", weightLabel, readerWeights.map(([value, label]) => option(value, label, draft.font_weight ?? 0)).join("")))}
-      ${select("font_rendering", tr("Хинтинг и отрисовка", "Hinting and rendering"), tr("Приоритет отрисовки. Хинтинг выбирает платформенный движок.", "Sets rendering preference. The platform controls hinting."))}
-      ${select("kerning", tr("Кернинг", "Kerning"))}
-      <label class="check"><input type="checkbox" name="high_contrast" ${draft.high_contrast ? "checked" : ""}><span>${esc(tr("Высокий контраст текста", "High text contrast"))}</span></label>
-      ${select("alignment", tr("Выравнивание текста", "Text alignment"))}
-      ${field(tr("Ширина текста, px", "Text width, px"), input("width", draft.width, "number", 'min="320" max="1600" step="1" required'))}
-      <label class="check"><input type="checkbox" name="full_width" ${draft.full_width ? "checked" : ""}><span>${esc(tr("На всю ширину", "Use full width"))}</span></label>
-      ${select("theme", tr("Тема страницы", "Page theme"))}
-      <label class="check"><input type="checkbox" name="remember_position" ${draft.remember_position ? "checked" : ""}><span>${esc(tr("Запоминать позицию", "Remember reading position"))}</span></label>
-    </div><div class="preview-book" id="type-preview"><h3>${esc(tr("Тихий вечер", "A quiet evening"))}</h3><p>${esc(tr("Хорошая книга не торопит. Найдите удобный ритм, оставьте за окном шум и просто читайте.", "A good book never rushes you. Find your own rhythm, leave the noise behind, and read."))}</p></div>`,
+      ${select("font_rendering", tr("Хинтинг и отрисовка", "Hinting and rendering", "Хинтинг және бейнелеу"), tr("Приоритет отрисовки. Хинтинг выбирает платформенный движок.", "Sets rendering preference. The platform controls hinting.", "Қаріпті бейнелеу басымдығы. Хинтингті жүйе таңдайды."))}
+      ${select("kerning", tr("Кернинг", "Kerning", "Кернинг"))}
+      <label class="check"><input type="checkbox" name="high_contrast" ${draft.high_contrast ? "checked" : ""}><span>${esc(tr("Высокий контраст текста", "High text contrast", "Мәтіннің жоғары контрасты"))}</span></label>
+      ${select("alignment", tr("Выравнивание текста", "Text alignment", "Мәтінді туралау"))}
+      ${field(tr("Ширина текста, px", "Text width, px", "Мәтін ені, пиксель"), input("width", draft.width, "number", 'min="320" max="1600" step="1" required'))}
+      <label class="check"><input type="checkbox" name="full_width" ${draft.full_width ? "checked" : ""}><span>${esc(tr("На всю ширину", "Use full width", "Толық енге"))}</span></label>
+      ${select("theme", tr("Тема страницы", "Page theme", "Бет тақырыбы"))}
+      <label class="check"><input type="checkbox" name="remember_position" ${draft.remember_position ? "checked" : ""}><span>${esc(tr("Запоминать позицию", "Remember reading position", "Оқу орнын есте сақтау"))}</span></label>
+    </div><div class="preview-book" id="type-preview"><h3>${esc(tr("Тихий вечер", "A quiet evening", "Тынық кеш"))}</h3><p>${esc(tr("Хорошая книга не торопит. Найдите удобный ритм, оставьте за окном шум и просто читайте.", "A good book never rushes you. Find your own rhythm, leave the noise behind, and read.", "Жақсы кітап асықтырмайды. Өзіңізге ыңғайлы қарқын таңдап, айналадағы шуды ұмытып, кітап оқыңыз."))}</p></div>`,
     async (data, form) => {
       const saved = await updateReadingPreferences((settings) => Object.assign(settings.reader, read(data, form)));
       readCurrentPosition();
@@ -9124,7 +9124,7 @@ function typographyForm() {
       if (S.reader) delete S.reader.fontSize;
       S.settingsDraft = null;
       render();
-      toast(tr("Настройки чтения сохранены", "Reading preferences saved"));
+      toast(tr("Настройки чтения сохранены", "Reading preferences saved", "Оқу баптаулары сақталды"));
     },
   );
   const form = layer.querySelector("form");
@@ -9728,7 +9728,7 @@ function bookMenu(id, anchor) {
         action: "open-book",
         icon: "read",
         label: progress(b)
-          ? tr("Продолжить чтение", "Continue reading")
+          ? tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру")
           : tr("Читать", "Read"),
         attrs: attr,
       },
