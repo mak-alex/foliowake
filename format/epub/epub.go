@@ -360,6 +360,15 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if cover := c.cover(); cover.id != "" {
 		d.Metadata.CoverID = readImage(cover.filename)
 	}
+	var stylesheets map[string]bool
+	if len(fixedPages) > 0 {
+		stylesheets = make(map[string]bool)
+		for _, entry := range c.order {
+			if entry.mime == "text/css" {
+				stylesheets[entry.filename] = true
+			}
+		}
+	}
 	for ci, entry := range sequence {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -392,6 +401,23 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 				fixedPage = &page
 				if page.Width <= 8192 && page.Height <= 8192 && page.Width*page.Height <= 24<<20 {
 					policy.Fixed = &content.FixedHTML{}
+					if entry.mime == "application/xhtml+xml" {
+						policy.Stylesheet = func(ref string, limit int64) (string, bool) {
+							if strings.ContainsAny(ref, "?#") || strings.TrimSpace(ref) == "" {
+								return "", false
+							}
+							filename, _, ok := resolve(entry.filename, ref)
+							if !ok || !stylesheets[filename] {
+								return "", false
+							}
+							limit = min(limit, h.options.MaxResourceBytes)
+							raw, err := c.read(filename, limit)
+							if err != nil || int64(len(raw)) > limit {
+								return "", false
+							}
+							return string(raw), true
+						}
+					}
 				}
 			}
 		}

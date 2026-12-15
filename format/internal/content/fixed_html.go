@@ -8,15 +8,19 @@ import (
 	"golang.org/x/net/html"
 )
 
-// FixedHTML допускает только автономную разметку с ограниченными встроенными стилями.
+// FixedHTML допускает только автономную разметку с ограниченными стилями.
 type FixedHTML struct {
 	Supported bool
 	BodyStyle string
 }
 
-func fixedStyles(ctx context.Context, root *html.Node, image func(string) string) FixedHTML {
+func fixedStyles(ctx context.Context, root *html.Node, image func(string) string, load func(string, int64) (string, bool)) FixedHTML {
+	rules, ok := fixedCSS(ctx, root, load)
+	if !ok {
+		return FixedHTML{}
+	}
 	result := FixedHTML{Supported: true}
-	visited := 0
+	visited, matches := 0, maxFixedMatches
 	var visit func(*html.Node, int) bool
 	visit = func(node *html.Node, depth int) bool {
 		visited++
@@ -25,9 +29,27 @@ func fixedStyles(ctx context.Context, root *html.Node, image func(string) string
 		}
 		if node.Type == html.ElementNode {
 			tag := node.Data
+			if tag == "link" {
+				return load != nil && node.Parent != nil && node.Parent.Data == "head" && fixedStylesheetLink(node)
+			}
 			if tag == "svg" {
 				raster := fixedRasterImage(node)
-				return raster != nil && image != nil && image(attribute(raster, "src")) != ""
+				if raster == nil || image == nil {
+					return false
+				}
+				// Замена SVG растровым элементом допустима, пока CSS не применён к SVG.
+				if len(rules) > 0 {
+					matches -= 2 * len(rules)
+					if matches < 0 || len(attribute(node, "class")) > 4096 || fixedNodeCSS(node, rules, "") != "" {
+						return false
+					}
+					for child := node.FirstChild; child != nil; child = child.NextSibling {
+						if child.Type == html.ElementNode && (len(attribute(child, "class")) > 4096 || fixedNodeCSS(child, rules, "") != "") {
+							return false
+						}
+					}
+				}
+				return image(attribute(raster, "src")) != ""
 			}
 			switch tag {
 			case "html", "head", "body", "meta", "title":
@@ -36,17 +58,17 @@ func fixedStyles(ctx context.Context, root *html.Node, image func(string) string
 					return false
 				}
 			}
-			for _, attr := range node.Attr {
+			styleIndex := -1
+			style := ""
+			for i, attr := range node.Attr {
 				switch attr.Key {
 				case "style":
-					style, ok := fixedInlineStyle(attr.Val)
+					normalized, ok := fixedInlineStyle(attr.Val)
 					if !ok || (!allowed[tag] && tag != "body") {
 						return false
 					}
-					if tag == "body" {
-						result.BodyStyle = style
-					}
-				case "align", "valign", "width", "height", "srcset", "hidden", "http-equiv", "background":
+					styleIndex, style = i, normalized
+				case "xml:base", "align", "valign", "width", "height", "srcset", "hidden", "http-equiv", "background":
 					return false
 				case "dir":
 					if tag == "html" || tag == "body" {
@@ -57,6 +79,24 @@ func fixedStyles(ctx context.Context, root *html.Node, image func(string) string
 						return false
 					}
 				}
+			}
+			if len(rules) > 0 {
+				matches -= len(rules)
+				if matches < 0 || len(attribute(node, "class")) > 4096 {
+					return false
+				}
+				style = fixedNodeCSS(node, rules, style)
+				if style != "" && !allowed[tag] && tag != "body" {
+					return false
+				}
+				if styleIndex >= 0 {
+					node.Attr[styleIndex].Val = style
+				} else if style != "" {
+					node.Attr = append(node.Attr, html.Attribute{Key: "style", Val: style})
+				}
+			}
+			if tag == "body" {
+				result.BodyStyle = style
 			}
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
