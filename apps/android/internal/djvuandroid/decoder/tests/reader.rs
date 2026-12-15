@@ -41,7 +41,7 @@ fn rejects_bad_input_and_page_numbers() {
     assert!(!broken.status.success() && broken.stdout.is_empty());
     let missing = decode(&["-format=ppm", "-page=4", "-size=512x512", "-", "-"], BOOK);
     assert!(!missing.status.success() && missing.stdout.is_empty());
-    let zero = decode(&["-format=ppm", "-page=0", "-size=512x512", "-", "-"], BOOK);
+    let zero = decode(&["-format=ppm", "-page=0", "-size=512x512", "-", "-"], &[]);
     assert_eq!(zero.status.code(), Some(1));
     assert!(zero.stdout.is_empty());
     assert!(
