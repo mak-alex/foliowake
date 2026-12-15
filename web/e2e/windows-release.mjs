@@ -384,7 +384,7 @@ async function assertCrashPreview(page) {
   assertCrashRedaction(preview);
   await dialog.getByRole("link", { name: "Открыть черновик на GitHub", exact: true }).waitFor();
   await dialog.locator("footer").getByRole("button", { name: "Закрыть", exact: true }).click();
-  await page.getByRole("button", { name: "Foliowake · Фильтры и навигация", exact: true }).click();
+  assert.equal(await page.locator("#catalog-sidebar-toggle").getAttribute("aria-expanded"), "false");
   console.log("Windows WebView2: предпросмотр отчёта открыт, данные синтетической паники исключены.");
 }
 
