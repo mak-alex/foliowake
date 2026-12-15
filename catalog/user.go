@@ -190,9 +190,9 @@ func (s *Store) SetAnnotationPosition(ctx context.Context, id string, position b
 // ErrPositionConflict сообщает, что позиция изменилась после чтения состояния.
 var ErrPositionConflict = errors.New("позиция уже сохранена в другом сеансе")
 
-// SetReadingStatusListener регистрирует обработчик до начала работы с каталогом.
-func (s *Store) SetReadingStatusListener(listener func(profile string)) {
-	s.onReadingStatusChanged = listener
+// SetProfileFacetListener регистрирует обработчик изменений фильтров профиля.
+func (s *Store) SetProfileFacetListener(listener func(profile string)) {
+	s.onProfileFacetsChanged = listener
 }
 
 // PatchState сохраняет пользовательскую правку после проверки последней позиции.
@@ -255,8 +255,8 @@ func (s *Store) patchState(ctx context.Context, id string, p StatePatch) (Record
 	if err != nil {
 		return Record{}, err
 	}
-	if state.Status != current.State.Status && s.onReadingStatusChanged != nil {
-		s.onReadingStatusChanged(profile)
+	if state.Status != current.State.Status && s.onProfileFacetsChanged != nil {
+		s.onProfileFacetsChanged(profile)
 	}
 	current.State = state
 	return current, nil

@@ -26,7 +26,7 @@ type Store struct {
 	db                     *sql.DB
 	writeMu                sync.Mutex
 	comicSeriesAliasRules  func() map[string][]book.ComicSeriesAlias
-	onReadingStatusChanged func(profile string)
+	onProfileFacetsChanged func(profile string)
 }
 
 // Open открывает каталог и применяет идемпотентную начальную схему.

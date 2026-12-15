@@ -147,7 +147,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	app := &App{Catalog: db, Settings: settings, DataDir: opts.DataDir, ctx: ctx, cancel: cancel, owner: owner, activeScans: map[string]string{}, sourceHealth: map[string]string{}, inpxChecks: map[string]inpxCheck{}, managedImport: make(chan struct{}, 1)}
-	db.SetReadingStatusListener(app.invalidateReadingFacets)
+	db.SetProfileFacetListener(app.invalidateProfileFacets)
 	app.Metadata = registry.New[metadata.Provider]()
 	metadataClient := &http.Client{Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second}
 	metadataInterval := time.Duration(c.Network.MetadataIntervalMS) * time.Millisecond
@@ -481,7 +481,7 @@ func (a *App) invalidateFacets() {
 	a.facetMu.Unlock()
 }
 
-func (a *App) invalidateReadingFacets(profile string) {
+func (a *App) invalidateProfileFacets(profile string) {
 	key := facetCacheKey{profile: profile}
 	a.facetMu.Lock()
 	delete(a.facetCache, key)

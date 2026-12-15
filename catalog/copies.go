@@ -32,7 +32,13 @@ func (s *Store) SetCopyHidden(ctx context.Context, id string, hidden bool) error
 	if hidden {
 		statement = `INSERT OR IGNORE INTO hidden_copies(account_id,book_id) VALUES(?,?)`
 	}
-	_, err := s.db.ExecContext(ctx, statement, ProfileID(ctx), id)
+	profile := ProfileID(ctx)
+	result, err := s.db.ExecContext(ctx, statement, profile, id)
+	if err == nil && s.onProfileFacetsChanged != nil {
+		if affected, countErr := result.RowsAffected(); countErr != nil || affected > 0 {
+			s.onProfileFacetsChanged(profile)
+		}
+	}
 	return err
 }
 
