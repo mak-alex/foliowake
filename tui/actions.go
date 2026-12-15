@@ -98,7 +98,7 @@ func (m *model) key(e *tcell.EventKey) {
 			m.saveSettings()
 		} else if m.view == readerView {
 			m.savePosition()
-			m.toast("Сохраняем позицию…", false)
+			m.toast(m.tr("Сохраняем позицию…", "Saving the reading position…", "Оқу орны сақталып жатыр…"), false)
 		}
 		return
 	}
@@ -133,7 +133,7 @@ func (m *model) key(e *tcell.EventKey) {
 				m.focus = (m.focus + step) % 3
 			} else {
 				m.focus = 0
-				m.toast("t — оглавление · B — закладки и заметки", false)
+				m.toast(m.tr("t — оглавление · B — закладки и заметки", "t — contents · B — bookmarks and notes", "t — мазмұны · B — бетбелгілер мен жазбалар"), false)
 			}
 		}
 		m.dirty = true
@@ -457,13 +457,13 @@ func (m *model) runeKey(r rune) {
 		case 'd':
 			if index < len(m.notes) {
 				id := m.notes[index].ID
-				m.confirm("Удалить заметку?", "Книга и другие заметки сохраняются.", func() {
+				m.confirm(m.tr("Удалить заметку?", "Delete this note?", "Бұл жазбаны жою керек пе?"), m.tr("Книга и другие заметки сохраняются.", "The book and other notes are kept.", "Кітап пен басқа жазбалар сақталады."), func() {
 					m.mutate(func(ctx context.Context) (any, error) { return nil, m.app.Catalog.DeleteAnnotation(ctx, id) }, func(m *model, _ any, e error) {
 						if e != nil {
 							m.failure(e)
 							return
 						}
-						m.toast("Заметка удалена", false)
+						m.toast(m.tr("Заметка удалена", "Note deleted", "Жазба жойылды"), false)
 						m.refreshNotes()
 						m.refreshBookAnnotations()
 					})
