@@ -28,7 +28,7 @@ def run_cli(binary, *args):
     ).stdout
 
 
-def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=""):
+def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame="", narration_position=None):
     import pyatspi
 
     def wait_for(pattern, text=False, expected_role=None):
@@ -72,17 +72,32 @@ def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=
                     return
         raise AssertionError(f"AT-SPI: не удалось нажать {node.name!r}")
 
+    def click_at(node):
+        bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
+
     def type_into(node, value):
         component = node.queryComponent()
         if not component.grabFocus():
-            bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
-            pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
+            click_at(node)
         end = time.monotonic() + 5
         while not node.getState().contains(pyatspi.STATE_FOCUSED):
             assert time.monotonic() < end, f"AT-SPI: поле {node.name!r} не получило фокус"
             time.sleep(0.05)
         pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
 
+    if narration_position is not None:
+        wait_for("Foliowake — Чтение")
+        wait_for("Параметры озвучки")
+        click_at(wait_for("Слушать", expected_role="push button"))
+        wait_for("Пауза", expected_role="push button")
+        end = time.monotonic() + 35
+        while narration_position().get("block", 0) < 1:
+            assert time.monotonic() < end, "Озвучка не перешла ко второму фрагменту."
+            time.sleep(0.1)
+        click_at(wait_for("Пауза", expected_role="push button"))
+        wait_for("Продолжить озвучку", expected_role="push button")
+        return
     if crash_frame:
         wait_for("Foliowake — Библиотека")
         click(wait_for("Foliowake · Фильтры и навигация", expected_role="push button"))
@@ -269,6 +284,39 @@ def test_native_opds(cli, desktop, stage, profile, driver, platform_name):
     print(f"Native OPDS PASS ({platform_name}): поиск, скачивание и прежняя закладка после запуска без каталога.")
 
 
+def test_linux_narration(cli, desktop, stage, profile):
+    from contextlib import closing
+    import sqlite3
+
+    voices = os.environ.get("LIBRESHELF_NARRATION_DIR")
+    assert voices and any((Path(voices) / "providers" / name).is_file() for name in (
+        "shtorm-fast-q8.json", "shtorm-slow-q8.json",
+    )), "Укажите каталог установленных голосов Shtorm через LIBRESHELF_NARRATION_DIR."
+    book = stage / "native-narration.fb2"
+    book.write_text('''<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+    <description><title-info><book-title>Проверка озвучки</book-title><lang>ru</lang></title-info></description>
+    <body><section><p>Звонок раздался уже за полночь.</p><p>В библиотеке нашли карту старого маяка.</p>
+    <p>Затем мы обсудили знакомую историю и решили сверить заметки. С утра проверим другую карту и сравним рисунки.</p>
+    </section></body></FictionBook>''', encoding="utf-8")
+    run_cli(cli, "import", "--data", profile, "--id", "native-narration", "--path", book)
+    item, = json.loads(run_cli(cli, "list", "--data", profile, "--format", "fb2"))["items"]
+
+    def position():
+        with closing(sqlite3.connect((profile / "catalog.sqlite").as_uri() + "?mode=ro", uri=True)) as connection:
+            row = connection.execute(
+                "SELECT position FROM reading_states WHERE book_id=? AND account_id=''", (item["id"],),
+            ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    run_desktop(desktop, profile, stage / "narration.log",
+                lambda pid, _pdf: linux_driver(pid, False, narration_position=position),
+                "--book-id", item["id"])
+    saved = position()
+    assert saved.get("block", 0) >= 1, saved
+    assert saved["content_id"] == "sha256:" + hashlib.sha256(book.read_bytes()).hexdigest(), saved
+    print("Native narration PASS (Linux): Shtorm дошёл до второго фрагмента, пауза и сохранённая позиция подтверждены.")
+
+
 def test_native(cli, desktop):
     platform_name = platform.system()
     driver = macos_driver() if platform_name == "Darwin" else linux_driver
@@ -314,6 +362,8 @@ def test_native(cli, desktop):
         assert pdf.read_bytes() == pdf_bytes
         test_native_opds(cli, desktop, stage, profile, driver, platform_name)
         test_native_crash_preview(desktop, stage, profile, driver, platform_name)
+        if platform_name == "Linux" and os.environ.get("FOLIOWAKE_TEST_NATIVE_NARRATION") == "1":
+            test_linux_narration(cli, desktop, stage, profile)
         run_cli(cli, "verify", "--data", profile)
         checks = "текст TXT, страница 2 PDF и закладки после выхода"
         if platform_name == "Linux":
