@@ -74,7 +74,7 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 		return
 	}
 	a.importing = true
-	language := nativeAndroidLanguage()
+	language := a.nativeAndroidLanguage()
 	tr := language.tr
 	importTitle := tr("Импорт книг", "Import books", "Кітаптарды импорттау")
 	session := a.session

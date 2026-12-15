@@ -128,7 +128,7 @@ func (a *mobileApp) startLibrary(dir string) {
 
 func (a *mobileApp) showStartupError(err error) {
 	log.Print(err)
-	tr := nativeAndroidLanguage().tr
+	tr := a.nativeAndroidLanguage().tr
 	mygo.NewWindow(mygo.WindowOptions{Title: "Foliowake", Content: ui.View(func(c *ui.Context) {
 		ui.Column(c).Padding(20).Gap(12).Children(func() {
 			ui.Text(c, tr("Не удалось открыть локальную библиотеку", "Could not open the local library", "Жергілікті кітапхананы ашу мүмкін болмады")).Bold()
@@ -213,7 +213,7 @@ func (a *mobileApp) showConnection(account bool) {
 	if a.last.origin != nil {
 		a.address = a.last.origin.String()
 	}
-	a.setupLanguage = nativeAndroidLanguage()
+	a.setupLanguage = a.nativeAndroidLanguage()
 	tr := a.setupLanguage.tr
 	title := tr("Сервер Foliowake", "Foliowake server", "Foliowake сервері")
 	if account {
@@ -574,7 +574,7 @@ func (a *mobileApp) disconnect() {
 	}
 	a.switching = true
 	previous, parent := a.session, a.library
-	tr := nativeAndroidLanguage().tr
+	tr := a.nativeAndroidLanguage().tr
 	go func() {
 		// Несинхронизированные данные остаются доступны после повторного входа в тот же профиль.
 		answer, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageQuestion,
@@ -631,7 +631,7 @@ func (a *mobileApp) switchLibrary(setup *mygo.Window, previous, next *readerSess
 				setup.Update(func() {})
 			} else {
 				parent := a.library
-				message := nativeAndroidLanguage().connectionStatus(switchLibraryChangeFailed)
+				message := a.nativeAndroidLanguage().connectionStatus(switchLibraryChangeFailed)
 				go func() {
 					_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageError, Title: "Foliowake", Message: message})
 				}()

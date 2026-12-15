@@ -10,8 +10,8 @@ type migrationText struct {
 	unavailable, openFailed, switchFailed            string
 }
 
-func serverMigrationText(preferred []string) migrationText {
-	switch androidScreenLanguage(preferred) {
+func serverMigrationText(language androidLanguage) migrationText {
+	switch language {
 	case "en":
 		return migrationText{
 			title:          "Change address",

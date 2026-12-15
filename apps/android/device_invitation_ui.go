@@ -74,7 +74,7 @@ func (a *mobileApp) startDeviceInvitation(invitation pairing, confirm bool) {
 	if setup != nil {
 		setup.Update(func() {})
 	}
-	tr := nativeAndroidLanguage().tr
+	tr := a.nativeAndroidLanguage().tr
 	go func() {
 		defer cancel()
 		defer deferClose()
@@ -145,7 +145,7 @@ func (a *mobileApp) showDeviceInvitationError(setup *mygo.Window, err error) {
 		return
 	}
 	parent := a.library
-	language := nativeAndroidLanguage()
+	language := a.nativeAndroidLanguage()
 	go func() {
 		_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageError,
 			Title:   language.tr("Не удалось принять приглашение", "Could not accept the invitation", "Шақыруды қабылдау мүмкін болмады"),
