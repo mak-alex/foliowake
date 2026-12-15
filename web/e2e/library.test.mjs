@@ -1508,6 +1508,52 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("browser-epub-linked-css Локальные стили EPUB сохраняют координаты без загрузок", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "linked-fixed.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    book.writestr('book.opf', """<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <metadata><dc:title>Локальные стили EPUB</dc:title><dc:identifier id="id">urn:foliowake:linked-style-test</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
+    <manifest><item id="p1" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/two.xhtml" media-type="application/xhtml+xml"/><item id="base" href="Styles/base.css" media-type="text/css"/><item id="page" href="Styles/page.css" media-type="text/css"/><item id="unsafe" href="Styles/unsupported.css" media-type="text/css"/></manifest>
+    <spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>""")
+    head = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Страница</title><meta name="viewport" content="width=800,height=1000"/>'
+    book.writestr('Styles/base.css', 'body{margin:0}.placed{position:absolute;left:20px}#placed{left:120px}')
+    book.writestr('Styles/page.css', 'div.placed{left:30px;top:234px;width:300px}')
+    book.writestr('Styles/unsupported.css', '@import url("https://asset.example.invalid/remote.css"); .placed{position:absolute;left:80px}')
+    book.writestr('Text/one.xhtml', head + '<link rel="stylesheet" href="../Styles/base.css"/><link rel="stylesheet" href="../Styles/page.css"/></head><body><div class="placed" id="placed" style="width:280px">Точные координаты</div></body></html>')
+    book.writestr('Text/two.xhtml', head + '<link rel="stylesheet" href="../Styles/unsupported.css"/></head><body><div class="placed" id="fallback">Безопасный текст второй страницы</div></body></html>')
+`, file]);
+  let outgoing = 0;
+  await page.route("https://asset.example.invalid/**", (route) => { outgoing++; return route.abort(); });
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "linked-fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const frame = page.frameLocator("#book-frame");
+  const box = frame.locator("#placed");
+  await box.waitFor();
+  assert.deepEqual(await box.evaluate((el) => {
+    const win = el.ownerDocument.defaultView;
+    const css = win.getComputedStyle(el);
+    return [win.innerWidth, win.innerHeight, css.position, css.left, css.top, css.width];
+  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
+  assert.equal(await frame.locator("link").count(), 0);
+  await page.keyboard.press("ArrowRight");
+  const fallback = frame.locator("#fallback");
+  await fallback.waitFor();
+  assert.equal(await fallback.getAttribute("style"), null);
+  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
+  assert.equal(outgoing, 0);
+});
+
 test("browser-epub-fixed Сохраняет геометрию страницы EPUB и изолирует сложную вёрстку", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "fixed.epub");
