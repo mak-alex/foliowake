@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' && 2 || 1 }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
@@ -71,6 +72,9 @@ jobs:
           printf 'FOLIOWAKE_DJVULIBRE_DIR=/usr/bin\n' >> "$GITHUB_ENV"
           npm --prefix web ci
           npm --prefix web exec -- playwright install-deps chromium
+      - name: Check new translation gaps
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: npm --prefix web run check:translations -- HEAD^1 HEAD
       - name: Install macOS PDF backend
         if: runner.os == 'macOS'
         run: brew install poppler
