@@ -1534,6 +1534,39 @@ test("browser-03 Пользователь импортирует файл чер
   assert.match(await (await readText(page)).innerText(), /Содержимое выбранного файла/);
 });
 
+test("browser-source-jobs-locale Источники, индексация и импорт на казахском", { timeout: 20000 }, async (t) => {
+  const { page, temp } = await openLibrary(t, { locale: "kk-KZ" });
+  const origin = new URL(page.url()).origin;
+  const directory = join(temp, "sources-locale");
+  const name = "Папка тестовой коллекции";
+  await mkdir(directory);
+  await writeFile(join(directory, "Сканируемая книга.txt"), "Сканируемая книга\n\nПример для индексации.");
+  const source = await page.request.post(`${origin}/api/v1/sources`, {
+    headers: { "X-LibreShelf-Client": "web" },
+    data: { name, kind: "files", path: directory, enabled: true },
+  });
+  assert.ok(source.ok(), await source.text());
+
+  await page.goto(`${origin}/#sources`);
+  await page.getByRole("button", { name: "Дереккөз қосу", exact: true }).waitFor();
+  const card = page.locator(".source-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await card.getByText("Кітаптар бумасы", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Жаңарту", exact: true }).click();
+  await page.getByText("Индекстеу басталды. Каталог қолжетімді.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Барлық тапсырма", exact: true }).click();
+  await page.getByRole("heading", { name: "Кітапхана толығып жатыр", exact: true }).waitFor();
+  await page.locator(".job .pill").getByText("Аяқталды", { exact: true }).first().waitFor();
+
+  await page.goto(`${origin}/#sources`);
+  const imported = join(temp, "Отдельный импорт.txt");
+  await writeFile(imported, "Отдельный импорт\n\nПример импортированного файла.");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Файлдарды импорттау", exact: true }).click();
+  await (await chooser).setFiles(imported);
+  await page.getByRole("dialog", { name: "Кітапты алдын ала қарау" }).getByRole("heading", { name: "Отдельный импорт" }).waitFor();
+  await page.getByRole("button", { name: "Импортталған файлдарды көрсету", exact: true }).waitFor();
+});
+
 test("browser-audiobook MP3 и M4B играют, глава и время доступны другому клиенту", { timeout: 40000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   const files = ["audiobook-sine.mp3", "audiobook-chapters.m4b"].map((name) =>
