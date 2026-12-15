@@ -74,6 +74,7 @@ type readerSession struct {
 	preparation        *nativePreparation
 	nearbyTransfer     atomic.Bool
 	nearbyJobs         nearbyJobState
+	studyNotesRemote   atomic.Bool
 }
 
 func newReaderSession(parent context.Context, pair pairing, client *http.Client) *readerSession {
@@ -165,8 +166,13 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 			ReviewCards   bool                              `json:"review_cards"`
 			ComicAliases  map[string][]string               `json:"comic_aliases"`
 			ComicDetails  map[string]book.ComicIssueDetails `json:"comic_issue_details"`
+			StudyNoteSync bool                              `json:"study_note_sync"`
 		}
 		if json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&health) == nil && health.Ready && health.Version != "" {
+			s.studyNotesRemote.Store(health.StudyNoteSync && health.OfflineWrites)
+			if s.local != nil && s.studyNotesRemote.Load() {
+				s.enableOfflineStudyNotes()
+			}
 			if len(comicIDs) > 0 && health.ComicAliases != nil {
 				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
 			}
@@ -226,6 +232,9 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if s.local != nil && s.deviceStudyNotes(w, r) {
+		return nil
+	}
 	if s.local != nil {
 		switch r.Pattern {
 		case "GET /api/v1/narration/voices":

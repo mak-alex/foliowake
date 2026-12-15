@@ -1508,6 +1508,52 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("browser-epub-linked-css Локальные стили EPUB сохраняют координаты без загрузок", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "linked-fixed.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    book.writestr('book.opf', """<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <metadata><dc:title>Локальные стили EPUB</dc:title><dc:identifier id="id">urn:foliowake:linked-style-test</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
+    <manifest><item id="p1" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/two.xhtml" media-type="application/xhtml+xml"/><item id="base" href="Styles/base.css" media-type="text/css"/><item id="page" href="Styles/page.css" media-type="text/css"/><item id="unsafe" href="Styles/unsupported.css" media-type="text/css"/></manifest>
+    <spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>""")
+    head = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Страница</title><meta name="viewport" content="width=800,height=1000"/>'
+    book.writestr('Styles/base.css', 'body{margin:0}.placed{position:absolute;left:20px}#placed{left:120px}')
+    book.writestr('Styles/page.css', 'div.placed{left:30px;top:234px;width:300px}')
+    book.writestr('Styles/unsupported.css', '@import url("https://asset.example.invalid/remote.css"); .placed{position:absolute;left:80px}')
+    book.writestr('Text/one.xhtml', head + '<link rel="stylesheet" href="../Styles/base.css"/><link rel="stylesheet" href="../Styles/page.css"/></head><body><div class="placed" id="placed" style="width:280px">Точные координаты</div></body></html>')
+    book.writestr('Text/two.xhtml', head + '<link rel="stylesheet" href="../Styles/unsupported.css"/></head><body><div class="placed" id="fallback">Безопасный текст второй страницы</div></body></html>')
+`, file]);
+  let outgoing = 0;
+  await page.route("https://asset.example.invalid/**", (route) => { outgoing++; return route.abort(); });
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "linked-fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const frame = page.frameLocator("#book-frame");
+  const box = frame.locator("#placed");
+  await box.waitFor();
+  assert.deepEqual(await box.evaluate((el) => {
+    const win = el.ownerDocument.defaultView;
+    const css = win.getComputedStyle(el);
+    return [win.innerWidth, win.innerHeight, css.position, css.left, css.top, css.width];
+  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
+  assert.equal(await frame.locator("link").count(), 0);
+  await page.keyboard.press("ArrowRight");
+  const fallback = frame.locator("#fallback");
+  await fallback.waitFor();
+  assert.equal(await fallback.getAttribute("style"), null);
+  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
+  assert.equal(outgoing, 0);
+});
+
 test("browser-epub-fixed Сохраняет геометрию страницы EPUB и изолирует сложную вёрстку", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "fixed.epub");
@@ -8651,48 +8697,78 @@ test("browser-crash-report Диагностика видна до переход
   assert.equal(drafts, 1);
 });
 
-test("browser-epub-linked-css Локальные стили EPUB сохраняют координаты без загрузок", { timeout: 35000 }, async (t) => {
-  const { page, temp } = await openLibrary(t);
-  const file = join(temp, "linked-fixed.epub");
-  await runCLI("python3", ["-c", `
-from sys import argv
-from zipfile import ZipFile
-with ZipFile(argv[1], 'w') as book:
-    book.writestr('mimetype', 'application/epub+zip')
-    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
-    book.writestr('book.opf', """<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <metadata><dc:title>Локальные стили EPUB</dc:title><dc:identifier id="id">urn:foliowake:linked-style-test</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
-    <manifest><item id="p1" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/two.xhtml" media-type="application/xhtml+xml"/><item id="base" href="Styles/base.css" media-type="text/css"/><item id="page" href="Styles/page.css" media-type="text/css"/><item id="unsafe" href="Styles/unsupported.css" media-type="text/css"/></manifest>
-    <spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>""")
-    head = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Страница</title><meta name="viewport" content="width=800,height=1000"/>'
-    book.writestr('Styles/base.css', 'body{margin:0}.placed{position:absolute;left:20px}#placed{left:120px}')
-    book.writestr('Styles/page.css', 'div.placed{left:30px;top:234px;width:300px}')
-    book.writestr('Styles/unsupported.css', '@import url("https://asset.example.invalid/remote.css"); .placed{position:absolute;left:80px}')
-    book.writestr('Text/one.xhtml', head + '<link rel="stylesheet" href="../Styles/base.css"/><link rel="stylesheet" href="../Styles/page.css"/></head><body><div class="placed" id="placed" style="width:280px">Точные координаты</div></body></html>')
-    book.writestr('Text/two.xhtml', head + '<link rel="stylesheet" href="../Styles/unsupported.css"/></head><body><div class="placed" id="fallback">Безопасный текст второй страницы</div></body></html>')
-`, file]);
-  let outgoing = 0;
-  await page.route("https://asset.example.invalid/**", (route) => { outgoing++; return route.abort(); });
-  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
-    headers: { "X-LibreShelf-Client": "test" },
-    multipart: { files: { name: "linked-fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+test("browser-android-study-notes Черновик редактируется без сети, конфликт показывает обе версии", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "a".repeat(32), name: "Семинар" };
+  const root = `/api/v1/collections/${shelf.id}/study-notes`;
+  let online = false, draft, edits = 0;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, study_notes: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: [shelf] } });
+    if (pathname === root && route.request().method() === "GET")
+      return route.fulfill({ json: { items: draft ? [draft] : [], cached: !online } });
+    if (pathname === root && route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      draft = { id: "c".repeat(32), title: input.title, body: input.body, revision: 0, sync_pending: true, draft_version: "first" };
+      return route.fulfill({ json: draft });
+    }
+    if (draft && pathname === root + "/" + draft.id) {
+      if (route.request().method() === "PATCH") {
+        const input = route.request().postDataJSON();
+        assert.equal(input.draft_version, draft.draft_version);
+        if (online) {
+          assert.equal(input.resolve, "merge");
+          assert.equal(input.revision, 2);
+          assert.match(input.body, /Локальная правка[\s\S]+Правка с другого устройства/);
+          draft = { id: draft.id, title: input.title, body: input.body, revision: 3 };
+        } else {
+          assert.equal(input.revision, 0);
+          draft = { ...draft, body: input.body, draft_version: "second" };
+        }
+        edits++;
+      }
+      return route.fulfill({ json: draft });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
   });
-  assert.ok(upload.ok(), await upload.text());
-  const [{ id }] = (await upload.json()).items;
-  await page.goto(new URL(`/?book=${id}`, page.url()).href);
-  const frame = page.frameLocator("#book-frame");
-  const box = frame.locator("#placed");
-  await box.waitFor();
-  assert.deepEqual(await box.evaluate((el) => {
-    const win = el.ownerDocument.defaultView;
-    const css = win.getComputedStyle(el);
-    return [win.innerWidth, win.innerHeight, css.position, css.left, css.top, css.width];
-  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
-  assert.equal(await frame.locator("link").count(), 0);
-  await page.keyboard.press("ArrowRight");
-  const fallback = frame.locator("#fallback");
-  await fallback.waitFor();
-  assert.equal(await fallback.getAttribute("style"), null);
-  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
-  assert.equal(outgoing, 0);
+  const openNotes = async () => {
+    await page.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Учебные конспекты" }).tap();
+  };
+  const list = page.getByRole("dialog", { name: "Учебные конспекты" });
+  await page.goto(android + "/#collections");
+  await openNotes();
+  await list.getByRole("button", { name: "Новый конспект" }).tap();
+  const create = page.getByRole("dialog", { name: "Новый конспект" });
+  await create.getByRole("textbox", { name: "Заголовок" }).fill("Офлайн конспект");
+  await create.getByRole("textbox", { name: "Текст", exact: true }).fill("Исходный текст");
+  await create.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  const editor = page.getByRole("dialog", { name: "Изменить конспект" });
+  const body = editor.getByRole("textbox", { name: "Текст", exact: true });
+  await body.fill("Локальная правка");
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).waitFor();
+  assert.equal(edits, 1);
+
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  assert.equal(await body.inputValue(), "Локальная правка");
+  online = true;
+  draft = { ...draft, revision: 1, sync_conflict: "study_note_conflict",
+    server_note: { title: draft.title, body: "Правка с другого устройства", revision: 2 } };
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Нужна сверка/ }).tap();
+  await editor.getByText("Правка с другого устройства", { exact: true }).waitFor();
+  assert.match(await body.inputValue(), /Локальная правка[\s\S]+Правка с другого устройства/);
+  await editor.getByRole("checkbox", { name: "Подтверждаю объединение текста и цитат" }).check();
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: "Офлайн конспект", exact: true }).waitFor();
+  assert.equal(edits, 2);
 });

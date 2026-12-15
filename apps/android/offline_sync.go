@@ -144,6 +144,9 @@ func (s *readerSession) syncOffline() {
 		s.syncLocalNotes()
 		s.adoptShelves()
 		s.syncLocalShelves()
+		if s.studyNotesRemote.Load() {
+			s.syncStudyNotes()
+		}
 	}
 	// Сверка файла не должна задерживать отправку позиции и других пользовательских правок.
 	if !s.online.Load() || s.ctx.Err() != nil {
@@ -346,6 +349,11 @@ func (s *readerSession) localConflicts(w http.ResponseWriter, r *http.Request) {
 		if item.Conflict {
 			items = append(items, map[string]any{"id": id, "kind": "collection", "title": item.Collection.Name,
 				"local_collection": item.Collection, "server_collection": item.Server})
+		}
+	}
+	for id, item := range l.study.Notes {
+		if item.Conflict != "" {
+			items = append(items, map[string]any{"id": id, "kind": "study_note", "title": item.view().Title, "collection_id": item.Base.CollectionID})
 		}
 	}
 	offlineJSON(w, 200, map[string]any{"items": items})
