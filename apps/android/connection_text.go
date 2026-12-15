@@ -14,12 +14,16 @@ func androidScreenLanguage(preferred []string) androidLanguage {
 }
 
 func (a *mobileApp) nativeAndroidLanguage() androidLanguage {
-	return a.screenLanguage(androidScreenLanguage(mygo.App.PreferredLanguages()))
+	return a.session.nativeAndroidLanguage()
 }
 
-func (a *mobileApp) screenLanguage(system androidLanguage) androidLanguage {
-	if a.session != nil && a.session.local != nil {
-		switch language := a.session.local.preferences.Snapshot().Appearance.Language; language {
+func (s *readerSession) nativeAndroidLanguage() androidLanguage {
+	return s.screenLanguage(androidScreenLanguage(mygo.App.PreferredLanguages()))
+}
+
+func (s *readerSession) screenLanguage(system androidLanguage) androidLanguage {
+	if s != nil && s.local != nil {
+		switch language := s.local.preferences.Snapshot().Appearance.Language; language {
 		case "en", "ru", "kk":
 			return androidLanguage(language)
 		}

@@ -452,7 +452,6 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	const settingsPath = "/api/v1/settings"
-	app := &mobileApp{session: s}
 	readSettings := func(reader *readerSession) config.Config {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -464,8 +463,8 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		return settings
 	}
 	settings := readSettings(s)
-	if settings.Appearance.Language != "system" || app.screenLanguage("en") != "en" {
-		t.Fatal(settings.Appearance.Language, app.screenLanguage("en"))
+	if settings.Appearance.Language != "system" || s.screenLanguage("en") != "en" {
+		t.Fatal(settings.Appearance.Language, s.screenLanguage("en"))
 	}
 	settings.Appearance.Language = "kk"
 	payload, err := json.Marshal(settings)
@@ -477,7 +476,7 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
 	}
-	if got := app.screenLanguage("en"); got != "kk" {
+	if got := s.screenLanguage("en"); got != "kk" {
 		t.Fatal(got)
 	}
 	s.close()
@@ -490,9 +489,8 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer paired.close()
-	app.session = paired
-	if got := readSettings(paired).Appearance.Language; got != "kk" || app.screenLanguage("en") != "kk" {
-		t.Fatal(got, app.screenLanguage("en"))
+	if got := readSettings(paired).Appearance.Language; got != "kk" || paired.screenLanguage("en") != "kk" {
+		t.Fatal(got, paired.screenLanguage("en"))
 	}
 	for _, path := range []string{"/api/v1/books?device=true", "/api/v1/books/" + id + "/excerpt"} {
 		w := httptest.NewRecorder()

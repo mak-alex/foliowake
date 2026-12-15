@@ -246,7 +246,7 @@ func TestNativeNarrationDrainsCachedClipBeforeReportingMissingAudio(t *testing.T
 	finishRequested, stopped, completed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(completed)
-		p.run(book.Position{}, func(action string, _ any) error {
+		p.run(book.Position{}, func(action string, _ map[string]any) error {
 			switch action {
 			case "append":
 				p.events <- narrationandroid.State{ID: p.id, Seq: 1, Audible: 1, Wanted: true, Playing: true, Revision: 1}
