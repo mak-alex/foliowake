@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,10 +30,6 @@ type localImportReport struct {
 	limited                    bool
 	lastID                     string
 	err                        error
-}
-
-func (r localImportReport) counts() string {
-	return fmt.Sprintf("Добавлено: %d\nУже в библиотеке: %d\nПропущено: %d", r.added, r.duplicates, r.skipped)
 }
 
 func (a *mobileApp) receivedBooks() {
@@ -79,6 +74,9 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 		return
 	}
 	a.importing = true
+	language := nativeAndroidLanguage()
+	tr := language.tr
+	importTitle := tr("Импорт книг", "Import books", "Кітаптарды импорттау")
 	session := a.session
 	go func() {
 		ctx, cancel := context.WithCancel(session.ctx)
@@ -92,14 +90,14 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 					return
 				}
 				status = message
-				progress = mygo.NewWindow(mygo.WindowOptions{Title: "Импорт книг", Hidden: true, Content: ui.View(func(c *ui.Context) {
+				progress = mygo.NewWindow(mygo.WindowOptions{Title: importTitle, Hidden: true, Content: ui.View(func(c *ui.Context) {
 					c.Root().Background(c.Theme().Background)
 					ui.Column(c).Fill().Padding(20).Gap(14).Children(func() {
 						if mode == importReceived {
 							ui.Spinner(c)
 						}
 						ui.Text(c, status)
-						ui.Button(c, "Остановить импорт").OnClick(func() { progress.Pop() })
+						ui.Button(c, tr("Остановить импорт", "Stop import", "Импорттауды тоқтату")).OnClick(func() { progress.Pop() })
 					})
 				})})
 				progress.OnClosed(cancel)
@@ -111,7 +109,7 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 		var pickErr error
 		switch mode {
 		case importReceived:
-			showProgress("Читаем полученный файл…")
+			showProgress(tr("Читаем полученный файл…", "Reading the received file…", "Алынған файл оқылып жатыр…"))
 			selection, pickErr = bookimportandroid.Receive(ctx)
 		case importDownloads, importStorage:
 			selection, pickErr = bookimportandroid.Shared(ctx, mode == importDownloads)
@@ -120,19 +118,21 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 		}
 		defer selection.Cleanup()
 		if pickErr == nil && selection.SharedRoot != "" {
-			showProgress("Ищем книги в памяти устройства…")
+			showProgress(tr("Ищем книги в памяти устройства…", "Looking for books on this device…", "Құрылғыдан кітаптар ізделіп жатыр…"))
 		}
 
 		var result localImportReport
 		if pickErr == nil && selection.Selected {
 			if mode == importReceived && progress != nil {
-				progress.Update(func() { status = "Сохраняем полученные книги в библиотеку…" })
+				progress.Update(func() {
+					status = tr("Сохраняем полученные книги в библиотеку…", "Saving received books to your library…", "Алынған кітаптар кітапханаға сақталып жатыр…")
+				})
 			}
 			result = session.importSelection(ctx, mode, selection, func(result localImportReport) {
 				if progress == nil || ctx.Err() != nil {
 					return
 				}
-				message := result.counts()
+				message := result.counts(language)
 				progress.Update(func() { status = message })
 			})
 		}
@@ -154,36 +154,36 @@ func (a *mobileApp) pickLocalBooks(mode localImportMode) {
 			if a.session != session || session.ctx.Err() != nil || a.recoveryWindow != nil {
 				return
 			}
-			title, message := "Импорт книг", ""
+			title, message := importTitle, ""
 			switch {
 			case mode == importReceived && cancelled:
-				message = "Импорт остановлен.\n\n" + result.counts()
+				message = tr("Импорт остановлен.", "Import stopped.", "Импорттау тоқтатылды.") + "\n\n" + result.counts(language)
 			case pickErr != nil:
-				title, message = "Не удалось открыть файлы", pickErr.Error()
+				title, message = tr("Не удалось открыть файлы", "Could not open files", "Файлдарды ашу мүмкін болмады"), language.importError(pickErr)
 			case !selection.Selected:
 				return
 			case mode == importReceived && result.receivedReaderID(selection) != "":
 				if err := a.library.Page().LoadURL(session.appOrigin() + "/?book=" + url.QueryEscape(result.lastID)); err == nil {
 					return
 				}
-				message = "Книга сохранена. Откройте её из библиотеки."
+				message = tr("Книга сохранена. Откройте её из библиотеки.", "The book was saved. Open it from the library.", "Кітап сақталды. Оны кітапханадан ашыңыз.")
 			case mode == importReceived && result.added+result.duplicates == 0 && result.err == nil && !result.limited:
-				message = "Полученный файл не удалось прочитать. Проверьте доступ к файлу и формат книги."
+				message = tr("Полученный файл не удалось прочитать. Проверьте доступ к файлу и формат книги.", "Could not read the received file. Check access and the book format.", "Алынған файлды оқу мүмкін болмады. Файлға кіру рұқсатын және кітап пішімін тексеріңіз.")
 			case errors.Is(result.err, context.Canceled):
-				message = "Импорт остановлен.\n\n" + result.counts()
+				message = tr("Импорт остановлен.", "Import stopped.", "Импорттау тоқтатылды.") + "\n\n" + result.counts(language)
 			case result.added+result.duplicates+result.skipped == 0 && !result.limited && result.err == nil:
-				message = "В выбранном месте нет книг FB2, EPUB, MOBI, AZW3, KF8, комиксов CBR и CBZ или архивов ZIP."
+				message = tr("В выбранном месте нет поддерживаемых книг.", "No supported books were found here.", "Бұл жерден қолдау көрсетілетін кітаптар табылмады.")
 			case mode == importFiles && result.added == 1 && result.duplicates == 0 && result.skipped == 0 && !result.limited:
 				_ = a.library.Page().LoadURL(session.appOrigin() + "/?details=" + url.QueryEscape(result.lastID))
 				return
 			default:
-				message = result.counts()
+				message = result.counts(language)
 				if result.err != nil {
-					message += "\n\n" + result.err.Error()
+					message += "\n\n" + language.importError(result.err)
 				}
 			}
 			if result.limited {
-				message += "\n\nДостигнут предел размера, количества файлов или глубины поиска."
+				message += "\n\n" + tr("Достигнут предел размера, количества файлов или глубины поиска.", "The size, file count, or folder depth limit was reached.", "Өлшем, файл саны немесе қалта тереңдігі шегіне жетті.")
 			}
 			parent := a.library
 			showSummary = true
