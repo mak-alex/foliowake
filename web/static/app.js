@@ -4496,7 +4496,7 @@ function directoryHTML(view) {
       : bookCountLabel(item.count);
     return `<article class="directory-row panel row wrap">${btn("directory-open", item.name, view === "authors" ? "user" : "book", "ghost", `data-index="${i}"`)}${view === "series" ? `<span>${esc(group)}</span>` : btn("directory-author-series", tr("Серии автора", "Author’s series"), "layers", "small outline", `data-index="${i}"`)}<span class="muted">${esc(count)}</span></article>`;
   }).join("");
-  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel(view), "", tabs)}${directory.author ? `<div class="row wrap"><span>${esc(directory.author)}</span>${btn("directory-all-series", tr("Все серии", "All series"), "close", "small ghost")}</div>` : ""}<form class="row" id="directory-form"><input id="directory-query" class="grow" type="search" name="q" value="${esc(directory.draft ?? directory.query)}" aria-label="${esc(view === "authors" ? tr("Имя автора", "Author name") : tr("Название серии", "Series name"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search", "Іздеу"))}</button></form>${S.config.library.languages?.length && (directory.allLanguages || (!list && !directory.loading && !directory.error)) ? `<div class="row wrap" style="margin:10px 0">${btn("directory-toggle-language", directory.allLanguages ? tr("Вернуть мои языки", "Use preferred languages") : tr("Показать все языки", "Show all languages", "Барлық тілдерді көрсету"), "globe", "small outline")}</div>` : ""}${directory.error ? `<div class="error-box">${esc(directory.error)} ${btn("directory-retry", tr("Повторить", "Retry", "Қайталау"))}</div>` : directory.loading ? `<p role="status">${esc(tr("Загрузка…", "Loading…"))}</p>` : `<div class="stack">${list || `<p>${esc(tr("Совпадений нет.", "No matches."))}</p>`}</div>`}${directory.total > directoryPageSize ? `<div class="pagination">${btn("directory-page", tr("Назад", "Previous", "Артқа"), "left", "small", directory.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(directory.offset + 1)}–${n(Math.min(directory.total, directory.offset + directoryPageSize))} / ${n(directory.total)}${btn("directory-page", tr("Далее", "Next", "Келесі"), "right", "small", directory.offset + directoryPageSize >= directory.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel(view), "", tabs)}${directory.author ? `<div class="row wrap"><span>${esc(directory.author)}</span>${btn("directory-all-series", tr("Все серии", "All series", "Барлық серия"), "close", "small ghost")}</div>` : ""}<form class="row" id="directory-form"><input id="directory-query" class="grow" type="search" name="q" value="${esc(directory.draft ?? directory.query)}" aria-label="${esc(view === "authors" ? tr("Имя автора", "Author name", "Автордың аты") : tr("Название серии", "Series name", "Серия атауы"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search", "Іздеу"))}</button></form>${S.config.library.languages?.length && (directory.allLanguages || (!list && !directory.loading && !directory.error)) ? `<div class="row wrap" style="margin:10px 0">${btn("directory-toggle-language", directory.allLanguages ? tr("Вернуть мои языки", "Use preferred languages", "Таңдаулы тілдеріме қайту") : tr("Показать все языки", "Show all languages", "Барлық тілдерді көрсету"), "globe", "small outline")}</div>` : ""}${directory.error ? `<div class="error-box">${esc(directory.error)} ${btn("directory-retry", tr("Повторить", "Retry", "Қайталау"))}</div>` : directory.loading ? `<p role="status">${esc(tr("Загрузка…", "Loading…", "Жүктелуде…"))}</p>` : `<div class="stack">${list || `<p>${esc(tr("Совпадений нет.", "No matches.", "Сәйкестік табылмады."))}</p>`}</div>`}${directory.total > directoryPageSize ? `<div class="pagination">${btn("directory-page", tr("Назад", "Previous", "Артқа"), "left", "small", directory.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(directory.offset + 1)}–${n(Math.min(directory.total, directory.offset + directoryPageSize))} / ${n(directory.total)}${btn("directory-page", tr("Далее", "Next", "Келесі"), "right", "small", directory.offset + directoryPageSize >= directory.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
 }
 
 async function loadDirectory(view) {
@@ -9164,19 +9164,20 @@ async function filterForm(returnFocus) {
     if (S.view !== view || !S.filter.device) return;
   }
   const group = (key, title, items) =>
-    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet"))}</small>`}</div></div>`;
+    `<div><h3>${esc(title)}</h3><div style="max-height:220px;overflow:auto">${items.map((f) => `<label class="check"><input type="checkbox" name="${key}" value="${esc(f.value)}" ${(S.filter[key] || []).includes(f.value) ? "checked" : ""}><span>${esc(facetLabel(key, f))}</span><small>${n(f.count)}</small></label>`).join("") || `<small>${esc(tr("Нет значений", "No values yet", "Мәндер жоқ"))}</small>`}</div></div>`;
   const hiddenCopies = androidClient || S.lanReader ? "" : `<label class="check"><input type="checkbox" name="hidden_copies" ${S.filter.hidden_copies ? "checked" : ""}><span>${esc(tr("Скрытые копии", "Hidden copies", "Жасырын көшірмелер"))}</span></label>`;
   const sourceOptions = S.sources.map((source) =>
     option(source.id, source.name, S.filter.folder_id ? "" : S.filter.source_id) + sourceFolders(source).map((folder) =>
       `<option value="${esc(JSON.stringify([source.id, folder.id]))}" data-parent="${esc(source.id)}" data-folder="${esc(folder.id)}" ${S.filter.source_id === source.id && S.filter.folder_id === folder.id ? "selected" : ""}>${esc(`${source.name} / ${folder.label}`)}</option>`
     ).join("")).join("");
   showModal(
-    tr("Найдите именно свою книгу", "Find exactly your book"),
+    tr("Найдите именно свою книгу", "Find exactly your book", "Іздеген кітабыңызды табыңыз"),
     tr(
       "Значения внутри группы объединяются «ИЛИ», разные группы — «И».",
       "Values within a group use OR; different groups use AND.",
+      "Бір топтағы мәндер «НЕМЕСЕ», ал бөлек топтар «ЖӘНЕ» арқылы біріктіріледі.",
     ),
-    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages", "Тілдер"), S.facets.languages)}${group("format", tr("Форматы", "Formats", "Пішімдер"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres", "Жанрлар"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status"), `<select name="status">${option("", tr("Любой", "Any"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability"), `<select name="availability">${option("", tr("Все состояния", "All states"), S.filter.availability)}${option("present", tr("Файл доступен", "Available"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source", "Дереккөз"), `<select name="source_id" aria-label="${esc(tr("Источник", "Source", "Дереккөз"))}">${option("", tr("Все источники", "All sources"), S.filter.source_id)}${sourceOptions}</select>`)}${field(tr("Коллекция", "Collection"), `<select name="collection_id">${option("", tr("Все книги", "All books", "Барлық кітаптар"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books"))}</span></label>${hiddenCopies}</div>`,
+    `${btn("advanced-filter", tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі"), "layers", "outline catalog-advanced-entry")}<div class="form-grid">${group("language", tr("Языки", "Languages", "Тілдер"), S.facets.languages)}${group("format", tr("Форматы", "Formats", "Пішімдер"), S.facets.formats)}<div class="full">${group("genre", tr("Жанры", "Genres", "Жанрлар"), S.facets.genres)}</div>${field(tr("Статус чтения", "Reading status", "Оқу күйі"), `<select name="status">${option("", tr("Любой", "Any", "Кез келген"), S.filter.status)}${["unread", "reading", "planned", "finished"].map((v) => option(v, stateLabel(v), S.filter.status)).join("")}</select>`)}${field(tr("Доступность", "Availability", "Қолжетімділігі"), `<select name="availability">${option("", tr("Все состояния", "All states", "Барлық күй"), S.filter.availability)}${option("present", tr("Файл доступен", "Available", "Файл қолжетімді"), S.filter.availability)}${option("missing", tr("Файл отсутствует", "Missing", "Файл жоқ"), S.filter.availability)}${option("unknown", tr("Не проверено", "Unverified", "Тексерілмеген"), S.filter.availability)}${option("offline", tr("Источник отключён", "Source offline", "Дереккөз ажыратылған"), S.filter.availability)}</select>`)}${field(tr("Источник", "Source", "Дереккөз"), `<select name="source_id" aria-label="${esc(tr("Источник", "Source", "Дереккөз"))}">${option("", tr("Все источники", "All sources", "Барлық дереккөз"), S.filter.source_id)}${sourceOptions}</select>`)}${field(tr("Коллекция", "Collection", "Жинақ"), `<select name="collection_id">${option("", tr("Все книги", "All books", "Барлық кітаптар"), S.filter.collection_id)}${S.collections.map((c) => option(c.id, c.name, S.filter.collection_id)).join("")}</select>`)}<label class="check"><input type="checkbox" name="favorite" ${S.filter.favorite ? "checked" : ""}><span>${esc(tr("Только избранное", "Only favorites", "Тек таңдаулылар"))}</span></label><label class="check"><input type="checkbox" name="include_deleted" ${S.filter.include_deleted ? "checked" : ""}><span>${esc(tr("Показать исключённые INPX", "Show INPX excluded books", "INPX тізімінен алынып тасталған кітаптарды көрсету"))}</span></label>${hiddenCopies}</div>`,
     (data, form) => {
       for (const k of ["language", "format", "genre"])
         S.filter[k] = data.getAll(k).map(String);
@@ -9192,7 +9193,7 @@ async function filterForm(returnFocus) {
       closeCatalogFilterDialog();
       fire(applyCatalogFilter());
     },
-    tr("Применить фильтры", "Apply filters"),
+    tr("Применить фильтры", "Apply filters", "Сүзгілерді қолдану"),
     {
       wide: true,
       className: "catalog-filter-modal",
@@ -9200,6 +9201,7 @@ async function filterForm(returnFocus) {
       hint: tr(
         "Условия можно сохранить в умную подборку",
         "Save these filters as a smart collection",
+        "Шарттарды ақылды жинақ ретінде сақтауға болады",
       ),
     },
   );
@@ -9213,11 +9215,11 @@ async function filterForm(returnFocus) {
 function advancedFilterForm(returnFocus) {
   const current = S.filter.rules ? JSON.parse(S.filter.rules) : null;
   let readRules;
-  showModal(tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
+  showModal(tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі"), tr("Группируйте условия, задавайте диапазоны и исключения.", "Group conditions, set ranges, and exclude matches.", "Шарттарды топтастырыңыз, аралықтар мен алып тастау шарттарын белгілеңіз."), `<div class="stack"><div id="advanced-rules"></div><div class="row wrap catalog-rule-preview"><button id="preview-rules" class="btn outline" type="button">${esc(tr("Предпросмотр выдачи", "Preview results", "Нәтижелерді алдын ала көру"))}</button><span id="rules-result" role="status"></span></div></div>`, () => {
     const rules = readRules();
     closeCatalogFilterDialog();
     fire(applyAdvancedCatalogFilter(rules));
-  }, tr("Применить условие", "Apply rules"), { wide: true, className: "catalog-filter-modal", returnFocus, onCancel: () => controllers.get("rules-preview")?.abort() });
+  }, tr("Применить условие", "Apply rules", "Шартты қолдану"), { wide: true, className: "catalog-filter-modal", returnFocus, onCancel: () => controllers.get("rules-preview")?.abort() });
   const editor = document.getElementById("advanced-rules");
   readRules = mountRuleEditor(editor, current, tr, { genre: genreChoices() }, genreLabel);
   bindRulePreview("preview-rules", "rules-result", editor, () => queryString({ ...S.filter, rules: readRules(), limit: 1, offset: 0 }));
@@ -9256,7 +9258,7 @@ function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
   });
   button.addEventListener("click", async () => {
     const signal = abort(requestKey);
-    result.textContent = tr("Подсчитываем…", "Counting…");
+    result.textContent = tr("Подсчитываем…", "Counting…", "Санап жатырмыз…");
     try {
       const query = new URLSearchParams(readQuery());
       query.set("limit", "1");
@@ -9265,10 +9267,10 @@ function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
       const page = await api("/books?" + query, { signal, activity: "catalog" });
       if (signal.aborted) return;
       if (local) {
-        result.textContent = page.total ? `${tr("Совпадений на устройстве", "Matches on device")} · ${n(page.total)}`
-          : tr("На устройстве нет подходящих книг", "No matching books on this device");
+        result.textContent = page.total ? `${tr("Совпадений на устройстве", "Matches on device", "Құрылғыдағы сәйкестіктер")} · ${n(page.total)}`
+          : tr("На устройстве нет подходящих книг", "No matching books on this device", "Құрылғыда сәйкес кітаптар жоқ");
         if (page.items?.length) result.textContent += ` · ${bookTitle(page.items[0])}`;
-      } else result.textContent = `${tr("Книг в выдаче", "Matching books")}: ${n(page.total)}`;
+      } else result.textContent = `${tr("Книг в выдаче", "Matching books", "Табылған кітаптар")}: ${n(page.total)}`;
     } catch (error) {
       if (!signal.aborted) result.textContent = error.message;
     }
@@ -9700,7 +9702,7 @@ function catalogActions(anchor) {
     { separator: true },
     ...(serverVisible() ? [{ action: "advanced-filter", icon: "filter", label: tr("Сложный фильтр", "Advanced filter", "Кеңейтілген сүзгі") }] : []),
     ...(viewAvailable("text-search") ? [{ action: "navigate", icon: "file", label: viewLabel("text-search"), attrs: 'data-view="text-search"' }] : []),
-    { action: "reset-filters", icon: "close", label: tr("Сбросить фильтры", "Reset filters") },
+    { action: "reset-filters", icon: "close", label: tr("Сбросить фильтры", "Reset filters", "Сүзгілерді тазалау") },
   );
   if (S.filter.rules && !S.filter.folder_id)
     items.push({ action: "save-search", icon: "collections", label: tr("Сохранить условие как полку", "Save rule as a shelf", "Шартты сөре ретінде сақтау") });

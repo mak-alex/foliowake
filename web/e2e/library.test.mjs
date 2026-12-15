@@ -4382,6 +4382,39 @@ test("browser-genre-labels Каталог читает названия жанр
   await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
 });
 
+test("browser-advanced-filter-kazakh Библиотечные условия и поиск серии на казахском", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ" });
+  await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
+  await page.locator(".book-card").nth(6).waitFor();
+  await page.getByRole("button", { name: "Барлық сүзгілер", exact: true }).click();
+  const simple = page.getByRole("dialog", { name: "Іздеген кітабыңызды табыңыз" });
+  await simple.getByRole("combobox", { name: "Қолжетімділігі", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await simple.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Кеңейтілген сүзгі", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Кеңейтілген сүзгі" });
+  await dialog.getByText("Шарттарды топтастырыңыз, аралықтар мен алып тастау шарттарын белгілеңіз.", { exact: true }).waitFor();
+  const condition = dialog.getByRole("combobox", { name: "Шарт", exact: true });
+  await condition.first().selectOption({ label: "Барлық шарт (ЖӘНЕ)" });
+  await condition.nth(1).selectOption({ label: "Тең" });
+  await dialog.getByRole("combobox", { name: "Өріс", exact: true }).selectOption({ label: "Пішім" });
+  await dialog.getByRole("textbox", { name: "Мән", exact: true }).fill("txt");
+  await dialog.getByRole("button", { name: "Нәтижелерді алдын ала көру", exact: true }).click();
+  await dialog.getByRole("status").getByText(/^Табылған кітаптар: [1-9]/).waitFor();
+  await dialog.getByRole("button", { name: "Шартты қолдану", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => {
+    const formats = [...document.querySelectorAll(".book-card .pill")];
+    return formats.length && formats.every((format) => format.textContent === "TXT");
+  });
+
+  await page.goto(new URL("#series", page.url()).href);
+  await page.getByRole("searchbox", { name: "Серия атауы", exact: true }).fill("missing-synthetic-series-2026");
+  await page.locator("#directory-form").getByRole("button", { name: "Іздеу", exact: true }).click();
+  await page.getByText("Сәйкестік табылмады.", { exact: true }).waitFor();
+});
+
 test("browser-20 Сложный фильтр показывает предварительную выдачу и сохраняется в умной полке", { timeout: 45000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
