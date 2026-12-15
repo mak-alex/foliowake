@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"libreshelf/book"
+	"libreshelf/catalog"
 	"libreshelf/narration"
 	"net/http"
 	"strings"
@@ -41,6 +42,17 @@ func (h *handler) synthesizeNarration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	passage := fragment.context(session.Document, text)
+	passage.ContentID = session.Document.ContentID
+	if catalog.ProfileID(r.Context()) == "" {
+		passage.Pronunciations = h.app.Config().Reader.Pronunciations
+	} else {
+		settings, err := h.app.Catalog.ProfileSettings(r.Context())
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		passage.Pronunciations = settings.Reader.Pronunciations
+	}
 	audio, contentType, err := h.app.Narration.Synthesize(r.Context(), fragment.Voice, passage, strings.Contains(r.Header.Get("Accept"), "audio/ogg"))
 	switch {
 	case errors.Is(err, narration.ErrUnavailable):

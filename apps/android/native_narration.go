@@ -72,6 +72,8 @@ type nativePlayback struct {
 	russian      bool
 	words        *narration.ShtormWords
 	wordsChapter int
+
+	pronunciations []book.Pronunciation
 }
 
 type nativeClip struct {
@@ -215,7 +217,7 @@ func (s *readerSession) startNativeNarration(req nativeNarrationRequest) (*nativ
 		stored = item
 	}
 	p := &nativePlayback{s: s, id: rand.Text(), request: req, voice: req.cacheVoice(), doc: doc, dir: dir, ctx: ctx, cancel: cancel, base: stored.Record.State.Position,
-		serverBook: validBookID(stored.remoteID()), russian: russian,
+		serverBook: validBookID(stored.remoteID()), russian: russian, pronunciations: l.preferences.Snapshot().Reader.Pronunciations,
 		state: nativeNarrationState{Available: true, Active: true, Wanted: true, Loading: true}, events: make(chan narrationandroid.State, 16), clips: map[int]nativeClip{}}
 	p.watch = narrationandroid.OnState(func(event narrationandroid.State) {
 		if event.ID != p.id || p.ctx.Err() != nil {
@@ -455,6 +457,11 @@ func (p *nativePlayback) fail(err error) {
 }
 
 func (p *nativePlayback) synthesize(phrase nativePhrase) nativeClip {
+	if corrected := narration.WithPronunciation(phrase.text, p.doc.ContentID, p.pronunciations); corrected != phrase.text {
+		if model, dictionary, available := p.s.deviceShtormVoice(p.voice.ID, p.russian); available {
+			return p.synthesizeOnDevice(phrase, corrected, model, dictionary)
+		}
+	}
 	if path, ok, err := p.s.cachedNarrationAudio(p.ctx, p.voice.ID, phrase, p.dir); err != nil {
 		return nativeClip{phrase: phrase, err: err}
 	} else if ok {
@@ -475,7 +482,7 @@ func (p *nativePlayback) synthesize(phrase nativePhrase) nativeClip {
 		}
 	}
 	if model, dictionary, available := p.s.deviceShtormVoice(p.voice.ID, p.russian); available {
-		return p.synthesizeOnDevice(phrase, model, dictionary)
+		return p.synthesizeOnDevice(phrase, phrase.text, model, dictionary)
 	}
 	return nativeClip{phrase: phrase, err: err}
 }

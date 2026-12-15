@@ -76,6 +76,8 @@ type Reader struct {
 	PDFDPI           int     `json:"pdf_dpi"`
 	RememberPosition bool    `json:"remember_position"`
 	TextEncoding     string  `json:"text_encoding"`
+
+	Pronunciations []book.Pronunciation `json:"pronunciations,omitempty"`
 }
 
 // Indexing ограничивает конкуренцию фоновых задач и размер транзакции.
@@ -158,6 +160,9 @@ func Default() Config {
 // Validate проверяет ограничения до сохранения конфигурации.
 func (c Config) Validate() error {
 	var errs []string
+	if err := book.ValidatePronunciations(c.Reader.Pronunciations); err != nil {
+		errs = append(errs, err.Error())
+	}
 	check := func(ok bool, msg string) {
 		if !ok {
 			errs = append(errs, msg)
