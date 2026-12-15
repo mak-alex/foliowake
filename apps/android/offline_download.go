@@ -336,7 +336,7 @@ func (s *readerSession) importLocalBook(ctx context.Context, path, name string, 
 	if err != nil {
 		return "", false, err
 	}
-	if handler.ID() == "txt" {
+	if handler.ID() == "txt" || handler.ID() == "djvu" {
 		metadata.Title = cmp.Or(opds.Title, strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
 	}
 	if metadata.Title == "" {

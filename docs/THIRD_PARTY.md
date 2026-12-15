@@ -75,3 +75,5 @@ GigaEdge использует отдельно устанавливаемый [S
 Шрифт читалки Roboto Flex распространяется на условиях SIL OFL 1.1. [Текст лицензии](third_party/roboto-flex/OFL.txt)
 
 Дополнительный движок Phonon для Android ARM64 собирается из XN-PTTS 0.8.4. [Apache 2.0](third_party/phonon@v0.8.4/LICENSE-APACHE) · [MIT](third_party/phonon@v0.8.4/LICENSE-MIT)
+
+В Android-сборках с офлайн-чтением DjVu используется [djvu-rs 0.46.0](https://github.com/matyushkin/djvu-rs/tree/v0.46.0) под лицензией MIT. Лицензии исходных пакетов из Cargo.lock включены в APK в `assets/third-party/djvu`. На компьютере и сервере DjVuLibre устанавливается отдельно.

@@ -25,6 +25,7 @@ type Handler struct {
 	options format.Options
 	raster  string
 	text    string
+	slot    chan struct{}
 }
 
 func New(options format.Options, dir string) (*Handler, error) {
@@ -40,6 +41,22 @@ func New(options format.Options, dir string) (*Handler, error) {
 		return nil, fmt.Errorf("установите DjVuLibre (djvutxt): %w", err)
 	}
 	return &Handler{options: options.WithDefaults(), raster: raster, text: text}, nil
+}
+
+// ExecutableHandler использует установленный Android-декодер.
+type ExecutableHandler struct {
+	*Handler
+}
+
+func NewExecutable(options format.Options, program string) (*ExecutableHandler, error) {
+	if !filepath.IsAbs(program) {
+		return nil, fmt.Errorf("декодер DjVu не установлен")
+	}
+	checked, err := exec.LookPath(program)
+	if err != nil {
+		return nil, err
+	}
+	return &ExecutableHandler{Handler: &Handler{options: options.WithDefaults(), raster: checked, text: checked, slot: make(chan struct{}, 1)}}, nil
 }
 
 func (*Handler) ID() string           { return "djvu" }
@@ -75,6 +92,30 @@ func (h *Handler) Inspect(ctx context.Context, filename string) (book.Metadata, 
 	return book.Metadata{Title: content.FileTitle(filename)}, ctx.Err()
 }
 
+func (h *ExecutableHandler) InspectWithCover(ctx context.Context, filename string, maxCoverBytes int64) (book.Metadata, book.Resource, error) {
+	file, size, _, err := h.input(ctx, filename)
+	if err != nil {
+		return book.Metadata{}, book.Resource{}, err
+	}
+	defer file.Close()
+	raw, err := h.render(ctx, io.NewSectionReader(file, 0, size), 1, 512)
+	if err != nil {
+		return book.Metadata{}, book.Resource{}, err
+	}
+	metadata := book.Metadata{Title: content.FileTitle(filename)}
+	options := h.options
+	if maxCoverBytes > 0 {
+		options.MaxResourceBytes = min(options.MaxResourceBytes, maxCoverBytes)
+	}
+	resources := content.NewResourceSet(options)
+	if int64(len(raw)) > options.MaxResourceBytes {
+		return metadata, book.Resource{}, ctx.Err()
+	}
+	id, err := resources.AddImage(raw)
+	metadata.CoverID = id
+	return metadata, resources.Values[id], err
+}
+
 func (h *Handler) Open(ctx context.Context, filename string) (*book.Document, error) {
 	file, size, pages, err := h.input(ctx, filename)
 	if err != nil {
@@ -98,7 +139,7 @@ func (h *Handler) Open(ctx context.Context, filename string) (*book.Document, er
 	doc := &book.Document{Format: h.ID(), Pages: pages, ContentID: fmt.Sprintf("sha256:%x", hash.Sum(nil)),
 		Metadata: book.Metadata{Title: content.FileTitle(filename), CoverID: cover}, Resources: resources.Values, Capabilities: h.Capabilities()}
 	doc.Capabilities.Text = false
-	text, err := decode(ctx, h.text, stream(), min(h.options.MaxFileBytes, 8<<20), "--detail=page", "-")
+	text, err := h.decode(ctx, h.text, stream(), min(h.options.MaxFileBytes, 8<<20), "--detail=page", "-")
 	if err == nil {
 		err = readTextPages(ctx, doc, string(text))
 	}
@@ -146,7 +187,7 @@ func (h *Handler) RenderPage(ctx context.Context, filename string, page, dpi int
 
 func (h *Handler) render(ctx context.Context, input io.Reader, page, edge int) ([]byte, error) {
 	size := strconv.Itoa(edge)
-	ppm, err := decode(ctx, h.raster, input, int64(3*edge*edge+64), "-format=ppm", "-page="+strconv.Itoa(page), "-size="+size+"x"+size, "-", "-")
+	ppm, err := h.decode(ctx, h.raster, input, int64(3*edge*edge+64), "-format=ppm", "-page="+strconv.Itoa(page), "-size="+size+"x"+size, "-", "-")
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +226,15 @@ func ppmPixels(raw []byte, edge int) (int, int, []byte, error) {
 	return width, height, pixels, nil
 }
 
-func decode(ctx context.Context, command string, input io.Reader, limit int64, args ...string) ([]byte, error) {
+func (h *Handler) decode(ctx context.Context, command string, input io.Reader, limit int64, args ...string) ([]byte, error) {
+	if h.slot != nil {
+		select {
+		case h.slot <- struct{}{}:
+			defer func() { <-h.slot }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	deadline, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(deadline, command, args...)
