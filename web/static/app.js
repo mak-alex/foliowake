@@ -2474,9 +2474,9 @@ function androidSearchHTML() {
 function androidOPDSSearchHTML() {
   const shelf = androidSearchShelf();
   const status = shelf && !shelf.query && !librarySearchQuery()
-    ? tr("Введите запрос, чтобы найти книги во внешних каталогах.", "Enter a query to find books in external catalogs.")
-    : opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…")
-    : tr("Нет доступных каталогов", "No catalogs available");
+    ? tr("Введите запрос, чтобы найти книги во внешних каталогах.", "Enter a query to find books in external catalogs.", "Сыртқы каталогтардан кітап табу үшін сұрау енгізіңіз.")
+    : opdsAvailable() && !S.sourcesReady ? tr("Загружаем источники…", "Loading sources…", "Дереккөздер жүктеліп жатыр…")
+    : tr("Нет доступных каталогов", "No catalogs available", "Қолжетімді каталогтар жоқ");
   return libraryOPDSHTML() || `<section class="stack"><h2>OPDS</h2><p class="muted">${esc(status)}</p></section>`;
 }
 async function fetchAndroidSearchGroup(search, group, offset = group.offset) {
@@ -6168,7 +6168,7 @@ function libraryOPDSHTML() {
   if (!search || !activeLibraryOPDS(search) ||
     (grouped ? search.account !== androidSearchAccount() : emptyCatalogFilter !== queryString(S.filter))) return "";
   const waitingForDevice = grouped && !androidLibrarySearch.groups[0].ready;
-  const waitingMessage = tr("Ждём книги на устройстве…", "Waiting for books on this device…");
+  const waitingMessage = tr("Ждём книги на устройстве…", "Waiting for books on this device…", "Құрылғыдағы кітаптарды күтіп тұрмыз…");
   const scoped = !!search.filter, opdsBusy = scoped && opdsSlotsFull(search);
   const localISBN = new Set(grouped ? androidSearchBooks(androidLibrarySearch).flat().map((book) => isbnSearchKey(book.metadata)).filter(Boolean) : []);
   const seenEntries = new Set();
@@ -6192,45 +6192,45 @@ function libraryOPDSHTML() {
       if (isbn) localISBN.add(isbn);
       return true;
     } : undefined);
-    const sections = (feed?.links || []).map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section"), "folder", "small outline", navigation));
+    const sections = (feed?.links || []).map(link => opdsLink(link, link.title || tr("Открыть раздел", "Open section", "Бөлімді ашу"), "folder", "small outline", navigation));
     if (scoped) {
-      if (request?.url || request?.query) sections.push(btn("opds-shelf-root", tr("К началу каталога", "Back to catalog start"), "left", "small ghost", navigation));
-      if (feed?.previous) sections.push(opdsLink({ url: feed.previous }, tr("Предыдущая страница", "Previous page"), "left", "small outline", navigation));
-      if (feed?.next) sections.push(opdsLink({ url: feed.next }, tr("Следующая страница", "Next page"), "right", "small outline", navigation));
-      if (feed?.limited) sections.push(btn("browse-opds", tr("Открыть каталог", "Open catalog"), "book", "small ghost", `data-id="${esc(source.id)}"`));
-      if (failed) sections.push(btn("opds-shelf-retry", tr("Повторить", "Retry"), "refresh", "small outline", navigation));
+      if (request?.url || request?.query) sections.push(btn("opds-shelf-root", tr("К началу каталога", "Back to catalog start", "Каталог басына оралу"), "left", "small ghost", navigation));
+      if (feed?.previous) sections.push(opdsLink({ url: feed.previous }, tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "left", "small outline", navigation));
+      if (feed?.next) sections.push(opdsLink({ url: feed.next }, tr("Следующая страница", "Next page", "Келесі бет"), "right", "small outline", navigation));
+      if (feed?.limited) sections.push(btn("browse-opds", tr("Открыть каталог", "Open catalog", "Каталогты ашу"), "book", "small ghost", `data-id="${esc(source.id)}"`));
+      if (failed) sections.push(btn("opds-shelf-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", navigation));
       const loading = pending || !feed && !failed;
       const waiting = waitingForDevice && !!feed?.entries.length;
-      const status = loading ? tr("Загружаем страницу…", "Loading page…")
-        : failed ? tr("Не удалось загрузить страницу.", "Could not load the page.")
+      const status = loading ? tr("Загружаем страницу…", "Loading page…", "Бет жүктеліп жатыр…")
+        : failed ? tr("Не удалось загрузить страницу.", "Could not load the page.", "Бетті жүктеу мүмкін болмады.")
         : waiting ? waitingMessage
-        : feed?.limited ? tr("Показана часть страницы каталога.", "Showing part of the catalog page.")
-        : !books ? tr("На этой странице совпадений нет.", "No matches on this page.") : "";
+        : feed?.limited ? tr("Показана часть страницы каталога.", "Showing part of the catalog page.", "Каталог бетінің бір бөлігі ғана көрсетілді.")
+        : !books ? tr("На этой странице совпадений нет.", "No matches on this page.", "Бұл бетте сәйкестік табылмады.") : "";
       return [`<section class="panel stack" aria-busy="${loading || waiting}"><h3>${esc(source.name)}</h3>
         ${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${books}
         ${sections.length ? `<div class="row wrap">${sections.join("")}</div>` : ""}</section>`];
     }
     if (!books && !sections.length) return [];
-    const more = feed.more ? btn("opds-show-search", tr("Все результаты каталога", "All catalog results"), "right", "small ghost", origin) : "";
+    const more = feed.more ? btn("opds-show-search", tr("Все результаты каталога", "All catalog results", "Каталогтың барлық нәтижелері"), "right", "small ghost", origin) : "";
     return [`<section class="panel stack"><h3>${esc(source.name)}</h3>${books}${sections.length || more ? `<div class="row wrap">${sections.join("")}${more}</div>` : ""}</section>`];
   });
   if (search.filter) {
-    const labels = { ...ruleFieldLabels(tr), collection_id: tr("Полка", "Shelf"), rules: tr("Условия полки", "Shelf rules"),
-      q: tr("Сохранённый запрос", "Saved search"),
-      series_author: tr("Автор серии", "Series author"), series_language: tr("Язык серии", "Series language"),
-      series_group: tr("Группа серии", "Series group"), hidden_copies: tr("Скрытые копии", "Hidden copies") };
+    const labels = { ...ruleFieldLabels(tr), collection_id: tr("Полка", "Shelf", "Сөре"), rules: tr("Условия полки", "Shelf rules", "Сөре шарттары"),
+      q: tr("Сохранённый запрос", "Saved search", "Сақталған іздеу"),
+      series_author: tr("Автор серии", "Series author", "Серия авторы"), series_language: tr("Язык серии", "Series language", "Серия тілі"),
+      series_group: tr("Группа серии", "Series group", "Серия тобы"), hidden_copies: tr("Скрытые копии", "Hidden copies", "Жасырын көшірмелер") };
     const unavailable = new Set([...search.filter.unsupported, ...search.results.flatMap(({ feed }) => [...(feed?.missing || [])])]);
-    const warning = unavailable.size ? `<p class="muted" role="status">${esc(tr("В OPDS нельзя проверить некоторые условия", "Some conditions could not be checked in OPDS"))}: ${esc([...unavailable].map((field) => labels[field] || field).join(", "))}</p>` : "";
-    const limit = search.limitedSources ? `<p class="muted">${esc(tr("Проверена часть каталогов.", "Only some catalogs were checked."))}</p>` : "";
+    const warning = unavailable.size ? `<p class="muted" role="status">${esc(tr("В OPDS нельзя проверить некоторые условия", "Some conditions could not be checked in OPDS", "OPDS каталогында кейбір шарттарды тексеру мүмкін болмады"))}: ${esc([...unavailable].map((field) => labels[field] || field).join(", "))}</p>` : "";
+    const limit = search.limitedSources ? `<p class="muted">${esc(tr("Проверена часть каталогов.", "Only some catalogs were checked.", "Каталогтардың бір бөлігі ғана тексерілді."))}</p>` : "";
     return `<section class="library-opds stack"><h2>OPDS</h2>${warning}${limit}${found.join("")}</section>`;
   }
   const failed = search.results.filter(result => result.failed).map(result => result.source.name);
   const status = waitingForDevice && search.results.some(({ feed }) => feed?.entries.length)
     ? waitingMessage
-    : search.loading ? tr("Ищем в подключённых OPDS…", "Searching connected OPDS catalogs…")
-    : !found.length && failed.length < search.results.length ? tr("В проверенных OPDS совпадений нет.", "No matches in the OPDS catalogs checked.") : "";
-  const warning = failed.length && !search.loading ? `<p class="muted">${esc(tr("Не удалось проверить", "Could not check"))}: ${esc(failed.join(", "))} ${btn("opds-search-retry", tr("Повторить", "Retry"), "refresh", "small ghost")}</p>` : "";
-  return `<section class="library-opds stack"><h2>${esc(found.length ? tr("Найдено в OPDS", "Found in OPDS") : tr("Поиск в OPDS", "OPDS search"))}</h2>${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${found.join("")}${warning}</section>`;
+    : search.loading ? tr("Ищем в подключённых OPDS…", "Searching connected OPDS catalogs…", "Қосылған OPDS каталогтарынан іздеп жатырмыз…")
+    : !found.length && failed.length < search.results.length ? tr("В проверенных OPDS совпадений нет.", "No matches in the OPDS catalogs checked.", "Тексерілген OPDS каталогтарынан сәйкестік табылмады.") : "";
+  const warning = failed.length && !search.loading ? `<p class="muted">${esc(tr("Не удалось проверить", "Could not check", "Тексеру мүмкін болмады"))}: ${esc(failed.join(", "))} ${btn("opds-search-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small ghost")}</p>` : "";
+  return `<section class="library-opds stack"><h2>${esc(found.length ? tr("Найдено в OPDS", "Found in OPDS", "OPDS каталогынан табылды") : tr("Поиск в OPDS", "OPDS search", "OPDS бойынша іздеу"))}</h2>${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}${found.join("")}${warning}</section>`;
 }
 
 function opdsBooksHTML(sourceID, feed, origin = "", offset = 0, visible) {
@@ -6244,41 +6244,41 @@ function opdsBooksHTML(sourceID, feed, origin = "", offset = 0, visible) {
     for (const [linkIndex, link] of (entry.links || []).entries()) {
       if (link.format) {
         const busy = opdsDownloads.has(opdsDownloadKey(sourceID, link.url));
-        formats.push(btn("opds-acquire", `${tr("Скачать", "Download")} ${link.format.toUpperCase()}`, "download", "small outline", `${origin} data-index="${index}" data-link="${linkIndex}" ${busy ? "disabled" : ""}`));
+        formats.push(btn("opds-acquire", `${tr("Скачать", "Download", "Жүктеп алу")} ${link.format.toUpperCase()}`, "download", "small outline", `${origin} data-index="${index}" data-link="${linkIndex}" ${busy ? "disabled" : ""}`));
       } else if (!inDiscovery && link.title && link.type?.includes("atom+xml")) {
         related.push(opdsLink(link, link.title, "right", "small ghost", origin));
       }
     }
-    return `<article class="opds-entry">${icon("book")}<div><h3>${esc(title || "—")}</h3>${authors?.length ? `<p>${esc(authors.join(", "))}</p>` : ""}${description ? `<p>${esc(inDiscovery ? description : description.slice(0, 230))}</p>` : ""}${related.length ? `<div class="row wrap">${related.join("")}</div>` : ""}</div><div class="row wrap opds-formats">${formats.join("") || `<small>${esc(tr("Нет доступного формата", "No available format"))}</small>`}</div></article>`;
+    return `<article class="opds-entry">${icon("book")}<div><h3>${esc(title || "—")}</h3>${authors?.length ? `<p>${esc(authors.join(", "))}</p>` : ""}${description ? `<p>${esc(inDiscovery ? description : description.slice(0, 230))}</p>` : ""}${related.length ? `<div class="row wrap">${related.join("")}</div>` : ""}</div><div class="row wrap opds-formats">${formats.join("") || `<small>${esc(tr("Нет доступного формата", "No available format", "Қолжетімді пішім жоқ"))}</small>`}</div></article>`;
   }).join("");
 }
 function opdsHTML() {
   const o = S.opds;
   if (!o)
-    return `<section class="page">${noData("globe", tr("Выберите каталог", "Choose a catalog"), "", btn("navigate", tr("Источники", "Sources"), "folder", "primary", 'data-view="sources"'))}</section>`;
+    return `<section class="page">${noData("globe", tr("Выберите каталог", "Choose a catalog", "Каталогты таңдаңыз"), "", btn("navigate", tr("Источники", "Sources", "Дереккөздер"), "folder", "primary", 'data-view="sources"'))}</section>`;
   const controls = (serverVisible()
-    ? btn("navigate", tr("К источникам", "Back to sources"), "folder", "", 'data-view="sources"')
-    : btn("navigate", tr("В библиотеку", "Back to library"), "book", "", 'data-view="library"')) + btn("opds-root", tr("Начало каталога", "Catalog home"), "globe") +
-    (o.history.length ? btn("opds-back", tr("Назад в каталоге", "Back in catalog"), "left") : "");
-  const modes = { books: tr("По названию", "By title"), authors: tr("По автору", "By author") };
-  const form = o.searchable ? `<form id="opds-search-form" class="filters-inline">${o.modes.some((mode) => modes[mode]) ? `<select name="mode" aria-label="${esc(tr("Режим поиска OPDS", "OPDS search type"))}">${o.modes.filter((mode) => modes[mode]).map((mode) => option(mode, modes[mode], o.mode)).join("")}</select>` : ""}<input type="search" name="q" maxlength="256" required value="${esc(o.term)}" placeholder="${esc(tr("Поиск в каталоге", "Search this catalog"))}" aria-label="${esc(tr("Поиск OPDS", "OPDS search"))}"><button type="submit" class="btn primary">${icon("search")}${esc(tr("Найти", "Search"))}</button></form>` : "";
+    ? btn("navigate", tr("К источникам", "Back to sources", "Дереккөздерге оралу"), "folder", "", 'data-view="sources"')
+    : btn("navigate", tr("В библиотеку", "Back to library", "Кітапханаға оралу"), "book", "", 'data-view="library"')) + btn("opds-root", tr("Начало каталога", "Catalog home", "Каталогтың басты беті"), "globe") +
+    (o.history.length ? btn("opds-back", tr("Назад в каталоге", "Back in catalog", "Каталогта артқа"), "left") : "");
+  const modes = { books: tr("По названию", "By title", "Атауы бойынша"), authors: tr("По автору", "By author", "Автор бойынша") };
+  const form = o.searchable ? `<form id="opds-search-form" class="filters-inline">${o.modes.some((mode) => modes[mode]) ? `<select name="mode" aria-label="${esc(tr("Режим поиска OPDS", "OPDS search type", "OPDS іздеу түрі"))}">${o.modes.filter((mode) => modes[mode]).map((mode) => option(mode, modes[mode], o.mode)).join("")}</select>` : ""}<input type="search" name="q" maxlength="256" required value="${esc(o.term)}" placeholder="${esc(tr("Поиск в каталоге", "Search this catalog", "Осы каталогтан іздеу"))}" aria-label="${esc(tr("Поиск OPDS", "OPDS search", "OPDS бойынша іздеу"))}"><button type="submit" class="btn primary">${icon("search")}${esc(tr("Найти", "Search", "Іздеу"))}</button></form>` : "";
   const links = o.feed?.links || [];
   const sections = opdsSections(o.feed);
   const entries = o.feed?.entries || [];
   const pageSections = sections.slice(o.offset, o.offset + opdsPageSize);
   const entryOffset = Math.max(0, o.offset - sections.length);
   const sectionButtons = pageSections.map((link) => {
-    const title = link.title || tr("Открыть раздел", "Open section");
+    const title = link.title || tr("Открыть раздел", "Open section", "Бөлімді ашу");
     return `<button type="button" class="panel opds-section" data-action="opds-link" data-url="${esc(link.url)}" aria-label="${esc(title)}">${icon("folder")}<span><strong>${esc(title)}</strong>${link.description ? `<small>${esc(link.description)}</small>` : ""}</span>${icon("right")}</button>`;
   }).join("");
   const books = opdsBooksHTML(o.source.id, { entries: entries.slice(entryOffset, entryOffset + opdsPageSize - pageSections.length) }, "", entryOffset);
   const previous = links.find(({ rel }) => rel.split(/\s+/).some((part) => part === "previous" || part === "prev"));
   const up = links.find(({ rel }) => rel.split(/\s+/).includes("up"));
   const next = o.offset + opdsPageSize < sections.length + entries.length;
-  const pagination = `<nav class="row wrap opds-pagination" aria-label="${esc(tr("Навигация каталога", "Catalog navigation"))}">${o.offset ? btn("opds-page", tr("Предыдущая страница", "Previous page"), "left", "small outline", 'data-delta="-1"') : previous ? opdsLink(previous, tr("Предыдущая страница", "Previous page"), "left") : ""}${up ? opdsLink(up, tr("На уровень выше", "Up one level"), "folder") : ""}${next ? btn("opds-page", tr("Следующая страница", "Next page"), "right", "primary", 'data-delta="1"') : o.feed?.next ? opdsLink({ url: o.feed.next }, tr("Следующая страница", "Next page"), "right", "primary") : ""}</nav>`;
-  const content = o.loading ? '<div class="center" role="status" style="padding:70px"><span class="spinner"></span></div>'
-    : o.error ? noData("warning", tr("Каталог недоступен", "Catalog unavailable"), o.error, btn("opds-retry", tr("Повторить", "Retry"), "refresh", "primary"))
-      : `${sectionButtons ? `<div class="cards opds-sections">${sectionButtons}</div>` : ""}${books ? `<div class="panel">${books}</div>` : ""}${!sectionButtons && !books ? `<p class="muted">${esc(tr("В этом разделе нет книг или подразделов.", "This section has no books or subsections."))}</p>` : ""}${o.offset || next || previous || up || o.feed?.next ? pagination : ""}`;
+  const pagination = `<nav class="row wrap opds-pagination" aria-label="${esc(tr("Навигация каталога", "Catalog navigation", "Каталог навигациясы"))}">${o.offset ? btn("opds-page", tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "left", "small outline", 'data-delta="-1"') : previous ? opdsLink(previous, tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "left") : ""}${up ? opdsLink(up, tr("На уровень выше", "Up one level", "Бір деңгей жоғары"), "folder") : ""}${next ? btn("opds-page", tr("Следующая страница", "Next page", "Келесі бет"), "right", "primary", 'data-delta="1"') : o.feed?.next ? opdsLink({ url: o.feed.next }, tr("Следующая страница", "Next page", "Келесі бет"), "right", "primary") : ""}</nav>`;
+  const content = o.loading ? `<div class="center" role="status" aria-label="${esc(tr("Загружаем каталог…", "Loading catalog…", "Каталог жүктеліп жатыр…"))}" style="padding:70px"><span class="spinner"></span></div>`
+    : o.error ? noData("warning", tr("Каталог недоступен", "Catalog unavailable", "Каталог қолжетімсіз"), o.error, btn("opds-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"))
+      : `${sectionButtons ? `<div class="cards opds-sections">${sectionButtons}</div>` : ""}${books ? `<div class="panel">${books}</div>` : ""}${!sectionButtons && !books ? `<p class="muted">${esc(tr("В этом разделе нет книг или подразделов.", "This section has no books or subsections.", "Бұл бөлімде кітаптар немесе ішкі бөлімдер жоқ."))}</p>` : ""}${o.offset || next || previous || up || o.feed?.next ? pagination : ""}`;
   return `<section class="page"><div class="page-inner">${sectionTitle(o.feed?.title || o.source.name, o.source.url, controls)}${form}${content}</div></section>`;
 }
 
@@ -10313,13 +10313,13 @@ let importPreview = null;
 
 function importPreviewActions(book, item) {
   const pending = item.metadata_job && !S.jobs.some((job) => job.id === item.metadata_job && ["completed", "failed", "cancelled"].includes(job.state));
-  const notice = item.duplicate ? tr("Книга уже есть в библиотеке.", "This book is already in your library.")
-    : pending ? tr("Ищем недостающие сведения…", "Looking for missing details…")
-      : tr("Книга добавлена в библиотеку.", "Book added to the library.");
+  const notice = item.duplicate ? tr("Книга уже есть в библиотеке.", "This book is already in your library.", "Бұл кітап кітапханаңызда бар.")
+    : pending ? tr("Ищем недостающие сведения…", "Looking for missing details…", "Жетіспейтін мәліметтер ізделіп жатыр…")
+      : tr("Книга добавлена в библиотеку.", "Book added to the library.", "Кітап кітапханаға қосылды.");
   const id = `data-id="${esc(book.id)}"`;
   const status = `<p role="status">${esc(notice)}</p>${item.warning ? `<p class="muted">${esc(item.warning)}</p>` : ""}`;
   if (S.mobileAccess) return status;
-  return `${status}<div class="row wrap">${!book.metadata?.description?.trim() ? btn("edit-book-metadata", tr("Дополнить вручную", "Edit manually"), "edit", "small outline", id) : ""}${!book.cover_source ? btn("import-cover", tr("Загрузить обложку", "Upload cover"), "image", "small outline", id) : ""}</div>`;
+  return `${status}<div class="row wrap">${!book.metadata?.description?.trim() ? btn("edit-book-metadata", tr("Дополнить вручную", "Edit manually", "Қолмен өңдеу"), "edit", "small outline", id) : ""}${!book.cover_source ? btn("import-cover", tr("Загрузить обложку", "Upload cover", "Мұқабаны жүктеу"), "image", "small outline", id) : ""}</div>`;
 }
 
 function receiveImportedBook(item, startingView) {
@@ -10339,10 +10339,10 @@ function receiveImportedBook(item, startingView) {
 function showImportPreview(item) {
   importPreview = item;
   const destination = item.device_book
-    ? tr("Сохранено на устройстве. Книга синхронизируется при подключении к домашнему серверу.", "Saved on this device. The book will sync when the home server is reachable.") : null;
-  showModal(tr("Предпросмотр книги", "Book preview"), destination,
+    ? tr("Сохранено на устройстве. Книга синхронизируется при подключении к домашнему серверу.", "Saved on this device. The book will sync when the home server is reachable.", "Осы құрылғыда сақталды. Үй сервері қолжетімді болғанда кітап синхрондалады.") : null;
+  showModal(tr("Предпросмотр книги", "Book preview", "Кітапты алдын ала қарау"), destination,
     `<div class="inspect-hero" data-import-preview="${esc(item.id)}"><img class="inspect-cover" src="${cover(item)}" alt=""><div class="grow"><h3>${esc(bookTitle(item))}</h3><p>${esc(bookAuthors(item))}</p>${importPreviewActions(item, item)}${item.metadata?.description ? `<p>${esc(item.metadata.description)}</p>` : ""}</div></div>`,
-    async () => openBook(item.id), tr("Читать", "Read"));
+    async () => openBook(item.id), tr("Читать", "Read", "Оқу"));
 }
 
 async function refreshImportedBook() {
@@ -11347,7 +11347,7 @@ async function action(name, el, event) {
       const index = Number(el.dataset.index), entry = lane?.items[index];
       if (!entry || !lane.available) return;
       const body = opdsBooksHTML(lane.source.id, { entries: [entry] }, `data-opds-discovery="${esc(lane.seed)}"`, index);
-      return showModal(tr("Книга в OPDS", "Book in OPDS"), lane.source.name, body, null, "", { wide: true, cancelText: tr("Закрыть", "Close") });
+      return showModal(tr("Книга в OPDS", "Book in OPDS", "OPDS каталогындағы кітап"), lane.source.name, body, null, "", { wide: true, cancelText: tr("Закрыть", "Close", "Жабу") });
     }
     case "opds-acquire": {
       const search = el.dataset.opdsSource ? libraryOPDS : null;
@@ -11364,7 +11364,7 @@ async function action(name, el, event) {
       if (opdsDownloads.has(key)) return;
       opdsDownloads.add(key);
       el.disabled = true;
-      const pending = toast(tr("Получаем книгу и проверяем копии…", "Downloading and checking copies…"));
+      const pending = toast(tr("Получаем книгу и проверяем копии…", "Downloading and checking copies…", "Кітап жүктеліп, көшірмелері тексеріліп жатыр…"));
       try {
         const book = await api(`/sources/${encodeURIComponent(catalog.source.id)}/acquire`, { method: "POST", body: selected });
         const sameCatalog = discovery ? discoveryLanes.get("opds") === discovery : search ? libraryOPDS === search : S.opds === catalog;

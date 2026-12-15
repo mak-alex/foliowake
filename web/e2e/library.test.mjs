@@ -503,6 +503,96 @@ test("browser-opds Навигация, OpenSearch и форматы OPDS дос�
   await page.getByText("Книга в Флибусте", { exact: true }).waitFor();
 });
 
+test("browser-opds-kazakh Сетевой каталог и повтор поиска на казахском", { timeout: 35000 }, async (t) => {
+  const name = "Частный тестовый каталог";
+  const title = "Книга на второй странице";
+  const query = "Синтетический OPDS запрос";
+  const pendingSearch = Promise.withResolvers();
+  const pendingPage = Promise.withResolvers();
+  let searches = 0, pages = 0;
+  const feed = (title, body) => `<feed xmlns="http://www.w3.org/2005/Atom"><title>${title}</title>${body}</feed>`;
+  const publication = `<entry><id>urn:kk-opds-test</id><title>${title}</title><author><name>Исходный автор</name></author><link rel="http://opds-spec.org/acquisition" href="/book.fb2" type="application/x-fictionbook+xml"/></entry>`;
+  const catalog = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    response.setHeader("Content-Type", "application/atom+xml");
+    if (url.pathname === "/opds") {
+      return response.end(feed(name, '<link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/><link rel="next" href="/next"/>'));
+    }
+    if (url.pathname === "/search" && url.searchParams.get("q") === query) {
+      if (++searches === 1) {
+        await pendingSearch.promise;
+        return response.writeHead(503).end();
+      }
+      return response.end(feed("Ответ внешнего источника", publication));
+    }
+    if (url.pathname === "/next") {
+      if (++pages === 1) {
+        await pendingPage.promise;
+        return response.writeHead(503).end();
+      }
+      return response.end(feed("Исходное название раздела", publication));
+    }
+    if (url.pathname === "/book.fb2") {
+      response.setHeader("Content-Type", "application/x-fictionbook+xml; charset=utf-8");
+      return response.end(fb2Book(title, [["Содержимое книги"]]));
+    }
+    response.writeHead(404).end();
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => {
+    pendingSearch.resolve();
+    pendingPage.resolve();
+    return new Promise((done) => catalog.close(done));
+  });
+
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
+  await page.locator(".book-card").first().waitFor();
+  const origin = new URL(page.url()).origin;
+  const source = await page.request.post(origin + "/api/v1/sources", {
+    headers: { "X-LibreShelf-Client": "test" },
+    data: { kind: "opds", name, url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
+  });
+  assert.ok(source.ok(), await source.text());
+  await page.goto(origin + "/#library");
+  await page.reload();
+  await page.locator("#catalog-sidebar-toggle").click();
+  await page.locator("#catalog-sidebar").getByRole("button", { name, exact: true }).waitFor();
+  await page.locator("#catalog-sidebar-close").click();
+  await page.getByRole("searchbox", { name: "Атауы, авторы немесе сериясы", exact: true }).fill(query);
+  const results = page.locator(".library-opds");
+  await results.getByText("Қосылған OPDS каталогтарынан іздеп жатырмыз…", { exact: true }).waitFor();
+  pendingSearch.resolve();
+  await results.getByText("Тексеру мүмкін болмады: " + name, { exact: false }).waitFor();
+  assert.equal(searches, 1);
+  await results.getByRole("button", { name: "Қайталау", exact: true }).click();
+  await results.getByRole("heading", { name: "OPDS каталогынан табылды", exact: true }).waitFor();
+  await results.getByRole("heading", { name: title, exact: true }).waitFor();
+  await results.getByText("Исходный автор", { exact: true }).waitFor();
+  assert.equal(searches, 2);
+
+  await page.locator("#catalog-sidebar-toggle").click();
+  await page.locator("#catalog-sidebar").getByRole("button", { name, exact: true }).click();
+  await page.getByRole("searchbox", { name: "OPDS бойынша іздеу", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Келесі бет", exact: true }).click();
+  await page.getByRole("status", { name: "Каталог жүктеліп жатыр…", exact: true }).waitFor();
+  pendingPage.resolve();
+  await page.getByRole("heading", { name: "Каталог қолжетімсіз", exact: true }).waitFor();
+  await page.getByText("каталог вернул HTTP 503", { exact: true }).waitFor();
+  assert.equal(pages, 1);
+  await page.getByRole("button", { name: "Қайталау", exact: true }).click();
+  await page.getByRole("heading", { name: "Исходное название раздела", exact: true }).waitFor();
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  await page.getByRole("button", { name: "Жүктеп алу FB2", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Кітапты алдын ала қарау", exact: true });
+  await preview.getByRole("heading", { name: title, exact: true }).waitFor();
+  await preview.getByRole("button", { name: "Бас тарту", exact: true }).click();
+  await page.getByRole("button", { name: "Каталогта артқа", exact: true }).click();
+  await page.getByRole("searchbox", { name: "OPDS бойынша іздеу", exact: true }).waitFor();
+  assert.equal(pages, 2);
+});
+
 test("browser-opds-long-label Длинные ссылки и несколько форматов остаются внутри карточки OPDS", { timeout: 30000 }, async (t) => {
   const title = "СверхдлинноеНазваниеБезПробелов".repeat(4);
   const query = "Космические дневники";
