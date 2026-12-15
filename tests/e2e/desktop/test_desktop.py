@@ -124,6 +124,30 @@ def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False):
         wait_for(NOTE_TEXT, text=True)
 
 
+def test_macos_crash_preview(desktop, stage, profile, driver):
+    frame = "libreshelf/reader.Open"
+    private_path = "/PRIVATE-TEST-PATH/book.epub"
+    private_message = "synthetic-opaque-panic-message"
+    synthetic_crash = (
+        f"panic: {private_message} {private_path}\n\n"
+        f"goroutine 1 [running]:\n{frame}(0x01)\n"
+        f"\t{private_path}:42 +0x3\n"
+        "github.com/test/dependency.Secret()\n\t/synthetic/dependency.go:21 +0x6\n"
+    )
+    subprocess.run(
+        [desktop, "--foliowake-crash-monitor", profile],
+        input=synthetic_crash, text=True, check=True, timeout=15,
+    )
+    report = (profile / ".desktop-crash.json").read_text(encoding="utf-8")
+    assert json.loads(report)["frames"] == [frame], "В отчёте остались лишние кадры."
+    assert private_message not in report and private_path not in report, "В отчёте остались данные паники."
+    run_desktop(
+        desktop, profile, stage / "crash-preview.log",
+        lambda pid, _pdf: driver(pid, False, crash_frame=frame),
+    )
+    print("Native crash preview PASS (Darwin): предпросмотр открыт, личные данные исключены.")
+
+
 def macos_driver():
     helper = str(Path(__file__).with_name("macos_accessibility.swift"))
     session = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, timeout=5)
@@ -134,8 +158,10 @@ def macos_driver():
     if available.returncode == AX_UNAVAILABLE:
         raise SystemExit(AX_UNAVAILABLE)
     available.check_returncode()
-    def drive(pid, pdf, *, search_opds=False, reopen_opds=False):
-        if search_opds:
+    def drive(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=""):
+        if crash_frame:
+            arguments = ["", crash_frame, "crash-preview"]
+        elif search_opds:
             arguments = [OPDS_TITLE, OPDS_TEXT, "opds-search", OPDS_QUERY]
         elif reopen_opds:
             arguments = [OPDS_TITLE, OPDS_TEXT, "opds-offline"]
@@ -283,6 +309,8 @@ def test_native(cli, desktop):
         ), f"Закладка на физической странице 2 не сохранена: {notes!r}"
         assert pdf.read_bytes() == pdf_bytes
         test_native_opds(cli, desktop, stage, profile, driver, platform_name)
+        if platform_name == "Darwin":
+            test_macos_crash_preview(desktop, stage, profile, driver)
         run_cli(cli, "verify", "--data", profile)
         checks = "текст TXT, страница 2 PDF и закладки после выхода"
         if platform_name == "Linux":
