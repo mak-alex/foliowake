@@ -82,7 +82,7 @@ async function readJSON(url) {
   return null;
 }
 
-async function installFromWindow(page, app, profile, install, target, childEnvironment) {
+async function installFromWindow(page, app, profile, install, target) {
   await page.locator("#catalog-sidebar-toggle").click();
   await page.locator('[data-action="navigate"][data-view="settings"]').click();
   await page.locator('[data-action="release-check"]').click();
@@ -132,7 +132,7 @@ async function installFromWindow(page, app, profile, install, target, childEnvir
     "$p = Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | Where-Object { $_.ExecutablePath -eq $env:FOLIOWAKE_SMOKE_EXE }; " +
     "if (@($p).Count -ne 1) { throw 'Foliowake did not restart in the updated directory.' }; " +
     "taskkill /F /T /PID $p.ProcessId; exit $LASTEXITCODE",
-    { ...childEnvironment, FOLIOWAKE_SMOKE_EXE: join(updated, "Foliowake.exe") },
+    { ...process.env, FOLIOWAKE_SMOKE_EXE: await realpath(join(updated, "Foliowake.exe")) },
   );
   const publishedCLI = join(updated, "foliowake-cli.exe");
   await assertMachine(publishedCLI);
@@ -157,7 +157,7 @@ const title = "Проверка Windows Foliowake";
 const passage = "Текст книги из архива Windows доступен в читалке.";
 const book = join(temp, title + ".txt");
 const original = Buffer.from(`${title}\n\n${passage}\n`);
-let app, browser, updateEnvironment, failure;
+let app, browser, failure;
 try {
   await windowsShell("Expand-Archive -LiteralPath $env:FOLIOWAKE_SMOKE_ZIP -DestinationPath $env:FOLIOWAKE_SMOKE_DIR -ErrorAction Stop", {
     ...process.env, FOLIOWAKE_SMOKE_ZIP: zip, FOLIOWAKE_SMOKE_DIR: temp,
@@ -186,7 +186,7 @@ try {
     await assertMachine(desktop);
     const port = await freePort();
     const endpoint = `http://127.0.0.1:${port}`;
-    updateEnvironment = {
+    const updateEnvironment = {
       ...process.env,
       WEBVIEW2_USER_DATA_FOLDER: join(temp, "webview"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
@@ -217,7 +217,7 @@ try {
   };
   if (updateTo) {
     const previousBinary = sha256(await readFile(desktop));
-    const { updatedCLI, recovery } = await installFromWindow(page, app, profile, packageDir, updateTo, updateEnvironment);
+    const { updatedCLI, recovery } = await installFromWindow(page, app, profile, packageDir, updateTo);
     assert.equal(sha256(await readFile(desktop)), previousBinary);
     await assertBookmark(updatedCLI, profile);
     await assertBookmark(cli, recovery);
