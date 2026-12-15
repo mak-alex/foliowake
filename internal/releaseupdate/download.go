@@ -33,7 +33,7 @@ func downloadPortable(ctx context.Context, release Result, directory string, ver
 	var verify func(context.Context, string) error
 	if verifyProvenance {
 		var err error
-		verify, err = provenanceVerifier(ctx, release.Version)
+		verify, err = provenanceVerifier(ctx, release)
 		if err != nil {
 			return "", err
 		}
