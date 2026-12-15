@@ -487,8 +487,13 @@ func (s *readerSession) cacheBookNotes(id string, notes []byte, revision uint64)
 			continue
 		}
 		items := slices.Clone(page.Items)
+		cards := localReviewCards(b)
 		for index := range items {
 			items[index] = b.localNote(items[index])
+			// Старый сервер возвращает заметку без локально сохранённой карточки.
+			if items[index].Review == nil {
+				items[index].Review = cards[items[index].ID]
+			}
 		}
 		b.Notes, _ = json.Marshal(annotationPage{Items: items})
 		_ = l.setLocked(key, b)

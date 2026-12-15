@@ -366,7 +366,7 @@ func (b backupPayload) validate(ctx context.Context) error {
 	notes := make(map[string]bool, len(b.Catalog.Annotations))
 	for _, note := range b.Catalog.Annotations {
 		format, exists := books[note.BookID]
-		if !backupID(note.ID) || notes[note.ID] || !exists ||
+		if !backupID(note.ID) || notes[note.ID] || !exists || !note.Review.Valid() ||
 			len(note.Title) > 4096 || len(note.Text) > 1<<20 ||
 			note.Position.Page < 0 || note.Position.Chapter < 0 || note.Position.Block < 0 ||
 			note.Position.Fraction < 0 || note.Position.Fraction > 1 ||
