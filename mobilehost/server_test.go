@@ -48,6 +48,13 @@ func TestMobileTokenSurvivesAppRestart(t *testing.T) {
 	}
 }
 
+func TestBookURLRequiresRunningServer(t *testing.T) {
+	var server Server
+	if link, err := server.BookURL(strings.Repeat("a", 32)); link != "" || err != ErrServerNotRunning {
+		t.Fatalf("BookURL without server = %q, %v", link, err)
+	}
+}
+
 func TestMobileServerSharesStateAndRevokesTokenOnStop(t *testing.T) {
 	app, err := service.New(t.Context(), service.Options{DataDir: t.TempDir()})
 	if err != nil {

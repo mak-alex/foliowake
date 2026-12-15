@@ -1,16 +1,19 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/mobilehost"
 	"libreshelf/service"
 	"libreshelf/source"
 )
@@ -97,5 +100,64 @@ func TestLauncherSearchUsesCatalogFiltersAndShowsRealCover(t *testing.T) {
 	}
 	if w, h := ui.ImageSize(launcher.qr); w != 256 || h != 256 {
 		t.Fatalf("неверные размеры QR-кода: %g × %g", w, h)
+	}
+}
+
+func TestLauncherLanguage(t *testing.T) {
+	for _, test := range []struct {
+		preference, want string
+		preferred        []string
+	}{
+		{"en", "en", []string{"kk-KZ"}},
+		{"ru", "ru", []string{"en-US"}},
+		{"kk", "kk", []string{"ru-RU"}},
+		{"system", "kk", []string{"ja-JP", "kk-Cyrl-KZ", "en-GB"}},
+		{"system", "en", []string{"ja-JP", "en-GB"}},
+		{"system", "ru", []string{"ja-JP"}},
+	} {
+		if language := launcherLanguage(test.preference, test.preferred); language != test.want {
+			t.Fatalf("language for %q and %v = %q, want %q", test.preference, test.preferred, language, test.want)
+		}
+	}
+}
+
+func TestKazakhLauncherMenuAndQR(t *testing.T) {
+	launcher := &desktopLauncher{language: "kk"}
+	menu := launcher.menu().Items()
+	for index, label := range map[int]string{0: "Кітапхананы ашу", 1: "Жылдам іздеу", 3: "Foliowake қолданбасынан шығу"} {
+		if menu[index].Label != label {
+			t.Fatalf("menu label = %q, want %q", menu[index].Label, label)
+		}
+	}
+	panel := ui.NewTester(launcher.view, 640, 408)
+	panel.Frame()
+	if !panel.HasText("Кітап атауын, авторын немесе сериясын енгізіңіз.") || !panel.HasText("Ашу") {
+		t.Fatal("Kazakh search controls missing")
+	}
+
+	const title = "Таңғы жарық"
+	id := strings.Repeat("a", 32)
+	launcher.results = []catalog.Record{{ID: id, Metadata: book.Metadata{Title: title, Authors: []string{"Айдана Ермек"}}}}
+	launcher.bookURL = func(string) (string, error) {
+		return "", fmt.Errorf("book link: %w", mobilehost.ErrServerNotRunning)
+	}
+	panel.Frame()
+	if !panel.HasText(title) || !panel.HasText("Айдана Ермек") {
+		t.Fatal("original book metadata missing")
+	}
+	if err := panel.Click("Телефонға · QR"); err != nil {
+		t.Fatal(err)
+	}
+	panel.Frame()
+	if !panel.HasText("Алдымен Баптаулар бөлімінде мобильді серверді іске қосыңыз.") {
+		t.Fatal("Kazakh QR connection message missing")
+	}
+	launcher.bookURL = func(string) (string, error) { return "http://127.0.0.1:7410/?book=" + id, nil }
+	if err := panel.Click("Телефонға · QR"); err != nil {
+		t.Fatal(err)
+	}
+	panel.Frame()
+	if launcher.qr == nil || !panel.HasText("Іздеу нәтижелеріне оралу") || !panel.HasText(title) {
+		t.Fatal("Kazakh QR view or original title missing")
 	}
 }
