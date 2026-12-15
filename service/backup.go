@@ -383,20 +383,30 @@ func (b backupPayload) validate(ctx context.Context) error {
 		}
 		notes[note.ID] = true
 	}
-	collections := make(map[string]bool, len(b.Catalog.Collections))
+	collections := make(map[string]string, len(b.Catalog.Collections))
 	for _, collection := range b.Catalog.Collections {
-		if collection.ID == "" || collections[collection.ID] || strings.TrimSpace(collection.Name) == "" ||
+		_, duplicate := collections[collection.ID]
+		if collection.ID == "" || duplicate || strings.TrimSpace(collection.Name) == "" ||
 			len(collection.Name) > 512 {
 			return errors.New("резервная копия содержит неверную коллекцию")
 		}
 		if err := catalog.ValidateCollectionQuery(collection.Query); err != nil {
 			return err
 		}
-		collections[collection.ID] = true
+		collections[collection.ID] = collection.Query
+	}
+	studyNotes := make(map[string]bool, len(b.Catalog.StudyNotes))
+	for _, note := range b.Catalog.StudyNotes {
+		query, shelfExists := collections[note.CollectionID]
+		if studyNotes[note.ID] || !shelfExists || query != "" || note.Validate() != nil {
+			return errors.New("резервная копия содержит неверный конспект")
+		}
+		studyNotes[note.ID] = true
 	}
 	members := make(map[catalog.Membership]bool, len(b.Catalog.Members))
 	for _, member := range b.Catalog.Members {
-		if _, exists := books[member.BookID]; !exists || !collections[member.CollectionID] || members[member] {
+		_, shelfExists := collections[member.CollectionID]
+		if _, exists := books[member.BookID]; !exists || !shelfExists || members[member] {
 			return errors.New("резервная копия содержит неверную связь коллекции")
 		}
 		members[member] = true

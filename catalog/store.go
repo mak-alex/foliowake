@@ -203,6 +203,14 @@ CREATE INDEX IF NOT EXISTS annotations_account ON annotations(account_id,updated
 CREATE INDEX IF NOT EXISTS annotations_book ON annotations(book_id,created_at);
 CREATE TABLE IF NOT EXISTS collections(id TEXT PRIMARY KEY,account_id TEXT NOT NULL DEFAULT '',name TEXT NOT NULL,description TEXT NOT NULL,query TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_books(collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,book_id TEXT NOT NULL REFERENCES books(id),PRIMARY KEY(collection_id,book_id));
+CREATE TABLE IF NOT EXISTS study_notes(id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,title TEXT NOT NULL,body TEXT NOT NULL,citations TEXT NOT NULL,revision INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS study_notes_collection ON study_notes(collection_id,id);
+CREATE TABLE IF NOT EXISTS study_note_receipts(note_id TEXT PRIMARY KEY REFERENCES study_notes(id) ON DELETE CASCADE,operation_id TEXT NOT NULL,request_hash TEXT NOT NULL,revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS study_note_receipt_history(
+ note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,revision INTEGER NOT NULL,
+ operation_id TEXT NOT NULL,request_hash TEXT NOT NULL,citation_count INTEGER NOT NULL,
+ PRIMARY KEY(note_id,revision)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS source_runs(source_id TEXT PRIMARY KEY,generation INTEGER NOT NULL,completed INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
 PRAGMA user_version=1;
 `

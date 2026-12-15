@@ -154,6 +154,11 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("POST /api/v1/collections", h.saveCollection)
 	mux.HandleFunc("PATCH /api/v1/collections/{id}", h.saveCollection)
 	mux.HandleFunc("DELETE /api/v1/collections/{id}", h.deleteCollection)
+	mux.HandleFunc("GET /api/v1/collections/{id}/study-notes", h.listStudyNotes)
+	mux.HandleFunc("POST /api/v1/collections/{id}/study-notes", h.saveStudyNote)
+	mux.HandleFunc("GET /api/v1/collections/{id}/study-notes/{note_id}", h.readStudyNote)
+	mux.HandleFunc("PATCH /api/v1/collections/{id}/study-notes/{note_id}", h.saveStudyNote)
+	mux.HandleFunc("GET /api/v1/collections/{id}/study-notes/{note_id}/markdown", h.exportStudyNote)
 	mux.HandleFunc("POST /api/v1/collections/{id}/books", h.addCollectionBooks)
 	mux.HandleFunc("DELETE /api/v1/collections/{id}/books/{book_id}", func(w http.ResponseWriter, r *http.Request) {
 		result(w, map[string]bool{"ok": true}, app.Catalog.RemoveFromCollection(r.Context(), r.PathValue("id"), r.PathValue("book_id")))
@@ -329,6 +334,18 @@ func failure(w http.ResponseWriter, err error) {
 	if errors.Is(err, catalog.ErrCollectionConflict) {
 		status = http.StatusConflict
 		code = "collection_conflict"
+	}
+	if errors.Is(err, catalog.ErrShelfDeleteStudyNotes) {
+		status = http.StatusConflict
+		code = "shelf_delete_study_notes"
+	}
+	if errors.Is(err, catalog.ErrStudyNoteConflict) {
+		status = http.StatusConflict
+		code = "study_note_conflict"
+	}
+	if errors.Is(err, catalog.ErrStudyQuoteConflict) {
+		status = http.StatusConflict
+		code = "study_quote_conflict"
 	}
 	if errors.Is(err, catalog.ErrMetadataConflict) {
 		status = http.StatusConflict
@@ -899,16 +916,19 @@ func (h *handler) saveCollection(w http.ResponseWriter, r *http.Request) {
 	result(w, item, err)
 }
 func (h *handler) deleteCollection(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if r.ContentLength == 0 {
+		result(w, map[string]bool{"ok": true}, h.app.Catalog.DeleteCollection(r.Context(), id))
+		return
+	}
 	var value struct {
 		Base *catalog.Collection `json:"base"`
 	}
-	if r.ContentLength != 0 {
-		if err := decode(w, r, &value); err != nil {
-			failure(w, err)
-			return
-		}
+	if err := decode(w, r, &value); err != nil {
+		failure(w, err)
+		return
 	}
-	result(w, map[string]bool{"ok": true}, h.app.Catalog.DeleteCollectionCompare(r.Context(), r.PathValue("id"), value.Base))
+	result(w, map[string]bool{"ok": true}, h.app.Catalog.DeleteCollectionCompare(r.Context(), id, value.Base))
 }
 func (h *handler) addCollectionBooks(w http.ResponseWriter, r *http.Request) {
 	var value struct {
