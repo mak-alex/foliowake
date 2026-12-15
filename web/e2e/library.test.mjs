@@ -563,6 +563,93 @@ test("browser-metadata-search-spelling Общий поиск находит на
   await book.waitFor();
 });
 
+test("browser-comic-opds Поиск находит CBR без расширения ссылки OPDS", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const networkTitle = "Injustice Year Two #002 — OPDS";
+  const otherIssue = join(temp, "Tenth issue.cbz");
+  const rar = join(temp, "Second issue.cbr");
+  await runCLI("python3", ["-c", `
+from base64 import b64decode
+from struct import pack
+from sys import argv
+from zipfile import ZipFile
+from zlib import crc32
+
+pixel = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII=")
+def info(title, issue):
+    return ("<ComicInfo><Title>%s</Title><Series>Injustice — Year Two</Series>"
+            "<Number>%s</Number></ComicInfo>" % (title, issue)).encode()
+with ZipFile(argv[1], "w") as book:
+    book.writestr("1.png", pixel)
+    book.writestr("ComicInfo.xml", info("Выпуск десятый", "10"))
+
+# RAR 4, stored files.
+def block(kind, flags, fields=b""):
+    header = pack("<BHH", kind, flags, 7 + len(fields)) + fields
+    return pack("<H", crc32(header) & 0xffff) + header
+with open(argv[2], "wb") as book:
+    book.write(bytes.fromhex("526172211a0700") + block(0x73, 0, bytes(6)))
+    for name, content in [(b"1.png", pixel), (b"ComicInfo.xml", info("Выпуск второй", "002"))]:
+        fields = pack("<IIBIIBBHI", len(content), len(content), 3, crc32(content), 0, 20, 0x30, len(name), 0o100644)
+        book.write(block(0x74, 0x8000, fields + name) + content)
+    book.write(block(0x7b, 0))
+`, otherIssue, rar]);
+  const archive = await readFile(rar);
+  const queries = ["Injustice Year Two #2", "Injustice Year Two #002"];
+  const seen = [];
+  const catalog = createServer((request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/download/17") {
+      response.setHeader("Content-Type", "application/x-cbr");
+      return response.end(archive);
+    }
+    response.setHeader("Content-Type", "application/atom+xml");
+    if (url.pathname === "/opds") {
+      return response.end('<feed xmlns="http://www.w3.org/2005/Atom"><link rel="search" href="/search?q={searchTerms}" type="application/atom+xml"/></feed>');
+    }
+    if (url.pathname === "/search" && queries.includes(url.searchParams.get("q"))) {
+      seen.push(url.searchParams.get("q"));
+      return response.end(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>urn:comic:17</id><title>${networkTitle}</title><link rel="http://opds-spec.org/acquisition" href="/download/17" type="application/x-cbr"/></entry></feed>`);
+    }
+    return response.writeHead(404).end();
+  });
+  catalog.listen(0, "127.0.0.1");
+  await once(catalog, "listening");
+  t.after(() => new Promise((done) => catalog.close(done)));
+  const { origin } = new URL(page.url());
+  const headers = { "X-LibreShelf-Client": "test" };
+  const added = await page.request.post(origin + "/api/v1/imports/books", {
+    headers, multipart: { files: { name: "Tenth issue.cbz", mimeType: "application/vnd.comicbook+zip", buffer: await readFile(otherIssue) } },
+  });
+  assert.ok(added.ok(), await added.text());
+  const source = await page.request.post(origin + "/api/v1/sources", {
+    headers, data: { id: "comic-search-opds", kind: "opds", name: "Тестовый OPDS комиксов", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
+  });
+  assert.ok(source.ok(), await source.text());
+  await page.reload();
+  await page.locator(".book-card").getByText("Выпуск десятый", { exact: true }).waitFor();
+
+  const card = page.locator(".library-opds .opds-entry").filter({ hasText: networkTitle });
+  for (const query of queries) {
+    const reply = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/v1/sources/comic-search-opds/browse" && url.searchParams.get("q") === query && response.ok();
+    });
+    await catalogSearch(page).fill(query);
+    const feed = await (await reply).json();
+    const exact = feed.entries.find((entry) => entry.metadata.title === networkTitle);
+    assert.equal(exact?.format, "cbr");
+    await card.getByRole("button", { name: "Скачать CBR", exact: true }).waitFor();
+    assert.equal(await page.locator(".book-card").count(), 0);
+  }
+  assert.deepEqual(seen, queries);
+  await card.getByRole("button", { name: "Скачать CBR", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги" });
+  await preview.getByText("Выпуск второй", { exact: true }).waitFor();
+  await preview.getByRole("button", { name: "Читать", exact: true }).click();
+  await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+});
+
 test("browser-global-search-opds Общий поиск обращается к OPDS после пустой выдачи библиотеки", { timeout: 30000 }, async (t) => {
   const query = "Маяк + остров";
   const slowQuery = "Предыдущий запрос";
