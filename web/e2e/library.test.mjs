@@ -4004,6 +4004,42 @@ test("browser-16 Стартовый экран и скрытие статист�
   assert.equal(await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Статистика", exact: true }).count(), 0);
 });
 
+test("browser-collection-stats-kazakh Статистика и проверка коллекции на казахском", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 320, height: 720 } });
+  await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
+  await page.locator(".book-card").first().waitFor();
+  const origin = new URL(page.url()).origin;
+  const statsPath = origin + "/api/v1/stats";
+  const snapshot = await (await page.request.get(statsPath)).json();
+  assert.ok(snapshot.books > 0);
+
+  await page.goto(origin + "/#stats");
+  await page.getByRole("heading", { name: "Кітапханаңыздың статистикасы", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
+  const books = page.locator(".stat-card").filter({ hasText: "Каталогтағы кітаптар" });
+  const expected = new Intl.NumberFormat("kk").format(snapshot.books);
+  await books.getByText(expected, { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Жинағыңыздағы тілдер", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Пішімдер", exact: true }).waitFor();
+  const refreshed = page.waitForResponse(statsPath);
+  await page.getByRole("button", { name: "Жаңарту", exact: true }).click();
+  assert.equal((await (await refreshed).json()).books, snapshot.books);
+
+  await page.goto(origin + "/#health");
+  await page.getByRole("heading", { name: "Жинақ күйі", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Дереккөздерді тексеру", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Мәліметтері толық емес кітаптарды көрсету", exact: true }).waitFor();
+  const missing = page.getByRole("button", { name: /Табылмаған файлдар/ });
+  const overflow = await page.locator(".page-inner").evaluate((el) => {
+    const limit = el.getBoundingClientRect().right;
+    return [...el.querySelectorAll("*")].filter((child) => child.getBoundingClientRect().right > limit + 1)
+      .map((child) => [child.className, child.textContent.trim().slice(0, 50), child.getBoundingClientRect().width]).slice(0, 12);
+  });
+  assert.deepEqual(overflow, []);
+  await missing.click();
+  await page.waitForURL("**/#library");
+});
+
 test("browser-home Загрузка новинок не задерживает остальные разделы главной", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
