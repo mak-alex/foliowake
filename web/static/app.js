@@ -9628,7 +9628,7 @@ function filePicker() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.multiple = true;
-  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
+  picker.accept = ".fb2,.epub,.mobi,.azw,.prc,.azw3,.kf8,.pdf,.djvu,.djv,.cbr,.cbz,.txt,.text,.mp3,.m4b,.zip,.inpx";
   picker.style.display = "none";
   document.body.append(picker);
   picker.addEventListener(

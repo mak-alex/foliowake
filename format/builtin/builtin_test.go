@@ -422,6 +422,7 @@ func TestTXTMalformedAndCancelled(t *testing.T) {
 }
 
 func TestExplicitRegistryAndLongestExtension(t *testing.T) {
+	t.Setenv("FOLIOWAKE_DJVULIBRE_DIR", "")
 	r := builtin.New(format.Options{})
 	if len(r.Handlers()) != 11 {
 		t.Fatal("wrong registry size")
@@ -434,6 +435,9 @@ func TestExplicitRegistryAndLongestExtension(t *testing.T) {
 	}
 	if _, e := r.ForPath("archive.zip"); !errors.Is(e, format.ErrUnsupported) {
 		t.Fatalf("generic ZIP is not one book: %v", e)
+	}
+	if _, e := r.ForPath("book.DJVU"); !errors.Is(e, format.ErrUnsupported) || !strings.Contains(e.Error(), "DjVuLibre") {
+		t.Fatalf("отсутствующий декодер: %v", e)
 	}
 	if e := r.Register(txt.New(format.Options{})); e == nil {
 		t.Fatal("duplicate registration accepted")

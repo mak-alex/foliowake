@@ -79,7 +79,7 @@ func (r *Registry) ForFormat(id string) (Handler, error) {
 	}
 	r.mu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrUnsupported, id)
+		return nil, unsupportedHandler(id)
 	}
 	return h, nil
 }
@@ -97,9 +97,17 @@ func (r *Registry) ForPath(name string) (Handler, error) {
 		}
 	}
 	if best == nil {
-		return nil, fmt.Errorf("%w: %s", ErrUnsupported, name)
+		return nil, unsupportedHandler(name)
 	}
 	return best, nil
+}
+
+func unsupportedHandler(name string) error {
+	suffix := strings.TrimPrefix(filepath.Ext(name), ".")
+	if name == "djvu" || name == "djv" || suffix == "djvu" || suffix == "djv" {
+		return fmt.Errorf("%w: DjVu требует установленный DjVuLibre и FOLIOWAKE_DJVULIBRE_DIR на сервере или настольном приложении", ErrUnsupported)
+	}
+	return fmt.Errorf("%w: %s", ErrUnsupported, name)
 }
 
 // Handlers возвращает независимый, упорядоченный по идентификатору список.
