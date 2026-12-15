@@ -370,13 +370,13 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 		if positionOnly {
 			err = json.Unmarshal(positionBody, &note.Position)
 			note.Position = item.localAnchor(note.Position)
-			if original.Position.HasPageRegion() || note.Position.HasPageRegion() {
-				offlineError(w, 400, "invalid_request", "Область PDF нельзя перенести как текстовую привязку")
+			if original.Position.HasPDFGeometry() || note.Position.HasPDFGeometry() {
+				offlineError(w, 400, "invalid_request", "Пометку PDF нельзя перенести как текстовую привязку")
 				return true
 			}
 		} else {
 			err = decoder.Decode(&note)
-			if original.Position.HasPageRegion() && !note.Position.HasPageRegion() {
+			if original.Position.HasPDFGeometry() && !note.Position.HasPDFGeometry() {
 				note.Position = original.Position
 			}
 		}
@@ -424,7 +424,7 @@ func validateLocalNote(note *localAnnotation, format string) bool {
 		return false
 	}
 	p := note.Position
-	if p.HasPageRegion() && (note.Kind != "note" || format != "pdf" || !p.ValidPageRegion()) {
+	if p.HasPDFGeometry() && (note.Kind != "note" || format != "pdf" || !p.ValidPDFGeometry()) {
 		return false
 	}
 	if p.Chapter < 0 || p.Block < 0 || p.Offset < 0 || p.Page < 0 || p.Fraction < 0 || p.Fraction > 1 || len(p.Quote) > 8192 {
@@ -498,6 +498,9 @@ func (s *readerSession) syncLocalNote(id, noteID string) {
 			method, path = http.MethodPost, "/api/v1/books/"+remoteID+"/annotations"
 		}
 		note := items[index]
+		if note.Position.Ink != "" && !s.pdfInk.Load() {
+			return
+		}
 		note.BookID, note.Position = remoteID, b.serverAnchor(note.Position)
 		encoded, _ := json.Marshal(struct {
 			localAnnotation

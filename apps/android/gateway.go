@@ -59,6 +59,7 @@ type readerSession struct {
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
+	pdfInk             atomic.Bool
 	offlineAuthFailed  atomic.Bool
 	comicAliasCursor   string
 	nextAliasRefresh   time.Time
@@ -148,6 +149,7 @@ func (s *readerSession) probe(ctx context.Context, comicIDs ...string) (err erro
 			Version       string              `json:"version"`
 			Ready         bool                `json:"ready"`
 			OfflineWrites bool                `json:"offline_writes"`
+			PDFInk        bool                `json:"pdf_ink"`
 			ComicAliases  map[string][]string `json:"comic_aliases"`
 		}
 		if json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&health) == nil && health.Ready && health.Version != "" {
@@ -155,6 +157,7 @@ func (s *readerSession) probe(ctx context.Context, comicIDs ...string) (err erro
 				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
 			}
 			s.offlineWrites.Store(health.OfflineWrites)
+			s.pdfInk.Store(health.PDFInk)
 			return nil
 		}
 	}

@@ -109,6 +109,7 @@ export function annotationPosition(position = {}) {
     fraction: clamp(position.fraction, 0, 1),
     quote: String(position.quote || ""),
     ...(position.region ? { region: position.region } : {}),
+    ...(position.ink ? { ink: position.ink } : {}),
   };
 }
 export function defaultConfig() {

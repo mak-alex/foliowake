@@ -461,7 +461,7 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
-	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true}
+	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true, "pdf_ink": true}
 	ids := r.URL.Query()["comic_alias_book"]
 	if len(ids) > 0 && len(ids) <= 16 {
 		aliases := make(map[string][]string, len(ids))
