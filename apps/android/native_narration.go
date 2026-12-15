@@ -52,6 +52,7 @@ type nativePlayback struct {
 	s            *readerSession
 	id           string
 	request      nativeNarrationRequest
+	language     androidLanguage
 	voice        nativeNarrationVoice
 	doc          *book.Document
 	dir          string
@@ -145,7 +146,7 @@ func (s *readerSession) nativeNarration(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	case (req.Action == "play" || req.Action == "pause") && p != nil && p.snapshot().Active:
-		err = p.call(req.Action, map[string]string{"id": p.id})
+		err = p.call(req.Action, map[string]any{"id": p.id})
 	case req.Action != "play" && req.Action != "pause" && req.Action != "stop" && req.Action != "voice" && req.Action != "speed":
 		err = errors.New("неизвестная команда плеера")
 	}
@@ -216,7 +217,7 @@ func (s *readerSession) startNativeNarration(req nativeNarrationRequest) (*nativ
 	if item, ok := l.get(req.BookID); ok {
 		stored = item
 	}
-	p := &nativePlayback{s: s, id: rand.Text(), request: req, voice: req.cacheVoice(), doc: doc, dir: dir, ctx: ctx, cancel: cancel, base: stored.Record.State.Position,
+	p := &nativePlayback{s: s, id: rand.Text(), request: req, language: s.nativeAndroidLanguage(), voice: req.cacheVoice(), doc: doc, dir: dir, ctx: ctx, cancel: cancel, base: stored.Record.State.Position,
 		serverBook: validBookID(stored.remoteID()), russian: russian, pronunciations: l.preferences.Snapshot().Reader.Pronunciations,
 		state: nativeNarrationState{Available: true, Active: true, Wanted: true, Loading: true}, events: make(chan narrationandroid.State, 16), clips: map[int]nativeClip{}}
 	p.watch = narrationandroid.OnState(func(event narrationandroid.State) {
@@ -256,7 +257,8 @@ func (p *nativePlayback) snapshot() nativeNarrationState {
 	return p.state
 }
 
-func (p *nativePlayback) call(action string, args any) error {
+func (p *nativePlayback) call(action string, args map[string]any) error {
+	args["ui_language"] = p.language
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var event narrationandroid.State
@@ -271,7 +273,7 @@ func (p *nativePlayback) call(action string, args any) error {
 
 func (p *nativePlayback) stop() {
 	if p.snapshot().Active {
-		_ = p.call("stop", map[string]string{"id": p.id})
+		_ = p.call("stop", map[string]any{"id": p.id})
 	}
 	p.cancel()
 	p.mu.Lock()
@@ -373,11 +375,11 @@ func (p *nativePlayback) save(position book.Position) error {
 	return nil
 }
 
-func (p *nativePlayback) run(position book.Position, call func(string, any) error) {
+func (p *nativePlayback) run(position book.Position, call func(string, map[string]any) error) {
 	defer func() {
 		p.cancel()
 		p.watch()
-		_ = call("stop", map[string]string{"id": p.id})
+		_ = call("stop", map[string]any{"id": p.id})
 		p.releaseShtorm()
 		_ = os.RemoveAll(p.dir)
 		p.mu.Lock()
@@ -403,7 +405,7 @@ func (p *nativePlayback) run(position book.Position, call func(string, any) erro
 				rendering.Go(func() { result <- p.synthesize(phrase) })
 			} else {
 				allPrepared = true
-				if err := call("finish", map[string]string{"id": p.id}); err != nil {
+				if err := call("finish", map[string]any{"id": p.id}); err != nil {
 					p.fail(err)
 					return
 				}
@@ -430,7 +432,7 @@ func (p *nativePlayback) run(position book.Position, call func(string, any) erro
 				p.drainError, p.retry = clip.err, clip.phrase.position
 				p.mu.Unlock()
 				allPrepared = true
-				if err := call("finish", map[string]string{"id": p.id}); err != nil {
+				if err := call("finish", map[string]any{"id": p.id}); err != nil {
 					p.fail(clip.err)
 					return
 				}

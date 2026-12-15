@@ -30,14 +30,21 @@ private const val START = "org.libreshelf.android.NARRATION_START"
 private const val CHANNEL = "libreshelfNarrationPlayback"
 private const val NOTIFICATION = 1309
 
+private fun String.tr(ru: String, en: String, kk: String): String = when (this) {
+    "en" -> en
+    "kk" -> kk
+    else -> ru
+}
+
 @OptIn(UnstableApi::class)
 class LibreShelfNarrationPlugin : MyGoPlugin {
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
+        val language = args.optString("ui_language")
         try {
             val id = args.getString("id")
             require(id.isNotBlank() && id.length <= 80)
             if (method == "start") {
-                val start = NarrationStart(id, args.getString("title"), args.optString("author"), speed(args), reply)
+                val start = NarrationStart(id, args.getString("title"), args.optString("author"), speed(args), language, reply)
                 LibreShelfNarrationService.requestStart(start)
                 return
             }
@@ -48,7 +55,7 @@ class LibreShelfNarrationPlugin : MyGoPlugin {
                     reply.success(null)
                     return
                 }
-                reply.failure(PluginFailure("NoPlayback", "Сеанс озвучивания завершён"))
+                reply.failure(PluginFailure("NoPlayback", language.tr("Сеанс озвучивания завершён", "The narration session has ended", "Дыбыстау сеансы аяқталды")))
                 return
             }
             reply.success(when (method) {
@@ -58,12 +65,12 @@ class LibreShelfNarrationPlugin : MyGoPlugin {
                 "speed" -> service.changeSpeed(speed(args))
                 "finish" -> service.finish()
                 "stop" -> service.stop()
-                else -> throw PluginFailure("NoMethod", "Неизвестная операция проигрывателя")
+                else -> throw PluginFailure("NoMethod", language.tr("Неизвестная операция проигрывателя", "Unknown playback command", "Ойнатқыш пәрмені белгісіз"))
             })
         } catch (failure: PluginFailure) {
             reply.failure(failure)
         } catch (_: Exception) {
-            reply.failure(PluginFailure("Playback", "Не удалось выполнить команду проигрывателя"))
+            reply.failure(PluginFailure("Playback", language.tr("Не удалось выполнить команду проигрывателя", "Could not run the playback command", "Ойнатқыш пәрменін орындау мүмкін болмады")))
         }
     }
 
@@ -73,7 +80,7 @@ class LibreShelfNarrationPlugin : MyGoPlugin {
 }
 
 internal data class NarrationStart(
-    val id: String, val title: String, val author: String, val speed: Float, val reply: PluginReply,
+    val id: String, val title: String, val author: String, val speed: Float, val language: String, val reply: PluginReply,
     var cancelled: Boolean = false,
 )
 
@@ -88,7 +95,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
             val scheduled = pending
             pending = start
             if (scheduled != null) {
-                if (!scheduled.cancelled) scheduled.reply.failure(PluginFailure("Replaced", "Запуск озвучивания заменён"))
+                if (!scheduled.cancelled) scheduled.reply.failure(PluginFailure("Replaced", scheduled.language.tr("Запуск озвучивания заменён", "The narration start was replaced", "Дыбыстауды бастау сұрауы ауыстырылды")))
                 return
             }
             val context = PluginHost.context
@@ -107,7 +114,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
             if (start.id == id && !start.cancelled) {
                 CrashDiagnostics.markNarration(NarrationPhase.STOP)
                 start.cancelled = true
-                start.reply.failure(PluginFailure("Stopped", "Запуск озвучивания отменён"))
+                start.reply.failure(PluginFailure("Stopped", start.language.tr("Запуск озвучивания отменён", "Narration start was cancelled", "Дыбыстауды бастау тоқтатылды")))
             }
         }
     }
@@ -125,11 +132,22 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
     private var revision = 0L
     private var audibleSeq = 0
     private var starting = false
+    private var language = ""
+
+    private fun localizeChannel(language: String?) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val existing = manager.getNotificationChannel(CHANNEL)
+        if (language == null && existing != null) return
+        val name = language.orEmpty().tr("Озвучивание книг", "Book narration", "Кітаптарды дыбыстау")
+        if (existing?.name == name) return
+        val channel = existing ?: NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW)
+        channel.name = name
+        manager.createNotificationChannel(channel)
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val notify = getSystemService(NotificationManager::class.java)
-        notify.createNotificationChannel(NotificationChannel(CHANNEL, "Озвучивание книг", NotificationManager.IMPORTANCE_LOW))
+        localizeChannel(pending?.language)
         val provider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL).setNotificationId(NOTIFICATION).build()
         setMediaNotificationProvider(provider)
@@ -159,10 +177,13 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
         val start = pending?.takeUnless { it.cancelled }
         pending = null
         starting = true
+        val notificationLanguage = start?.language ?: language
         try {
+            if (start != null) localizeChannel(notificationLanguage)
             // Android требует перевести службу на передний план даже после отмены ожидающего запуска.
             val notification = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(start?.title ?: metadata.title ?: "LibreShelf").setContentText("Подготовка озвучивания")
+                .setContentTitle(start?.title ?: metadata.title ?: "LibreShelf")
+                .setContentText(notificationLanguage.tr("Подготовка озвучивания", "Preparing narration", "Дыбыстау дайындалып жатыр"))
                 .setCategory(Notification.CATEGORY_TRANSPORT).setOngoing(true).setContentIntent(appIntent()).build()
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -180,6 +201,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
             player.stop()
             player.clearMediaItems()
             id = start.id
+            language = start.language
             metadata = MediaMetadata.Builder().setTitle(start.title).setArtist(start.author).build()
             lastAppended = 0
             finalClip = false
@@ -193,7 +215,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
         } catch (failure: Exception) {
             CrashDiagnostics.markNarration(NarrationPhase.FAILED)
             Log.w("LibreShelfNarration", "Ошибка запуска озвучивания: ${failure.javaClass.simpleName}")
-            start?.reply?.failure(PluginFailure("StartPlayback", "Не удалось запустить фоновое озвучивание"))
+            start?.reply?.failure(PluginFailure("StartPlayback", notificationLanguage.tr("Не удалось запустить фоновое озвучивание", "Could not start background narration", "Фондық дыбыстауды бастау мүмкін болмады")))
             stopSelf(startId)
         } finally {
             starting = false
@@ -275,7 +297,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
     override fun onPlayerError(failure: PlaybackException) {
         CrashDiagnostics.markNarration(NarrationPhase.FAILED)
         Log.w("LibreShelfNarration", "Ошибка проигрывателя: ${failure.errorCodeName}")
-        error = "Не удалось воспроизвести фрагмент озвучивания"
+        error = language.tr("Не удалось воспроизвести фрагмент озвучивания", "Could not play this narration segment", "Дыбыстау үзіндісін ойнату мүмкін болмады")
         publish()
     }
 
@@ -283,7 +305,7 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
         if (current === this) current = null
         if (wake.isHeld) wake.release()
         if (id.isNotEmpty() && error.isEmpty() && !complete()) {
-            error = "Фоновое озвучивание остановлено"
+            error = language.tr("Фоновое озвучивание остановлено", "Background narration stopped", "Фондық дыбыстау тоқтатылды")
             publish()
         }
         id = ""
