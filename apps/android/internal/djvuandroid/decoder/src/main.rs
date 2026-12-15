@@ -33,7 +33,7 @@ fn command(args: &[String]) -> Option<Command> {
             let page = page.strip_prefix("-page=")?.parse::<usize>().ok()?;
             let (width, height) = size.strip_prefix("-size=")?.split_once('x')?;
             let edge = width.parse().ok()?;
-            (width == height && (1..=2048).contains(&edge) && page > 0).then_some(Command::Render {
+            (width == height && (1..=2048).contains(&edge) && page > 0).then(|| Command::Render {
                 page: page - 1,
                 edge,
             })
