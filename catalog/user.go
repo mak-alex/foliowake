@@ -166,6 +166,11 @@ func (s *Store) SetAnnotationPosition(ctx context.Context, id string, position b
 // ErrPositionConflict сообщает, что позиция изменилась после чтения состояния.
 var ErrPositionConflict = errors.New("позиция уже сохранена в другом сеансе")
 
+// SetReadingStatusListener регистрирует обработчик до начала работы с каталогом.
+func (s *Store) SetReadingStatusListener(listener func(profile string)) {
+	s.onReadingStatusChanged = listener
+}
+
 // PatchState сохраняет пользовательскую правку после проверки последней позиции.
 func (s *Store) PatchState(ctx context.Context, id string, p StatePatch) (Record, error) {
 	s.writeMu.Lock()
@@ -217,9 +222,13 @@ func (s *Store) PatchState(ctx context.Context, id string, p StatePatch) (Record
 	}
 	state.UpdatedAt = max(time.Now().UnixMilli(), state.UpdatedAt+1)
 	position, _ := json.Marshal(state.Position)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO reading_states(account_id,book_id,favorite,status,rating,position,fraction,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account_id,book_id) DO UPDATE SET favorite=excluded.favorite,status=excluded.status,rating=excluded.rating,position=excluded.position,fraction=excluded.fraction,updated_at=excluded.updated_at`, ProfileID(ctx), id, state.Favorite, state.Status, state.Rating, string(position), state.Position.Fraction, state.UpdatedAt)
+	profile := ProfileID(ctx)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO reading_states(account_id,book_id,favorite,status,rating,position,fraction,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account_id,book_id) DO UPDATE SET favorite=excluded.favorite,status=excluded.status,rating=excluded.rating,position=excluded.position,fraction=excluded.fraction,updated_at=excluded.updated_at`, profile, id, state.Favorite, state.Status, state.Rating, string(position), state.Position.Fraction, state.UpdatedAt)
 	if err != nil {
 		return Record{}, err
+	}
+	if state.Status != current.State.Status && s.onReadingStatusChanged != nil {
+		s.onReadingStatusChanged(profile)
 	}
 	current.State = state
 	return current, nil

@@ -74,7 +74,6 @@ type App struct {
 	facetMu           sync.Mutex
 	facetCache        map[facetCacheKey]facetSnapshot
 	facetLoads        map[facetCacheKey]*facetLoad
-	facetRevision     uint64
 	managedImport     chan struct{}
 	audiobookFolder   sync.Mutex
 	pdfOCR            pdfOCRState
@@ -148,6 +147,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	app := &App{Catalog: db, Settings: settings, DataDir: opts.DataDir, ctx: ctx, cancel: cancel, owner: owner, activeScans: map[string]string{}, sourceHealth: map[string]string{}, inpxChecks: map[string]inpxCheck{}, managedImport: make(chan struct{}, 1)}
+	db.SetReadingStatusListener(app.invalidateReadingFacets)
 	app.Metadata = registry.New[metadata.Provider]()
 	metadataClient := &http.Client{Timeout: time.Duration(c.Network.TimeoutSeconds) * time.Second}
 	metadataInterval := time.Duration(c.Network.MetadataIntervalMS) * time.Millisecond
@@ -399,10 +399,9 @@ type facetSnapshot struct {
 }
 
 type facetLoad struct {
-	done     chan struct{}
-	revision uint64
-	value    catalog.Facets
-	err      error
+	done  chan struct{}
+	value catalog.Facets
+	err   error
 }
 
 // LANReaderFacets отдаёт общий гостевой снимок для действующего набора источников.
@@ -419,7 +418,7 @@ func (a *App) cachedFacets(ctx context.Context, key facetCacheKey, ttl time.Dura
 			a.facetMu.Unlock()
 			return snapshot.value, nil
 		}
-		if active := a.facetLoads[key]; active != nil && active.revision == a.facetRevision {
+		if active := a.facetLoads[key]; active != nil {
 			a.facetMu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -431,7 +430,7 @@ func (a *App) cachedFacets(ctx context.Context, key facetCacheKey, ttl time.Dura
 				return active.value, active.err
 			}
 		}
-		request = &facetLoad{done: make(chan struct{}), revision: a.facetRevision}
+		request = &facetLoad{done: make(chan struct{})}
 		if a.facetLoads == nil {
 			a.facetLoads = make(map[facetCacheKey]*facetLoad)
 		}
@@ -451,10 +450,11 @@ func (a *App) cachedFacets(ctx context.Context, key facetCacheKey, ttl time.Dura
 	defer a.facetMu.Unlock()
 	request.value, request.err = value, err
 	close(request.done)
-	if a.facetLoads[key] == request {
-		delete(a.facetLoads, key)
+	if a.facetLoads[key] != request {
+		return value, err
 	}
-	if err != nil || request.revision != a.facetRevision {
+	delete(a.facetLoads, key)
+	if err != nil {
 		return value, err
 	}
 	if a.facetCache == nil {
@@ -476,8 +476,16 @@ func (a *App) cachedFacets(ctx context.Context, key facetCacheKey, ttl time.Dura
 
 func (a *App) invalidateFacets() {
 	a.facetMu.Lock()
-	a.facetRevision++
 	clear(a.facetCache)
+	clear(a.facetLoads)
+	a.facetMu.Unlock()
+}
+
+func (a *App) invalidateReadingFacets(profile string) {
+	key := facetCacheKey{profile: profile}
+	a.facetMu.Lock()
+	delete(a.facetCache, key)
+	delete(a.facetLoads, key)
 	a.facetMu.Unlock()
 }
 

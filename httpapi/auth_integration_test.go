@@ -23,6 +23,67 @@ import (
 	"libreshelf/source"
 )
 
+func TestReadingStatusChangesRefreshProfileFacets(t *testing.T) {
+	ctx := t.Context()
+	app, err := service.New(ctx, service.Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	shared, err := app.ImportBook(ctx, "Общая.txt", strings.NewReader("Первое предложение общей книги. Второе предложение."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, err := app.Catalog.CreateInvite(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := app.Catalog.RegisterProfile(ctx, invite.Invite, "Reader", "reader@example.test", "Достаточно-сложный-пароль")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owner = "owner-test-token-at-least-24-characters"
+	api := NewMobile(app, owner)
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, "https://127.0.0.1/api/v1"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:4321"
+		req.Header.Set("X-LibreShelf-Client", "test")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		api.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s %s: HTTP %d: %s", method, path, res.Code, res.Body)
+		}
+		return res
+	}
+	checkStatus := func(token, want string) {
+		t.Helper()
+		res := request(http.MethodGet, "/facets", token, "")
+		var facets catalog.Facets
+		if err := json.Unmarshal(res.Body.Bytes(), &facets); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range facets.Statuses {
+			if status.Value == want && status.Count == 1 && facets.Total == 1 {
+				return
+			}
+		}
+		t.Fatalf("ожидалась одна книга в статусе %q: %+v", want, facets.Statuses)
+	}
+
+	path := "/books/" + shared.ID
+	checkStatus(owner, "unread")
+	checkStatus(member.Token, "unread")
+	request(http.MethodPatch, path+"/state", owner, `{"status":"planned"}`)
+	checkStatus(owner, "planned")
+	checkStatus(member.Token, "unread")
+	request(http.MethodPost, path+"/open", member.Token, "")
+	checkStatus(member.Token, "reading")
+	checkStatus(owner, "planned")
+}
+
 func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()

@@ -39,6 +39,38 @@ func TestFacetCacheSeparatesScopesAndInvalidatesDuringRefresh(t *testing.T) {
 	get(guest, 5)
 }
 
+func TestReadingFacetInvalidationLeavesOtherScopesAndDiscardsInFlightResult(t *testing.T) {
+	var app App
+	owner := facetCacheKey{}
+	member := facetCacheKey{profile: "member"}
+	guest := facetCacheKey{scope: "shared-books"}
+	calls := int64(0)
+	load := func(context.Context) (catalog.Facets, error) {
+		calls++
+		return catalog.Facets{Total: calls}, nil
+	}
+	get := func(key facetCacheKey, want int64) {
+		t.Helper()
+		got, err := app.cachedFacets(t.Context(), key, time.Minute, load)
+		if err != nil || got.Total != want {
+			t.Fatalf("фасеты для %+v: %d, %v, ожидалось %d", key, got.Total, err, want)
+		}
+	}
+	get(member, 1)
+	get(guest, 2)
+	old, err := app.cachedFacets(t.Context(), owner, time.Minute, func(context.Context) (catalog.Facets, error) {
+		app.invalidateReadingFacets(owner.profile)
+		get(owner, 3)
+		return catalog.Facets{Total: 99}, nil
+	})
+	if err != nil || old.Total != 99 {
+		t.Fatalf("неверный результат начатого запроса: %+v, %v", old, err)
+	}
+	get(owner, 3)
+	get(member, 1)
+	get(guest, 2)
+}
+
 type facetWaitingContext struct {
 	context.Context
 	waiting chan struct{}
