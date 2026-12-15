@@ -4299,19 +4299,19 @@ function updateSourceFields() {
 }
 function sourceCardActions(source) {
   const id = `data-id="${esc(source.id)}"`;
-  if (!S.mobileAccess) return ib("source-menu", tr("Действия с источником", "Source actions"), "more", "", id);
+  if (!S.mobileAccess) return ib("source-menu", tr("Действия с источником", "Source actions", "Дереккөз әрекеттері"), "more", "", id);
   if (androidClient) return "";
-  return (source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes"), "download", "", id) : "") +
+  return (source.inpx_access ? ib("source-inpx", tr("Индексы INPX", "INPX indexes", "INPX индекстері"), "download", "", id) : "") +
     (source.comic_alias_access ? ib("source-comic-aliases", comicAliasesLabel(), "edit", "", id) : "");
 }
 function sourceCardsHTML() {
-  return S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled") : { online: tr("Доступен", "Available"), offline: tr("Недоступен", "Unavailable"), scanning: tr("Обновляется", "Scanning"), unknown: tr("Не проверен", "Not checked") }[s.health] || tr("Включён", "Enabled"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog") : tr("Обновить", "Scan"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"));
+  return S.sources.length ? `<div class="cards">${S.sources.map((s) => `<article class="source-card"><div class="row"><span class="source-icon">${icon(s.kind === "opds" ? "globe" : "folder")}</span><div class="grow"><h3>${esc(s.name)}</h3><small>${esc(s.kind === "inpx" ? "ZIP + INPX" : s.kind === "opds" ? "OPDS" : tr("Папка с книгами", "Book folder", "Кітаптар бумасы"))}</small></div>${sourceCardActions(s)}</div><p class="source-path">${esc(s.kind === "opds" ? s.url : s.path)}</p>${S.pendingScans.has(s.id) ? `<div class="error-box">${esc(S.pendingScans.get(s.id))}</div>` : ""}<div class="row between"><span class="pill ${s.health === "offline" ? "warn" : s.enabled ? "blue" : ""}">${esc(!s.enabled ? tr("Отключён", "Disabled", "Өшірілген") : { online: tr("Доступен", "Available", "Қолжетімді"), offline: tr("Недоступен", "Unavailable", "Қолжетімсіз"), scanning: tr("Обновляется", "Scanning", "Индекстеліп жатыр"), unknown: tr("Не проверен", "Not checked", "Тексерілмеген") }[s.health] || tr("Включён", "Enabled", "Қосулы"))}</span>${s.kind === "opds" ? "" : btn("show-source-books", tr("Показать книги", "Show books", "Кітаптарды көрсету"), "book", "small ghost", `data-id="${esc(s.id)}"`)}${(s.kind === "opds" ? !s.enabled : S.mobileAccess) ? "" : btn(s.kind === "opds" ? "browse-opds" : "scan-source", s.kind === "opds" ? tr("Открыть каталог", "Browse catalog", "Каталогты ашу") : tr("Обновить", "Scan", "Жаңарту"), "refresh", "small outline", `data-id="${esc(s.id)}"`)}</div></article>`).join("")}</div>` : noData("folder", tr("Подключите первую коллекцию", "Connect your first collection", "Алғашқы жинақты қосыңыз"), tr("Исходные архивы и книги не нужно распаковывать вручную.", "There is no need to manually unpack your archives.", "Архивтер мен кітаптарды қолмен ашудың қажеті жоқ."), S.mobileAccess ? "" : btn("add-source", tr("Добавить источник", "Add source", "Дереккөз қосу"), "plus", "primary"));
 }
 function sourceRecentJobsHTML(jobs = S.jobs) {
-  return jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source."))}</p>`;
+  return jobs.slice(0, 4).map(jobHTML).join("") || `<p class="muted">${esc(tr("После подключения здесь появится ход обработки.", "Indexing activity will appear here after connecting a source.", "Дереккөзді қосқаннан кейін өңдеу барысы осында көрсетіледі."))}</p>`;
 }
 function sourcesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files"), "download") + btn("add-source", tr("Добавить источник", "Add source"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes."))}</span></div><div id="source-cards">${sourceCardsHTML()}</div><div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks"))}</h2>${btn("navigate", tr("Все задачи", "All tasks"), "right", "small ghost", 'data-view="jobs"')}</div><div id="source-jobs">${sourceRecentJobsHTML()}</div></div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Всё начинается с источника", "Your books begin here", "Кітапхана дереккөзден басталады"), tr("Локальные папки, ZIP + INPX и сетевые каталоги в одной библиотеке.", "Local folders, ZIP + INPX collections and network catalogs in one library.", "Жергілікті бумалар, ZIP + INPX және желілік каталогтар бір кітапханада."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить всё", "Scan all", "Барлығын жаңарту"), "refresh") + btn("import-files", tr("Импорт файлов", "Import files", "Файлдарды импорттау"), "download") + btn("add-source", tr("Добавить источник", "Add source", "Дереккөз қосу"), "plus", "primary"))}<div class="info-box" style="margin-bottom:24px">${icon("info")}<span>${esc(tr("Сначала появляется каталог. Проверка файлов и извлечение обложек выполняются отдельно. Прогресс чтения и заметки сохраняются при обновлении.", "The catalog appears first. File verification and cover extraction are separate steps. Updates preserve reading progress and notes.", "Алдымен каталог көрсетіледі. Файлдарды тексеру мен мұқабаларды алу бөлек орындалады. Жаңарту кезінде оқу орны мен жазбалар сақталады."))}</span></div><div id="source-cards">${sourceCardsHTML()}</div><div class="section-title"><h2>${esc(tr("Последние задачи", "Recent tasks", "Соңғы тапсырмалар"))}</h2>${btn("navigate", tr("Все задачи", "All tasks", "Барлық тапсырма"), "right", "small ghost", 'data-view="jobs"')}</div><div id="source-jobs">${sourceRecentJobsHTML()}</div></div></section>`;
 }
 function updateSourceSection(id, html) {
   const section = document.getElementById(id);
@@ -4322,20 +4322,20 @@ function updateSourceSection(id, html) {
 }
 function jobHTML(j, controls = !S.mobileAccess) {
   const labels = {
-    queued: tr("В очереди", "Queued"),
-    running: tr("Выполняется", "Running"),
-    paused: tr("На паузе", "Paused"),
-    completed: tr("Готово", "Completed"),
-    cancelled: tr("Отменено", "Cancelled"),
-    failed: tr("Ошибка", "Failed"),
+    queued: tr("В очереди", "Queued", "Кезекте"),
+    running: tr("Выполняется", "Running", "Орындалып жатыр"),
+    paused: tr("На паузе", "Paused", "Кідіртілді"),
+    completed: tr("Готово", "Completed", "Аяқталды"),
+    cancelled: tr("Отменено", "Cancelled", "Тоқтатылды"),
+    failed: tr("Ошибка", "Failed", "Қате"),
   };
   const active = ["queued", "running", "paused"].includes(j.state),
     pct =
       j.total > 0 ? Math.round(clamp(j.processed / j.total, 0, 1) * 100) : 0;
-  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume") : tr("Пауза", "Pause"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
+  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume", "Жалғастыру") : tr("Пауза", "Pause", "Кідірту"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task", "Тапсырманы тоқтату"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
 }
 function jobsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read."), btn("refresh-jobs", tr("Обновить", "Refresh", "Жаңарту"), "refresh") + btn("navigate", tr("Источники", "Sources", "Дереккөздер"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map((job) => jobHTML(job)).join("") : noData("check", tr("Всё спокойно", "All caught up"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources"), "refresh", "primary"))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape", "Кітапхана толығып жатыр"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read.", "Кітап іздеу мен оқу кезінде тапсырмалар фондық режимде орындала береді."), btn("refresh-jobs", tr("Обновить", "Refresh", "Жаңарту"), "refresh") + btn("navigate", tr("Источники", "Sources", "Дереккөздер"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map((job) => jobHTML(job)).join("") : noData("check", tr("Всё спокойно", "All caught up", "Барлық тапсырма аяқталды"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers.", "Қазір тапсырма жоқ. Дереккөздерді жаңартуға немесе жетіспейтін мұқабаларды алуға болады."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources", "Дереккөздерді жаңарту"), "refresh", "primary"))}</div></section>`;
 }
 // Появление обложек не блокирует каталог; опрашиваются только видимые базовые записи.
 let lastCoverRefresh = 0,
@@ -4471,6 +4471,7 @@ async function startScan(id, route = "scan") {
     tr(
       "Обновление запущено. Каталог остаётся доступен.",
       "Scanning started. Your catalog remains available.",
+      "Индекстеу басталды. Каталог қолжетімді.",
     ),
   );
   await loadJobs();
@@ -10265,7 +10266,7 @@ async function importFiles(files) {
   const data = new FormData();
   for (const file of files) data.append("files", file, file.name);
   const standalone = files.every((file) => /\.(fb2|epub|mobi|azw|prc|azw3|kf8|pdf|cbr|cbz|txt|text|mp3|m4b)$/i.test(file.name));
-  const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…"));
+  const copying = toast(tr("Копируем файлы в библиотеку…", "Importing your files…", "Файлдар кітапханаға импортталып жатыр…"));
   let result;
   try {
     result = await api(standalone ? "/imports/books" : "/imports", {
@@ -10282,8 +10283,8 @@ async function importFiles(files) {
     if (item) {
       receiveImportedBook(item, importView);
       if (S.view === importView && !item.duplicate) {
-        toast(tr("Книги добавлены", "Books added"), "success", () => showSourceBooks(item.source_id),
-          tr("Показать импорт", "Show imported files")).dataset.importView = importView;
+        toast(tr("Книги добавлены", "Books added", "Кітаптар қосылды"), "success", () => showSourceBooks(item.source_id),
+          tr("Показать импорт", "Show imported files", "Импортталған файлдарды көрсету")).dataset.importView = importView;
       }
     }
     fire(refreshOverview());
@@ -10294,7 +10295,7 @@ async function importFiles(files) {
   if (result.pending_scans?.length) {
     for (const pending of result.pending_scans) S.pendingScans.set(pending.source_id, pending.error);
     await navigate("sources");
-    toast(tr("Файлы сохранены. Повторите сканирование отмеченных источников.", "Files are safely copied. Retry scanning the marked sources."), "error");
+    toast(tr("Файлы сохранены. Повторите сканирование отмеченных источников.", "Files are safely copied. Retry scanning the marked sources.", "Файлдар сақталды. Белгіленген дереккөздерді қайта индекстеңіз."), "error");
     return result;
   }
   if (S.view === importView)
@@ -10302,10 +10303,11 @@ async function importFiles(files) {
       tr(
         "Файлы приняты. Индексация выполняется в фоне.",
         "Files received. Indexing continues in the background.",
+        "Файлдар қабылданды. Индекстеу фондық режимде жалғасады.",
       ),
       "success",
       () => showImportedSources(result.sources || [result.source].filter(Boolean)),
-      tr("Показать импорт", "Show imported files"),
+      tr("Показать импорт", "Show imported files", "Импортталған файлдарды көрсету"),
     ).dataset.importView = importView;
   await refreshOverview();
   await loadJobs();
@@ -10899,7 +10901,7 @@ async function action(name, el, event) {
       return startScan(id);
     case "scan-all":
       await api("/maintenance/scan", { method: "POST", body: {} });
-      toast(tr("Обновление источников запущено", "Source scanning started"));
+      toast(tr("Обновление источников запущено", "Source scanning started", "Дереккөздерді индекстеу басталды"));
       return loadJobs();
     case "toggle-source": {
       const s = S.sources.find((s) => s.id === id);
