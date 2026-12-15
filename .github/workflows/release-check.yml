@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   release-check:
+    if: github.event_name != 'workflow_dispatch' || !inputs.published_windows_update
     strategy:
       fail-fast: false
       matrix:

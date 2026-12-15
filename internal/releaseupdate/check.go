@@ -124,7 +124,7 @@ func check(ctx context.Context, client *http.Client, current, target string) (Re
 	switch response.StatusCode {
 	case http.StatusOK:
 	case http.StatusForbidden, http.StatusTooManyRequests:
-		return Result{}, fmt.Errorf("GitHub ограничил проверку обновлений. Список выпусков: %s", releases)
+		return checkPublishedRelease(ctx, client, installed, target)
 	case http.StatusNotFound:
 		return Result{}, errors.New("в GitHub пока нет стабильного выпуска Foliowake")
 	default:
@@ -159,13 +159,7 @@ func check(ctx context.Context, client *http.Client, current, target string) (Re
 	if !result.Newer {
 		return result, nil
 	}
-	// Управляющие символы из описания не должны менять состояние терминала.
-	result.Notes = strings.TrimSpace(strings.Map(func(symbol rune) rune {
-		if unicode.IsControl(symbol) && symbol != '\n' && symbol != '\t' {
-			return -1
-		}
-		return symbol
-	}, release.Notes))
+	result.Notes = cleanReleaseNotes(release.Notes)
 	if target == "" {
 		return result, nil
 	}
@@ -180,6 +174,16 @@ func check(ctx context.Context, client *http.Client, current, target string) (Re
 		result.Package = &Package{Name: name, URL: url, Size: asset.Size, SHA256: strings.TrimPrefix(asset.Digest, "sha256:")}
 	}
 	return result, nil
+}
+
+func cleanReleaseNotes(notes string) string {
+	// Управляющие символы из описания не должны менять состояние терминала.
+	return strings.TrimSpace(strings.Map(func(symbol rune) rune {
+		if unicode.IsControl(symbol) && symbol != '\n' && symbol != '\t' {
+			return -1
+		}
+		return symbol
+	}, notes))
 }
 
 func portablePackage(version, target string) (name, url string) {
