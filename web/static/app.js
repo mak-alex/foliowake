@@ -5424,16 +5424,16 @@ function notesHTML() {
 }
 function statsHTML() {
   const entries = [
-    ["books", "book", tr("Книг в каталоге", "Books in your catalog")],
-    ["reading", "read", tr("Сейчас читаю", "Currently reading")],
-    ["finished", "check", tr("Прочитано", "Books finished")],
-    ["favorites", "star", tr("В избранном", "Favorites")],
-    ["notes", "notes", tr("Закладок и заметок", "Bookmarks & notes")],
-    ["collections", "collections", tr("Коллекций", "Collections")],
-    ["sources", "folder", tr("Источников", "Sources")],
-    ["missing", "warning", tr("Отсутствующих файлов", "Missing files")],
+    ["books", "book", tr("Книг в каталоге", "Books in your catalog", "Каталогтағы кітаптар")],
+    ["reading", "read", tr("Сейчас читаю", "Currently reading", "Қазір оқып жүрмін")],
+    ["finished", "check", tr("Прочитано", "Books finished", "Оқылған кітаптар")],
+    ["favorites", "star", tr("В избранном", "Favorites", "Таңдаулылар")],
+    ["notes", "notes", tr("Закладок и заметок", "Bookmarks & notes", "Бетбелгілер мен жазбалар")],
+    ["collections", "collections", tr("Коллекций", "Collections", "Жинақтар")],
+    ["sources", "folder", tr("Источников", "Sources", "Дереккөздер")],
+    ["missing", "warning", tr("Отсутствующих файлов", "Missing files", "Табылмаған файлдар")],
   ];
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Ваша библиотека в цифрах", "Your library in numbers"), tr("Только ваши книги и отметки — без обязательных целей и напоминаний.", "Your books and reading activity, with no mandatory goals or reminders."), btn("refresh-overview", tr("Обновить", "Refresh"), "refresh"))}<div class="stat-grid">${entries.map(([k, ic, label]) => `<div class="stat-card">${icon(ic)}<div class="stat-value">${n(S.stats[k])}</div><div class="stat-label">${esc(label)}</div></div>`).join("")}</div><div class="form-grid"><div class="panel"><h3>${esc(tr("Языки вашей коллекции", "Languages in your collection"))}</h3><div class="stat-bars">${S.facets.languages
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Ваша библиотека в цифрах", "Your library in numbers", "Кітапханаңыздың статистикасы"), tr("Только ваши книги и отметки — без обязательных целей и напоминаний.", "Your books and reading activity, with no mandatory goals or reminders.", "Міндетті мақсаттар мен еске салуларсыз кітаптарыңыз бен оқу белсенділігіңізді көріңіз."), btn("refresh-overview", tr("Обновить", "Refresh", "Жаңарту"), "refresh"))}<div class="stat-grid">${entries.map(([k, ic, label]) => `<div class="stat-card">${icon(ic)}<div class="stat-value">${n(S.stats[k])}</div><div class="stat-label">${esc(label)}</div></div>`).join("")}</div><div class="form-grid"><div class="panel"><h3>${esc(tr("Языки вашей коллекции", "Languages in your collection", "Жинағыңыздағы тілдер"))}</h3><div class="stat-bars">${S.facets.languages
     .slice(0, 8)
     .map(
       (f) =>
@@ -5441,7 +5441,7 @@ function statsHTML() {
     )
     .join(
       "",
-    )}</div></div><div class="panel"><h3>${esc(tr("Форматы", "Formats"))}</h3><div class="stat-bars">${S.facets.formats.map((f) => `<div class="stat-bar"><span>${esc(f.label || f.value)}</span><div class="progress-track"><span style="width:${S.facets.total ? clamp((f.count / S.facets.total) * 100, 0, 100) : 0}%"></span></div><span>${n(f.count)}</span></div>`).join("")}</div></div></div></div></section>`;
+    )}</div></div><div class="panel"><h3>${esc(tr("Форматы", "Formats", "Пішімдер"))}</h3><div class="stat-bars">${S.facets.formats.map((f) => `<div class="stat-bar"><span>${esc(f.label || f.value)}</span><div class="progress-track"><span style="width:${S.facets.total ? clamp((f.count / S.facets.total) * 100, 0, 100) : 0}%"></span></div><span>${n(f.count)}</span></div>`).join("")}</div></div></div></div></section>`;
 }
 function healthHTML() {
   const enabledSources = S.sources.filter((source) => source.enabled);
@@ -5449,41 +5449,41 @@ function healthHTML() {
   const unchecked = enabledSources.filter((source) => source.health === "unknown").length;
   const sourceNote = S.sourcesReady
     ? unchecked > 0
-      ? `${tr("Ещё не проверено в этом запуске", "Not checked this session")}: ${n(unchecked)}`
-      : tr("По проверкам текущего запуска", "Based on checks this session")
-    : tr("Получаем состояние источников…", "Loading source status…");
+      ? `${tr("Ещё не проверено в этом запуске", "Not checked this session", "Осы сеанста әлі тексерілмеген")}: ${n(unchecked)}`
+      : tr("По проверкам текущего запуска", "Based on checks this session", "Осы сеанстағы тексерулер бойынша")
+    : tr("Получаем состояние источников…", "Loading source status…", "Дереккөздердің күйі жүктеліп жатыр…");
   const cards = [
     [
       "missing",
       "warning",
-      tr("Файлов не найдено", "Files not found"),
+      tr("Файлов не найдено", "Files not found", "Табылмаған файлдар"),
       S.stats.missing,
-      tr("По последней проверке", "As of the last check"),
+      tr("По последней проверке", "As of the last check", "Соңғы тексеру бойынша"),
     ],
-    ["unverified", "clock", tr("Файлов ещё не проверено", "Files not yet verified"), S.stats.unverified],
+    ["unverified", "clock", tr("Файлов ещё не проверено", "Files not yet verified", "Әлі тексерілмеген файлдар"), S.stats.unverified],
     [
       "offline",
       "folder",
-      tr("Недоступных источников", "Unavailable sources"),
+      tr("Недоступных источников", "Unavailable sources", "Қолжетімсіз дереккөздер"),
       S.sourcesReady ? offline : null,
       sourceNote,
     ],
     [
       "deleted",
       "info",
-      tr("Пометок удаления в INPX", "INPX deletion flags"),
+      tr("Пометок удаления в INPX", "INPX deletion flags", "INPX жүйесіндегі жою белгілері"),
       S.stats.deleted,
-      tr("Файлы могут оставаться в архивах", "Files may still be in their archives"),
+      tr("Файлы могут оставаться в архивах", "Files may still be in their archives", "Файлдар мұрағаттарда сақталуы мүмкін"),
     ],
   ];
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Состояние коллекции", "Collection health"), tr("Наличие файлов, доступность источников и пометки INPX учитываются отдельно.", "File presence, source availability and INPX flags are tracked separately."), S.mobileAccess ? "" : btn("scan-all", tr("Проверить источники", "Scan sources"), "refresh", "primary"))}<div class="stat-grid">${cards
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Состояние коллекции", "Collection health", "Жинақ күйі"), tr("Наличие файлов, доступность источников и пометки INPX учитываются отдельно.", "File presence, source availability and INPX flags are tracked separately.", "Файлдардың бар-жоғы, дереккөздердің қолжетімділігі және INPX белгілері бөлек есептеледі."), S.mobileAccess ? "" : btn("scan-all", tr("Проверить источники", "Scan sources", "Дереккөздерді тексеру"), "refresh", "primary"))}<div class="stat-grid">${cards
     .map(
       ([v, ic, label, count, detail]) =>
         `<button class="stat-card" data-action="health-filter" data-value="${v}" style="text-align:left">${icon(ic)}<div class="stat-value">${count == null ? "—" : n(count)}</div><div class="stat-label">${esc(label)}</div>${detail ? `<small class="muted">${esc(detail)}</small>` : ""}</button>`,
     )
     .join(
       "",
-    )}</div><div class="info-box">${icon("info")}<span>${esc(tr("Проверка наличия в ZIP сверяет список файлов архива. Состояние источника обновляется при проверке в текущем запуске. Результаты проверки файлов, заметки и прогресс сохраняются между запусками.", "ZIP presence checks use the archive’s file list. Source status updates when a check runs in the current session. File check results, notes and reading progress are kept between sessions."))}</span></div>${S.mobileAccess ? "" : `<div class="section-title"><h2>${esc(tr("Обложки и описания", "Covers & descriptions"))}</h2></div><div class="panel"><div class="row between wrap"><p class="muted" style="margin:0;font-size:12px">${esc(tr("Откройте список книг без обложки или описания. Встроенные сведения можно извлечь из файлов.", "View books that lack a cover or description. Extract embedded metadata from the source files."))}</p>${btn("navigate", tr("Показать книги с пропусками", "Show books with missing metadata"), "image", "outline", 'data-view="metadata"')}</div></div>`}</div></section>`;
+    )}</div><div class="info-box">${icon("info")}<span>${esc(tr("Проверка наличия в ZIP сверяет список файлов архива. Состояние источника обновляется при проверке в текущем запуске. Результаты проверки файлов, заметки и прогресс сохраняются между запусками.", "ZIP presence checks use the archive’s file list. Source status updates when a check runs in the current session. File check results, notes and reading progress are kept between sessions.", "ZIP мұрағатындағы файлдар оның мазмұн тізімімен салыстырылады. Дереккөздің күйі осы сеанста тексеру кезінде жаңарады. Файлдарды тексеру нәтижелері, жазбалар және оқу барысы сеанстар арасында сақталады."))}</span></div>${S.mobileAccess ? "" : `<div class="section-title"><h2>${esc(tr("Обложки и описания", "Covers & descriptions", "Мұқабалар мен сипаттамалар"))}</h2></div><div class="panel health-metadata"><div class="row between wrap"><p class="muted" style="margin:0;font-size:12px">${esc(tr("Откройте список книг без обложки или описания. Встроенные сведения можно извлечь из файлов.", "View books that lack a cover or description. Extract embedded metadata from the source files.", "Мұқабасы немесе сипаттамасы жоқ кітаптардың тізімін ашыңыз. Кірістірілген мәліметтерді файлдардан алуға болады."))}</p>${btn("navigate", tr("Показать книги с пропусками", "Show books with missing metadata", "Мәліметтері толық емес кітаптарды көрсету"), "image", "outline", 'data-view="metadata"')}</div></div>`}</div></section>`;
 }
 const metadataPageSize = 60;
 const missingMetadataRule = JSON.stringify({ op: "or", children: ["has_description", "has_cover"].map((field) => ({ op: "eq", field, value: false })) });

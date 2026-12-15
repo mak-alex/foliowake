@@ -1863,13 +1863,13 @@ img.cover-arrived {
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
-:is(.opds-entry, .library-opds) .btn {
+:is(.opds-entry, .library-opds, .health-metadata) .btn {
   min-width: 0;
   max-width: 100%;
   white-space: normal;
   text-align: start;
 }
-:is(.opds-entry, .library-opds) .btn > span {
+:is(.opds-entry, .library-opds, .health-metadata) .btn > span {
   min-width: 0;
 }
 .opds-entry:first-child {
