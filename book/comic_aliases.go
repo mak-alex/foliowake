@@ -32,8 +32,8 @@ func ValidateComicSeriesAliases(rules []ComicSeriesAlias) error {
 		}
 		variants[variant], targets[target] = true, rule.Series
 	}
-	for variant := range variants {
-		if targets[variant] != "" {
+	for _, rule := range rules {
+		if rule.Variant != rule.Series && targets[ComicSeriesNameKey(rule.Variant)] != "" {
 			return errors.New("основное название не может одновременно быть вариантом")
 		}
 	}

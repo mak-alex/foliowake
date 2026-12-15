@@ -2414,12 +2414,13 @@ test("browser-comic-preview Проверка источника, исправл�
   const root = join(temp, "Тихий порт");
   const names = ["Тихий порт 02-03.cbz", "Тихий порт #04 и #05.cbz"];
   const seventh = "Тихий порт #7";
+  const legacy = "Injustice - Year Three 002";
   await mkdir(root);
   await runCLI("python3", ["-c", `import base64, sys, zipfile
 for filename in sys.argv[1:]:
     with zipfile.ZipFile(filename, "w") as archive:
         archive.writestr("1.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2KsAAAAASUVORK5CYII="))
-`, ...[...names, seventh + ".cbz"].map((name) => join(root, name))]);
+`, ...[...names, seventh + ".cbz", legacy + ".cbr"].map((name) => join(root, name))]);
   const origin = new URL(page.url()).origin;
   const catalog = async () => (await (await page.request.get(origin + "/api/v1/books")).json()).items;
   await page.getByRole("button", { name: "Подключить коллекцию", exact: true }).click();
@@ -2439,6 +2440,9 @@ for filename in sys.argv[1:]:
   assert.equal((await catalog()).length, 0);
   await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
   const bookID = await (await findBook(page, names[0].slice(0, -4))).getAttribute("data-book");
+  const oldComic = (await catalog()).find((item) => item.metadata.title === legacy);
+  assert.ok(oldComic);
+  assert.equal(oldComic.metadata.series_number, undefined);
   await page.goto(origin + "/#sources");
   const openSource = async () => {
     await page.locator(".source-card").filter({ hasText: "Мои комиксы" }).getByRole("button", { name: "Действия с источником", exact: true }).click();
@@ -2545,7 +2549,7 @@ for filename in sys.argv[1:]:
   await protectedEditor.click();
   assert.equal(await card.getByRole("button", { name: "Действия с источником", exact: true }).count(), 0);
   assert.equal(await aliases.inputValue(), rule);
-  const newRule = "Quiet Inlet => Тихий порт";
+  const newRule = "Quiet Inlet => Тихий порт\nInjustice - Year Three => Injustice - Year Three";
   await aliases.fill(newRule);
   const apply = dialog.getByRole("button", { name: "Обновить по именам файлов", exact: true });
   await apply.click();
@@ -2557,8 +2561,21 @@ for filename in sys.argv[1:]:
   assert.equal(await aliases.inputValue(), newRule);
   const rescan = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/comic-aliases/scan"));
   await apply.click();
-  assert.ok((await rescan).ok());
+  const repair = await rescan;
+  assert.ok(repair.ok());
   await dialog.waitFor({ state: "hidden" });
+  const { id: repairID } = await repair.json();
+  await page.waitForFunction(async (id) => {
+    const response = await fetch("/api/v1/jobs");
+    return (await response.json()).items.some((job) => job.id === id && job.state === "completed");
+  }, repairID);
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Библиотека", exact: true }).click();
+  const repaired = await searchAlias("Injustice Year Three #2");
+  assert.equal(repaired.total, 1);
+  assert.equal(repaired.items[0].id, oldComic.id);
+  assert.equal(repaired.items[0].metadata.series_number, "002");
+  await page.locator(".book-card").getByText(legacy, { exact: true }).waitFor();
+  await page.goto(origin + "/#sources");
 
   await page.route("**/api/v1/sources", async (route) => {
     const response = await route.fetch();

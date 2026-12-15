@@ -253,8 +253,45 @@ func (p *Provider) scanZIP(ctx context.Context, sourceID, filename, rel, dir str
 func scannedMetadata(format, name, relative, root string, comicAliases map[string]string) (book.Metadata, *book.ComicFilenameAmbiguity) {
 	title := strings.TrimSuffix(name, path.Ext(name))
 	if format == "cbr" || format == "cbz" {
-		dir := path.Join(root, path.Dir(relative))
-		return book.InspectComicFilename(title, comicAliases, path.Base(dir), path.Base(path.Dir(dir)))
+		return inspectComicPath(title, relative, root, comicAliases)
 	}
 	return book.Metadata{Title: title}, nil
+}
+
+func inspectComicPath(title, relative, root string, aliases map[string]string) (book.Metadata, *book.ComicFilenameAmbiguity) {
+	dir := path.Join(root, path.Dir(relative))
+	return book.InspectComicFilename(title, aliases, path.Base(dir), path.Base(path.Dir(dir)))
+}
+
+// IndexedComicMetadata применяет те же правила к сохранённому локатору без чтения книги.
+func IndexedComicMetadata(root string, directory, recursive bool, loc source.Locator, aliases map[string]string) book.Metadata {
+	filename, base := loc.Path, root
+	if loc.Archive != "" {
+		filename = loc.Archive
+	}
+	if !directory {
+		if filename != root {
+			return book.Metadata{}
+		}
+		base = filepath.Dir(root)
+	}
+	relative, err := filepath.Rel(base, filename)
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return book.Metadata{}
+	}
+	relative = filepath.ToSlash(relative)
+	if !recursive && path.Dir(relative) != "." {
+		return book.Metadata{}
+	}
+	name := filepath.Base(base)
+	if loc.Archive != "" {
+		name = path.Join(name, path.Dir(relative))
+		relative, err = source.SafeMember(loc.Member)
+		if err != nil {
+			return book.Metadata{}
+		}
+	}
+	title := strings.TrimSuffix(path.Base(relative), path.Ext(relative))
+	metadata, _ := inspectComicPath(title, relative, name, aliases)
+	return metadata
 }

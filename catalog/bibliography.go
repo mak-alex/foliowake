@@ -34,6 +34,8 @@ WHEN json_extract(old.metadata,'$.authors') IS NOT json_extract(new.metadata,'$.
 END;
 CREATE INDEX IF NOT EXISTS books_series_lookup ON books(series,language,COALESCE(json_extract(metadata,'$.authors[0]'),'') ) WHERE series<>'';
 CREATE INDEX IF NOT EXISTS books_comic_issues ON books(format,series) WHERE format IN ('cbr','cbz');
+CREATE INDEX IF NOT EXISTS books_comic_repair_seek ON books(source_id,source_key)
+ WHERE format IN ('cbr','cbz');
 CREATE INDEX IF NOT EXISTS books_comic_alias_lookup ON books(comic_series_name(CAST(series AS TEXT)),source_id) WHERE format IN ('cbr','cbz');
 `
 
@@ -126,7 +128,7 @@ func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) 
 	}
 	if strings.TrimSpace(name) != "" {
 		if terms := searchTerms(name); terms != "" {
-			aliases := confirmedComicMatches(s.comicAliasRules(), book.ComicSeriesNameKey(name))
+			aliases := confirmedComicMatches(s.comicAliasRules(), book.ComicSeriesNameKey(name), false)
 			if len(aliases) > 0 {
 				from = strings.Replace(from, "FROM books b ", "FROM books b NOT INDEXED ", 1)
 			}

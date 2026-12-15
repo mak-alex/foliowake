@@ -177,7 +177,7 @@ func TestOfflineComicAliasesRefreshOnReconnect(t *testing.T) {
 	}
 	s := open()
 	record := localRecord{ID: id, Format: "cbz", State: recordState{Status: "unread"},
-		Metadata: book.Metadata{Title: "Выпуск", Series: "Берег", SeriesVolume: "1", SeriesNumber: "007"}}
+		Metadata: book.Metadata{Title: "Выпуск", Series: oldName, SeriesNumber: "007"}}
 	content := []byte("страница")
 	if err := os.WriteFile(filepath.Join(s.local.bookDir(record), localBookName(id, record.Format)), content, 0600); err != nil {
 		t.Fatal(err)

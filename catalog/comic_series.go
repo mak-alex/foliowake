@@ -54,14 +54,14 @@ func (s *Store) comicAliasRules() map[string][]book.ComicSeriesAlias {
 
 type comicAliasMatch struct{ source, series string }
 
-func confirmedComicMatches(rules map[string][]book.ComicSeriesAlias, key string) []comicAliasMatch {
+func confirmedComicMatches(rules map[string][]book.ComicSeriesAlias, key string, literal bool) []comicAliasMatch {
 	if key == "" {
 		return nil
 	}
 	var matches []comicAliasMatch
 	for sourceID, aliases := range rules {
 		for _, alias := range aliases {
-			if book.ComicSeriesNameKey(alias.Variant) == key {
+			if (literal || alias.Variant != alias.Series) && book.ComicSeriesNameKey(alias.Variant) == key {
 				matches = append(matches, comicAliasMatch{source: sourceID, series: alias.Series})
 				break
 			}
