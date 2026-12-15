@@ -79,7 +79,13 @@ func (m *model) openBook(id string, override *book.Position, annotationID string
 		return value, nil
 	}, func(m *model, v any, err error) {
 		if err != nil {
-			m.failure(fmt.Errorf("%s: %w", m.tr("Не удалось открыть книгу", "Could not open the book", "Кітапты ашу мүмкін болмады"), err))
+			prefix := m.tr("", "Could not open the book: ", "Кітапты ашу мүмкін болмады: ")
+			width, _ := m.screen.Size()
+			// Keep the underlying reason visible in the single-line footer.
+			if prefix != "" && displayWidth(prefix)+displayWidth(err.Error()) <= width-2 {
+				err = fmt.Errorf("%s%w", prefix, err)
+			}
+			m.failure(err)
 			return
 		}
 		value := v.(opened)
