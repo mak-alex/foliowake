@@ -465,36 +465,36 @@ func (m *model) dialogKey(event *tcell.EventKey) {
 }
 func (m *model) help() {
 	previous := m.dialog
-	m.dialog = &dialog{kind: "help", title: "LibreShelf · клавиши", parent: previous, help: strings.Join([]string{
-		"F2 Библиотека · F3 Чтение · F4 Заметки · F5 Коллекции",
-		"F6 Источники · F7 Задачи · F8 Настройки · Ctrl+Q Выход",
-		"Ctrl+K Команды · Tab Смена области · / Поиск · Esc Назад",
-		"Библиотека: Enter читать · f фильтры · i сведения · e метаданные",
-		"Space избранное · s статус · a в коллекцию · M внешние сведения",
-		"v оценка 0–5 · X экспорт исходной книги с выбором файла",
-		"H история метаданных выбранной книги",
-		"K кодировка выбранной или открытой книги TXT · Ctrl+P предпросмотр",
-		"m отметить книгу · A текущая страница · B пакетные действия · U снять выбор",
-		"g жанры · l языки · o форматы · u источники · c умная полка · R убрать с полки",
-		"[ / ] страницы выдачи · r обновить · E встроенные сведения",
-		"Ридер: ↑/↓ строки · PgUp/PgDn экран · ,/. главы · t оглавление",
-		"b закладка · n заметка · B список закладок · f/F совпадения",
-		"h выделить весь текущий блок: цвет и заметка · X экспорт оригинала",
-		"Заметки: Enter перейти · e изменить · d удалить · x экспорт",
-		"t в заметках — изменить теги · g — отобрать записи по тегу",
-		"Коллекции: n создать · e изменить · d удалить · Enter открыть",
-		"Источники: n создать · e изменить · s сканировать · Enter OPDS",
-		"P в источниках — проверить новое расположение и перепривязать источник",
-		"Ctrl+F в библиотеке — поиск по текстам · T в источниках — индексировать текст",
-		"Alt+A каталог авторов · Alt+S каталог серий · N следующая книга серии",
-		"OPDS: Enter раздел · a добавить книгу · / поиск · ] следующая",
-		"Задачи: p пауза · r продолжить · c отмена",
-		"Настройки: Tab группы/поля · Enter изменить · j JSON группы",
-		"J полный JSON · Ctrl+S сохранить с проверкой общей схемы",
-		"F9 резервная копия и восстановление отдельного профиля",
-		m.updateText("Ctrl+K → Проверить обновления Foliowake", "Ctrl+K → Check for Foliowake updates", "Ctrl+K → Foliowake жаңартуларын тексеру"),
-		"Редактор: Ctrl+A выделить всё · Ctrl+S сохранить · Esc отменить",
-		"Пользовательские данные и исходные книги хранятся общим ядром.",
+	m.dialog = &dialog{kind: "help", title: m.tr("LibreShelf · клавиши", "LibreShelf · keys", "LibreShelf · пернелер"), parent: previous, help: strings.Join([]string{
+		m.tr("F2 Библиотека · F3 Чтение · F4 Заметки · F5 Коллекции", "F2 Library · F3 Reading · F4 Notes · F5 Collections", "F2 Кітапхана · F3 Оқу · F4 Жазбалар · F5 Жинақтар"),
+		m.tr("F6 Источники · F7 Задачи · F8 Настройки · Ctrl+Q Выход", "F6 Sources · F7 Tasks · F8 Settings · Ctrl+Q Quit", "F6 Дереккөздер · F7 Тапсырмалар · F8 Баптаулар · Ctrl+Q Шығу"),
+		m.tr("Ctrl+K Команды · Tab Смена области · / Поиск · Esc Назад", "Ctrl+K Commands · Tab Switch pane · / Search · Esc Back", "Ctrl+K Пәрмендер · Tab Аймақты ауыстыру · / Іздеу · Esc Артқа"),
+		m.tr("Библиотека: Enter читать · f фильтры · i сведения · e метаданные", "Library: Enter read · f filters · i details · e metadata", "Кітапхана: Enter оқу · f сүзгілер · i мәліметтер · e метадеректер"),
+		m.tr("Space избранное · s статус · a в коллекцию · M внешние сведения", "Space favorite · s status · a add to collection · M look up metadata", "Space таңдаулы · s күйі · a жинаққа қосу · M сыртқы мәліметтер"),
+		m.tr("v оценка 0–5 · X экспорт исходной книги с выбором файла", "v rate 0–5 · X export the original book", "v 0–5 бағасы · X түпнұсқа кітапты экспорттау"),
+		m.tr("H история метаданных выбранной книги", "H metadata history for the selected book", "H таңдалған кітаптың метадеректер тарихы"),
+		m.tr("K кодировка выбранной или открытой книги TXT · Ctrl+P предпросмотр", "K encoding for the selected or open TXT book · Ctrl+P preview", "K таңдалған не ашық TXT кітабының кодтауы · Ctrl+P алдын ала қарау"),
+		m.tr("m отметить книгу · A текущая страница · B пакетные действия · U снять выбор", "m select a book · A select this page · B bulk actions · U clear selection", "m кітапты таңдау · A осы бетті таңдау · B топтық әрекеттер · U таңдауды алып тастау"),
+		m.tr("g жанры · l языки · o форматы · u источники · c умная полка · R убрать с полки", "g genres · l languages · o formats · u sources · c smart shelf · R remove from shelf", "g жанрлар · l тілдер · o пішімдер · u дереккөздер · c ақылды сөре · R сөреден алу"),
+		m.tr("[ / ] страницы выдачи · r обновить · E встроенные сведения", "[ / ] result pages · r refresh · E embedded metadata", "[ / ] нәтиже беттері · r жаңарту · E кірістірілген метадеректер"),
+		m.tr("Ридер: ↑/↓ строки · PgUp/PgDn экран · ,/. главы · t оглавление", "Reader: ↑/↓ lines · PgUp/PgDn screen · ,/. chapters · t contents", "Оқу: ↑/↓ жолдар · PgUp/PgDn экран · ,/. тараулар · t мазмұны"),
+		m.tr("b закладка · n заметка · B список закладок · f/F совпадения", "b bookmark · n note · B bookmark list · f/F matches", "b бетбелгі · n жазба · B бетбелгілер · f/F сәйкестіктер"),
+		m.tr("h выделить весь текущий блок: цвет и заметка · X экспорт оригинала", "h highlight the current block with color and note · X export original", "h ағымдағы блокты түспен белгілеу және жазба қосу · X түпнұсқаны экспорттау"),
+		m.tr("Заметки: Enter перейти · e изменить · d удалить · x экспорт", "Notes: Enter go to book · e edit · d delete · x export", "Жазбалар: Enter кітапқа өту · e өңдеу · d жою · x экспорт"),
+		m.tr("t в заметках — изменить теги · g — отобрать записи по тегу", "In Notes, t edits tags and g filters by tag", "Жазбаларда t тегтерді өңдейді, g тег бойынша сүзеді"),
+		m.tr("Коллекции: n создать · e изменить · d удалить · Enter открыть", "Collections: n create · e edit · d delete · Enter open", "Жинақтар: n жасау · e өңдеу · d жою · Enter ашу"),
+		m.tr("Источники: n создать · e изменить · s сканировать · Enter OPDS", "Sources: n add · e edit · s scan · Enter open OPDS", "Дереккөздер: n қосу · e өңдеу · s сканерлеу · Enter OPDS ашу"),
+		m.tr("P в источниках — проверить новое расположение и перепривязать источник", "In Sources, P checks a new location and relinks the source", "Дереккөздерде P жаңа орынды тексеріп, дереккөзді қайта байланыстырады"),
+		m.tr("Ctrl+F в библиотеке — поиск по текстам · T в источниках — индексировать текст", "Ctrl+F in Library searches text · T in Sources indexes text", "Кітапханада Ctrl+F мәтіннен іздейді · Дереккөздерде T мәтінді индекстейді"),
+		m.tr("Alt+A каталог авторов · Alt+S каталог серий · N следующая книга серии", "Alt+A author directory · Alt+S series directory · N next book in series", "Alt+A авторлар каталогы · Alt+S сериялар каталогы · N сериядағы келесі кітап"),
+		m.tr("OPDS: Enter раздел · a добавить книгу · / поиск · ] следующая", "OPDS: Enter open section · a add book · / search · ] next", "OPDS: Enter бөлімді ашу · a кітап қосу · / іздеу · ] келесі"),
+		m.tr("Задачи: p пауза · r продолжить · c отмена", "Tasks: p pause · r resume · c cancel", "Тапсырмалар: p кідірту · r жалғастыру · c бас тарту"),
+		m.tr("Настройки: Tab группы/поля · Enter изменить · j JSON группы", "Settings: Tab groups/fields · Enter edit · j group JSON", "Баптаулар: Tab топтар/өрістер · Enter өңдеу · j топтың JSON-ы"),
+		m.tr("J полный JSON · Ctrl+S сохранить с проверкой общей схемы", "J full JSON · Ctrl+S validate and save", "J толық JSON · Ctrl+S тексеру және сақтау"),
+		m.tr("F9 резервная копия и восстановление отдельного профиля", "F9 back up and restore a profile", "F9 профильдің сақтық көшірмесін жасау және қалпына келтіру"),
+		m.tr("Ctrl+K → Проверить обновления Foliowake", "Ctrl+K → Check for Foliowake updates", "Ctrl+K → Foliowake жаңартуларын тексеру"),
+		m.tr("Редактор: Ctrl+A выделить всё · Ctrl+S сохранить · Esc отменить", "Editor: Ctrl+A select all · Ctrl+S save · Esc cancel", "Өңдеу: Ctrl+A бәрін таңдау · Ctrl+S сақтау · Esc бас тарту"),
+		m.tr("Пользовательские данные и исходные книги хранятся общим ядром.", "User data and original books are stored by the shared core.", "Пайдаланушы деректері мен түпнұсқа кітаптарды ортақ жүйе сақтайды."),
 	}, "\n")}
 	m.dirty = true
 }
@@ -502,32 +502,40 @@ func (m *model) commandPalette() {
 	var items []choice
 	for i, name := range viewNames {
 		v := view(i)
-		items = append(items, choice{label: fmt.Sprintf("F%d  %s", i+2, name), action: func() { m.show(v) }})
+		items = append(items, choice{label: fmt.Sprintf("F%d  %s", i+2, m.tr(name[0], name[1], name[2])), action: func() { m.show(v) }})
 	}
-	items = append(items, choice{label: m.updateText("Проверить обновления Foliowake", "Check for Foliowake updates", "Foliowake жаңартуларын тексеру"), action: m.checkUpdates})
-	items = append(items, choice{label: "Фильтры библиотеки", action: m.filterForm},
-		choice{label: "Действия с отмеченными книгами", action: m.bulkMenu},
-		choice{label: "Оценить выбранную книгу", action: func() {
+	items = append(items, choice{label: m.tr("Проверить обновления Foliowake", "Check for Foliowake updates", "Foliowake жаңартуларын тексеру"), action: m.checkUpdates})
+	items = append(items, choice{label: m.tr("Фильтры библиотеки", "Library filters", "Кітапхана сүзгілері"), action: m.filterForm},
+		choice{label: m.tr("Действия с отмеченными книгами", "Actions on selected books", "Таңдалған кітаптармен әрекеттер"), action: m.bulkMenu},
+		choice{label: m.tr("Оценить выбранную книгу", "Rate the selected book", "Таңдалған кітапты бағалау"), action: func() {
 			if record, ok := m.selectedBook(); ok {
 				m.ratingForm(record)
 			}
 		}},
-		choice{label: "Экспортировать выбранную книгу", action: func() {
+		choice{label: m.tr("Экспортировать выбранную книгу", "Export the selected book", "Таңдалған кітапты экспорттау"), action: func() {
 			if record, ok := m.selectedBook(); ok {
 				m.exportBookForm(record.ID, record)
 			}
 		}},
-		choice{label: "Выделить текущий блок книги", action: m.highlightForm},
-		choice{label: "Резервная копия и восстановление", action: m.backupMenu},
-		choice{label: "Поиск по текстам библиотеки", action: func() { m.openTextSearch("") }},
-		choice{label: "Каталог авторов", action: func() { m.browseBibliography(false, "", 0) }},
-		choice{label: "Каталог серий", action: func() { m.browseBibliography(true, "", 0) }},
-		choice{label: "История метаданных выбранной книги", action: func() {
+		choice{label: m.tr("Выделить текущий блок книги", "Highlight the current block", "Ағымдағы блокты белгілеу"), action: m.highlightForm},
+		choice{label: m.tr("Резервная копия и восстановление", "Backup and restore", "Сақтық көшірме және қалпына келтіру"), action: m.backupMenu},
+		choice{label: m.tr("Поиск по текстам библиотеки", "Search full text in the library", "Кітапхана мәтіндерінен іздеу"), action: func() { m.openTextSearch("") }},
+		choice{label: m.tr("Каталог авторов", "Author directory", "Авторлар каталогы"), action: func() { m.browseBibliography(false, "", 0) }},
+		choice{label: m.tr("Каталог серий", "Series directory", "Сериялар каталогы"), action: func() { m.browseBibliography(true, "", 0) }},
+		choice{label: m.tr("История метаданных выбранной книги", "Metadata history for the selected book", "Таңдалған кітаптың метадеректер тарихы"), action: func() {
 			if record, ok := m.selectedBook(); ok {
 				m.showMetadataHistory(record.ID, 0)
 			}
 		}},
-		choice{label: "Индексировать текст источника", action: m.selectTextIndexSource},
-		choice{label: "Фильтр: жанры", action: func() { m.facetPicker("genres") }}, choice{label: "Фильтр: языки", action: func() { m.facetPicker("languages") }}, choice{label: "Фильтр: форматы", action: func() { m.facetPicker("formats") }}, choice{label: "Фильтр: источники", action: func() { m.facetPicker("sources") }}, choice{label: "Добавить источник", action: func() { m.sourceForm(nil) }}, choice{label: "Экспортировать заметки", action: m.exportNotesForm}, choice{label: "Справка по клавишам", action: m.help}, choice{label: "Завершить работу", action: m.quit})
-	m.choices(m.updateText("Команды", "Commands", "Пәрмендер"), m.updateText("↑/↓ — выбрать · Enter — выполнить", "↑/↓ — select · Enter — run", "↑/↓ — таңдау · Enter — орындау"), items)
+		choice{label: m.tr("Индексировать текст источника", "Index text in a source", "Дереккөз мәтінін индекстеу"), action: m.selectTextIndexSource},
+		choice{label: m.tr("Фильтр: жанры", "Filter by genre", "Жанр бойынша сүзу"), action: func() { m.facetPicker("genres") }},
+		choice{label: m.tr("Фильтр: языки", "Filter by language", "Тіл бойынша сүзу"), action: func() { m.facetPicker("languages") }},
+		choice{label: m.tr("Фильтр: форматы", "Filter by format", "Пішім бойынша сүзу"), action: func() { m.facetPicker("formats") }},
+		choice{label: m.tr("Фильтр: источники", "Filter by source", "Дереккөз бойынша сүзу"), action: func() { m.facetPicker("sources") }},
+		choice{label: m.tr("Добавить источник", "Add a source", "Дереккөз қосу"), action: func() { m.sourceForm(nil) }},
+		choice{label: m.tr("Экспортировать заметки", "Export notes", "Жазбаларды экспорттау"), action: m.exportNotesForm},
+		choice{label: m.tr("Справка по клавишам", "Keyboard help", "Пернелер анықтамасы"), action: m.help},
+		choice{label: m.tr("Завершить работу", "Quit", "Шығу"), action: m.quit},
+	)
+	m.choices(m.tr("Команды", "Commands", "Пәрмендер"), m.tr("↑/↓ — выбрать · Enter — выполнить", "↑/↓ — select · Enter — run", "↑/↓ — таңдау · Enter — орындау"), items)
 }

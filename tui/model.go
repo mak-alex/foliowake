@@ -29,7 +29,15 @@ const (
 	settingsView
 )
 
-var viewNames = []string{"Библиотека", "Чтение", "Заметки", "Коллекции", "Источники", "Задачи", "Настройки"}
+var viewNames = [][3]string{
+	{"Библиотека", "Library", "Кітапхана"},
+	{"Чтение", "Reading", "Оқу"},
+	{"Заметки", "Notes", "Жазбалар"},
+	{"Коллекции", "Collections", "Жинақтар"},
+	{"Источники", "Sources", "Дереккөздер"},
+	{"Задачи", "Tasks", "Тапсырмалар"},
+	{"Настройки", "Settings", "Баптаулар"},
+}
 
 type model struct {
 	app                  *service.App
@@ -114,6 +122,20 @@ func newModel(app *service.App, screen tcell.Screen, ctx context.Context, cancel
 	defaults := config.Default()
 	return &model{app: app, screen: screen, workCtx: ctx, cancelWork: cancel, tasks: make(chan work, 16), priority: make(chan work, 1), results: make(chan completion, 32), epochs: make(map[string]uint64), pending: make(map[string]bool), cancels: make(map[string]context.CancelFunc), cfg: defaults, settings: defaults, health: make(map[string]string), marked: make(map[string]bool), dirty: true, query: catalog.Query{Limit: defaults.Library.PageSize, Sort: "title"}}
 }
+func (m *model) tr(ru, en, kk string) string {
+	if m.updates != nil && m.updates.translate != nil {
+		return m.updates.translate(m.cfg.Appearance.Language, ru, en, kk)
+	}
+	switch m.cfg.Appearance.Language {
+	case "en":
+		return en
+	case "kk":
+		return kk
+	default:
+		return ru
+	}
+}
+
 func (m *model) toast(text string, bad bool) {
 	m.status = text
 	m.statusError = bad
@@ -185,7 +207,7 @@ func (m *model) loadLibrary(keepSelection bool) {
 		m.page = page
 		if m.searchNotice {
 			m.searchNotice = false
-			m.toast(fmt.Sprintf("Найдено: %d", m.page.Total), false)
+			m.toast(fmt.Sprintf(m.tr("Найдено: %d", "Found: %d", "Табылды: %d"), m.page.Total), false)
 		}
 		m.clampSelection(libraryView, len(m.page.Items))
 		m.refreshFacets()
@@ -436,16 +458,16 @@ func (m *model) quickFilter(index int) {
 	m.refreshLibrary()
 }
 func statePosition(p book.Position) catalog.StatePatch { return catalog.StatePatch{Position: &p} }
-func statusName(status string) string {
+func (m *model) statusName(status string) string {
 	switch status {
 	case "reading":
-		return "Читаю"
+		return m.tr("Читаю", "Reading", "Оқып жүрмін")
 	case "planned":
-		return "Планирую"
+		return m.tr("Планирую", "Planned", "Оқуды жоспарладым")
 	case "finished":
-		return "Прочитано"
+		return m.tr("Прочитано", "Finished", "Оқылды")
 	default:
-		return "Не начато"
+		return m.tr("Не начато", "Not started", "Басталмады")
 	}
 }
 func availabilityName(s string) string {

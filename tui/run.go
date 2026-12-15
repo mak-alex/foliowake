@@ -53,6 +53,7 @@ func runScreen(ctx context.Context, app *service.App, screen tcell.Screen, saveO
 	workCtx, cancelWork := context.WithCancel(ctx)
 	m := newModel(app, screen, workCtx, cancelWork)
 	m.updates = updates
+	m.cfg.Appearance.Language = app.Config().Appearance.Language
 	events := make(chan tcell.Event, 64)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -229,7 +230,7 @@ func (m *model) quit() {
 func (m *model) startQuit() {
 	m.quitting = true
 	m.cancelWork()
-	m.toast(m.updateText("Сохранение позиции и завершение…", "Saving position and exiting…", "Оқу орны сақталып, қолданба жабылуда…"), false)
+	m.toast(m.tr("Сохранение позиции и завершение…", "Saving position and exiting…", "Оқу орны сақталып, қолданба жабылуда…"), false)
 	if m.session.ID == "" || !m.cfg.Reader.RememberPosition || !m.positionDirty {
 		m.finished = true
 		return

@@ -26,15 +26,8 @@ type updateOffer struct {
 	reason error
 }
 
-func (m *model) updateText(ru, en, kk string) string {
-	if m.updates != nil && m.updates.translate != nil {
-		return m.updates.translate(m.cfg.Appearance.Language, ru, en, kk)
-	}
-	return ru
-}
-
 func (m *model) checkUpdates() {
-	tr := m.updateText
+	tr := m.tr
 	m.choices(tr("Проверка обновлений", "Checking for updates", "Жаңартуларды тексеру"), tr("Запрашиваем последний стабильный выпуск GitHub Releases", "Looking for the latest stable GitHub release", "GitHub сайтынан соңғы тұрақты шығарылым ізделуде"), []choice{{label: tr("Позже", "Later", "Кейін")}})
 	waiting := m.dialog
 	updates := m.updates
@@ -70,7 +63,7 @@ func (m *model) checkUpdates() {
 }
 
 func (m *model) updateDialog(offer updateOffer) *dialog {
-	tr := m.updateText
+	tr := m.tr
 	result := offer.Release
 	summary := fmt.Sprintf(tr("Текущая версия: %s\nСтабильный выпуск: %s\n%s", "Current version: %s\nStable release: %s\n%s", "Ағымдағы нұсқа: %s\nТұрақты шығарылым: %s\n%s"), service.Version, result.Version, result.URL)
 	if !result.Newer {

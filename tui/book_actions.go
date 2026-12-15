@@ -90,7 +90,7 @@ func (m *model) bulkMenu() {
 			var choices []choice
 			for _, value := range []string{"unread", "reading", "planned", "finished"} {
 				status := value
-				choices = append(choices, choice{label: statusName(status), action: func() { m.confirmBulk(ids, "Статус: "+statusName(status), catalog.StatePatch{Status: &status}) }})
+				choices = append(choices, choice{label: m.statusName(status), action: func() { m.confirmBulk(ids, "Статус: "+m.statusName(status), catalog.StatePatch{Status: &status}) }})
 			}
 			m.choices("Статус выбранных книг", fmt.Sprintf("Будет изменено книг: %d", len(ids)), choices)
 		}},

@@ -160,6 +160,56 @@ func runObserved(t *testing.T, app *service.App, w, h int) (*observedScreen, cha
 	return s, done, cancel
 }
 
+func TestSimulationShellLanguageAndNavigation(t *testing.T) {
+	for _, tc := range []struct{ language, tab, library, search, found, settings, commands, notes, help string }{
+		{"ru", "F8 Настр.", "Библиотека", "/ Поиск книг:", "Найдено: 1", "Настройки", "Команды", "Заметки", "LibreShelf · клавиши"},
+		{"en", "F8 Settings", "Library", "/ Search books:", "Found: 1", "Settings", "Commands", "Notes", "LibreShelf · keys"},
+		{"kk", "F8 Баптау", "Кітапхана", "/ Кітап іздеу:", "Табылды: 1", "Баптаулар", "Пәрмендер", "Жазбалар", "LibreShelf · пернелер"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			app, _ := newApp(t)
+			cfg := app.Config()
+			cfg.Appearance.Language = tc.language
+			if err := app.SaveSettings(cfg); err != nil {
+				t.Fatal(err)
+			}
+			screen, done, _ := runObserved(t, app, 100, 30)
+			frame := waitFrame(t, screen, "Тестовая книга")
+			lines := strings.Split(frame, "\n")
+			if !strings.HasPrefix(strings.TrimSpace(lines[2]), tc.library) || !strings.Contains(lines[3], tc.search) {
+				t.Fatalf("оболочка должна использовать %s:\n%s", tc.language, frame)
+			}
+			tab := strings.Index(lines[1], tc.tab)
+			if tab < 0 {
+				t.Fatalf("в строке вкладок нет %q: %q", tc.tab, lines[1])
+			}
+			// Правая граница локализованной вкладки должна открывать настройки.
+			x := displayWidth(lines[1][:tab]) + displayWidth(tc.tab) - 1
+			screen.InjectMouse(x, 1, tcell.Button1, tcell.ModNone)
+			waitFrame(t, screen, "\n "+tc.settings+" ")
+			screen.key(tcell.KeyF2)
+			waitFrame(t, screen, tc.search)
+			screen.typeText("/")
+			screen.typeText("Тестовая")
+			screen.key(tcell.KeyEnter)
+			waitFrame(t, screen, tc.found)
+			screen.key(tcell.KeyCtrlK)
+			waitFrame(t, screen, tc.commands)
+			screen.key(tcell.KeyDown)
+			screen.key(tcell.KeyDown)
+			screen.key(tcell.KeyEnter)
+			waitFrame(t, screen, "\n "+tc.notes+"  ·")
+			screen.key(tcell.KeyF1)
+			waitFrame(t, screen, tc.help)
+			screen.key(tcell.KeyEsc)
+			screen.key(tcell.KeyCtrlQ)
+			if err := waitDone(t, done); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestSimulationSearchReadNoteSettingsQuit(t *testing.T) {
 	app, id := newApp(t)
 	s, done, _ := runObserved(t, app, 100, 30)
