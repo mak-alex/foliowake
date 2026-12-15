@@ -237,6 +237,7 @@ type handler struct {
 	checkRelease   releaseChecker
 	releaseCheckMu sync.Mutex
 	releaseCache   releaseCheckCache
+	comicProofMu   sync.Mutex
 }
 
 func setSecurityHeaders(w http.ResponseWriter) {
@@ -457,6 +458,10 @@ func (h *handler) books(w http.ResponseWriter, r *http.Request) {
 }
 func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 	value, err := h.app.Catalog.Get(r.Context(), r.PathValue("id"))
+	if err == nil && r.Header.Get(web.ComicContentProofHeader) != "" {
+		h.verifiedComic(w, r, value)
+		return
+	}
 	result(w, value, err)
 }
 
@@ -465,6 +470,10 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	ids := r.URL.Query()["comic_alias_book"]
 	if len(ids) > 0 && len(ids) <= 16 {
 		aliases := make(map[string][]string, len(ids))
+		var series map[string]book.ComicIssueDetails
+		if r.URL.Query().Get("comic_issue_details") == "1" {
+			series = make(map[string]book.ComicIssueDetails, len(ids))
+		}
 		for _, id := range ids {
 			if len(id) != 32 {
 				respond(w, value)
@@ -484,9 +493,16 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 			}
 			if record.Format == "cbz" || record.Format == "cbr" {
 				aliases[id] = record.SeriesAliases
+				if issue := record.Metadata.ComicIssueDetails(); series != nil && issue.Series != "" && len(issue.Series) <= 2048 &&
+					book.ComicIssueKey(issue.Number, issue.Index) != "" {
+					series[id] = issue
+				}
 			}
 		}
 		value["comic_aliases"] = aliases
+		if series != nil {
+			value["comic_issue_details"] = series
+		}
 	}
 	respond(w, value)
 }

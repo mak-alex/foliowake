@@ -2,6 +2,8 @@ package web
 
 import "slices"
 
+const ComicContentProofHeader = "X-LibreShelf-Comic-SHA256"
+
 // Допустимые маршруты чтения и пользовательских данных одинаковы для мобильного сервера и клиента.
 var mobilePatterns = [...]string{
 	"GET /api/v1/auth/profile", "POST /api/v1/auth/logout", "POST /api/v1/auth/totp/setup",
