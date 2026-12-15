@@ -26,21 +26,27 @@ func TestComicFilenameRepairUsesBoundedPagesAndRollsBackCancelledBatch(t *testin
 		t.Fatalf("ожидался поиск по ключу комикса: %q, %v", detail, err)
 	}
 
-	entries := make([]source.Entry, 0, 131)
+	entries := make([]source.Entry, 0, 133)
 	for n := range 128 {
 		entries = append(entries, source.Entry{
 			Key: fmt.Sprintf("a%03d", n), SourceID: "comics", Format: "cbz",
 			Metadata: book.Metadata{Title: "Выпуск", Series: "Порт", SeriesVolume: "1", SeriesNumber: "1"},
 		})
 	}
-	for _, key := range []string{"b", "c"} {
+	for _, key := range []string{"b", "c", "d"} {
 		entries = append(entries, source.Entry{
 			Key: key, SourceID: "comics", Format: "cbz",
 			Metadata: book.Metadata{Title: key}, Location: source.Locator{Path: key + ".cbz"},
 		})
 	}
-	entries = append(entries, source.Entry{Key: "a000-fb2", SourceID: "comics", Format: "fb2"})
+	entries = append(entries,
+		source.Entry{Key: "a000-fb2", SourceID: "comics", Format: "fb2"},
+		source.Entry{Key: "c", SourceID: "other", Format: "cbz", Location: source.Locator{Path: "other.cbz"}},
+	)
 	if err := store.UpsertBatch(ctx, entries, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "UPDATE books SET account_id=? WHERE id=?", "member", ID("comics", "d")); err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range entries[:128] {
@@ -75,7 +81,16 @@ func TestComicFilenameRepairUsesBoundedPagesAndRollsBackCancelledBatch(t *testin
 		}
 	}
 	cursor, read, changed, err = store.BackfillComicFilenameBatch(ctx, "comics", cursor, infer)
-	if err != nil || cursor != "c" || read != 2 || changed != 2 {
+	if err != nil || cursor != "d" || read != 3 || changed != 2 {
 		t.Fatalf("повторный запуск: %q, %d, %d, %v", cursor, read, changed, err)
 	}
+	for _, pair := range []struct{ profile, source, key string }{
+		{"member", "comics", "d"}, {"", "other", "c"},
+	} {
+		row, err := store.Get(WithProfile(ctx, pair.profile), ID(pair.source, pair.key))
+		if err != nil || row.Metadata.Series != "" {
+			t.Fatalf("выпуск вне области обновления изменился: %+v, %v", row.Metadata, err)
+		}
+	}
+
 }
