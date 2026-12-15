@@ -5232,6 +5232,83 @@ test("browser-catalog-scale Масштаб каталога и обложки в
   assert.ok(compact.fits);
 });
 
+test("browser-reader-kazakh Қазақша оқу, мазмұн, іздеу және оқу баптаулары", { timeout: 35000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t, {
+    locale: "kk-KZ", viewport: { width: 320, height: 760 }, hasTouch: true,
+  });
+  const title = "Таңғы жарық";
+  const opening = "Тұманды таң";
+  const chapter = "Ашық аспан";
+  const first = "Өзеннің жағасында тұман қалықтады.";
+  const second = "Көкжиектен күн сәулесі көрінді.";
+  const file = join(temp, title + ".fb2");
+  await writeFile(file, fb2Book(title, [[first], [second]])
+    .replace("<lang>ru</lang>", "<lang>kk</lang>")
+    .replace("<section><p>" + first, "<section><title><p>" + opening + "</p></title><p>" + first)
+    .replace("<section><p>" + second, "<section><title><p>" + chapter + "</p></title><p>" + second));
+  await whileStopped((data) => runCLI(binary, ["import", "--data", data, "--path", file]));
+  const card = page.locator(".book-card, .book-list tr[data-book]").filter({ hasText: title });
+  const bookID = await card.getAttribute("data-book");
+  await card.press("Enter");
+  const reader = page.locator(".reader-shell");
+  const book = page.frameLocator("#book-frame");
+  await book.getByText(first, { exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
+  const menu = reader.locator(".reader-tools");
+  const tool = async (name) => {
+    if ((await menu.getAttribute("open")) === null) await menu.getByLabel("Оқу құралдары", { exact: true }).tap();
+    await menu.getByRole("button", { name, exact: true }).tap();
+  };
+  await tool("Мазмұны");
+  await page.locator("#reader-toc").getByRole("button", { name: chapter, exact: true }).tap();
+  await book.getByText(second, { exact: true }).waitFor();
+  await reader.getByRole("button", { name: "Алдыңғы", exact: true }).tap();
+  await book.getByText(first, { exact: true }).waitFor();
+
+  await tool("Кітаптан іздеуді ашу");
+  const search = reader.getByRole("searchbox", { name: "Кітаптан іздеу", exact: true });
+  await search.fill("Жоқ іздеу нәтиже");
+  await reader.getByText("Сәйкестік табылмады.", { exact: true }).waitFor();
+  await search.fill("Көкжиектен");
+  const result = reader.locator(".reader-search-result").filter({ hasText: second });
+  await result.getByText("Тарау 2", { exact: true }).waitFor();
+  await result.tap();
+  await book.getByText(second, { exact: true }).waitFor();
+
+  await tool("Оқу баптаулары");
+  const settings = page.getByRole("dialog", { name: "Ыңғайлы оқу", exact: true });
+  const flow = settings.getByRole("combobox", { name: "Оқу режимі", exact: true });
+  assert.deepEqual(await flow.locator("option").allTextContents(), ["Үздіксіз айналдыру", "Беттеп оқу"]);
+  await settings.getByLabel("Өлшемі, пиксель").fill("27");
+  await settings.getByRole("button", { name: "Сақтау", exact: true }).tap();
+  await page.getByText("Оқу баптаулары сақталды", { exact: true }).waitFor();
+  assert.equal(await book.locator("body").evaluate((element) => getComputedStyle(element).fontSize), "27px");
+  assert.ok(await reader.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  await reader.getByRole("button", { name: "Кітапханаға оралу", exact: true }).tap();
+  await card.waitFor();
+  await card.press("Enter");
+  await book.getByText(second, { exact: true }).waitFor();
+  assert.equal(await book.locator("body").evaluate((element) => getComputedStyle(element).fontSize), "27px");
+
+  const origin = new URL(page.url()).origin;
+  for (const [locale, controls, preferences, dialog] of [
+    ["en-US", "Reading tools", "Reading settings", "Make yourself comfortable"],
+    ["ru-RU", "Инструменты чтения", "Настройки чтения", "Удобное чтение"],
+  ]) {
+    const context = await browser.newContext({ locale, viewport: { width: 320, height: 760 }, hasTouch: true });
+    try {
+      const legacy = await context.newPage();
+      await legacy.goto(origin + "/?book=" + bookID);
+      await legacy.frameLocator("#book-frame").getByText(second, { exact: true }).waitFor();
+      await legacy.getByLabel(controls, { exact: true }).tap();
+      await legacy.getByRole("button", { name: preferences, exact: true }).tap();
+      await legacy.getByRole("dialog", { name: dialog, exact: true }).waitFor();
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test("browser-32 Узкое окно оставляет одну область ридера", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   await page.route("**/narration/voices", (route) => route.fulfill({
