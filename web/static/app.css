@@ -537,6 +537,10 @@ small,
   justify-content: center;
   gap: 12px;
 }
+.boot details {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .brand-symbol {
   width: 62px;
   height: 62px;

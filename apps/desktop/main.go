@@ -109,6 +109,11 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 	if err := startDesktopCrashMonitor(dataDir); err != nil {
 		log.Print("Диагностика аварийного завершения недоступна.")
 	}
+	settingsPath := configPath
+	if settingsPath == "" {
+		settingsPath = filepath.Join(dataDir, "settings.json")
+	}
+	_, settingsErr := os.Stat(settingsPath)
 	app, err := service.New(ctx, service.Options{DataDir: dataDir, ConfigPath: configPath})
 	if err != nil {
 		return fmt.Errorf("открытие библиотеки: %w", err)
@@ -191,10 +196,14 @@ func run(dataDir, configPath string, launch url.Values, mobileAddress netip.Addr
 		window.Focus()
 	})
 	mygo.App.WhenReady(func() {
+		preload := ""
+		if settingsErr == nil {
+			preload = fmt.Sprintf("window.foliowakeStartupLanguage = %q", app.Config().Appearance.Language)
+		}
 		window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "Foliowake", URL: startURL, Width: 1550, Height: 980,
 			MinWidth: 420, MinHeight: 520, StateKey: "main",
-			Page: mygo.PageOptions{TrustedOrigins: []string{origin}, Autoplay: mygo.AutoplayAllow},
+			Page: mygo.PageOptions{TrustedOrigins: []string{origin}, Autoplay: mygo.AutoplayAllow, PreloadScript: preload},
 		})
 		icon := web.AppIcon()
 		if runtime.GOOS == "darwin" {

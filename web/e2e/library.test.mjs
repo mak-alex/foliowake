@@ -84,6 +84,98 @@ test("browser-release-check Владелец проверяет стабильн
   assert.equal(checks, 3);
 });
 
+test("browser-startup-locales Начальный экран и повторное подключение EN, RU и KK", { timeout: 30000 }, async (t) => {
+  const { page: owner } = await openLibrary(t);
+  const origin = new URL(owner.url()).origin;
+  const backendError = "Временная ошибка сервера";
+  for (const scenario of [
+    ["en-US", "en", "Opening your library…", "Loading", "Could not connect to Foliowake", "Retry", "Details"],
+    ["ru-RU", "ru", "Открываем вашу библиотеку…", "Загрузка", "Не удалось подключиться к Foliowake", "Повторить", "Подробности"],
+    ["kk-KZ", "kk", "Кітапханаңыз ашылып жатыр…", "Жүктелуде", "Foliowake жүйесіне қосылу мүмкін болмады", "Қайталау", "Толығырақ"],
+  ]) {
+    const [locale, language, opening, loading, failure, retry, details] = scenario;
+    const context = await browser.newContext({ locale, viewport: { width: 320, height: 720 } });
+    const page = await context.newPage();
+    const finish = Promise.withResolvers();
+    let first = true;
+    try {
+      await page.route(origin + "/api/v1/settings", async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        await finish.promise;
+        return route.fulfill({ status: 503, json: { error: backendError } });
+      });
+      await page.goto(origin, { waitUntil: "domcontentloaded" });
+      const screen = page.locator("main.boot");
+      await screen.getByText(opening, { exact: true }).waitFor({ timeout: 3000 });
+      assert.equal(await page.locator("html").getAttribute("lang"), language);
+      assert.equal(await screen.getByLabel(loading, { exact: true }).count(), 1);
+      finish.resolve();
+      await screen.getByRole("heading", { name: failure, exact: true }).waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"), language);
+      assert.equal(await screen.getByText(backendError, { exact: true }).isVisible(), false);
+      await screen.getByText(details, { exact: true }).click();
+      await screen.getByText(backendError, { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
+      await screen.getByRole("button", { name: retry, exact: true }).click();
+      await screen.waitFor({ state: "detached" });
+      assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+    } finally {
+      finish.resolve();
+      await context.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  }
+});
+
+test("browser-startup-language-restart Сохранённый язык доступен при холодном запуске", { timeout: 35000 }, async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "foliowake-startup-"));
+  let server;
+  const contexts = [];
+  t.after(async () => {
+    for (const context of contexts) await context.close();
+    if (server) await server.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  server = await serve(temp);
+  const { origin } = server;
+  const options = { locale: "kk-KZ", viewport: { width: 320, height: 720 } };
+  const previous = await browser.newContext(options);
+  contexts.push(previous);
+  const settings = await previous.newPage();
+  await settings.goto(origin + "/#settings");
+  await settings.locator("#setting-appearance-language").selectOption("en");
+  await settings.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
+  await settings.getByText("Settings saved", { exact: true }).waitFor();
+  assert.equal(await settings.locator("html").getAttribute("lang"), "en");
+  const storageState = await previous.storageState();
+
+  await server.stop();
+  server = await serve(temp, { port: new URL(origin).port });
+  const restarted = await browser.newContext({ ...options, storageState });
+  contexts.push(restarted);
+  const page = await restarted.newPage();
+  await page.route(origin + "/api/v1/settings", (route) =>
+    route.fulfill({ status: 503, json: { error: "Библиотека временно недоступна" } }), { times: 1 });
+  await page.goto(origin + "/#settings");
+  await page.getByRole("heading", { name: "Could not connect to Foliowake", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.locator("#setting-appearance-language").waitFor();
+  assert.equal(await page.locator("#setting-appearance-language").inputValue(), "en");
+
+  // Новое начало native окна не разделяет localStorage со старым origin.
+  const native = await browser.newContext(options);
+  contexts.push(native);
+  await native.addInitScript(() => { window.foliowakeStartupLanguage = "en"; });
+  const windowPage = await native.newPage();
+  await windowPage.route(origin + "/api/v1/settings", (route) =>
+    route.fulfill({ status: 503, json: { error: "Библиотека временно недоступна" } }), { times: 1 });
+  await windowPage.goto(origin);
+  await windowPage.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  assert.equal(await windowPage.locator("html").getAttribute("lang"), "en");
+});
+
 test("browser-server-upgrade Обновление интерфейса ждёт сохранения открытой книги", { timeout: 45000 }, async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "foliowake-browser-restart-"));
   const profile = join(temp, "profile"), books = join(temp, "books");
