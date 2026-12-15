@@ -3066,6 +3066,63 @@ test("browser-24 Поиск и выделение текста на PDF сохр
   assert.ok(rotatedWord.x + rotatedWord.width <= rotatedSheet.x + rotatedSheet.width);
 });
 
+test("browser-notes-kazakh Создание, правка и экспорт заметки на казахском", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ" });
+  const origin = new URL(page.url()).origin;
+  await page.goto(`${origin}/#notes`);
+  await page.getByRole("heading", { name: "Маңызды ойларды сақтаңыз", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Кітап таңдау", exact: true }).click();
+  await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
+
+  const card = page.locator(".book-card").filter({ hasText: fixture }).first();
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Жазба қосу", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "Ойыңызды жазып қойыңыз", exact: true });
+  const original = "Түпнұсқа мәтін & <важная запись>";
+  await create.getByRole("textbox", { name: "Жазба", exact: true }).fill(original);
+  await create.getByRole("textbox", { name: "Тегтер", exact: true }).fill("Мұрағат");
+  await create.getByRole("button", { name: "Сақтау", exact: true }).click();
+  await create.waitFor({ state: "hidden" });
+
+  await page.goto(`${origin}/#notes`);
+  const note = page.locator(".annotation").filter({ hasText: original });
+  await note.getByRole("heading", { name: "Жазба", exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Жазбалардан іздеу", exact: true }).fill("Түпнұсқа");
+  await page.getByRole("combobox", { name: "Жазба түрі", exact: true }).selectOption("note");
+  await page.getByRole("textbox", { name: "Тег бойынша сүзу", exact: true }).fill("Мұрағат");
+  await note.getByRole("button", { name: "Жазбаны өңдеу", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Жазбаны өңдеу", exact: true });
+  const text = editor.getByRole("textbox", { name: "Жазба", exact: true });
+  assert.equal(await text.inputValue(), original);
+  const updated = original + " — сақталды";
+  await text.fill(updated);
+  await editor.getByRole("button", { name: "Сақтау", exact: true }).click();
+  await page.getByText("Жазба жаңартылды", { exact: true }).waitFor();
+  await page.reload();
+  await page.locator(".annotation").getByText(updated, { exact: true }).waitFor();
+
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "JSON", exact: true }).click();
+  const notes = JSON.parse(await readFile(await (await downloading).path(), "utf8"));
+  assert.deepEqual(notes.map(({ text, tags }) => ({ text, tags })), [{ text: updated, tags: ["Мұрағат"] }]);
+
+  await note.getByRole("button", { name: "Жазбаны жою", exact: true }).click();
+  const remove = page.getByRole("dialog", { name: "Осы жазбаны жою керек пе?", exact: true });
+  await remove.getByRole("button", { name: "Бас тарту", exact: true }).click();
+  await note.getByText(updated, { exact: true }).waitFor();
+  await note.getByRole("button", { name: "Тарау 1", exact: true }).click();
+  await page.frameLocator("#book-frame").locator("[data-ls-block]").filter({ hasText: /\S/ }).first().evaluate((block) => {
+    const range = block.ownerDocument.createRange();
+    range.selectNodeContents(block);
+    block.ownerDocument.defaultView.getSelection().addRange(range);
+    block.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const selection = page.getByRole("toolbar", { name: "Белгіленген мәтін әрекеттері", exact: true });
+  await selection.getByRole("button", { name: "Сары түспен белгілеу", exact: true }).waitFor();
+  await selection.getByRole("button", { name: "Жазба", exact: true }).click();
+  await create.getByRole("button", { name: "Бас тарту", exact: true }).click();
+});
+
 test("browser-notes-filtered-export Экспорт сохраняет подборку заметок из нескольких книг", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

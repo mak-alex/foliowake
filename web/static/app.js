@@ -2311,11 +2311,11 @@ function inspectorHTML() {
       "",
     )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру") : tr("Начать чтение", "Start reading", "Оқуды бастау"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
-      ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
+      ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes", "Бетбелгілер мен жазбалар"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
           .map(
             (a) =>
-              `<button class="navitem" data-action="goto-annotation" data-id="${esc(a.id)}" style="font-size:11px;padding-left:0">${icon(a.kind === "bookmark" ? "bookmark" : "notes")}<span class="truncate">${esc(a.title || a.text || tr("Закладка", "Bookmark"))}</span></button>`,
+              `<button class="navitem" data-action="goto-annotation" data-id="${esc(a.id)}" style="font-size:11px;padding-left:0">${icon(a.kind === "bookmark" ? "bookmark" : "notes")}<span class="truncate">${esc(a.title || a.text || tr("Закладка", "Bookmark", "Бетбелгі"))}</span></button>`,
           )
           .join("")}</div>`
       : ""
@@ -5302,10 +5302,10 @@ async function copyAnnotationLink(id) {
   const link = annotationLink(id, annotationBrowserBase());
   try {
     await navigator.clipboard.writeText(link);
-    toast(tr("Ссылка на запись скопирована", "Annotation link copied"));
+    toast(tr("Ссылка на запись скопирована", "Annotation link copied", "Жазба сілтемесі көшірілді"));
   } catch {
-    showModal(tr("Ссылка на запись", "Annotation link"), null,
-      field(tr("Скопируйте ссылку", "Copy this link"), input("annotation-link", link, "text", 'readonly id="annotation-link-copy"')),
+    showModal(tr("Ссылка на запись", "Annotation link", "Жазба сілтемесі"), null,
+      field(tr("Скопируйте ссылку", "Copy this link", "Осы сілтемені көшіріңіз"), input("annotation-link", link, "text", 'readonly id="annotation-link-copy"')),
       null, undefined);
     const input = document.getElementById("annotation-link-copy");
     input?.focus();
@@ -5322,11 +5322,11 @@ async function annotationQuoteText(id, base) {
   // Старый сервер возвращает JSON даже при запросе Markdown.
   const note = mediaType === "application/json" ? await response.json() : null;
   if (note?.id !== id || !annotationLinkPattern.test(note.book_id) || !note.position?.quote)
-    throw new Error(tr("Не удалось получить текст цитаты", "Could not load the quote"));
+    throw new Error(tr("Не удалось получить текст цитаты", "Could not load the quote", "Дәйексөз мәтінін жүктеу мүмкін болмады"));
   const book = await api(`/books/${note.book_id}`, { reauthenticate: false }).catch(() => null);
   const chapter = (note.position.chapter || 0) + 1;
   const page = note.position.page || (book?.format === "pdf" ? chapter : 0);
-  const place = page ? `${tr("Страница", "Page")} ${page}` : `${tr("Глава", "Chapter")} ${chapter}`;
+  const place = page ? `${tr("Страница", "Page", "Бет")} ${page}` : `${tr("Глава", "Chapter", "Тарау")} ${chapter}`;
   const source = [bookAuthors(book), book?.metadata?.title || note.book_title, place].filter(Boolean).join(" · ");
   return [note.position.quote, note.text, source, annotationLink(id, base)].filter(Boolean).join("\n\n");
 }
@@ -5345,15 +5345,15 @@ async function copyAnnotationQuote(id) {
       await navigator.clipboard?.writeText(await quote);
       if (!navigator.clipboard) throw new Error();
     }
-    if (profile === discoveryAccount()) toast(tr("Цитата с источником скопирована", "Quote and source copied"));
+    if (profile === discoveryAccount()) toast(tr("Цитата с источником скопирована", "Quote and source copied", "Дәйексөз дереккөзімен бірге көшірілді"));
   } catch {
     if (profile !== discoveryAccount()) {
       await quote.catch(() => {});
       return;
     }
     const text = await quote;
-    showModal(tr("Цитата с источником", "Quote and source"), null,
-      field(tr("Скопируйте цитату", "Copy this quote"), `<textarea readonly id="annotation-quote-copy" rows="9">${esc(text)}</textarea>`),
+    showModal(tr("Цитата с источником", "Quote and source", "Дәйексөз және дереккөзі"), null,
+      field(tr("Скопируйте цитату", "Copy this quote", "Осы дәйексөзді көшіріңіз"), `<textarea readonly id="annotation-quote-copy" rows="9">${esc(text)}</textarea>`),
       null, undefined);
     const area = document.getElementById("annotation-quote-copy");
     area.focus();
@@ -5362,14 +5362,14 @@ async function copyAnnotationQuote(id) {
 }
 
 function annotationLinkForm() {
-  showModal(tr("Открыть ссылку на запись", "Open an annotation link"), null,
-    field(tr("Ссылка", "Link"), input("annotation-link", "", "text", 'required maxlength="2048"')),
+  showModal(tr("Открыть ссылку на запись", "Open an annotation link", "Жазба сілтемесін ашу"), null,
+    field(tr("Ссылка", "Link", "Сілтеме"), input("annotation-link", "", "text", 'required maxlength="2048"')),
     async (data) => {
       const id = annotationLinkID(String(data.get("annotation-link") || "").trim());
-      if (!id) throw new Error(tr("Вставьте ссылку на запись из этой библиотеки", "Paste an annotation link from this library"));
+      if (!id) throw new Error(tr("Вставьте ссылку на запись из этой библиотеки", "Paste an annotation link from this library", "Осы кітапханадағы жазбаның сілтемесін қойыңыз"));
       await openAnnotationLink(id);
     },
-    tr("Открыть", "Open"),
+    tr("Открыть", "Open", "Ашу"),
   );
 }
 
@@ -5382,7 +5382,7 @@ async function openAnnotationLink(id) {
     await openBook(a.book_id, a, true, 0, { linkedAnnotation: true });
   } catch {
     if (!signal.aborted && profile === discoveryAccount())
-      toast(tr("Запись недоступна в этой библиотеке или профиле", "This annotation is unavailable in this library or profile"), "error");
+      toast(tr("Запись недоступна в этой библиотеке или профиле", "This annotation is unavailable in this library or profile", "Бұл жазба осы кітапханада немесе профильде қолжетімсіз"), "error");
   }
 }
 
@@ -5391,32 +5391,32 @@ function takeAnnotationLink() {
   const id = annotationLinkID(location.href);
   history.replaceState(history.state, "", location.pathname + location.search + "#" + S.view);
   lastLocation = location.hash;
-  if (!id) toast(tr("Некорректная ссылка на запись", "Invalid annotation link"), "error");
+  if (!id) toast(tr("Некорректная ссылка на запись", "Invalid annotation link", "Жазба сілтемесі жарамсыз"), "error");
   return id;
 }
 
 function annotationHTML(a, compact = false) {
-  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${S.view === "notes" ? btn("edit-review-card", a.review ? tr("Изменить карточку", "Edit card") : tr("Сделать карточку", "Make card"), "", "small ghost", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
+  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation", "Жазбаны өңдеу"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation", "Жазбаны жою"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark", "Бетбелгі"), note: tr("Заметка", "Note", "Жазба"), highlight: tr("Выделение", "Highlight", "Белгіленген үзінді") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source", "Дәйексөзді дереккөзімен бірге көшіру"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${S.view === "notes" ? btn("edit-review-card", a.review ? tr("Изменить карточку", "Edit card", "Карточканы өңдеу") : tr("Сделать карточку", "Make card", "Карточка жасау"), "", "small ghost", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link", "Жазба сілтемесін көшіру"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page", "Бет")} ${a.position.page}` : `${tr("Глава", "Chapter", "Тарау")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
 function androidNotesHTML() {
   const state = androidNotes?.key === notesKey() ? androidNotes : null;
   const group = (label, items, busy, message, retry) =>
     `<section class="stack" aria-busy="${busy}"><h2>${esc(label)}</h2>${items.length ? `<div class="cards">${items.map((item) => annotationHTML(item)).join("")}</div>` : ""}
       ${message ? `<p class="muted" role="status">${esc(message)}</p>` : ""}
-      ${retry ? btn(retry, tr("Повторить", "Retry"), "refresh", "small outline") : ""}</section>`;
+      ${retry ? btn(retry, tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline") : ""}</section>`;
   const device = state?.visibleDevice || [];
-  const loading = tr("Загружаем заметки…", "Loading notes…");
-  const empty = tr("Нет заметок по этим условиям", "No matching notes");
+  const loading = tr("Загружаем заметки…", "Loading notes…", "Жазбалар жүктеліп жатыр…");
+  const empty = tr("Нет заметок по этим условиям", "No matching notes", "Сәйкес жазбалар табылмады");
   const localBusy = !state || state.loadingDevice;
-  return `<div class="stack">${group(tr("На устройстве", "On this device"), device, localBusy,
+  return `<div class="stack">${group(tr("На устройстве", "On this device", "Осы құрылғыда"), device, localBusy,
     state?.deviceError || (localBusy ? loading : device.length ? "" : empty), state?.deviceError && "reload-device-notes")}
-    ${S.android?.connected ? group(tr("Домашний сервер", "Home server"), state?.visibleServer || [], !!state?.loadingServer,
-      state?.serverError || (!serverVisible() ? tr("Сервер недоступен", "Server unavailable") :
+    ${S.android?.connected ? group(tr("Домашний сервер", "Home server", "Үй сервері"), state?.visibleServer || [], !!state?.loadingServer,
+      state?.serverError || (!serverVisible() ? tr("Сервер недоступен", "Server unavailable", "Сервер қолжетімсіз") :
         localBusy || state?.loadingServer ? loading : state?.visibleServer?.length ? "" : empty),
       state?.serverError && "reload-server-notes") : ""}</div>`;
 }
 function notesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("review-queue", tr("Повторить карточки", "Review cards"), "", "primary") + btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping", "Сақтағыңыз келетін ойлар"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book.", "Бетбелгілер, дәйексөздер және жазбалар кітаптағы нақты орынға байланыстырылған."), btn("review-queue", tr("Повторить карточки", "Review cards", "Карточкаларды қайталау"), "", "primary") + btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown", "Markdown экспорты"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link", "Сілтемені ашу"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes", "Жазбалардан іздеу"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes", "Жазбалардан іздеу"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag", "Тег бойынша сүзу"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag", "Тег бойынша сүзу"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type", "Жазба түрі"))}">${option("", tr("Все записи", "All annotations", "Барлық жазба"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks", "Бетбелгілер"), S.notesKind)}${option("note", tr("Заметки", "Notes", "Жазбалар"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights", "Дәйексөздер"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close", "Маңызды ойларды сақтаңыз"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here.", "Оқу кезінде үзіндіні белгілеңіз, жазба қалдырыңыз немесе бетбелгі қойыңыз. Олар осы жерде көрінеді."), btn("navigate", tr("Выбрать книгу", "Choose a book", "Кітап таңдау"), "book", "primary", 'data-view="library"'))}</div></section>`;
 }
 function statsHTML() {
   const entries = [
@@ -8914,19 +8914,19 @@ function showSelectionBar(frame = document.getElementById("book-frame"), chapter
   el.setAttribute("role", "toolbar");
   el.setAttribute(
     "aria-label",
-    tr("Действия с выделенным текстом", "Selected text actions"),
+    tr("Действия с выделенным текстом", "Selected text actions", "Белгіленген мәтін әрекеттері"),
   );
   el.innerHTML = `${selected.position && !S.lanReader ? [
-    ["yellow", "#e6b563"],
-    ["green", "#76c9a3"],
-    ["blue", "#2f8cff"],
-    ["pink", "#db81b8"],
+    ["yellow", "#e6b563", "Сары"],
+    ["green", "#76c9a3", "Жасыл"],
+    ["blue", "#2f8cff", "Көк"],
+    ["pink", "#db81b8", "Қызғылт"],
   ]
     .map(
-      ([color, hex]) =>
-        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить: ", "Highlight: ") + color)}"></button>`,
+      ([color, hex, kk]) =>
+        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить: " + color, "Highlight: " + color, kk + " түспен белгілеу"))}"></button>`,
     )
-    .join("") + btn("selection-note", tr("Заметка", "Note"), "edit", "ghost small") : ""}${pronunciationSelection(S.reader, selected) ? btn("selection-pronunciation", tr("Ударение", "Word stress"), "headphones", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy"), "copy", "ghost small")}`;
+    .join("") + btn("selection-note", tr("Заметка", "Note", "Жазба"), "edit", "ghost small") : ""}${pronunciationSelection(S.reader, selected) ? btn("selection-pronunciation", tr("Ударение", "Word stress", "Екпін"), "headphones", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy", "Көшіру"), "copy", "ghost small")}`;
   document.body.append(el);
   const x = clamp(
       box.left + selected.rect.left * scale,
@@ -9010,9 +9010,9 @@ function noteForm(selection = false, book = null, exactPosition = null) {
     draft = {};
   }
   showModal(
-    tr("Сохранить мысль", "Capture a thought"),
+    tr("Сохранить мысль", "Capture a thought", "Ойыңызды жазып қойыңыз"),
     bookTitle(target),
-    `<div class="stack">${position.quote ? `<blockquote class="description" style="padding-left:14px;border-left:2px solid var(--accent)">${esc(position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title"), input("title", draft.title || "", "text", 'placeholder="' + esc(tr("О чём эта заметка?", "What is this thought about?")) + '"'))}${field(tr("Заметка", "Note"), `<textarea id="note-text" name="text" rows="6" required placeholder="${esc(tr("Ваши мысли…", "Your thoughts…"))}">${esc(draft.text || "")}</textarea>`)}${field(tr("Теги", "Tags"), input("tags", draft.tags || "", "text", `placeholder="${esc(tr("Через запятую", "Separated by commas"))}"`))}</div>`,
+    `<div class="stack">${position.quote ? `<blockquote class="description" style="padding-left:14px;border-left:2px solid var(--accent)">${esc(position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title", "Тақырып"), input("title", draft.title || "", "text", 'placeholder="' + esc(tr("О чём эта заметка?", "What is this thought about?", "Бұл жазба не туралы?")) + '"'))}${field(tr("Заметка", "Note", "Жазба"), `<textarea id="note-text" name="text" rows="6" required placeholder="${esc(tr("Ваши мысли…", "Your thoughts…", "Ойларыңыз…"))}">${esc(draft.text || "")}</textarea>`)}${field(tr("Теги", "Tags", "Тегтер"), input("tags", draft.tags || "", "text", `placeholder="${esc(tr("Через запятую", "Separated by commas", "Үтірмен бөліңіз"))}"`))}</div>`,
     async (data) => {
       await createAnnotation("note", {
         title: String(data.get("title") || ""),
@@ -9524,19 +9524,19 @@ async function editAnnotation(id) {
     S.reader?.annotations.find((a) => a.id === id);
   if (!item) return;
   showModal(
-    tr("Изменить запись", "Edit annotation"),
+    tr("Изменить запись", "Edit annotation", "Жазбаны өңдеу"),
     item.book_title || (S.reader && bookTitle(S.reader.book)) || "",
-    `<div class="stack">${item.position?.quote ? `<blockquote class="description">${esc(item.position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title"), input("title", item.title || ""))}${field(tr("Заметка", "Note"), `<textarea name="text" rows="6" ${item.kind === "note" && !item.position?.ink ? "required" : ""}>${esc(item.text || "")}</textarea>`)}${field(tr("Теги", "Tags"), input("tags", (item.tags || []).join(", "))) }${
+    `<div class="stack">${item.position?.quote ? `<blockquote class="description">${esc(item.position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title", "Тақырып"), input("title", item.title || ""))}${field(tr("Заметка", "Note", "Жазба"), `<textarea name="text" rows="6" ${item.kind === "note" && !item.position?.ink ? "required" : ""}>${esc(item.text || "")}</textarea>`)}${field(tr("Теги", "Tags", "Тегтер"), input("tags", (item.tags || []).join(", "))) }${
       item.kind === "highlight"
         ? field(
-            tr("Цвет выделения", "Highlight color"),
+            tr("Цвет выделения", "Highlight color", "Белгілеу түсі"),
             `<select name="color">${[
-              ["yellow", "Золотой", "Gold"],
-              ["blue", "Синий", "Blue"],
-              ["green", "Зелёный", "Green"],
-              ["pink", "Розовый", "Pink"],
+              ["yellow", "Золотой", "Gold", "Алтын түсті"],
+              ["blue", "Синий", "Blue", "Көк"],
+              ["green", "Зелёный", "Green", "Жасыл"],
+              ["pink", "Розовый", "Pink", "Қызғылт"],
             ]
-              .map(([v, ru, en]) => option(v, tr(ru, en), item.color))
+              .map(([v, ru, en, kk]) => option(v, tr(ru, en, kk), item.color))
               .join("")}</select>`,
           )
         : ""
@@ -9562,7 +9562,7 @@ async function editAnnotation(id) {
         );
       if (androidClient && S.view === "notes") fire(loadAnnotations());
       else render();
-      toast(tr("Запись обновлена", "Annotation updated"));
+      toast(tr("Запись обновлена", "Annotation updated", "Жазба жаңартылды"));
     },
   );
 }
@@ -9750,7 +9750,7 @@ function bookMenu(id, anchor) {
         label: tr("Добавить на полку", "Add to shelf"),
         attrs: attr,
       },
-      { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note"), attrs: attr },
+      { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note", "Жазба қосу"), attrs: attr },
       ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
       ...(androidClient && (b.downloaded || b.device_book) && ["fb2", "epub", "mobi", "azw3", "cbr", "cbz"].includes(b.format)
         ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP"), attrs: attr }] : []),
@@ -11010,10 +11010,11 @@ async function action(name, el, event) {
       return loadAndroidNotes("server");
     case "delete-annotation":
       return confirmAction(
-        tr("Удалить запись?", "Delete this annotation?"),
+        tr("Удалить запись?", "Delete this annotation?", "Осы жазбаны жою керек пе?"),
         tr(
           "Текст книги не изменится. Заметка, цитата или закладка будет удалена.",
           "The book text stays unchanged. This note, highlight, or bookmark will be removed.",
+          "Кітап мәтіні сақталады. Жазба, белгіленген үзінді немесе бетбелгі жойылады.",
         ),
         async () => {
           await api("/annotations/" + encodeURIComponent(id), {
@@ -11026,7 +11027,7 @@ async function action(name, el, event) {
             if (S.reader?.annotations.some((note) => note.id === id && (note.position?.region || note.position?.ink))) await loadReaderAnnotations();
           }
         },
-        tr("Удалить", "Delete"),
+        tr("Удалить", "Delete", "Жою"),
       );
     case "copy-annotation-link":
       return copyAnnotationLink(id);
@@ -11073,17 +11074,17 @@ async function action(name, el, event) {
       readCurrentPosition();
       const position = annotationPosition(selectedPassage()?.position || r.position);
       return confirmAction(
-        tr("Привязать заметку к текущему месту?", "Attach the annotation to this location?"),
-        tr("Новая привязка заменит прежние координаты и связанную цитату.", "This updates the annotation's location and linked quotation."),
+        tr("Привязать заметку к текущему месту?", "Attach the annotation to this location?", "Жазбаны осы орынға байланыстыру керек пе?"),
+        tr("Новая привязка заменит прежние координаты и связанную цитату.", "This updates the annotation's location and linked quotation.", "Жазбаның орны мен оған байланыстырылған дәйексөз жаңартылады."),
         async () => {
           await api(`/annotations/${encodeURIComponent(annotation.id)}/position`, { method: "PATCH", body: position });
           if (S.reader === r && r.annotationReview?.id === annotation.id) {
             r.annotationReview = null;
             await loadReaderAnnotations();
           }
-          toast(tr("Место заметки обновлено", "Annotation location updated"));
+          toast(tr("Место заметки обновлено", "Annotation location updated", "Жазбаның орны жаңартылды"));
         },
-        tr("Привязать", "Attach"),
+        tr("Привязать", "Attach", "Байланыстыру"),
       );
     }
     case "export-notes-md":
