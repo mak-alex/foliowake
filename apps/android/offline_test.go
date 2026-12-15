@@ -290,7 +290,14 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	}
 }
 
-func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
+func TestOfflinePDFGeometrySurvivesRestartAndSync(t *testing.T) {
+	for _, mode := range []string{"region", "ink"} {
+		t.Run(mode, func(t *testing.T) { testOfflinePDFGeometry(t, mode) })
+	}
+}
+
+func testOfflinePDFGeometry(t *testing.T, mode string) {
+	t.Helper()
 	const id = "29fa013ff442436e94f557038fb077ae"
 	const token = "region-reader-token"
 	const route = "/api/v1/books/" + id
@@ -298,7 +305,7 @@ func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reachable := atomic.Bool{}
+	reachable, supportsInk := atomic.Bool{}, atomic.Bool{}
 	reachable.Store(true)
 	received := make(chan localAnnotation, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +315,7 @@ func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true, "review_cards": true})
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true, "review_cards": true, "pdf_ink": supportsInk.Load()})
 		case route:
 			_ = json.NewEncoder(w).Encode(localRecord{ID: id, Format: "pdf", Metadata: book.Metadata{Title: "Скан"}})
 		case route + "/download":
@@ -365,6 +372,14 @@ func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
 	s.online.Store(false)
 	region := book.Position{ContentID: fmt.Sprintf("sha256:%x", sha256.Sum256(pdf)), Page: 2, Chapter: 1, Fraction: 1,
 		Region: book.PageRegion{X: .25, Y: .12, Width: .33, Height: .22}}
+	if mode == "ink" {
+		region.Region = book.PageRegion{}
+		region.Ink = "0,0 425,200 10000,10000"
+		invalid := region
+		invalid.Ink = "0,0 10001,200"
+		payload, _ := json.Marshal(localAnnotation{Kind: "note", Position: invalid})
+		request(s, http.MethodPost, route+"/annotations", string(payload), http.StatusBadRequest)
+	}
 	payload, err := json.Marshal(localAnnotation{Kind: "note", Position: region, Text: "Пометка к скану"})
 	if err != nil {
 		t.Fatal(err)
@@ -390,6 +405,18 @@ func TestOfflinePDFRegionSurvivesRestartAndSync(t *testing.T) {
 	other := open("another-reader")
 	request(other, http.MethodGet, path, "", 404)
 	reachable.Store(true)
+	if mode == "ink" {
+		s.syncOffline()
+		select {
+		case <-received:
+			t.Fatal("сервер без поддержки получил штрих")
+		default:
+		}
+		if saved, ok := s.local.get(id); !ok || len(saved.NoteChanges) != 1 {
+			t.Fatal("штрих пропал из очереди при подключении к старому серверу")
+		}
+		supportsInk.Store(true)
+	}
 	s.syncOffline()
 	select {
 	case result := <-received:

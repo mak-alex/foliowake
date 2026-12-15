@@ -16,6 +16,11 @@ on:
         type: boolean
         default: false
 
+# Коммиты одного PR делят ключ. Ручные и релизные запуски используют уникальный run_id.
+concurrency:
+  group: release-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

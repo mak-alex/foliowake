@@ -21,7 +21,7 @@ func LocateAnnotation(ctx context.Context, doc *book.Document, original book.Pos
 
 // LocateAnnotationWithPDFOCR проверяет цитату OCR на исходной физической странице.
 func (m *Manager) LocateAnnotationWithPDFOCR(ctx context.Context, doc *book.Document, original book.Position, revision string) (AnnotationLocation, error) {
-	if original.HasPageRegion() {
+	if original.HasPDFGeometry() {
 		return LocateAnnotation(ctx, doc, original)
 	}
 	current, err := m.DocumentWithPDFOCR(ctx, doc, revision)
@@ -50,8 +50,8 @@ func locateAnnotation(ctx context.Context, doc *book.Document, original book.Pos
 		return AnnotationLocation{}, err
 	}
 	unresolved := AnnotationLocation{Status: "unresolved", Position: original}
-	if original.HasPageRegion() {
-		if doc.Format == "pdf" && original.ValidPageRegion() && original.ContentID == doc.ContentID && original.Page <= doc.Pages {
+	if original.HasPDFGeometry() {
+		if doc.Format == "pdf" && original.ValidPDFGeometry() && original.ContentID == doc.ContentID && original.Page <= doc.Pages {
 			return AnnotationLocation{Status: "exact", Position: original}, nil
 		}
 		return unresolved, nil

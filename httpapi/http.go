@@ -483,7 +483,7 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
-	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true, "review_cards": true}
+	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true, "review_cards": true, "pdf_ink": true}
 	ids := r.URL.Query()["comic_alias_book"]
 	value["study_note_sync"] = true
 	if len(ids) > 0 && len(ids) <= 16 {

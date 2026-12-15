@@ -633,8 +633,8 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	}
 	result := map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
 		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
-		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position,
-		"local_text": localText || doc.Format == "epub" && doc.Capabilities.FixedLayout && doc.Capabilities.Text}
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText || doc.Format == "epub" && doc.Capabilities.FixedLayout && doc.Capabilities.Text,
+		"pdf_ink": doc.Format == "pdf"}
 	if doc.Audio != nil {
 		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
 	}
@@ -741,7 +741,7 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&pos) == nil {
 			location, err := reader.LocateAnnotation(r.Context(), opened.Document, pos)
 			if err == nil {
-				if opened.Document.Format == "pdf" && !pos.HasPageRegion() && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
+				if opened.Document.Format == "pdf" && !pos.HasPDFGeometry() && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
 					needsOCR := location.Status == "unresolved"
 					if location.Status == "exact" && strings.TrimSpace(pos.Quote) != "" && len(opened.Document.Chapters[pos.Chapter].Blocks) == 0 {
 						// Пустая глава принимает нулевое смещение, не подтверждая цитату на странице.

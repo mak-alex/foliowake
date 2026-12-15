@@ -60,6 +60,7 @@ type readerSession struct {
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
+	pdfInk             atomic.Bool
 	reviewCardsRemote  atomic.Bool
 	offlineAuthFailed  atomic.Bool
 	comicAliasCursor   string
@@ -163,6 +164,7 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 			Version       string                            `json:"version"`
 			Ready         bool                              `json:"ready"`
 			OfflineWrites bool                              `json:"offline_writes"`
+			PDFInk        bool                              `json:"pdf_ink"`
 			ReviewCards   bool                              `json:"review_cards"`
 			ComicAliases  map[string][]string               `json:"comic_aliases"`
 			ComicDetails  map[string]book.ComicIssueDetails `json:"comic_issue_details"`
@@ -177,6 +179,7 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
 			}
 			s.offlineWrites.Store(health.OfflineWrites)
+			s.pdfInk.Store(health.PDFInk)
 			s.reviewCardsRemote.Store(health.ReviewCards)
 			return health.ComicDetails, nil
 		}

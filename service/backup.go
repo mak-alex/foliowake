@@ -345,7 +345,7 @@ func (b backupPayload) validate(ctx context.Context) error {
 		_, duplicate := books[record.ID]
 		if !backupID(record.ID) || record.SourceID == "" || record.Key == "" ||
 			record.ID != catalog.ID(record.SourceID, record.Key) || duplicate ||
-			record.State.Rating < 0 || record.State.Rating > 5 || !backupPosition(record.State.Position) {
+			record.State.Rating < 0 || record.State.Rating > 5 || record.State.Position.Ink != "" || !backupPosition(record.State.Position) {
 			return errors.New("резервная копия содержит неверную книжную запись")
 		}
 		if record.TextEncoding != "" && ((record.Format != "txt" && record.Format != "text") || !format.ValidTextEncoding(record.TextEncoding)) {
@@ -370,7 +370,7 @@ func (b backupPayload) validate(ctx context.Context) error {
 			len(note.Title) > 4096 || len(note.Text) > 1<<20 ||
 			note.Position.Page < 0 || note.Position.Chapter < 0 || note.Position.Block < 0 ||
 			note.Position.Fraction < 0 || note.Position.Fraction > 1 ||
-			(note.Position.HasPageRegion() && (note.Kind != "note" || format != "pdf" || !note.Position.ValidPageRegion())) {
+			(note.Position.HasPDFGeometry() && (note.Kind != "note" || format != "pdf" || !note.Position.ValidPDFGeometry())) {
 			return errors.New("резервная копия содержит неверную заметку")
 		}
 		switch note.Kind {
