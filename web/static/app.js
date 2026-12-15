@@ -256,7 +256,7 @@ const androidUpdateHTML = () => currentAndroidInstall() ? btn("android-update-de
   ? btn("android-update-details", tr("Что нового", "What's new"), "download", "small outline")
   : btn("android-check-update", tr("Проверить обновления", "Check for updates"), "refresh", "small outline");
 const androidDownloadHTML = () => androidAPKAvailable
-  ? `<a class="btn outline" href="/downloads/libreshelf.apk" download>${icon("download")}${esc(tr("Скачать APK", "Download APK"))}</a>`
+  ? `<a class="btn outline" href="/downloads/libreshelf.apk" download>${icon("download")}${esc(tr("Скачать APK", "Download APK", "APK жүктеп алу"))}</a>`
   : "";
 const androidImportActions = () => [
   { href: "/android/import", icon: "plus", label: tr("Выбрать файлы", "Choose files") },
@@ -281,8 +281,8 @@ function showProfileSignIn(mode) {
   closeModal(false);
   const value = (data, name) => String(data.get(name) || "");
   showModal(
-    mode === "register" ? tr("Создать учётную запись", "Create account") : tr("Войти в Foliowake", "Sign in to Foliowake"),
-    mode === "totp" ? tr("Введите код из приложения-аутентификатора.", "Enter the code from your authenticator app.") : "",
+    mode === "register" ? tr("Создать учётную запись", "Create account", "Есептік жазба жасау") : tr("Войти в Foliowake", "Sign in to Foliowake", "Foliowake жүйесіне кіру"),
+    mode === "totp" ? tr("Введите код из приложения-аутентификатора.", "Enter the code from your authenticator app.", "Аутентификатор қолданбасындағы кодты енгізіңіз.") : "",
     profileSignInFields(mode, tr, initialProfileInvite) + androidDownloadHTML(),
     async (data) => {
       const session = browserSignIn;
@@ -293,7 +293,7 @@ function showProfileSignIn(mode) {
         } : mode === "totp" ? { ...session.credentials, code: value(data, "code") }
           : { login: value(data, "login"), password: value(data, "password") };
         if (mode === "login") session.credentials = payload;
-        const result = await profileRequest(mode === "register" ? "register" : "login", { ...payload, cookie: true });
+        const result = await profileRequest(mode === "register" ? "register" : "login", { ...payload, cookie: true }, tr);
         if (browserSignIn !== session) return;
         authPending = browserSignIn = null;
         initialProfileInvite = authToken = "";
@@ -312,11 +312,11 @@ function showProfileSignIn(mode) {
         throw error;
       }
     },
-    mode === "register" ? tr("Создать", "Create") : tr("Войти", "Sign in"),
+    mode === "register" ? tr("Создать", "Create", "Жасау") : tr("Войти", "Sign in", "Кіру"),
     { onCancel: () => {
       const pending = browserSignIn;
       authPending = browserSignIn = null;
-      pending?.reject(new Error(tr("Для подключения нужен вход.", "Sign in to connect.")));
+      pending?.reject(new Error(tr("Для подключения нужен вход.", "Sign in to connect.", "Қосылу үшін кіріңіз.")));
     } },
   );
   const passwordToggle = layer.querySelector("[data-profile-password]");
@@ -328,13 +328,14 @@ function requireLegacyToken() {
   if (authPending) return authPending;
   authPending = new Promise((resolve, reject) => {
     showModal(
-      tr("Токен доступа", "Access token"),
+      tr("Токен доступа", "Access token", "Кіру токені"),
       tr(
         "Для этого сервера включена авторизация. Токен сохраняется только до закрытия вкладки.",
         "This server requires authentication. The token is kept only for this tab session.",
+        "Бұл сервер кіруді талап етеді. Токен осы қойынды жабылғанша ғана сақталады.",
       ),
       field(
-        tr("Токен", "Token"),
+        tr("Токен", "Token", "Токен"),
         input(
           "token",
           "",
@@ -356,6 +357,7 @@ function requireLegacyToken() {
             tr(
               "Токен не принят. Проверьте значение.",
               "The token was not accepted. Check the value.",
+              "Токен қабылданбады. Оны тексеріңіз.",
             ),
           );
         authToken = token;
@@ -366,7 +368,7 @@ function requireLegacyToken() {
           if (S.view !== "reader") render();
         }, 0);
       },
-      tr("Подключиться", "Connect"),
+      tr("Подключиться", "Connect", "Қосылу"),
       {
         onCancel: () => {
           authPending = null;
@@ -375,6 +377,7 @@ function requireLegacyToken() {
               tr(
                 "Для подключения нужен токен.",
                 "An access token is required.",
+                "Қосылу үшін кіру токені қажет.",
               ),
             ),
           );
@@ -3507,14 +3510,14 @@ function mobileServerHTML() {
   const feedback = error || current?.error;
   const controls = current?.running
     ? `${field(tr("Адрес для телефона", "Address for phone"), input("mobile-url", current.url, "text", 'id="mobile-server-url" readonly'))}
-      ${field(tr("Токен подключения", "Access token"), input("mobile-token", current.token, "text", 'id="mobile-server-token" readonly autocomplete="off" spellcheck="false"'))}
+      ${field(tr("Токен подключения", "Access token", "Кіру токені"), input("mobile-token", current.token, "text", 'id="mobile-server-token" readonly autocomplete="off" spellcheck="false"'))}
       <img src="${esc(current.qr)}" alt="${esc(tr("QR для входа с телефона", "QR to sign in from phone"))}" width="192" height="192" style="max-width:100%;height:auto">
       ${current.secure_url ? `<details><summary>${esc(tr("Защищённый вход для семьи", "Secure family sign-in"))}</summary>
         ${field(tr("Адрес HTTPS", "HTTPS address"), input("secure-url", current.secure_url, "text", 'id="mobile-secure-url" readonly'))}
         ${field(tr("Отпечаток сервера", "Server fingerprint"), input("secure-pin", current.fingerprint, "text", 'id="mobile-secure-pin" readonly'))}
         <img src="${esc(current.secure_qr)}" alt="${esc(tr("QR защищённого адреса", "Secure address QR"))}" width="192" height="192" style="max-width:100%;height:auto">
         ${field(tr("Ссылка для входа в APK", "Sign-in link for the app"), input("secure-entry", current.secure_url + "/#" + new URLSearchParams({ pin: current.fingerprint }), "text", 'id="mobile-secure-entry" readonly'))}
-        <div class="row wrap">${btn("mobile-server-copy", tr("Копировать ссылку для входа", "Copy sign-in link"), "copy", "outline", 'data-target="mobile-secure-entry"')}${btn("profile-invite", tr("Пригласить читателя", "Invite a reader"), "plus", "outline")}${btn("owner-secure-qr", tr("Защищённый QR владельца", "Secure owner QR"), "key", "outline")}</div></details>
+        <div class="row wrap">${btn("mobile-server-copy", tr("Копировать ссылку для входа", "Copy sign-in link", "Кіру сілтемесін көшіру"), "copy", "outline", 'data-target="mobile-secure-entry"')}${btn("profile-invite", tr("Пригласить читателя", "Invite a reader", "Оқырманды шақыру"), "plus", "outline")}${btn("owner-secure-qr", tr("Защищённый QR владельца", "Secure owner QR"), "key", "outline")}</div></details>
       <div class="row wrap">${btn("device-invite", tr("Пригласить устройство", "Invite a device"), "plus", "primary")}${btn("device-list", tr("Подключённые устройства", "Connected devices"), "globe", "outline")}</div>` : current.secure_error ? `<p class="error-box">${esc(current.secure_error)}</p>` : ""}
       <div class="row wrap">${btn("mobile-server-copy", tr("Копировать адрес", "Copy address"), "copy", "outline", 'data-target="mobile-server-url"')}${btn("mobile-server-copy", tr("Копировать токен", "Copy token"), "copy", "outline", 'data-target="mobile-server-token"')}${btn("mobile-server-stop", tr("Остановить сервер", "Stop server"), "stop", "outline", pending ? "disabled" : "")}</div>`
     : `${field(tr("Адрес локальной сети", "Local network address"), `<select id="mobile-server-address">${option("0.0.0.0", tr("Все локальные интерфейсы", "All local interfaces"), address || "0.0.0.0")}${addresses.map((value) => option(value, value, address)).join("")}</select>`)}
@@ -3798,16 +3801,16 @@ async function loadProfileSettings() {
 async function inviteNewReader() {
   const current = mobileServerState.current;
   if (!current?.secure_url || !canManageLocalServer()) return;
-  const invite = await profileRequest("invites", {});
+  const invite = await profileRequest("invites", {}, tr);
   const link = new URL(current.secure_url);
   link.hash = new URLSearchParams({ pin: current.fingerprint, invite: invite.invite }).toString();
   const qr = await window.mygo.call("MobileServer.InviteQR", invite.invite).catch(() => null);
   showModal(
-    tr("Приглашение для читателя", "Reader invitation"),
-    tr("Действует 24 часа и открывает регистрацию одной учётной записи.", "Valid for 24 hours and redeemable for one account."),
-    field(tr("Ссылка для регистрации", "Registration link"), input("invite-url", link.href, "text", 'id="profile-invite-url" readonly')) +
-      (qr?.qr ? `<img width="224" height="224" alt="${esc(tr("QR приглашения", "Invitation QR"))}" src="${esc(qr.qr)}">` : "") +
-      btn("mobile-server-copy", tr("Копировать ссылку", "Copy link"), "copy", "outline", 'data-target="profile-invite-url"'),
+    tr("Приглашение для читателя", "Reader invitation", "Оқырманға шақыру"),
+    tr("Действует 24 часа и открывает регистрацию одной учётной записи.", "Valid for 24 hours and redeemable for one account.", "24 сағат жарамды және бір есептік жазба тіркеуге арналған."),
+    field(tr("Ссылка для регистрации", "Registration link", "Тіркелу сілтемесі"), input("invite-url", link.href, "text", 'id="profile-invite-url" readonly')) +
+      (qr?.qr ? `<img width="224" height="224" alt="${esc(tr("QR приглашения", "Invitation QR", "Шақырудың QR коды"))}" src="${esc(qr.qr)}">` : "") +
+      btn("mobile-server-copy", tr("Копировать ссылку", "Copy link", "Сілтемені көшіру"), "copy", "outline", 'data-target="profile-invite-url"'),
     null,
   );
 }
@@ -11155,7 +11158,7 @@ async function action(name, el, event) {
       if (S.profile?.id && S.profile.id !== "owner" && !S.profile.device) configureProfileTOTP(tr, S.profile, showModal, loadProfileSettings);
       return;
     case "profile-logout":
-      await profileRequest("logout", {});
+      await profileRequest("logout", {}, tr);
       location.replace(location.origin + location.pathname);
       return;
     case "mobile-server-start": {

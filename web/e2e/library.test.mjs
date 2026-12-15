@@ -824,7 +824,7 @@ after(async () => {
   }
 });
 
-async function serve(dataDir, { executable = binary, port = "0" } = {}) {
+async function serve(dataDir, { executable = binary, port = "0", headers } = {}) {
   const server = spawn(executable, ["serve", "--data", dataDir, "--addr", "127.0.0.1:" + port], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -840,7 +840,7 @@ async function serve(dataDir, { executable = binary, port = "0" } = {}) {
       }),
     ]);
     assert.ok(origin, "Сборка CLI должна сообщить адрес сервера");
-    const health = await fetch(`${origin}/api/v1/health`, { signal: AbortSignal.timeout(5000) });
+    const health = await fetch(`${origin}/api/v1/health`, { headers, signal: AbortSignal.timeout(5000) });
     assert.equal((await health.json()).ready, true);
     return {
       origin,
@@ -8301,6 +8301,79 @@ test("browser-android-import-bell Колокольчик показывает о
   await panel.getByText("Книг отправлено · 1").waitFor();
   assert.equal(await panel.getByText(/Книг ждут отправки|Ждём подтверждения сервера/).count(), 0);
   releaseJobs.resolve();
+});
+
+test("browser-profile-kazakh Регистрация по приглашению и вход на казахском", { timeout: 30000 }, async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "foliowake-browser-family-"));
+  const context = await browser.newContext({ locale: "kk-KZ", viewport: { width: 320, height: 720 } });
+  const page = await context.newPage();
+  let server;
+  t.after(async () => {
+    await page.unrouteAll({ behavior: "wait" });
+    await context.close();
+    await server?.stop();
+    await rm(profile, { recursive: true, force: true });
+  });
+  const token = "synthetic-browser-owner-token-2026";
+  const headers = { Authorization: "Bearer " + token };
+  await writeFile(join(profile, "settings.json"), JSON.stringify({
+    server: { allow_remote: true, token },
+    sources: [{ id: "flibusta-opds", kind: "opds", name: "Test OPDS", enabled: false, url: `http://127.0.0.1:${defaultOPDS.address().port}/opds` }],
+  }));
+  server = await serve(profile, { headers });
+  const invitation = await fetch(server.origin + "/api/v1/auth/invites", {
+    method: "POST", headers: { ...headers, "X-LibreShelf-Client": "web" },
+  });
+  assert.equal(invitation.status, 200);
+  const { invite } = await invitation.json();
+
+  const accountOrigin = "https://family.example.test";
+  // HTTPS снаружи, настоящий сервер в локальном профиле за обратным прокси.
+  await page.route(accountOrigin + "/**", async (route) => {
+    const url = new URL(route.request().url());
+    const forwarded = route.request().headers();
+    if (forwarded.origin === accountOrigin) forwarded.origin = server.origin;
+    const response = await route.fetch({ url: server.origin + url.pathname + url.search, headers: forwarded });
+    await route.fulfill({ response });
+  });
+  await page.goto(accountOrigin + "/#invite=" + invite);
+  const register = page.getByRole("dialog", { name: "Есептік жазба жасау", exact: true });
+  const password = "synthetic-reader-password-2026";
+  const inviteField = register.getByLabel("Шақыру", { exact: true });
+  assert.equal(await inviteField.inputValue(), invite);
+  await inviteField.fill("invalid-test-invitation");
+  await register.getByLabel("Лақап ат", { exact: true }).fill("reader");
+  await register.getByLabel("Электрондық пошта", { exact: true }).fill("reader@example.test");
+  await register.getByLabel("Құпиясөз", { exact: true }).fill(password);
+  const create = register.getByRole("button", { name: "Жасау", exact: true });
+  await create.click();
+  await register.getByText("Тіркелу мүмкін болмады. Шақыруды және енгізілген деректерді тексеріңіз.", { exact: true }).waitFor();
+  await inviteField.fill(invite);
+  await create.click();
+  await register.waitFor({ state: "hidden" });
+
+  const openAccount = async () => {
+    await page.goto(accountOrigin + "/#settings");
+    await page.getByRole("combobox", { name: "Баптаулар бөлімдері", exact: true }).selectOption("account");
+    await page.getByText("reader@example.test", { exact: false }).waitFor();
+  };
+  await openAccount();
+  await page.getByRole("button", { name: "Екі факторлы қорғауды қосу", exact: true }).click();
+  const totp = page.getByRole("dialog", { name: "Екі факторлы қорғау", exact: true });
+  await totp.getByText("Құпиясөзіңізді растаңыз.", { exact: true }).waitFor();
+  await totp.getByRole("button", { name: "Бас тарту", exact: true }).click();
+  await page.getByRole("button", { name: "Шығу", exact: true }).click();
+
+  const login = page.getByRole("dialog", { name: "Foliowake жүйесіне кіру", exact: true });
+  await login.getByLabel("Лақап ат немесе электрондық пошта", { exact: true }).fill("reader");
+  await login.getByLabel("Құпиясөз", { exact: true }).fill("invalid-test-password");
+  await login.getByRole("button", { name: "Кіру", exact: true }).click();
+  await login.getByText("Лақап ат, электрондық пошта, құпиясөз немесе кодты тексеріңіз.", { exact: true }).waitFor();
+  await login.getByLabel("Құпиясөз", { exact: true }).fill(password);
+  await login.getByRole("button", { name: "Кіру", exact: true }).click();
+  await login.waitFor({ state: "hidden" });
+  await openAccount();
+  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
 });
 
 test("browser-mobile-account Вход в семейный профиль и скачивание личного индекса", { timeout: 30000 }, async (t) => {
