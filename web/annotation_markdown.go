@@ -15,6 +15,15 @@ type AnnotationMarkdown struct {
 
 var markdownLiteral = strings.NewReplacer("\\", "\\\\", "`", "\\`", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "<", "\\<", ">", "\\>", "&", "&amp;", "#", "\\#", "~", "\\~")
 
+func StudyNoteMarkdown(title, body string, citations []AnnotationMarkdown) string {
+	var output strings.Builder
+	fmt.Fprintf(&output, "# %s\n\n%s\n\n", markdownLiteral.Replace(title), markdownLiteral.Replace(body))
+	for _, citation := range citations {
+		output.WriteString(citation.String())
+	}
+	return output.String()
+}
+
 func (a AnnotationMarkdown) String() string {
 	var output strings.Builder
 	inline := func(text string) string { return markdownLiteral.Replace(strings.Join(strings.Fields(text), " ")) }

@@ -487,7 +487,9 @@ func (m *model) runeKey(r rune) {
 			if index < len(m.collections) {
 				id := m.collections[index].ID
 				m.confirm("Удалить коллекцию?", "Исходные книги и читательские данные сохраняются.", func() {
-					m.mutate(func(ctx context.Context) (any, error) { return nil, m.app.Catalog.DeleteCollection(ctx, id) }, func(m *model, _ any, e error) {
+					m.mutate(func(ctx context.Context) (any, error) {
+						return nil, m.app.Catalog.DeleteCollectionCompare(ctx, id, nil)
+					}, func(m *model, _ any, e error) {
 						if e != nil {
 							m.failure(e)
 							return
