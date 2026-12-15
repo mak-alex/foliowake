@@ -157,3 +157,61 @@ func TestOfflineReviewCardRestartsAndSyncs(t *testing.T) {
 		t.Fatalf("Обновление старым сервером изменило сохранённую карточку: %s, %v", response.Body, err)
 	}
 }
+
+func TestOnlineReviewCardEditsNewerServerAnnotation(t *testing.T) {
+	const noteID = "1732aac37bf643cea012790bb5cbce63"
+	const route = "/api/v1/annotations/" + noteID
+	fixture := discoveryFixture("a", "Атлас", "ru", "", "", 0)
+	cached := localAnnotation{ID: noteID, BookID: fixture.Record.ID, UpdatedAt: 10, Kind: "note", Text: "Старый текст"}
+	newer := cached
+	newer.UpdatedAt, newer.Text = 20, "Правка на другом устройстве"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != route {
+			http.NotFound(w, r)
+			return
+		}
+		requests.Add(1)
+		offlineJSON(w, http.StatusOK, newer)
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := newReaderSession(t.Context(), pairing{origin: origin, accountID: "review-profile"}, server.Client())
+	defer session.close()
+	session.syncReady = make(chan struct{})
+	if _, err := openOfflineSession(session, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	session.online.Store(true)
+	session.reviewCardsRemote.Store(true)
+	fixture.Notes, err = json.Marshal(annotationPage{Items: []localAnnotation{cached}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeDiscoveryFixture(t, session.local, fixture, true)
+	save := func(body string, wantStatus int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPatch, session.androidOrigin()+route, strings.NewReader(body))
+		got := httptest.NewRecorder()
+		session.ServeHTTP(got, req)
+		if got.Code != wantStatus {
+			t.Fatalf("HTTP %d, ожидался %d: %s", got.Code, wantStatus, got.Body)
+		}
+	}
+	save(`{"review":{"question":"Где маяк?","answer":"Неизвестная версия"},"updated_at_base":21}`, http.StatusConflict)
+	save(`{"review":{"question":"Где маяк?","answer":"У воды"},"updated_at_base":20}`, http.StatusOK)
+	saved, _ := session.local.get(fixture.Record.ID)
+	notes := localAnnotations(saved)
+	change := saved.NoteChanges[noteID]
+	if requests.Load() != 2 || len(notes) != 1 || notes[0].Text != newer.Text || notes[0].Review == nil || notes[0].Review.Answer != "У воды" || change.Base != newer.UpdatedAt {
+		t.Fatalf("карточка не сохранила последние данные: %+v, правка %+v, запросов %d", notes, change, requests.Load())
+	}
+	save(`{"review":{"question":"Где маяк?","answer":"Другая правка"},"updated_at_base":20}`, http.StatusConflict)
+	saved, _ = session.local.get(fixture.Record.ID)
+	if requests.Load() != 2 || saved.NoteChanges[noteID] != change || localAnnotations(saved)[0].Review.Answer != "У воды" {
+		t.Fatal("устаревшая правка затронула ожидающую отправки карточку")
+	}
+}

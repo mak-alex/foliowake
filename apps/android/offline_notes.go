@@ -415,10 +415,42 @@ func (s *readerSession) changeLocalNote(w http.ResponseWriter, r *http.Request, 
 				localAnnotation
 				Base *int64 `json:"updated_at_base"`
 			}{localAnnotation: note}
-			err = decoder.Decode(&patch)
+			var body json.RawMessage
+			err = decoder.Decode(&body)
+			if err == nil {
+				err = json.Unmarshal(body, &patch)
+			}
 			if err == nil && patch.Base != nil && *patch.Base != original.UpdatedAt {
-				offlineError(w, http.StatusConflict, "annotation_conflict", "Заметка уже изменена в другом сеансе")
-				return true
+				target := item.remoteID()
+				_, queued := l.pendingNoteChangesLocked(bookID)[noteID]
+				if r.Method == http.MethodPatch && patch.Review != nil && *patch.Base > original.UpdatedAt &&
+					s.online.Load() && s.reviewCardsRemote.Load() && !queued && validBookID(target) &&
+					(!item.Record.DeviceBook || item.ImportTarget == l.profileKey) {
+					// Редактор мог прочитать с сервера более свежую версию, чем скачанная копия.
+					revision := l.notesRevision
+					l.mu.Unlock()
+					var remote localAnnotation
+					fetchErr := s.fetchJSON(r.Context(), "/api/v1/annotations/"+noteID, "", &remote)
+					l.mu.Lock()
+					current, exists := l.books[bookID]
+					if fetchErr == nil && remote.ID == noteID && remote.BookID == target && remote.UpdatedAt == *patch.Base &&
+						revision == l.notesRevision && exists && current.remoteID() == target &&
+						(!current.Record.DeviceBook || current.ImportTarget == l.profileKey) {
+						currentItems := localAnnotations(current)
+						if at := annotationIndex(currentItems, noteID); at >= 0 && currentItems[at].UpdatedAt <= remote.UpdatedAt {
+							item, items, index = current, currentItems, at
+							original = current.localNote(remote)
+							change.Base = remote.UpdatedAt
+							change.Revision = max(remote.UpdatedAt+1, time.Now().UnixMilli())
+							patch.localAnnotation = original
+							err = json.Unmarshal(body, &patch)
+						}
+					}
+				}
+				if *patch.Base != original.UpdatedAt {
+					offlineError(w, http.StatusConflict, "annotation_conflict", "Заметка уже изменена в другом сеансе")
+					return true
+				}
 			}
 			note = patch.localAnnotation
 			if original.Position.HasPageRegion() && !note.Position.HasPageRegion() {
