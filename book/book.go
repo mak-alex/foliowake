@@ -73,10 +73,24 @@ type Block struct {
 
 // Chapter содержит безопасную разметку и эквивалентное текстовое представление раздела.
 type Chapter struct {
-	ID     string  `json:"id"`
-	Title  string  `json:"title"`
-	HTML   string  `json:"html"`
-	Blocks []Block `json:"blocks"`
+	ID        string     `json:"id"`
+	Title     string     `json:"title"`
+	HTML      string     `json:"html"`
+	Blocks    []Block    `json:"blocks"`
+	FixedPage *FixedPage `json:"fixed_page,omitempty"`
+}
+
+// FixedPage описывает объявленный автором размер страницы и её место в режиме разворотов.
+type FixedPage struct {
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
+	Direction     string `json:"direction,omitempty"`
+	Spread        string `json:"spread,omitempty"`
+	Placement     string `json:"placement,omitempty"`
+	SpreadPartner int    `json:"spread_partner,omitempty"` // Номер соседней страницы, начиная с 1.
+	Auxiliary     bool   `json:"auxiliary,omitempty"`
+	InlineLayout  bool   `json:"inline_layout,omitempty"`
+	BodyStyle     string `json:"body_style,omitempty"`
 }
 
 // TOCEntry связывает заголовок оглавления с устойчивой позицией документа.
@@ -146,14 +160,39 @@ type Position struct {
 	Fraction  float64    `json:"fraction"`
 	Quote     string     `json:"quote,omitempty"`
 	Region    PageRegion `json:"region,omitzero"`
+	Ink       string     `json:"ink,omitempty"`
 }
 
 func (p Position) HasPageRegion() bool { return p.Region != (PageRegion{}) }
 
-// ValidPageRegion допускает пустую область для текста и требует версию и физическую страницу для прямоугольника.
-func (p Position) ValidPageRegion() bool {
-	return !p.HasPageRegion() || (p.ContentID != "" && p.Page > 0 && p.Chapter == p.Page-1 &&
-		p.Block == 0 && p.Offset == 0 && p.Quote == "" && p.Region.Valid())
+func (p Position) HasPDFGeometry() bool { return p.HasPageRegion() || p.Ink != "" }
+
+// ValidPDFGeometry проверяет координаты пометки на физической странице этой версии PDF.
+func (p Position) ValidPDFGeometry() bool {
+	if !p.HasPDFGeometry() {
+		return true
+	}
+	if p.ContentID == "" || p.Page <= 0 || p.Chapter != p.Page-1 || p.Block != 0 || p.Offset != 0 || p.Quote != "" {
+		return false
+	}
+	if p.HasPageRegion() {
+		return p.Ink == "" && p.Region.Valid()
+	}
+	// Точки SVG хранятся целыми долями страницы 0–10000, чтобы Position оставалась сравнимой.
+	if len(p.Ink) > 512*12 {
+		return false
+	}
+	count := 0
+	for point := range strings.SplitSeq(p.Ink, " ") {
+		x, y, ok := strings.Cut(point, ",")
+		a, ax := strconv.ParseUint(x, 10, 14)
+		b, by := strconv.ParseUint(y, 10, 14)
+		if !ok || ax != nil || by != nil || a > 10000 || b > 10000 {
+			return false
+		}
+		count++
+	}
+	return count >= 2 && count <= 512
 }
 
 func (r PageRegion) Valid() bool {

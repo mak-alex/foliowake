@@ -483,8 +483,9 @@ func (h *handler) book(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
-	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true}
+	value := map[string]any{"version": service.Version, "ready": true, "offline_writes": true, "review_cards": true, "pdf_ink": true}
 	ids := r.URL.Query()["comic_alias_book"]
+	value["study_note_sync"] = true
 	if len(ids) > 0 && len(ids) <= 16 {
 		aliases := make(map[string][]string, len(ids))
 		var series map[string]book.ComicIssueDetails
@@ -780,6 +781,9 @@ func (h *handler) annotationItems(r *http.Request) ([]catalog.Annotation, error)
 	if id == "" {
 		id = query.Get("book_id")
 	}
+	if query.Get("cards") == "true" || query.Get("format") == "tsv" {
+		return h.app.Catalog.ReviewCards(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"), query.Get("collection_id"))
+	}
 	return h.app.Catalog.AnnotationsWithTag(r.Context(), id, query.Get("kind"), query.Get("q"), query.Get("tag"), query.Get("collection_id"))
 }
 func (h *handler) addAnnotation(w http.ResponseWriter, r *http.Request) {
@@ -797,6 +801,7 @@ func (h *handler) updateAnnotation(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
+	value.Review = nil
 	payload := struct {
 		catalog.Annotation
 		Base *int64 `json:"updated_at_base"`
@@ -840,7 +845,20 @@ func (h *handler) exportAnnotations(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	if r.URL.Query().Get("format") == "json" {
+	switch r.URL.Query().Get("format") {
+	case "tsv":
+		w.Header().Set("Content-Type", "text/tab-separated-values; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="foliowake-cards.tsv"`)
+		if _, err := io.WriteString(w, web.ReviewTSVHeader); err != nil {
+			return
+		}
+		for _, a := range items {
+			if err := web.WriteReviewTSV(w, a.Review, a.Tags, web.ExportAnnotationLink(r, a.ID)); err != nil {
+				return
+			}
+		}
+		return
+	case "json":
 		w.Header().Set("Content-Disposition", `attachment; filename="libreshelf-notes.json"`)
 		respond(w, items)
 		return

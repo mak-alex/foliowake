@@ -415,7 +415,8 @@ test("browser-opds-long-label Длинные ссылки и несколько 
     data: { kind: "opds", name: "Проверочный каталог", url: `http://127.0.0.1:${catalog.address().port}/opds`, enabled: true },
   });
   assert.ok(created.ok(), await created.text());
-  await page.goto(`${origin}/#library`);
+  // После записи через API запускаем приложение заново с актуальным списком источников.
+  await page.reload();
   await catalogSearch(page).fill(query);
   await page.getByRole("heading", { name: "Найдено в OPDS", exact: true }).waitFor();
   const verifyCard = async (scope, wraps) => {
@@ -1507,6 +1508,188 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("browser-epub-linked-css Локальные стили EPUB сохраняют координаты без загрузок", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "linked-fixed.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    book.writestr('book.opf', """<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <metadata><dc:title>Локальные стили EPUB</dc:title><dc:identifier id="id">urn:foliowake:linked-style-test</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
+    <manifest><item id="p1" href="Text/one.xhtml" media-type="application/xhtml+xml"/><item id="p2" href="Text/two.xhtml" media-type="application/xhtml+xml"/><item id="base" href="Styles/base.css" media-type="text/css"/><item id="page" href="Styles/page.css" media-type="text/css"/><item id="unsafe" href="Styles/unsupported.css" media-type="text/css"/></manifest>
+    <spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>""")
+    head = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Страница</title><meta name="viewport" content="width=800,height=1000"/>'
+    book.writestr('Styles/base.css', 'body{margin:0}.placed{position:absolute;left:20px}#placed{left:120px}')
+    book.writestr('Styles/page.css', 'div.placed{left:30px;top:234px;width:300px}')
+    book.writestr('Styles/unsupported.css', '@import url("https://asset.example.invalid/remote.css"); .placed{position:absolute;left:80px}')
+    book.writestr('Text/one.xhtml', head + '<link rel="stylesheet" href="../Styles/base.css"/><link rel="stylesheet" href="../Styles/page.css"/></head><body><div class="placed" id="placed" style="width:280px">Точные координаты</div></body></html>')
+    book.writestr('Text/two.xhtml', head + '<link rel="stylesheet" href="../Styles/unsupported.css"/></head><body><div class="placed" id="fallback">Безопасный текст второй страницы</div></body></html>')
+`, file]);
+  let outgoing = 0;
+  await page.route("https://asset.example.invalid/**", (route) => { outgoing++; return route.abort(); });
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "linked-fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const frame = page.frameLocator("#book-frame");
+  const box = frame.locator("#placed");
+  await box.waitFor();
+  assert.deepEqual(await box.evaluate((el) => {
+    const win = el.ownerDocument.defaultView;
+    const css = win.getComputedStyle(el);
+    return [win.innerWidth, win.innerHeight, css.position, css.left, css.top, css.width];
+  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
+  assert.equal(await frame.locator("link").count(), 0);
+  await page.keyboard.press("ArrowRight");
+  const fallback = frame.locator("#fallback");
+  await fallback.waitFor();
+  assert.equal(await fallback.getAttribute("style"), null);
+  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
+  assert.equal(outgoing, 0);
+});
+
+test("browser-epub-fixed Сохраняет геометрию страницы EPUB и изолирует сложную вёрстку", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "fixed.epub");
+  await runCLI("python3", ["-c", `
+from base64 import b64decode
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    book.writestr('package.opf', """<package version="3.0" unique-identifier="uuid" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <metadata><dc:title>Фиксированный EPUB</dc:title><dc:identifier id="uuid">urn:uuid:d40860a9-3db8-47db-a846-3739e8546cd0</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
+    <manifest><item id="next" href="next.xhtml" media-type="application/xhtml+xml" properties="scripted svg"/><item id="art" href="pixel.png" media-type="image/png"/><item id="start" href="start.xhtml" media-type="application/xhtml+xml" properties="svg"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+    <spine page-progression-direction="rtl"><itemref idref="start"/><itemref idref="next"/></spine></package>""")
+    book.writestr('nav.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Содержание</title></head><body><nav epub:type="toc"><h1>Содержание</h1><ol><li><a href="start.xhtml">Первая</a></li><li><a href="next.xhtml">Вторая</a></li></ol></nav></body></html>""")
+    book.writestr('start.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Первая</title><meta name="viewport" content="width=800,height=1000"/></head>
+    <body style="margin:0"><div id="placed" style="position:absolute;left:120px;top:234px;width:280px">Первый блок <svg xmlns="http://www.w3.org/2000/svg" width="24" height="36" viewBox="0 0 24 36" aria-label="Локальный рисунок"><image href="pixel.png" width="24" height="36"/></svg></div></body></html>""")
+    book.writestr('next.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Вторая</title><meta name="viewport" content="width=900,height=1100"/><style>@import url('https://asset.example.invalid/page.css');</style></head>
+    <body><script>document.documentElement.className = 'unexpected';</script><form><input name="removed"/></form><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><p>Безопасный текст</p></body></html>""")
+    book.writestr('pixel.png', b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2aQAAAAASUVORK5CYII='))
+`, file]);
+  let external = 0;
+  await page.route("https://asset.example.invalid/**", (route) => { external++; return route.abort(); });
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const frame = page.frameLocator("#book-frame");
+  const placed = frame.locator("#placed");
+  await placed.waitFor();
+  assert.deepEqual(await placed.evaluate((el) => {
+    const win = el.ownerDocument.defaultView;
+    const style = win.getComputedStyle(el);
+    return [win.innerWidth, win.innerHeight, style.position, style.left, style.top, style.width];
+  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
+  const image = frame.getByRole("img", { name: "Локальный рисунок" });
+  await page.waitForFunction(() => document.querySelector("#book-frame")?.contentDocument?.querySelector("img")?.naturalWidth === 1);
+  assert.equal(await image.getAttribute("alt"), "Локальный рисунок");
+  assert.deepEqual(await image.evaluate((el) => {
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [style.width, style.height, style.objectFit];
+  }), ["24px", "36px", "contain"]);
+  const width = (await placed.boundingBox()).width;
+  await page.getByRole("button", { name: "Увеличить", exact: true }).click();
+  assert.ok((await placed.boundingBox()).width >= width * 1.15);
+  await page.keyboard.press("ArrowLeft");
+  await frame.getByText("Безопасный текст", { exact: true }).waitFor();
+  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
+  assert.equal(await frame.locator("script, form, svg").count(), 0);
+  assert.equal(await frame.locator("html.unexpected").count(), 0);
+  assert.equal(external, 0);
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  await page.reload();
+  await frame.getByText("Безопасный текст", { exact: true }).waitFor();
+  if (!(await page.locator("#reader-toc").isVisible()))
+    await page.getByRole("button", { name: "Оглавление", exact: true }).click();
+  await page.locator("#reader-toc").getByRole("button", { name: "Первая", exact: true }).click();
+  await placed.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => {
+    const documentWidth = document.documentElement.clientWidth;
+    const frame = document.querySelector("#book-frame");
+    if (!frame?.contentWindow || frame.contentWindow.innerWidth !== 800) return false;
+    return frame.getBoundingClientRect().width <= documentWidth && document.documentElement.scrollWidth === documentWidth;
+  });
+});
+
+test("browser-epub-spread Разворот EPUB соблюдает стороны, ориентацию и позицию", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const file = join(temp, "spread.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    sides = ['page-spread-left','page-spread-right','page-spread-left','rendition:page-spread-center']
+    manifest = ''.join(f'<item id="p{i}" href="p{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(1, 5))
+    refs = ''.join(f'<itemref idref="p{i}" properties="{side}"/>' for i, side in enumerate(sides, 1))
+    book.writestr('package.opf', f'<package version="3.0" unique-identifier="uuid" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Разворот EPUB</dc:title><dc:identifier id="uuid">urn:uuid:a2f5a042-7c06-4b6c-84bb-0743da17470b</dc:identifier><dc:language>ru</dc:language><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">landscape</meta></metadata><manifest>{manifest}</manifest><spine page-progression-direction="rtl">{refs}</spine></package>')
+    for i in range(1, 5):
+        book.writestr(f'p{i}.xhtml', f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Лист {i}</title><meta name="viewport" content="width=600,height=900"/></head><body style="margin:0"><p>Лист {i}</p></body></html>')
+`, file]);
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "spread.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL("/?book=" + id, page.url()).href);
+  const primary = page.frameLocator("#book-frame");
+  const other = page.frameLocator("#book-spread-frame");
+  await primary.getByText("Лист 1", { exact: true }).waitFor();
+  assert.equal(await page.locator("#book-spread-frame").count(), 0);
+  const cover = await page.locator("#book-frame").boundingBox(), strip = await page.locator(".fixed-reader-strip").boundingBox();
+  assert.equal(cover.x, strip.x);
+  assert.ok(Math.abs(strip.width - 2 * cover.width) < 1, "справа от обложки оставлен пустой слот");
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  const left = await page.locator("#book-spread-frame").boundingBox(), right = await page.locator("#book-frame").boundingBox();
+  assert.ok(left.x < right.x, "первый лист разворота RTL находится справа");
+  assert.ok(Math.abs(left.x + left.width - right.x) < 1, "между листами нет зазора");
+  assert.equal(left.width, right.width);
+  await other.getByText("Лист 3", { exact: true }).evaluate((el) => {
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    el.ownerDocument.defaultView.getSelection().addRange(range);
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const savedHighlight = page.waitForResponse((response) => response.request().method() === "POST" &&
+    response.url().endsWith("/annotations"));
+  await page.locator('.selection-bar [data-action="highlight"]').first().click();
+  const annotation = await savedHighlight;
+  assert.ok(annotation.ok(), await annotation.text());
+  const { position } = await annotation.json();
+  assert.deepEqual([position.page, position.chapter, position.quote], [3, 2, "Лист 3"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#book-spread-frame").waitFor({ state: "hidden" });
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  await page.reload();
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await primary.getByText("Лист 3", { exact: true }).waitFor();
+  await other.getByText("Лист 2", { exact: true }).waitFor();
+});
+
 test("browser-djvu Импорт DjVu с обложкой и переход к физической странице", {
   timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
 }, async (t) => {
@@ -2062,6 +2245,137 @@ test("browser-study-notes Конспект полки сохраняет цит�
   await page.locator("#book-frame, #pdf-page-image").first().waitFor();
 });
 
+test("browser-review-cards Карточки заметок сохраняют источник, очередь и Anki TSV", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const bookID = await (await findBook(page, fixture)).getAttribute("data-book");
+  const headers = { "X-LibreShelf-Client": "web" };
+  const titles = ["Первая запись", "Вторая запись"];
+  const notes = [];
+  for (const title of titles) {
+    const response = await page.request.post(`${origin}/api/v1/books/${bookID}/annotations`, {
+      headers, data: { title, kind: "note", text: "Исходная заметка", tags: ["курс истории"], position: {} },
+    });
+    assert.ok(response.ok(), await response.text());
+    notes.push(await response.json());
+  }
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.locator(".annotation footer").first().waitFor();
+  assert.ok(await page.locator(".annotation footer").evaluateAll((footers) =>
+    footers.every((footer) => footer.scrollWidth <= footer.clientWidth)));
+  await page.setViewportSize(wide);
+  const question = "# Маяк?\nВторая строка";
+  const answers = ['Ответ: "Маяк".\nВкладка\t<свет>', "Другой ответ"];
+  for (const [index, title] of titles.entries()) {
+    const item = page.locator("article.annotation").filter({ has: page.getByRole("heading", { name: title }) });
+    await item.getByRole("button", { name: "Сделать карточку", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Карточка для повторения" });
+    await editor.getByRole("textbox", { name: "Вопрос" }).fill(question);
+    await editor.getByRole("textbox", { name: "Ответ" }).fill(answers[index]);
+    await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    await item.getByRole("button", { name: "Изменить карточку" }).waitFor();
+  }
+  const response = await page.request.patch(`${origin}/api/v1/annotations/${notes[0].id}`, {
+    headers, data: { text: "Старая форма сохраняет запись" },
+  });
+  assert.ok(response.ok(), await response.text());
+  assert.equal((await response.json()).review.answer, answers[0]);
+  await page.reload();
+  const open = page.getByRole("button", { name: "Повторить карточки" });
+  await open.click();
+  const review = page.getByRole("dialog", { name: "Повторение карточек" });
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByRole("button", { name: "Открыть источник" }).click();
+  await page.locator("#book-frame").waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  await open.click();
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByText("курс истории", { exact: true }).waitFor();
+  assert.equal(await review.getByText(/Ответ:|Другой ответ/).count(), 0);
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByText(/Ответ:|Другой ответ/).waitFor();
+  await review.getByRole("button", { name: "Запомнил" }).click();
+  await review.getByText("К повторению · 1", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByRole("button", { name: "Повторить позже" }).click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+  const file = page.waitForEvent("download");
+  await review.getByRole("button", { name: "Экспорт Anki TSV" }).click();
+  const exportFile = await file;
+  assert.equal(exportFile.suggestedFilename(), "foliowake-cards.tsv");
+  const tsv = await readFile(await exportFile.path(), "utf8");
+  assert.ok(tsv.startsWith("#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n#tags column:3\n"));
+  assert.equal(tsv.split(question).length - 1, 2);
+  assert.ok(tsv.includes('Ответ: ""Маяк"".\nВкладка\t<свет>'));
+  for (const note of notes) assert.ok(tsv.includes(`${origin}/#annotation=${note.id}"\t"курс_истории"`));
+  const cards = await (await page.request.get(`${origin}/api/v1/annotations?cards=true`)).json();
+  assert.deepEqual(cards.items.map(({ review }) => review.step), [0, 1]);
+  assert.ok(cards.items.every(({ review }) => review.due_at > Date.now()));
+
+  await page.reload();
+  await open.click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+});
+
+test("browser-android-review-cards Карточки устройства доступны до ответа сервера", { timeout: 20000 }, async (t) => {
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(release.resolve);
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const cards = ["Первый вопрос", "Второй вопрос", "Вопрос с сервера"].map((question, i) => ({
+    id: String(i + 1).repeat(32), kind: "note", title: question, updated_at: 1000,
+    review: { question, answer: question + " — ответ", due_at: i < 2 ? i : 0, step: 0 },
+  }));
+  const saved = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/annotations") {
+      if (searchParams.get("notes_scope") === "device") {
+        return route.fulfill({ json: { items: cards.slice(0, 2) } });
+      }
+      if (searchParams.has("cards")) {
+        pending.resolve();
+        await release.promise;
+      }
+      return route.fulfill({ json: { items: [{ ...cards[0], updated_at: 2000 }, cards[2]] } });
+    }
+    if (pathname.startsWith("/api/v1/annotations/") && route.request().method() === "PATCH") {
+      const id = pathname.split("/").pop();
+      const body = route.request().postDataJSON();
+      assert.equal(body.updated_at_base, 1000);
+      assert.ok(body.review.due_at > Date.now());
+      saved.push(id);
+      return route.fulfill({ json: { ...cards.find((item) => item.id === id), updated_at: 3000, review: body.review } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByRole("button", { name: "Повторить карточки", exact: true }).click();
+  await pending.promise;
+  const dialog = page.getByRole("dialog", { name: "Повторение карточек" });
+  const reveal = dialog.getByRole("button", { name: "Показать ответ", exact: true });
+  const remember = dialog.getByRole("button", { name: "Запомнил", exact: true });
+  await dialog.getByRole("heading", { name: cards[0].review.question, exact: true }).waitFor({ timeout: 4000 });
+  await reveal.click();
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[1].review.question, exact: true }).waitFor();
+  await reveal.click();
+  await remember.focus();
+  release.resolve();
+  await dialog.getByText("К повторению · 2", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText(cards[1].review.answer, { exact: true }).isVisible(), true);
+  assert.equal(await remember.evaluate((button) => button === document.activeElement), true);
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[2].review.question, exact: true }).waitFor();
+  assert.deepEqual(saved, cards.slice(0, 2).map((item) => item.id));
+});
+
 test("browser-annotation-links Цитаты EPUB и PDF сохраняют источник и ссылку на исходный фрагмент", { timeout: 50000 }, async (t) => {
   const { page, temp } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
@@ -2182,6 +2496,108 @@ test("browser-11 PDF показывает настоящий разворот", 
   await page.getByRole("button", { name: "Разворот", exact: true }).click();
   await second.waitFor({ state: "detached" });
   await first.waitFor();
+});
+
+test("browser-android-pdf-ink Перо, координаты, отмена и удаление штрихов", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 740, height: 830 }, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://pdf.reader.mygo.localhost";
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const id = await (await findBook(page, "The Geometry of Quiet")).getAttribute("data-book");
+  const routeBook = "/api/v1/books/" + id;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: false, downloaded: 1 } });
+    const headers = { ...route.request().headers() };
+    if (headers.origin === android) headers.origin = backend;
+    const response = await route.fetch({ url: backend + pathname + search, headers });
+    if (pathname === routeBook + "/open" && response.ok()) {
+      return route.fulfill({ response, json: { ...await response.json(), pdf_ink: true } });
+    }
+    return route.fulfill({ response });
+  });
+  const annotations = () => page.request.get(backend + routeBook + "/annotations")
+    .then(response => response.json()).then(data => data.items.filter(item => item.position.ink));
+  const originalPDF = await page.request.get(backend + routeBook + "/download").then(response => response.body());
+  const pen = await page.context().newCDPSession(page);
+  const tool = async (name) => {
+    const menu = page.locator(".reader-tools");
+    if (await menu.getAttribute("open") === null) await menu.locator("summary").click();
+    await menu.getByRole("button", { name, exact: true }).click();
+  };
+  const canvas = page.locator(".pdf-ink-layer");
+  const image = page.locator("#pdf-page-image");
+  const box = async () => {
+    await page.waitForFunction(() => document.querySelector("#pdf-page-image")?.naturalWidth > 0);
+    return image.boundingBox();
+  };
+  const send = (type, x, y) => pen.send("Input.dispatchMouseEvent", {
+    type, x, y, pointerType: "pen", button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1,
+    clickCount: type === "mouseMoved" ? 0 : 1,
+  });
+  const draw = async (start, end) => {
+    await send("mousePressed", ...start);
+    await send("mouseMoved", ...end);
+    await send("mouseReleased", ...end);
+  };
+  await page.goto(`${android}/?book=${id}`);
+  await box();
+  await tool("Рисовать пером");
+  const touch = (type, y) => pen.send("Input.dispatchTouchEvent", { type, touchPoints: y ? [{ x: 320, y }] : [] });
+  await touch("touchStart", 470);
+  await touch("touchMove", 421);
+  await touch("touchMove", 365);
+  await touch("touchEnd");
+  await page.waitForFunction(() => document.getElementById("pdf-viewport").scrollTop > 20);
+  assert.deepEqual(await annotations(), [], "Свайп пальцем прокручивает страницу без штриха");
+  await page.reload();
+  await box();
+  await tool("Рисовать пером");
+  const initial = await box();
+  const left = initial.x + initial.width * .28, top = initial.y + initial.height * .18;
+  const right = initial.x + initial.width * .43, bottom = initial.y + initial.height * .30;
+  await page.touchscreen.tap(left, top);
+  assert.deepEqual(await annotations(), [], "Палец не рисует");
+  await draw([left, top], [right, bottom]);
+  await canvas.locator("g").waitFor();
+  const [note] = await annotations();
+  const start = note.position.ink.split(" ")[0].split(",").map(Number);
+  assert.ok(Math.abs(start[0] - 2800) < 40 && Math.abs(start[1] - 1800) < 40, note.position.ink);
+  assert.equal(note.position.page, 1);
+  const invalid = await page.request.post(backend + routeBook + "/annotations", { headers: { "X-LibreShelf-Client": "web" }, data: {
+    kind: "note", position: { ...note.position, ink: "0,0 10001,200" },
+  } });
+  assert.equal(invalid.status(), 400);
+  await tool("Повернуть страницу");
+  await tool("Увеличить");
+  await canvas.locator("g").waitFor();
+  const rotated = await box();
+  const drawn = await canvas.locator("g polyline").first().evaluate(line => {
+    const point = line.points.getItem(0).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  assert.ok(Math.abs((drawn[0] - rotated.x) / rotated.width - (1 - start[1] / 10000)) < .008);
+  assert.ok(Math.abs((drawn[1] - rotated.y) / rotated.height - start[0] / 10000) < .008);
+  await page.reload();
+  await canvas.locator("g").waitFor();
+  assert.equal(await canvas.locator("g polyline").first().getAttribute("points"), note.position.ink);
+  await tool("Рисовать пером");
+  const reopened = await box();
+  await draw([reopened.x + reopened.width * .26, reopened.y + reopened.height * .37],
+    [reopened.x + reopened.width * .45, reopened.y + reopened.height * .40]);
+  await canvas.locator("g").nth(1).waitFor();
+  await page.getByRole("button", { name: "Отменить штрих", exact: true }).click();
+  await canvas.locator("g").nth(1).waitFor({ state: "detached" });
+  assert.deepEqual((await annotations()).map(item => item.id), [note.id]);
+  await page.getByRole("button", { name: "Стереть штрих", exact: true }).click();
+  const erase = await canvas.locator("g polyline").first().evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await send("mousePressed", ...erase);
+  await send("mouseReleased", ...erase);
+  await canvas.locator("g").waitFor({ state: "detached" });
+  assert.deepEqual(await annotations(), []);
+  assert.deepEqual(await page.request.get(backend + routeBook + "/download").then(response => response.body()), originalPDF);
 });
 
 test("browser-pdf-region Комментарии к области сохраняют страницу и координаты", { timeout: 45000 }, async (t) => {
@@ -8413,4 +8829,80 @@ test("browser-crash-report Диагностика видна до переход
   assert.equal(result.searchParams.get("template"), "bug.yml");
   assert.match(result.searchParams.get("attachments"), /libreshelf\/reader.Open/);
   assert.equal(drafts, 1);
+});
+
+test("browser-android-study-notes Черновик редактируется без сети, конфликт показывает обе версии", { timeout: 35000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin;
+  const android = "http://reader.test.mygo.localhost";
+  const shelf = { id: "a".repeat(32), name: "Семинар" };
+  const root = `/api/v1/collections/${shelf.id}/study-notes`;
+  let online = false, draft, edits = 0;
+  await page.route(android + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online, connected: true, study_notes: true } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/collections") return route.fulfill({ json: { items: [shelf] } });
+    if (pathname === root && route.request().method() === "GET")
+      return route.fulfill({ json: { items: draft ? [draft] : [], cached: !online } });
+    if (pathname === root && route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      draft = { id: "c".repeat(32), title: input.title, body: input.body, revision: 0, sync_pending: true, draft_version: "first" };
+      return route.fulfill({ json: draft });
+    }
+    if (draft && pathname === root + "/" + draft.id) {
+      if (route.request().method() === "PATCH") {
+        const input = route.request().postDataJSON();
+        assert.equal(input.draft_version, draft.draft_version);
+        if (online) {
+          assert.equal(input.resolve, "merge");
+          assert.equal(input.revision, 2);
+          assert.match(input.body, /Локальная правка[\s\S]+Правка с другого устройства/);
+          draft = { id: draft.id, title: input.title, body: input.body, revision: 3 };
+        } else {
+          assert.equal(input.revision, 0);
+          draft = { ...draft, body: input.body, draft_version: "second" };
+        }
+        edits++;
+      }
+      return route.fulfill({ json: draft });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  const openNotes = async () => {
+    await page.getByRole("button", { name: "Действия с коллекцией", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Учебные конспекты" }).tap();
+  };
+  const list = page.getByRole("dialog", { name: "Учебные конспекты" });
+  await page.goto(android + "/#collections");
+  await openNotes();
+  await list.getByRole("button", { name: "Новый конспект" }).tap();
+  const create = page.getByRole("dialog", { name: "Новый конспект" });
+  await create.getByRole("textbox", { name: "Заголовок" }).fill("Офлайн конспект");
+  await create.getByRole("textbox", { name: "Текст", exact: true }).fill("Исходный текст");
+  await create.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  const editor = page.getByRole("dialog", { name: "Изменить конспект" });
+  const body = editor.getByRole("textbox", { name: "Текст", exact: true });
+  await body.fill("Локальная правка");
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).waitFor();
+  assert.equal(edits, 1);
+
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Ждёт отправки/ }).tap();
+  assert.equal(await body.inputValue(), "Локальная правка");
+  online = true;
+  draft = { ...draft, revision: 1, sync_conflict: "study_note_conflict",
+    server_note: { title: draft.title, body: "Правка с другого устройства", revision: 2 } };
+  await page.reload();
+  await openNotes();
+  await list.getByRole("button", { name: /Офлайн конспект.*Нужна сверка/ }).tap();
+  await editor.getByText("Правка с другого устройства", { exact: true }).waitFor();
+  assert.match(await body.inputValue(), /Локальная правка[\s\S]+Правка с другого устройства/);
+  await editor.getByRole("checkbox", { name: "Подтверждаю объединение текста и цитат" }).check();
+  await editor.getByRole("button", { name: "Сохранить" }).tap();
+  await list.getByRole("button", { name: "Офлайн конспект", exact: true }).waitFor();
+  assert.equal(edits, 2);
 });

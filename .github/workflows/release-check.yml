@@ -5,13 +5,28 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      published_windows_update:
+        description: Test official Windows ZIPs 0.3.4 → 0.3.5 and profile recovery
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      published_windows_update:
+        type: boolean
+        default: false
+
+# Коммиты одного PR делят ключ. Ручные и релизные запуски используют уникальный run_id.
+concurrency:
+  group: release-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   release-check:
+    if: github.event_name != 'workflow_dispatch' || !inputs.published_windows_update
     strategy:
       fail-fast: false
       matrix:
@@ -86,10 +101,13 @@ jobs:
         include:
           - runner: windows-2025
             arch: amd64
+            baseline-sha256: 4781cb2e57e3d623d48f16abcbe9fb2eb246bc0f00cd3dcd0d5f6eaca2767f63
           - runner: windows-2025
             arch: '386'
+            baseline-sha256: 647cc39e144e057ba1076df76efc6e5efb5651d0fb6e4a53d05652d37c63d819
           - runner: windows-11-arm
             arch: arm64
+            baseline-sha256: f1b0e7734024075fe678bb52852c8514b1070098d657780b798f779828dbea0a
     name: Windows portable ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -111,3 +129,38 @@ jobs:
           go test -v -buildvcs=false -count=1
           -run '^Test(WindowsPortableInstall|PortableUpdatePublishesBesideInstall|UpdateRecoverySnapshot|Stage|UnpackShippedPackageLayouts)'
           ./service ./internal/releaseupdate
+
+      - name: Test published signed Windows upgrade and recovery
+        if: inputs.published_windows_update
+        shell: pwsh
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+          FOLIOWAKE_BASELINE_SHA256: ${{ matrix.baseline-sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proof = Join-Path $env:RUNNER_TEMP 'foliowake-published-windows-update'
+          New-Item -ItemType Directory -Path $proof | Out-Null
+          $baseline = "foliowake-0.3.4-windows-$env:GOARCH.zip"
+          $archive = Join-Path $proof $baseline
+          Invoke-WebRequest "https://github.com/mak-alex/foliowake/releases/download/v0.3.4/$baseline" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $env:FOLIOWAKE_BASELINE_SHA256) {
+            throw "SHA-256 не совпадает: $baseline"
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $proof
+
+          $cliArch = if ($env:GOARCH -eq 'arm64') { 'arm64' } else { 'amd64' }
+          $cliSHA256 = @{
+            amd64 = '8813a72c899900afaa10e3fec8fbc64b908c89dbfe837e95ed2fa500fc140627'
+            arm64 = '5282a09c7757210c6e2dfb11a56b11e14e646df9b3b6a49f155465f5f881c3b7'
+          }
+          $cli = "gh_2.105.0_windows_$cliArch.zip"
+          $archive = Join-Path $proof $cli
+          Invoke-WebRequest "https://github.com/cli/cli/releases/download/v2.105.0/$cli" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $cliSHA256[$cliArch]) {
+            throw "SHA-256 не совпадает: $cli"
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $proof 'github-cli')
+          $env:PATH = (Join-Path $proof 'github-cli/bin') + ';' + $env:PATH
+          $env:FOLIOWAKE_PUBLISHED_WINDOWS_BASELINE = $proof
+          go test -v -buildvcs=false -count=1 -timeout 5m -run '^TestWindowsPublishedPortableUpdate$' ./service

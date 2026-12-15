@@ -256,11 +256,12 @@ func TestOverlayINPXPreservesBookAndReaderState(t *testing.T) {
 
 func TestOverlayINPXValidatesWholeIndexAndSkipsConflictingRows(t *testing.T) {
 	ctx := t.Context()
-	app, err := New(ctx, Options{DataDir: t.TempDir()})
+	dataDir := t.TempDir()
+	app, err := New(ctx, Options{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer app.Close()
+	defer func() { _ = app.Close() }()
 	root := t.TempDir()
 	books := make(map[string]string)
 	var rows strings.Builder
@@ -314,12 +315,47 @@ func TestOverlayINPXValidatesWholeIndexAndSkipsConflictingRows(t *testing.T) {
 	if got, err := app.OverlayINPX(ctx, def.ID, index, "", true); err != nil || got != want || get("2") != "2" {
 		t.Fatalf("предпросмотр: %+v %v", got, err)
 	}
-	want.DryRun = false
-	if got, err := app.OverlayINPX(ctx, def.ID, index, "", false); err != nil || got != want {
-		t.Fatalf("применение: %+v %v", got, err)
+	profile := catalog.WithProfile(ctx, "reader")
+	sourceKey := "zip:volume.zip\x00130.fb2"
+	bookID := catalog.ID(def.ID, sourceKey)
+	if _, err := app.Catalog.PatchState(profile, bookID, catalog.StatePatch{Position: &book.Position{Fraction: .42}}); err != nil {
+		t.Fatal(err)
 	}
-	if got := get("1"); got != "1" || get("2") != "Книга 2" {
-		t.Fatalf("неправильно применены повторные строки: %q", got)
+	partial, err := app.overlayINPX(ctx, def.ID, index, "", false, func(processed, total int) error {
+		if total != 0 && processed >= 128 {
+			return context.Canceled
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || partial.Changed != 128 || get("2") != "Книга 2" || get("130") != "130" {
+		t.Fatalf("отмена после сохранения первой порции: %+v %v", partial, err)
+	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(ctx, Options{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = restarted
+	if get("2") != "Книга 2" || get("130") != "130" {
+		t.Fatal("после перезапуска потеряна граница сохранённой порции")
+	}
+	want.DryRun, want.Changed = false, 1
+	if got, err := app.OverlayINPX(ctx, def.ID, index, "", false); err != nil || got != want {
+		t.Fatalf("повторное применение: %+v %v", got, err)
+	}
+	want.Changed = 0
+	if got, err := app.OverlayINPX(ctx, def.ID, index, "", false); err != nil || got != want {
+		t.Fatalf("повторное применение изменило каталог: %+v %v", got, err)
+	}
+	if get("1") != "1" || get("2") != "Книга 2" {
+		t.Fatal("неправильно применены повторные строки")
+	}
+	page, err := app.Catalog.Search(profile, catalog.Query{SourceID: def.ID, Q: "Книга 130"})
+	if err != nil || page.Total != 1 || page.Items[0].ID != bookID || page.Items[0].SourceID != def.ID ||
+		page.Items[0].Location.Member != "130.fb2" || page.Items[0].State.Position.Fraction != .42 {
+		t.Fatalf("после восстановления изменились ключ книги или позиция: %+v %v", page, err)
 	}
 }
 

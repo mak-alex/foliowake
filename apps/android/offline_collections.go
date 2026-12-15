@@ -159,6 +159,19 @@ func (s *readerSession) deviceShelves(w http.ResponseWriter, r *http.Request) bo
 		return true
 	}
 	item, exists := l.shelf(id)
+	if r.Method == http.MethodDelete && r.Pattern == "DELETE /api/v1/collections/{id}" {
+		for _, note := range l.study.Notes {
+			if note.Base.CollectionID == id && note.Mutation != nil {
+				offlineError(w, 409, "study_note_conflict", "Сначала синхронизируйте конспекты этой полки")
+				return true
+			}
+		}
+		// Повтор офлайн-удаления не должен обойти проверку конспектов на сервере.
+		if exists && item.Deleted {
+			offlineJSON(w, 200, map[string]bool{"ok": true})
+			return true
+		}
+	}
 	if id != "" && (!exists || item.Deleted) {
 		if s.online.Load() {
 			return false

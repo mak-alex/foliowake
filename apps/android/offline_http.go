@@ -83,6 +83,14 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	for _, item := range l.study.Notes {
+		if item.Mutation != nil {
+			pending++
+		}
+		if item.Conflict != "" {
+			conflicts++
+		}
+	}
 	mode := ""
 	if imports["pending"] > 0 && s.offlineAuthFailed.Load() {
 		imports["auth"] = 1
@@ -98,7 +106,7 @@ func (s *readerSession) localStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	slices.Sort(pendingBookStates)
-	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
+	offlineJSON(w, 200, map[string]any{"auth_mode": mode, "device_invites": s.canInviteDevice(), "device_admin": mode == "token" && s.pair.pin != "", "online": s.online.Load(), "connected": s.pair.origin != nil, "server_found": s.pair.origin == nil && s.serverFound.Load(), "update_source": s.updateSource() != nil, "github_updates": s.githubUpdates != nil, "downloaded": downloaded, "pending": pending, "pending_book_states": pendingBookStates, "conflicts": conflicts, "opds_available": opdsAvailable, "audiobook_downloads": true, "study_notes": l.study.Enabled && l.studyErr == nil, "imports": imports, "import_progress": importProgress, "offline_writes": s.offlineWrites.Load(), "nearby_transfer": nearby, "shelf_revision": l.shelfVersion})
 }
 
 func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bool {
@@ -153,7 +161,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			s.listLocal(w, r, true)
 			return true
 		}
-	case "/api/v1/annotations":
+	case "/api/v1/annotations", "/api/v1/annotations/export":
 		if r.Method == http.MethodGet && r.URL.Query().Get("notes_scope") == "device" {
 			s.listLocalNotes(w, r, "")
 			return true
@@ -625,7 +633,7 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	}
 	result := map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
 		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
-		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText}
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText, "pdf_ink": doc.Format == "pdf"}
 	if doc.Audio != nil {
 		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
 	}
@@ -732,7 +740,7 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&pos) == nil {
 			location, err := reader.LocateAnnotation(r.Context(), opened.Document, pos)
 			if err == nil {
-				if opened.Document.Format == "pdf" && !pos.HasPageRegion() && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
+				if opened.Document.Format == "pdf" && !pos.HasPDFGeometry() && s.online.Load() && validRawContentID(pos.ContentID) && pos.ContentID == opened.Document.ContentID {
 					needsOCR := location.Status == "unresolved"
 					if location.Status == "exact" && strings.TrimSpace(pos.Quote) != "" && len(opened.Document.Chapters[pos.Chapter].Blocks) == 0 {
 						// Пустая глава принимает нулевое смещение, не подтверждая цитату на странице.

@@ -277,11 +277,15 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if _, ok := c.files["META-INF/encryption.xml"]; ok {
 		warn("EPUB содержит сведения о шифровании ресурсов; недоступные ресурсы будут обозначены отдельно.")
 	}
+	var defaultPage book.FixedPage
 	if info := c.root.Child("metadata"); info != nil {
 		for _, m := range info.Children("meta") {
 			if m.Attribute("property") == "rendition:layout" && m.Text() == "pre-paginated" {
 				d.Capabilities.FixedLayout = true
-				warn("EPUB содержит фиксированную вёрстку; авторские CSS и шрифты в безопасном базовом представлении не исполняются.")
+				warn("Страницы со сложной вёрсткой EPUB открываются в безопасном текстовом режиме.")
+			}
+			if m.Attribute("property") == "rendition:spread" && m.Attribute("refines") == "" {
+				defaultPage.Spread = renditionSpread(m.Text())
 			}
 		}
 	}
@@ -289,7 +293,11 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if spine == nil {
 		return nil, fmt.Errorf("%w: EPUB spine отсутствует", format.ErrMalformed)
 	}
+	if direction := spine.Attribute("page-progression-direction"); direction == "ltr" || direction == "rtl" {
+		defaultPage.Direction = direction
+	}
 	var sequence []item
+	var fixedPages map[int]book.FixedPage
 	chapterByFile := make(map[string]int)
 	appendItem := func(entry item) error {
 		if _, ok := chapterByFile[entry.filename]; ok {
@@ -307,8 +315,17 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 		if !ok {
 			return nil, fmt.Errorf("%w: spine ссылается на отсутствующий item", format.ErrMalformed)
 		}
+		index := len(sequence)
 		if e := appendItem(entry); e != nil {
 			return nil, e
+		}
+		properties := ref.Attribute("properties")
+		if len(sequence) > index && (d.Capabilities.FixedLayout || hasProperty(properties, "rendition:layout-pre-paginated")) &&
+			!hasProperty(properties, "rendition:layout-reflowable") {
+			if fixedPages == nil {
+				fixedPages = make(map[int]book.FixedPage)
+			}
+			fixedPages[index] = spinePage(defaultPage, ref)
 		}
 	}
 	if len(sequence) == 0 {
@@ -343,6 +360,15 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 	if cover := c.cover(); cover.id != "" {
 		d.Metadata.CoverID = readImage(cover.filename)
 	}
+	var stylesheets map[string]bool
+	if len(fixedPages) > 0 {
+		stylesheets = make(map[string]bool)
+		for _, entry := range c.order {
+			if entry.mime == "text/css" {
+				stylesheets[entry.filename] = true
+			}
+		}
+	}
 	for ci, entry := range sequence {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -368,6 +394,33 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 			return nil, fmt.Errorf("%w: EPUB spine media-type %q", format.ErrUnsupported, entry.mime)
 		}
 		policy := content.HTMLPolicy{Prefix: fmt.Sprintf("c%d", ci), SVGImage: true}
+		var fixedPage *book.FixedPage
+		if page, ok := fixedPages[ci]; ok && (entry.mime == "application/xhtml+xml" || entry.mime == "text/html" || entry.mime == "") {
+			page.Width, page.Height = xhtmlViewport(ctx, raw)
+			if page.Width > 0 && page.Height > 0 {
+				fixedPage = &page
+				if page.Width <= 8192 && page.Height <= 8192 && page.Width*page.Height <= 24<<20 {
+					policy.Fixed = &content.FixedHTML{}
+					if entry.mime == "application/xhtml+xml" {
+						policy.Stylesheet = func(ref string, limit int64) (string, bool) {
+							if strings.ContainsAny(ref, "?#") || strings.TrimSpace(ref) == "" {
+								return "", false
+							}
+							filename, _, ok := resolve(entry.filename, ref)
+							if !ok || !stylesheets[filename] {
+								return "", false
+							}
+							limit = min(limit, h.options.MaxResourceBytes)
+							raw, err := c.read(filename, limit)
+							if err != nil || int64(len(raw)) > limit {
+								return "", false
+							}
+							return string(raw), true
+						}
+					}
+				}
+			}
+		}
 		policy.Image = func(ref string) string {
 			filename, _, ok := resolve(entry.filename, ref)
 			if !ok {
@@ -408,8 +461,12 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 				break
 			}
 		}
-		d.Chapters = append(d.Chapters, book.Chapter{ID: fmt.Sprintf("c%d", ci), Title: title, HTML: safe, Blocks: blocks})
+		if policy.Fixed != nil {
+			fixedPage.InlineLayout, fixedPage.BodyStyle = policy.Fixed.Supported, policy.Fixed.BodyStyle
+		}
+		d.Chapters = append(d.Chapters, book.Chapter{ID: fmt.Sprintf("c%d", ci), Title: title, HTML: safe, Blocks: blocks, FixedPage: fixedPage})
 	}
+	pairFixedPages(d.Chapters, defaultPage.Direction)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

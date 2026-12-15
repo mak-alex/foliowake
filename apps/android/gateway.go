@@ -60,6 +60,8 @@ type readerSession struct {
 	apkProgress        atomic.Pointer[androidUpdateProgress]
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
+	pdfInk             atomic.Bool
+	reviewCardsRemote  atomic.Bool
 	offlineAuthFailed  atomic.Bool
 	comicAliasCursor   string
 	nextAliasRefresh   time.Time
@@ -73,6 +75,7 @@ type readerSession struct {
 	preparation        *nativePreparation
 	nearbyTransfer     atomic.Bool
 	nearbyJobs         nearbyJobState
+	studyNotesRemote   atomic.Bool
 }
 
 func newReaderSession(parent context.Context, pair pairing, client *http.Client) *readerSession {
@@ -161,14 +164,23 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 			Version       string                            `json:"version"`
 			Ready         bool                              `json:"ready"`
 			OfflineWrites bool                              `json:"offline_writes"`
+			PDFInk        bool                              `json:"pdf_ink"`
+			ReviewCards   bool                              `json:"review_cards"`
 			ComicAliases  map[string][]string               `json:"comic_aliases"`
 			ComicDetails  map[string]book.ComicIssueDetails `json:"comic_issue_details"`
+			StudyNoteSync bool                              `json:"study_note_sync"`
 		}
 		if json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(&health) == nil && health.Ready && health.Version != "" {
+			s.studyNotesRemote.Store(health.StudyNoteSync && health.OfflineWrites)
+			if s.local != nil && s.studyNotesRemote.Load() {
+				s.enableOfflineStudyNotes()
+			}
 			if len(comicIDs) > 0 && health.ComicAliases != nil {
 				s.local.refreshComicAliases(comicIDs, health.ComicAliases)
 			}
 			s.offlineWrites.Store(health.OfflineWrites)
+			s.pdfInk.Store(health.PDFInk)
+			s.reviewCardsRemote.Store(health.ReviewCards)
 			return health.ComicDetails, nil
 		}
 	}
@@ -223,6 +235,9 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if s.local != nil && s.deviceStudyNotes(w, r) {
+		return nil
+	}
 	if s.local != nil {
 		switch r.Pattern {
 		case "GET /api/v1/narration/voices":
@@ -249,6 +264,10 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		scope = "search_scope"
 	case "GET /api/v1/annotations":
 		scope = "notes_scope"
+	case "GET /api/v1/annotations/export":
+		if r.URL.Query().Get("format") == "tsv" {
+			scope = "notes_scope"
+		}
 	}
 	serverOnly := scope != "" && r.URL.Query().Get(scope) == "server"
 	if serverOnly {
@@ -257,6 +276,10 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 			return nil
 		}
 		values := r.URL.Query()
+		if scope == "notes_scope" && (values.Get("cards") == "true" || values.Get("format") == "tsv") && !s.reviewCardsRemote.Load() {
+			offlineError(w, http.StatusConflict, "review_cards_unavailable", "Сервер не поддерживает карточки для повторения")
+			return nil
+		}
 		values.Del(scope)
 		query = values.Encode()
 	}

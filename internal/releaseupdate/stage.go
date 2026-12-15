@@ -39,7 +39,7 @@ func StageVerifiedWithProgress(ctx context.Context, release Result, directory st
 func StageVerifiedArchive(ctx context.Context, release Result, directory, archivePath string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	verify, err := provenanceVerifier(ctx, release.Version)
+	verify, err := provenanceVerifier(ctx, release)
 	if err != nil {
 		return "", err
 	}

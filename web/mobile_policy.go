@@ -34,6 +34,9 @@ var mobilePatterns = [...]string{
 	"GET /api/v1/collections/members",
 	"DELETE /api/v1/collections/{id}", "POST /api/v1/collections/{id}/books",
 	"DELETE /api/v1/collections/{id}/books/{book_id}",
+	"GET /api/v1/collections/{id}/study-notes", "POST /api/v1/collections/{id}/study-notes",
+	"GET /api/v1/collections/{id}/study-notes/{note_id}", "PATCH /api/v1/collections/{id}/study-notes/{note_id}",
+	"GET /api/v1/collections/{id}/study-notes/{note_id}/markdown",
 }
 
 // MobileAPIPatterns возвращает копию списка маршрутов мобильного интерфейса.

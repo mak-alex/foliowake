@@ -1801,6 +1801,7 @@ img.cover-arrived {
 }
 .annotation footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 7px;
@@ -2409,6 +2410,32 @@ button.toc-item:hover {
   display: block;
   background: transparent;
 }
+.fixed-reader-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.fixed-reader-strip {
+  display: flex;
+  width: max-content;
+  margin-inline: auto;
+}
+/* Сторона через пустой слот действует и для одиночной страницы в режиме разворотов. */
+.fixed-reader-strip[data-single-slot="right"]::before,
+.fixed-reader-strip[data-single-slot="left"]::after {
+  content: "";
+  flex: 0 0 var(--fixed-blank-width);
+}
+.fixed-reader-sheet {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+.fixed-reader-sheet .book-frame {
+  position: absolute;
+  inset: 0;
+  transform-origin: top left;
+}
 .reader-aside {
   width: 280px;
   min-width: 240px;
@@ -2649,7 +2676,7 @@ button.toc-item:hover {
   pointer-events: none;
   font-size: 0;
 }
-.pdf-region-layer {
+.pdf-region-layer, .pdf-ink-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -2657,6 +2684,32 @@ button.toc-item:hover {
 .pdf-scroll-stack .pdf-region-layer {
   inset: 0 0 auto;
   aspect-ratio: var(--pdf-aspect, 210 / 297);
+}
+.pdf-ink-layer {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: #151515;
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px #fff);
+}
+.pdf-scroll-stack .pdf-ink-layer {
+  inset: 0 0 auto;
+  height: auto;
+  aspect-ratio: var(--pdf-aspect, 210 / 297);
+}
+.pdf-ink-hit {
+  stroke: transparent;
+  stroke-width: 16px;
+}
+.pdf-ink-layer.erasing .pdf-ink-hit {
+  pointer-events: stroke;
+}
+.pdf-ink-tools {
+  flex-wrap: wrap;
 }
 .pdf-region-layer.selecting {
   pointer-events: auto;

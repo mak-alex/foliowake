@@ -172,6 +172,7 @@ const lanUnavailableActions = new Set([
   "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
   "favorite", "highlight", "import-audiobook-folder", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
+  "edit-review-card", "review-queue", "review-reveal", "review-grade", "review-source", "export-review-cards",
 ]);
 const actionAvailable = (name) => !S.lanReader || !lanUnavailableActions.has(name);
 const lanPositionKey = (id) => "libreshelf.lanPosition." + id;
@@ -3370,7 +3371,9 @@ async function showAndroidConflicts() {
     const location = position?.page ? tr("Страница ", "Page ") + position.page : position ? Math.round(100 * (position.fraction || 0)) + "%" : "—";
     return [location, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
   };
-  showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
+  showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${item.kind === "study_note"
+    ? btn("study-note-edit", tr("Сверить конспект", "Review study note"), "notes", "outline", `data-id="${esc(item.collection_id)}" data-note="${esc(item.id)}"`)
+    : ["local", "server"].map((side, i) => `<div><small>${esc(caption[i])}</small><p>${esc(value(item, side))}</p>${btn("android-keep-change", i === 0 ? tr("Оставить вариант устройства", "Keep device version") : tr("Оставить вариант сервера", "Keep server version"), "check", "small outline", `data-id="${esc(item.id)}" data-keep="${side}"`)}</div>`).join("")}</article>`).join("")}</div>`);
 }
 function importStage(progress) {
   return progress?.total > 0 && progress.bytes >= progress.total
@@ -4777,11 +4780,13 @@ function collectionsHTML() {
 
 const studyNotesPath = (shelf, note = "") => "/collections/" + encodeURIComponent(shelf) +
   "/study-notes" + (note ? "/" + encodeURIComponent(note) : "");
+const studyNotesAccount = () => androidClient ? androidSearchAccount() : discoveryAccount();
+const studyNotesAvailable = () => !S.lanReader && (!androidClient || S.android?.study_notes);
 
 async function showStudyNotes(shelf) {
   const collection = S.collections.find((c) => c.id === shelf && !c.query);
-  if (androidClient || S.lanReader || !collection) return;
-  const profile = discoveryAccount();
+  if (!studyNotesAvailable() || !collection) return;
+  const profile = studyNotesAccount();
   const attrs = `data-id="${esc(shelf)}"`;
   const load = async (term, form) => {
     const path = studyNotesPath(shelf) + "?" + new URLSearchParams({ q: term });
@@ -4793,10 +4798,14 @@ async function showStudyNotes(shelf) {
       if (signal.aborted) return;
       throw error;
     }
-    if (signal.aborted || !form.isConnected || profile !== discoveryAccount()) return;
-    form.querySelector("#study-note-results").innerHTML = result.items.length
-      ? result.items.map((item) => btn("study-note-edit", item.title, "notes", "outline", attrs + ` data-note="${esc(item.id)}"`)).join("")
-      : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found"))}</p>`;
+    if (signal.aborted || !form.isConnected || profile !== studyNotesAccount()) return;
+    form.querySelector("#study-note-results").innerHTML =
+      (result.cached ? `<p class="muted">${esc(tr("Показаны конспекты, открытые или созданные на этом устройстве.", "Showing study notes opened or created on this device."))}</p>` : "") +
+      (result.items.length ? result.items.map((item) => {
+        const status = item.sync_conflict ? tr("Нужна сверка", "Review conflict")
+          : item.sync_pending ? tr("Ждёт отправки", "Waiting to sync") : "";
+        return btn("study-note-edit", [item.title, status].filter(Boolean).join(" · "), "notes", "outline", attrs + ` data-note="${esc(item.id)}"`);
+      }).join("") : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found"))}</p>`);
   };
   showModal(tr("Учебные конспекты", "Study notes"), collection.name,
     `<div class="stack">${field(tr("Поиск по заголовку и тексту", "Search title and text"), input("q", "", "search"))}
@@ -4809,28 +4818,53 @@ async function showStudyNotes(shelf) {
 }
 
 async function showStudyNoteEditor(shelf, noteID, origin) {
-  const profile = discoveryAccount();
+  if (!studyNotesAvailable()) return;
+  const profile = studyNotesAccount();
   const path = studyNotesPath(shelf, noteID);
   const note = noteID ? await api(path, { reauthenticate: false }) : {};
-  if (profile !== discoveryAccount() || origin && !origin.isConnected) return;
+  if (profile !== studyNotesAccount() || origin && !origin.isConnected) return;
   const attrs = `data-id="${esc(shelf)}" data-note="${esc(noteID || "")}"`;
-  const citations = (note.citations || []).map((c) => `<blockquote class="description">${esc(c.quote)}
+  const citations = (items) => (items || []).map((c) => `<blockquote class="description">${esc(c.quote)}
     <footer>${esc([c.author, c.book_title].filter(Boolean).join(" · "))}
       ${btn("study-note-source", tr("Открыть источник", "Open source"), "right", "small ghost", `data-id="${esc(c.annotation_id)}"`)}</footer></blockquote>`).join("");
+  const remote = note.server_note;
+  const changedQuote = note.sync_conflict === "study_quote_conflict";
+  const canResolve = note.sync_conflict && (remote || changedQuote && !note.revision);
+  const readonly = note.sync_conflict && !canResolve;
+  const reviewedBody = remote && remote.body !== note.body ? [note.body, remote.body].filter(Boolean).join("\n\n") : note.body || "";
+  const notice = remote ? `<section class="panel stack"><h3>${esc(tr("Версия на сервере", "Server version"))}</h3>
+    <strong>${esc(remote.title)}</strong><p style="white-space:pre-wrap">${esc(remote.body)}</p>${citations(remote.citations)}</section>`
+    : note.sync_conflict && !canResolve ? `<p role="status">${esc(tr("Серверная версия недоступна. Черновик сохранён и доступен для экспорта.", "The server version is unavailable. Your draft is saved and can be exported."))}</p>`
+    : note.sync_pending && !canResolve ? `<p role="status">${esc(tr("Черновик сохранён на устройстве и ждёт отправки.", "Your draft is saved on this device and waiting to sync."))}</p>` : "";
+  const resolution = canResolve ? `<label class="check"><input type="checkbox" name="resolve" value="${changedQuote ? "quote_as_text" : "merge"}" required>
+    <span>${esc(changedQuote ? tr("Сохранить исходную офлайн-цитату в тексте", "Keep the original offline quote as text")
+      : tr("Подтверждаю объединение текста и цитат", "I confirm the merge of text and quotes"))}</span></label>` : "";
+  const citationHint = androidClient
+    ? tr("Ссылка на сохранённую на устройстве цитату из «Заметок».", "A link to a quote saved on this device in Notes.")
+    : tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes.");
   showModal(noteID ? tr("Изменить конспект", "Edit study note") : tr("Новый конспект", "New study note"), "",
-    `<div class="stack">${field(tr("Заголовок", "Title"), input("title", note.title || "", "text", "required maxlength=512"))}
-      ${field(tr("Текст", "Text"), `<textarea name="body" rows="8" maxlength="131072">${esc(note.body || "")}</textarea>`)}
-      ${field(tr("Ссылка на цитату", "Link to quote"), input("citation", ""), tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes."))}
-      ${citations}
+    `<div class="stack">${notice}
+      ${note.sync_conflict ? `<h3>${esc(tr("Черновик на устройстве", "Draft on this device"))}</h3>` : ""}
+      ${field(tr("Заголовок", "Title"), input("title", note.title || "", "text", `required maxlength=512 ${readonly ? "readonly" : ""}`))}
+      ${field(tr("Текст", "Text"), `<textarea name="body" rows="8" maxlength="131072" ${readonly ? "readonly" : ""}>${esc(reviewedBody)}</textarea>`)}
+      ${note.sync_pending ? "" : field(tr("Ссылка на цитату", "Link to quote"), input("citation", ""), citationHint)}
+      ${citations(note.citations)}${resolution}
       ${noteID ? btn("study-note-markdown", tr("Экспорт Markdown", "Export Markdown"), "download", "outline", attrs) : ""}</div>`,
-    async (form, element) => {
-      if (profile !== discoveryAccount()) return;
+    readonly ? null : async (form, element) => {
+      if (profile !== studyNotesAccount()) return;
       const link = String(form.get("citation") || "").trim();
       const citationID = link ? annotationLinkID(link) : "";
       if (link && !citationID) throw new Error(tr("Вставьте ссылку на цитату из этой библиотеки", "Paste a quote link from this library"));
+      const body = { title: form.get("title"), body: form.get("body"), citation_id: citationID, revision: remote?.revision || note.revision || 0 };
+      if (note.draft_version) body.draft_version = note.draft_version;
+      if (canResolve) body.resolve = form.get("resolve");
       await api(path, { method: noteID ? "PATCH" : "POST", reauthenticate: false,
-        body: { title: form.get("title"), body: form.get("body"), citation_id: citationID, revision: note.revision || 0 } });
-      if (element.isConnected && profile === discoveryAccount()) await showStudyNotes(shelf);
+        body });
+      if (androidClient && profile === studyNotesAccount()) {
+        toast(tr("Черновик сохранён на устройстве", "Draft saved on this device"));
+        fire(refreshAndroidStatus());
+      }
+      if (element.isConnected && profile === studyNotesAccount()) await showStudyNotes(shelf);
     }, undefined, { wide: true });
   const form = layer.querySelector("form");
   form.studyNote = { profile, note };
@@ -4963,18 +4997,7 @@ async function loadAndroidNotes(source) {
   const serverSignal = loadServer && abort("annotations-server");
   const stale = (signal) => signal.aborted || androidNotes !== state || key !== notesKey() || S.view !== "notes";
   const paint = () => {
-    const device = new Map();
-    for (const item of state.device?.items || []) {
-      if (!device.has(item.id)) device.set(item.id, item);
-    }
-    const pending = new Set(state.device?.pending_ids);
-    state.visibleServer = state.server.filter((item) => {
-      if (pending.has(item.id)) return false;
-      const local = device.get(item.id);
-      return !local || item.updated_at > local.updated_at;
-    });
-    for (const item of state.visibleServer) device.delete(item.id);
-    state.visibleDevice = [...device.values()];
+    mergeAndroidNotes(state);
     S.annotations = [...state.visibleDevice, ...state.visibleServer];
     if (S.view === "notes") render();
   };
@@ -5016,6 +5039,148 @@ async function loadAndroidNotes(source) {
       state.loadingServer = false;
       paint();
     }
+  }
+}
+
+function mergeAndroidNotes(state) {
+  const device = new Map();
+  for (const item of state.device?.items || []) {
+    if (!device.has(item.id)) device.set(item.id, item);
+  }
+  const pending = new Set(state.device?.pending_ids);
+  state.visibleServer = state.server.filter((item) => {
+    if (pending.has(item.id)) return false;
+    const local = device.get(item.id);
+    return !local || item.updated_at > local.updated_at;
+  });
+  for (const item of state.visibleServer) device.delete(item.id);
+  state.visibleDevice = [...device.values()];
+}
+
+const reviewAccount = () => androidClient ? androidSearchAccount() : discoveryAccount();
+
+async function editReviewCard(id) {
+  const item = S.annotations.find((a) => a.id === id);
+  if (!item || S.view !== "notes") return;
+  const profile = reviewAccount();
+  const review = item.review || { question: "", answer: item.text || item.position?.quote || "", due_at: 0, step: 0 };
+  showModal(tr("Карточка для повторения", "Review card"), item.book_title || "",
+    `<div class="stack">${field(tr("Вопрос", "Question"), `<textarea name="question" rows="3" maxlength="8192" required>${esc(review.question)}</textarea>`)}${field(tr("Ответ", "Answer"), `<textarea name="answer" rows="5" maxlength="32768" required>${esc(review.answer)}</textarea>`)}</div>`,
+    async (form) => {
+      if (profile !== reviewAccount()) return;
+      await saveReviewCard(item, { ...review, question: String(form.get("question")), answer: String(form.get("answer")) });
+      if (profile === reviewAccount() && S.view === "notes") await loadAnnotations();
+    }, undefined, { className: "review-card-editor" });
+}
+
+function saveReviewCard(item, review) {
+  return api("/annotations/" + encodeURIComponent(item.id), {
+    method: "PATCH", body: { review, updated_at_base: item.updated_at }, reauthenticate: false,
+  });
+}
+
+let reviewQueue;
+async function showReviewQueue() {
+  if (layer.firstChild) closeModal();
+  const state = reviewQueue = {
+    cards: [], reviewed: new Set(), profile: reviewAccount(), filters: annotationFilters(), revealed: false, loading: true,
+  };
+  const signal = abort("review-queue");
+  const due = (items) => items.filter((item) => item.review && item.review.due_at <= Date.now() && !state.reviewed.has(item.id))
+    .sort((a, b) => a.review.due_at - b.review.due_at || a.id.localeCompare(b.id));
+  const load = (scope = "") => {
+    const query = new URLSearchParams(state.filters);
+    query.set("cards", "true");
+    if (scope) query.set("notes_scope", scope);
+    return api("/annotations?" + query, { signal, reauthenticate: false });
+  };
+  showModal(tr("Повторение карточек", "Review cards"), "",
+    '<div class="stack" id="review-queue"></div>', null, undefined, {
+      cancelText: tr("Закрыть", "Close"), onCancel: () => {
+        if (reviewQueue === state) {
+          reviewQueue = null;
+          controllers.get("review-queue")?.abort();
+        }
+      },
+    });
+  paintReviewQueue(state);
+  try {
+    if (androidClient) {
+      const notes = { device: await load("device"), server: [] };
+      mergeAndroidNotes(notes);
+      state.cards = due(notes.visibleDevice);
+      state.loading = false;
+      if (serverVisible() && !signal.aborted && state.profile === reviewAccount()) {
+        state.loadingServer = true;
+        paintReviewQueue(state);
+        try {
+          const result = await load("server");
+          if (!serverVisible()) return;
+          notes.server = result.items || [];
+          mergeAndroidNotes(notes);
+          const current = (state.revealed || state.busy) && state.cards[0];
+          state.cards = due([...notes.visibleDevice, ...notes.visibleServer]);
+          if (current) state.cards = [current, ...state.cards.filter((item) => item.id !== current.id)];
+        } catch {
+          state.message = tr("Карточки сервера недоступны", "Server cards are unavailable");
+        }
+      }
+    } else {
+      const result = await load();
+      state.cards = due(result.items || []);
+    }
+  } catch (error) {
+    state.message = error.message;
+  } finally {
+    state.loading = state.loadingServer = false;
+    if (!signal.aborted) paintReviewQueue(state);
+  }
+}
+
+function paintReviewQueue(state, focus = false) {
+  const output = document.getElementById("review-queue");
+  if (!output || reviewQueue !== state || state.profile !== reviewAccount()) return;
+  const item = state.cards[0];
+  const focused = output.contains(document.activeElement) && document.activeElement.dataset;
+  const exportButton = (scope, label) => btn("export-review-cards", label, "download", "small outline", `data-scope="${scope}"`);
+  const exportActions = androidClient
+    ? exportButton("device", tr("Anki TSV с устройства", "Device Anki TSV")) + (serverVisible() && !state.loadingServer && !state.message ? exportButton("server", tr("Anki TSV с сервера", "Server Anki TSV")) : "")
+    : exportButton("", tr("Экспорт Anki TSV", "Export Anki TSV"));
+  const textStyle = 'style="white-space:pre-wrap;overflow-wrap:anywhere"';
+  output.setAttribute("aria-busy", String(Boolean(state.loading || state.busy)));
+  output.innerHTML = `${state.message ? `<p role="status">${esc(state.message)}</p>` : ""}
+    ${(state.loading || state.loadingServer) && !item ? `<p role="status">${esc(tr("Загружаем карточки…", "Loading cards…"))}</p>` : item ? `
+      <p class="muted">${esc(tr("К повторению", "Due"))} · ${n(state.cards.length)}</p>
+      <h3 ${textStyle}>${esc(item.review.question)}</h3>
+      ${item.tags?.length ? `<p class="muted">${esc(item.tags.join(", "))}</p>` : ""}
+      ${state.revealed ? `<p ${textStyle}>${esc(item.review.answer)}</p><div class="row wrap">
+        ${btn("review-grade", tr("Повторить позже", "Review later"), "", "outline", state.busy ? "disabled" : "")}
+        ${btn("review-grade", tr("Запомнил", "Remembered"), "", "primary", state.busy ? 'data-remembered="true" disabled' : 'data-remembered="true"')}</div>`
+        : btn("review-reveal", tr("Показать ответ", "Show answer"), "", "primary")}
+      ${btn("review-source", tr("Открыть источник", "Open source"), "right", "small ghost")}
+    ` : !state.message ? `<p role="status">${esc(tr("Карточек к повторению пока нет", "No cards due yet"))}</p>` : ""}
+    ${!state.loading && !state.busy ? `<div class="row wrap">${exportActions}</div>` : ""}`;
+  if (focus) (output.querySelector("[data-action='review-grade'], [data-action='review-reveal'], [data-action='export-review-cards']") || layer.querySelector("button"))?.focus();
+  else if (focused?.action) Array.from(output.querySelectorAll("button")).find(({ dataset }) =>
+    dataset.action === focused.action && dataset.remembered === focused.remembered && dataset.scope === focused.scope)?.focus();
+}
+
+async function gradeReviewCard(remembered) {
+  const state = reviewQueue, item = state?.cards[0];
+  if (!item || state.profile !== reviewAccount() || !state.revealed || state.busy) return;
+  const step = remembered ? Math.min(item.review.step + 1, 5) : 0;
+  const delay = remembered ? [1, 3, 7, 14, 30][step - 1] * 86400000 : 600000;
+  state.busy = true;
+  paintReviewQueue(state);
+  try {
+    await saveReviewCard(item, { ...item.review, step, due_at: Date.now() + delay });
+    state.reviewed.add(item.id);
+    state.cards = state.cards.filter((card) => card.id !== item.id);
+    state.revealed = false;
+    if (state.profile === reviewAccount() && S.view === "notes") fire(loadAnnotations());
+  } finally {
+    state.busy = false;
+    paintReviewQueue(state, true);
   }
 }
 
@@ -5144,7 +5309,7 @@ function takeAnnotationLink() {
 }
 
 function annotationHTML(a, compact = false) {
-  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
+  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${S.view === "notes" ? btn("edit-review-card", a.review ? tr("Изменить карточку", "Edit card") : tr("Сделать карточку", "Make card"), "", "small ghost", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
 function androidNotesHTML() {
   const state = androidNotes?.key === notesKey() ? androidNotes : null;
@@ -5164,7 +5329,7 @@ function androidNotesHTML() {
       state?.serverError && "reload-server-notes") : ""}</div>`;
 }
 function notesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("review-queue", tr("Повторить карточки", "Review cards"), "", "primary") + btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
 }
 function statsHTML() {
   const entries = [
@@ -6131,8 +6296,10 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       pending = null;
     const unresolved = location?.status === "unresolved";
     const pos = annotationPosition((!unresolved && location?.position) || pending || session.position || {});
-    const region = !unresolved && annotation ? pos.region : null;
+    const geometry = !unresolved && (pos.region || pos.ink);
+    const region = geometry ? pos.region : null;
     delete pos.region;
+    delete pos.ink;
     pos.content_id = session.content_id || session.position?.content_id || "";
     const fixed =
       hasCapability(session, "fixed_layout") || book.format === "pdf";
@@ -6149,7 +6316,7 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       session,
       opening: false,
       position: pos,
-      annotationReview: unresolved && annotation?.id && !linkedAnnotation && !annotation.position?.region ? annotation : null,
+      annotationReview: unresolved && annotation?.id && !linkedAnnotation && !annotation.position?.region && !annotation.position?.ink ? annotation : null,
       confirmedPosition,
       lastSaved,
       chapter: clamp(
@@ -6163,8 +6330,8 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
       pdfTarget: annotation && !unresolved && (pos.quote || (region && canRenderPages)) ? { page: pos.page, block: pos.block, offset: pos.offset, length: runeLength(pos.quote), region, annotationID: region ? annotation.id : "", scroll: true } : null,
     });
     attached = true;
-    if (unresolved && annotation?.position?.region) unavailablePDFRegion();
-    else if (region && !canRenderPages) unavailablePDFRegion("page_rendering");
+    if (unresolved && (annotation?.position?.region || annotation?.position?.ink)) unavailablePDFMark();
+    else if (geometry && !canRenderPages) unavailablePDFMark("page_rendering");
     else if (unresolved && !annotation?.id)
       toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again."), "error");
     else if (unresolved && linkedAnnotation)
@@ -6942,6 +7109,41 @@ function readAudiobookPosition(r) {
   return changed;
 }
 
+function fixedReaderPage(r, chapter = r?.chapterData) {
+  const page = chapter?.fixed_page;
+  return r?.book.format === "epub" && r.mode === "text" && page?.inline_layout === true &&
+    [page.width, page.height].every((value) => Number.isInteger(value) && value > 0 && value <= 8192) &&
+    page.width * page.height <= 24 * 1024 * 1024 ? page : null;
+}
+
+function fixedSpreadAllowed(page) {
+  return page.spread !== "none" && page.placement !== "center" &&
+    (page.spread === "both" || page.spread === "portrait" || window.innerWidth >= window.innerHeight);
+}
+
+function fixedReaderSpread(r) {
+  const primary = fixedReaderPage(r), companion = fixedReaderPage(r, r?.spreadChapter?.data);
+  return !!(primary && r?.spreadChapter && companion && fixedSpreadAllowed(primary) && fixedSpreadAllowed(companion));
+}
+
+function nextTextChapter(r, delta) {
+  const other = fixedReaderSpread(r) ? r.spreadChapter.index : r.chapter;
+  return (delta > 0 ? Math.max(r.chapter, other) : Math.min(r.chapter, other)) + delta;
+}
+
+function readerRTL(r) {
+  return r.comicMode === "rtl" || r.mode === "text" && r.chapterData?.fixed_page?.direction === "rtl";
+}
+
+function readerFrameHTML(fixed, companion) {
+  const frame = (id, title) => '<iframe id="' + id + '" class="book-frame" sandbox="allow-same-origin allow-scripts" title="' + esc(title) + '"></iframe>';
+  const page = tr("Страница книги", "Book page");
+  const main = frame("book-frame", fixed ? page : tr("Текст книги", "Book text"));
+  if (!fixed) return main;
+  const other = companion ? '<div class="fixed-reader-sheet" hidden>' +
+    frame("book-spread-frame", tr("Соседняя страница книги", "Facing book page")) + '</div>' : "";
+  return '<div class="fixed-reader-viewport"><div class="fixed-reader-strip"><div class="fixed-reader-sheet">' + main + '</div>' + other + '</div></div>';
+}
 function readerHTML() {
   const r = S.reader;
   if (!r)
@@ -6953,6 +7155,7 @@ function readerHTML() {
   if (r.mode === "audio") return audiobookHTML(r);
   const session = r.session,
     pdf = r.mode === "pdf",
+    fixed = fixedReaderPage(r),
     text = readerTextAvailable(session),
     searchable = readerSearchAvailable(r);
   const ocr = canRequestReaderOCR(r) && r.ocr?.languages.length
@@ -6982,14 +7185,15 @@ function readerHTML() {
   const toc = ib("reader-toc", tocLabel, "sidebar", "", 'aria-controls="reader-toc"');
   const annotationsLabel = tr("Закладки и заметки", "Bookmarks & notes");
   const annotations = S.lanReader ? "" : ib("reader-aside", annotationsLabel, "notes", "", 'aria-controls="reader-aside"');
-  const zoom = pdf ? `${ib("pdf-zoom-out", tr("Уменьшить", "Zoom out"), "minus")}<span id="pdf-zoom-value">${r.zoom}%</span>${ib("pdf-zoom-in", tr("Увеличить", "Zoom in"), "plus")}` : "";
-  const mode = (classes = "") => r.comicMode ? comicModeSelect(r, classes) : hasCapability(session, "fixed_layout") ? `<div class="segmented ${classes}"><button data-action="reader-mode" data-mode="pdf" class="${pdf ? "active" : ""}" ${!hasCapability(session, "page_rendering") ? "disabled" : ""}>${icon("image")}<span>${esc(tr("Страница", "Page"))}</span></button><button data-action="reader-mode" data-mode="text" class="${!pdf ? "active" : ""}" ${!text ? "disabled" : ""}>${icon("file")}<span>${esc(tr("Текст", "Text"))}</span></button></div>` : "";
+  const zoom = pdf || fixed ? `${ib("pdf-zoom-out", tr("Уменьшить", "Zoom out"), "minus")}<span id="pdf-zoom-value">${r.zoom}%</span>${ib("pdf-zoom-in", tr("Увеличить", "Zoom in"), "plus")}` : "";
+  const mode = (classes = "") => r.comicMode ? comicModeSelect(r, classes) : hasCapability(session, "fixed_layout") && hasCapability(session, "page_rendering") ? `<div class="segmented ${classes}"><button data-action="reader-mode" data-mode="pdf" class="${pdf ? "active" : ""}" ${!hasCapability(session, "page_rendering") ? "disabled" : ""}>${icon("image")}<span>${esc(tr("Страница", "Page"))}</span></button><button data-action="reader-mode" data-mode="text" class="${!pdf ? "active" : ""}" ${!text ? "disabled" : ""}>${icon("file")}<span>${esc(tr("Текст", "Text"))}</span></button></div>` : "";
   const narration = narrationEntry(r);
   const toolsLabel = esc(tr("Инструменты чтения", "Reading tools"));
   const regionLabel = tr("Отметить область PDF", "Mark PDF area");
   const regionButton = (compact = false) => pdf && r.book.format === "pdf" && !S.lanReader
     ? (compact ? btn : ib)("pdf-region-select", regionLabel, "region", r.selectPDFRegion ? "active" : "ghost", `aria-pressed="${!!r.selectPDFRegion}"`)
     : "";
+  const inkToggle = r.session.pdf_ink ? btn("pdf-ink", tr("Рисовать пером", "Draw with pen"), "edit", r.drawPDFInk ? "active" : "ghost", `aria-pressed="${!!r.drawPDFInk}"`) : "";
   const mobileToolbar = mobile ? `<div class="reader-heading reader-toolbar reader-mobile-toolbar ${r.searchOpen ? "search-open" : ""} ${textNotice ? "has-text-notice" : ""}">
     ${back}<strong class="truncate" title="${title}">${title}</strong><div id="reader-listen-entry">${narration.play}</div>${enterFocus}
     <details class="reader-tools"><summary class="icon-btn" aria-label="${toolsLabel}" title="${toolsLabel}">${icon("more")}</summary>
@@ -6997,7 +7201,7 @@ function readerHTML() {
         ${btn("reader-toc", pdf && !session.toc?.length ? tr("Страницы", "Pages") : tocLabel, "sidebar", "ghost", 'aria-controls="reader-toc"')}
         ${searchable ? btn("reader-search-toggle", searchToggleLabel, "search", "ghost", searchToggleAttrs) : ""}
         ${ocr}
-        ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}${regionButton(true)}` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
+        ${pdf ? `<div class="reader-mobile-zoom">${zoom}</div>${btn("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "ghost")}${regionButton(true)}${inkToggle}` : fixed ? `<div class="reader-mobile-zoom">${zoom}</div>` : btn("typography", tr("Настройки чтения", "Reading settings"), "", "ghost")}
         ${mode()}${textEncodingButton(r.book)}
         ${btn("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "ghost")}
         ${S.lanReader ? "" : btn("reader-aside", annotationsLabel, "notes", "ghost", 'aria-controls="reader-aside"')}
@@ -7006,15 +7210,21 @@ function readerHTML() {
     </details>
     ${textNotice || searchBox}
   </div>` : "";
-  const rtl = r.comicMode === "rtl";
+  const rtl = readerRTL(r);
   const turn = (next, disabled = "") => ib(next ? "reader-next" : "reader-prev",
     next ? tr("Следующая", "Next") : tr("Предыдущая", "Previous"), next === rtl ? "left" : "right", "", disabled);
-  const previousDisabled = pdf ? r.page === 1 : S.config.reader.flow !== "pages" && r.chapter === 0;
-  const nextDisabled = pdf ? r.page + (r.spread && !continuousPages(r) ? 1 : 0) >= session.pages : S.config.reader.flow !== "pages" && r.chapter === session.chapter_count - 1;
+  const previousDisabled = pdf ? r.page === 1 : (!!fixed || S.config.reader.flow !== "pages") && nextTextChapter(r, -1) < 0;
+  const nextDisabled = pdf ? r.page + (r.spread && !continuousPages(r) ? 1 : 0) >= session.pages : (!!fixed || S.config.reader.flow !== "pages") && nextTextChapter(r, 1) >= session.chapter_count;
   const firstTurn = turn(rtl, (rtl ? nextDisabled : previousDisabled) ? "disabled" : "");
   const lastTurn = turn(!rtl, (rtl ? previousDisabled : nextDisabled) ? "disabled" : "");
-  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${textNotice || searchBox}${searchToggle}${ocr}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "reader-wide")}${regionButton()}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
-  return `<section class="reader-shell ${pdf ? "pdf-reader" : ""} ${mobile ? "touch-reader" : ""}">${mobileToolbar}${desktopToolbar}${review}${r.selectPDFRegion ? `<div class="info-box" role="status" id="pdf-region-help">${esc(tr("Выделите область на странице. Стрелки перемещают рамку, Shift со стрелками меняет размер, Enter открывает заметку.", "Drag to mark an area. Arrow keys move it, Shift + arrows resize it, and Enter opens the note."))}${btn("pdf-region-select", tr("Отменить", "Cancel"), "close", "small ghost")}</div>` : ""}<div class="reader-body ${!r.focus && r.compactPanel ? "compact-panel-open" : ""}">${r.toc || r.compactPanel === "toc" ? readerToc() : ""}<div class="reading-surface">${pdf ? pdfHTML() : r.chapterLoading ? `<div class="reader-fail"><span class="spinner"></span></div>` : r.chapterError ? `<div class="reader-fail">${noData("warning", tr("Глава недоступна", "Chapter unavailable"), r.chapterError, btn("reload-chapter", tr("Повторить", "Retry"), "refresh", "primary"))}</div>` : !text ? noData("file", tr("В этой книге нет текстового слоя", "No text layer in this book"), tr("Графическое представление доступно, если настроен обработчик PDF. Поиск и выделение требуют текста.", "Use page rendering when a PDF renderer is configured. Search and text selection require a text layer."), hasCapability(session, "page_rendering") ? btn("reader-mode", tr("Показать страницы", "Show pages"), "image", "primary", 'data-mode="pdf"') : "") : '<iframe id="book-frame" class="book-frame" sandbox="allow-same-origin allow-scripts" title="' + esc(tr("Текст книги", "Book text")) + '"></iframe>'}</div>${r.aside || r.compactPanel === "aside" ? readerAside(djvuTextWarning ? warnings.slice(1) : warnings) : ""}</div><footer class="reader-footer">${turn(rtl)}<div class="reader-location"><span class="position">${esc(readerPositionLabel(r))}</span>${!pdf && S.config.reader.flow === "pages" ? '<span id="reader-screen-pages"></span>' : ""}</div><input type="range" id="reader-progress" min="0" max="1000" value="${Math.round((r.position?.fraction || 0) * 1000)}" aria-label="${esc(tr("Позиция чтения", "Reading position"))}">${pdf ? `<input type="number" id="pdf-page" class="pdf-page-number" min="1" max="${session.pages}" value="${r.page}" aria-label="${esc(tr("Номер страницы", "Page number"))}">` : ""}<span id="reader-save-state" class="save-state">${esc(r.saveState || tr("Сохраняется автоматически", "Saves automatically"))}</span>${turn(!rtl)}</footer>${exitFocus}</section>`;
+  const desktopToolbar = mobile ? "" : `<div class="reader-heading">${back}${icon("book")}<strong class="truncate">${esc(bookTitle(r.book))}</strong><small class="truncate">${esc(chapterTitle)}</small><span class="spacer"></span><span class="pill">${esc(r.book.format?.toUpperCase() || "")}</span>${textEncodingButton(r.book, true)}${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-header-bookmark")}${enterFocus}</div><div class="reader-toolbar ${r.searchOpen ? "search-open" : ""}">${toc}${firstTurn}${lastTurn}${textNotice || searchBox}${searchToggle}${ocr}${pdf ? `${zoom}${ib("pdf-rotate", tr("Повернуть страницу", "Rotate page"), "rotate", "reader-wide")}${regionButton()}${continuousPages(r) ? "" : ib("pdf-spread", tr("Разворот", "Two-page spread"), "list", r.spread ? "active" : "", `aria-pressed="${!!r.spread}"`)}` : fixed ? zoom : btn("typography", "Aa", "", "", `aria-label="${esc(tr("Настройки чтения", "Reading settings"))}"`)}${mode("reader-wide")}<div id="reader-listen-entry">${narration.play}${narration.options}</div>${ib("reader-bookmark", tr("Поставить закладку", "Add bookmark"), "bookmark", "reader-toolbar-bookmark")}${annotations}${enterFocus}</div>`;
+  const inkControls = pdf && r.drawPDFInk ? `<div class="info-box pdf-ink-tools">
+    <span role="status">${esc(r.erasePDFInk ? tr("Коснитесь штриха пером, чтобы удалить его.", "Tap a stroke with your pen to delete it.") : tr("Пишите пером по странице.", "Write on the page with your pen."))}</span>
+    ${btn("pdf-ink-undo", tr("Отменить штрих", "Undo stroke"), "undo", "small ghost", lastPDFInk(r) && !r.inkSaving ? "" : "disabled")}
+    ${btn("pdf-ink-erase", tr("Стереть штрих", "Erase stroke"), "trash", r.erasePDFInk ? "small active" : "small ghost", `aria-pressed="${!!r.erasePDFInk}"`)}
+    ${btn("pdf-ink", tr("Готово", "Done"), "close", "small ghost")}
+  </div>` : "";
+  return `<section class="reader-shell ${pdf ? "pdf-reader" : ""} ${mobile ? "touch-reader" : ""}">${mobileToolbar}${desktopToolbar}${review}${inkControls}${r.selectPDFRegion ? `<div class="info-box" role="status" id="pdf-region-help">${esc(tr("Выделите область на странице. Стрелки перемещают рамку, Shift со стрелками меняет размер, Enter открывает заметку.", "Drag to mark an area. Arrow keys move it, Shift + arrows resize it, and Enter opens the note."))}${btn("pdf-region-select", tr("Отменить", "Cancel"), "close", "small ghost")}</div>` : ""}<div class="reader-body ${!r.focus && r.compactPanel ? "compact-panel-open" : ""}">${r.toc || r.compactPanel === "toc" ? readerToc() : ""}<div class="reading-surface">${pdf ? pdfHTML() : r.chapterLoading ? `<div class="reader-fail"><span class="spinner"></span></div>` : r.chapterError ? `<div class="reader-fail">${noData("warning", tr("Глава недоступна", "Chapter unavailable"), r.chapterError, btn("reload-chapter", tr("Повторить", "Retry"), "refresh", "primary"))}</div>` : !text ? noData("file", tr("В этой книге нет текстового слоя", "No text layer in this book"), tr("Графическое представление доступно, если настроен обработчик PDF. Поиск и выделение требуют текста.", "Use page rendering when a PDF renderer is configured. Search and text selection require a text layer."), hasCapability(session, "page_rendering") ? btn("reader-mode", tr("Показать страницы", "Show pages"), "image", "primary", 'data-mode="pdf"') : "") : readerFrameHTML(fixed, r.spreadChapter)}</div>${r.aside || r.compactPanel === "aside" ? readerAside(djvuTextWarning ? warnings.slice(1) : warnings) : ""}</div><footer class="reader-footer">${turn(rtl)}<div class="reader-location"><span class="position">${esc(readerPositionLabel(r))}</span>${!pdf && !fixed && S.config.reader.flow === "pages" ? '<span id="reader-screen-pages"></span>' : ""}</div><input type="range" id="reader-progress" min="0" max="1000" value="${Math.round((r.position?.fraction || 0) * 1000)}" aria-label="${esc(tr("Позиция чтения", "Reading position"))}">${pdf ? `<input type="number" id="pdf-page" class="pdf-page-number" min="1" max="${session.pages}" value="${r.page}" aria-label="${esc(tr("Номер страницы", "Page number"))}">` : ""}<span id="reader-save-state" class="save-state">${esc(r.saveState || tr("Сохраняется автоматически", "Saves automatically"))}</span>${turn(!rtl)}</footer>${exitFocus}</section>`;
 }
 function readerToc() {
   const r = S.reader;
@@ -7069,11 +7279,44 @@ function pdfRegionLayerHTML(r, page) {
     `<span class="pdf-region-target" style="${pdfRegionStyle(target)}"></span>` : ""}</div>`;
 }
 
+function pdfInkOnPage(r, page) {
+  return r.annotations.filter(({ position }) => position?.ink && position.page === page && position.content_id === r.session.content_id);
+}
+
+function lastPDFInk(r) {
+  return pdfInkOnPage(r, r.page)[0];
+}
+
+function pdfInkLine({ id, position }) {
+  return `<g data-ink-id="${esc(id)}"><polyline points="${esc(position.ink)}" vector-effect="non-scaling-stroke"></polyline><polyline class="pdf-ink-hit" points="${esc(position.ink)}" vector-effect="non-scaling-stroke"></polyline></g>`;
+}
+
+function updatePDFInkUndo(r) {
+  const undo = document.querySelector('[data-action="pdf-ink-undo"]');
+  if (undo && S.reader === r) undo.disabled = !!r.inkSaving || !lastPDFInk(r);
+}
+
+async function removePDFInk(r, id) {
+  if (!id || r.inkSaving) return;
+  r.inkSaving = 1;
+  updatePDFInkUndo(r);
+  try {
+    await api(`/annotations/${encodeURIComponent(id)}`, { method: "DELETE" });
+    r.annotations = r.annotations.filter(note => note.id !== id);
+    if (S.reader === r) document.querySelector(`.pdf-ink-layer [data-ink-id="${CSS.escape(id)}"]`)?.remove();
+  } finally {
+    r.inkSaving = 0;
+    updatePDFInkUndo(r);
+  }
+}
+
 function pdfSheetHTML(r, page, id = "", width = "") {
   const dpi = clamp(S.config.reader.pdf_dpi || 120, 72, 240);
   const continuous = continuousPages(r);
   const aspect = continuous && r.pdfSizes?.get(page);
-  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page"))} ${page}">${readerSearchAvailable(r) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${pdfRegionLayerHTML(r, page)}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page"))} ${page}</div>` : ""}</div>`;
+  const lines = r.book.format === "pdf" && !S.lanReader ? pdfInkOnPage(r, page).map(pdfInkLine).join("") : "";
+  const ink = lines || r.drawPDFInk ? `<svg class="pdf-ink-layer${r.drawPDFInk && r.erasePDFInk ? " erasing" : ""}" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>` : "";
+  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page"))} ${page}">${readerSearchAvailable(r) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${pdfRegionLayerHTML(r, page)}${ink}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page"))} ${page}</div>` : ""}</div>`;
 }
 function pdfWindow(r, active = r.page) {
   const first = Math.max(1, active - 1);
@@ -7107,6 +7350,7 @@ function mountPDFReader() {
   if (viewport) {
     if (r.selectPDFRegion) mountPDFRegionSelection(viewport, r);
     else readerPinch(viewport, (x, y) => openPDFZoom(viewport, x, y));
+    if (r.drawPDFInk) mountPDFInk(viewport, r);
     viewport.addEventListener("click", (event) => restoreReaderControls(event, r));
     if (viewport.classList.contains("pdf-continuous")) mountPDFScroll(viewport, r);
     else if (r.comicMode) mountComicSwipe(viewport, r);
@@ -7123,6 +7367,82 @@ function mountPDFReader() {
     if (image.complete) scroll();
     else image.addEventListener("load", scroll, { once: true });
   }
+}
+
+function mountPDFInk(viewport, r) {
+  let stroke;
+  const append = (event) => {
+    const [x, y] = pdfPagePoint(stroke.image.getBoundingClientRect(), r.rotation, event.clientX, event.clientY);
+    const point = `${Math.round(x * 10000)},${Math.round(y * 10000)}`;
+    if (stroke.points.at(-1) === point) return;
+    // shortcut: прореживаем длинные штрихи, пока не потребуется хранить точную траекторию.
+    if (stroke.points.length === 512) stroke.points = stroke.points.filter((_, i) => i % 2 === 0);
+    stroke.points.push(point);
+    stroke.preview.setAttribute("points", stroke.points.join(" "));
+  };
+  viewport.addEventListener("pointerdown", (event) => {
+    const sheet = event.target.closest(".pdf-sheet");
+    const image = sheet?.querySelector(".pdf-sheet-image");
+    const canvas = sheet?.querySelector(".pdf-ink-layer");
+    if (stroke || event.pointerType !== "pen" || !event.isPrimary || event.button !== 0 || !image?.naturalWidth || !canvas) return;
+    const bounds = image.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) return;
+    event.preventDefault();
+    if (r.erasePDFInk) {
+      fire(removePDFInk(r, event.target.closest("[data-ink-id]")?.dataset.inkId));
+      return;
+    }
+    viewport.setPointerCapture(event.pointerId);
+    const preview = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    preview.setAttribute("vector-effect", "non-scaling-stroke");
+    canvas.append(preview);
+    stroke = { pointer: event.pointerId, image, preview, points: [], page: Number(sheet.dataset.sheetPage) };
+    append(event);
+  });
+  viewport.addEventListener("pointermove", (event) => {
+    if (stroke?.pointer === event.pointerId) append(event);
+  });
+  const preventPenScroll = (event) => {
+    if (stroke && event.cancelable) event.preventDefault();
+  };
+  viewport.addEventListener("touchstart", preventPenScroll, { passive: false, capture: true });
+  viewport.addEventListener("touchmove", preventPenScroll, { passive: false, capture: true });
+  viewport.addEventListener("lostpointercapture", (event) => {
+    if (stroke?.pointer !== event.pointerId) return;
+    stroke.preview.remove();
+    stroke = null;
+  });
+  viewport.addEventListener("pointerup", (event) => {
+    if (stroke?.pointer !== event.pointerId || S.reader !== r) return;
+    append(event);
+    const { preview, page, points } = stroke;
+    stroke = null;
+    if (points.length < 2) {
+      preview.remove();
+      return;
+    }
+    r.inkSaving = (r.inkSaving || 0) + 1;
+    updatePDFInkUndo(r);
+    fire(api(`/books/${encodeURIComponent(r.book.id)}/annotations`, {
+      method: "POST",
+      body: {
+        kind: "note",
+        title: `${tr("Рукописный штрих", "Pen stroke")} · ${tr("Страница", "Page")} ${page}`,
+        position: { content_id: r.session.content_id, page, chapter: page - 1, fraction: page / r.session.pages, ink: points.join(" ") },
+      },
+    }).then((note) => {
+      if (!r.annotations.some(({ id }) => id === note.id)) r.annotations = [note, ...r.annotations];
+      if (S.reader !== r) return;
+      const canvas = document.querySelector(`.pdf-sheet[data-sheet-page="${page}"] .pdf-ink-layer`);
+      if (!canvas) render();
+      else if (![...canvas.children].some(line => line.dataset.inkId === note.id))
+        canvas.insertAdjacentHTML("beforeend", pdfInkLine(note));
+    }).finally(() => {
+      preview.remove();
+      r.inkSaving--;
+      updatePDFInkUndo(r);
+    }));
+  });
 }
 
 function mountPDFRegionSelection(viewport, r) {
@@ -7195,10 +7515,10 @@ function mountPDFRegionSelection(viewport, r) {
   });
 }
 
-function unavailablePDFRegion(reason) {
+function unavailablePDFMark(reason) {
   const message = reason === "page_rendering"
     ? tr("Просмотр страниц PDF недоступен", "PDF page rendering is unavailable")
-    : tr("Область относится к другой версии PDF", "This area belongs to a different PDF version");
+    : tr("Пометка относится к другой версии PDF", "This mark belongs to a different PDF version");
   toast(message, "error");
 }
 
@@ -7247,6 +7567,7 @@ function mountPDFScroll(viewport, r) {
     }
     viewport.scrollTop = scroll + active.offsetTop - top;
     positionedTop = viewport.scrollTop;
+    updatePDFInkUndo(r);
     const field = document.getElementById("pdf-page");
     if (document.activeElement !== field) field.value = r.page;
     for (const button of document.querySelectorAll(".reader-toolbar [data-action=reader-prev]"))
@@ -7348,14 +7669,17 @@ function readerAside(warnings) {
   }${warnings.length ? `<div class="info-box" style="font-size:11px">${icon("info")}<span>${warnings.map(esc).join("<br>")}</span></div>` : ""}</div><div class="reader-aside-foot">${btn(r.tab === "bookmark" ? "reader-bookmark" : "new-note", r.tab === "bookmark" ? tr("Добавить закладку", "Add bookmark") : tr("Новая заметка", "New note"), r.tab === "bookmark" ? "bookmark" : "edit", "outline wide")}${r.tab === "note" && canExportPDFAnnotations(r) ? btn("pdf-annotation-export", tr("Экспортировать PDF с пометками", "Export annotated PDF"), "download", "outline wide") : ""}</div></aside>`;
 }
 function canExportPDFAnnotations(r) {
-  return !androidClient && !S.lanReader && r?.session?.pdf_annotation_export && r.annotations.some(a => a.kind === "note" || a.kind === "highlight");
+  return !androidClient && !S.lanReader && r?.session?.pdf_annotation_export && r.annotations.some(exportablePDFAnnotation);
+}
+function exportablePDFAnnotation(a) {
+  return !a.position?.ink && (a.kind === "note" || a.kind === "highlight");
 }
 function exportPDFAnnotations() {
   const r = S.reader;
   if (!canExportPDFAnnotations(r)) return;
   const profile = discoveryAccount();
   const controller = new AbortController();
-  const rows = r.annotations.filter(a => a.kind === "note" || a.kind === "highlight");
+  const rows = r.annotations.filter(exportablePDFAnnotation);
   showModal(
     tr("Экспорт PDF с пометками", "Export annotated PDF"),
     bookTitle(r.book),
@@ -7417,6 +7741,7 @@ async function loadChapter(index, position = null, anchor = "") {
   r.frameReady = false;
   r.chapter = index;
   r.chapterData = null;
+  r.spreadChapter = null;
   r.chapterLoading = true;
   r.chapterError = "";
   r.restore = position || {
@@ -7435,12 +7760,27 @@ async function loadChapter(index, position = null, anchor = "") {
   };
   render();
   try {
+    const signal = abort("chapter");
     const chapter = await api(
       `/reader/${encodeURIComponent(r.session.id)}/chapters/${index}`,
-      { signal: abort("chapter") },
+      { signal },
     );
-    if (S.reader !== r || r.chapter !== index) return;
+    const partner = chapter.fixed_page?.spread_partner - 1;
+    let facing = null;
+    if (r.book.format === "epub" && Number.isInteger(partner) && Math.abs(partner - index) === 1 &&
+        partner >= 0 && partner < r.session.chapter_count) {
+      try {
+        const data = await api(`/reader/${encodeURIComponent(r.session.id)}/chapters/${partner}`, { signal });
+        if (data.fixed_page?.spread_partner === index + 1 && fixedReaderPage(r, data))
+          facing = { index: partner, data };
+      } catch (e) {
+        if (signal.aborted || e.name === "AbortError") return;
+        // Если соседняя страница недоступна, текущую всё равно можно читать.
+      }
+    }
+    if (S.reader !== r || r.chapter !== index || signal.aborted) return;
     r.chapterData = chapter;
+    r.spreadChapter = facing;
     r.chapterLoading = false;
     render();
     if (androidClient && !chapterNarrationCache(r)) void loadNarrationCache(r);
@@ -7452,7 +7792,12 @@ async function loadChapter(index, position = null, anchor = "") {
     render();
   }
 }
-function sanitizedChapter(html, sessionID) {
+function safeFixedStyle(style = "") {
+  const declaration = /^(?:position:(?:absolute|relative)|object-fit:contain|(?:left|right|top|bottom|width|height|margin|padding|font-size):(?:0|-?\d{1,5}px))$/;
+  return typeof style === "string" && style.length <= 1024 && style.split(";").every((part) => declaration.test(part)) ? style : "";
+}
+
+function sanitizedChapter(html, sessionID, fixed = false) {
   const doc = new DOMParser().parseFromString(html || "", "text/html");
   doc
     .querySelectorAll(
@@ -7470,6 +7815,7 @@ function sanitizedChapter(html, sessionID) {
       continue;
     }
     for (const attr of [...el.attributes]) {
+      if (attr.name === "style" && fixed && safeFixedStyle(attr.value)) continue;
       if (
         ![
           "id",
@@ -7491,7 +7837,9 @@ function sanitizedChapter(html, sessionID) {
     }
     if (el.hasAttribute("src")) {
       const src = el.getAttribute("src");
-      if (src.startsWith("bookres://"))
+      if (fixed && !/^bookres:\/\/[a-f0-9]{64}$/.test(src))
+        el.removeAttribute("src");
+      else if (src.startsWith("bookres://"))
         el.setAttribute(
           "src",
           protectedImage(
@@ -7511,7 +7859,7 @@ function sanitizedChapter(html, sessionID) {
       if (
         !href.startsWith("#") &&
         !/^bookchapter:\/\/\d+(?:#.*)?$/.test(href) &&
-        !/^https?:\/\//i.test(href)
+        (fixed || !/^https?:\/\//i.test(href))
       )
         el.removeAttribute("href");
     }
@@ -7709,7 +8057,7 @@ function mountComicSwipe(viewport, r) {
     start = null;
     if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
     if (event.cancelable) event.preventDefault();
-    fire(moveReader(Math.sign(dx) * (r.comicMode === "rtl" ? -1 : 1)));
+    fire(moveReader(Math.sign(dx) * (readerRTL(r) ? -1 : 1)));
   }, { passive: false });
 }
 
@@ -7721,7 +8069,7 @@ function readerPinch(target, begin) {
     (a.clientY + b.clientY) / 2,
   ];
   target.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 2) return;
+    if (event.defaultPrevented || event.touches.length !== 2) return;
     const [distance, x, y] = points(event);
     const zoom = distance > 0 && begin(x, y);
     if (zoom) {
@@ -7730,7 +8078,7 @@ function readerPinch(target, begin) {
     }
   }, { passive: false });
   target.addEventListener("touchmove", (event) => {
-    if (!gesture || event.touches.length !== 2) return;
+    if (event.defaultPrevented || !gesture || event.touches.length !== 2) return;
     if (event.cancelable) event.preventDefault();
     const [distance, x, y] = points(event);
     gesture.zoom(distance / gesture.distance, x, y);
@@ -7773,7 +8121,39 @@ function openPDFZoom(viewport, x, y) {
   };
 }
 
+function resizeFixedPage() {
+  const r = S.reader, page = fixedReaderPage(r);
+  const frame = document.getElementById("book-frame");
+  const viewport = frame?.closest(".fixed-reader-viewport");
+  if (!page || !viewport) return;
+  const other = document.getElementById("book-spread-frame");
+  const facing = other && fixedReaderSpread(r) ? fixedReaderPage(r, r.spreadChapter.data) : null;
+  if (other) other.parentElement.hidden = !facing;
+  const blank = !facing && fixedSpreadAllowed(page) && ["left", "right"].includes(page.placement);
+  const base = Math.min(viewport.clientWidth / (page.width + (facing?.width || (blank ? page.width : 0))),
+    viewport.clientHeight / Math.max(page.height, facing?.height || 0));
+  const scale = base * r.zoom / 100;
+  const strip = frame.parentElement.parentElement;
+  strip.dataset.singleSlot = blank ? page.placement : "";
+  strip.style.setProperty("--fixed-blank-width", page.width * scale + "px");
+  const size = (target, geometry) => {
+    Object.assign(target.style, { width: geometry.width + "px", height: geometry.height + "px", transform: `scale(${scale})` });
+    Object.assign(target.parentElement.style, {
+      width: geometry.width * scale + "px", height: geometry.height * scale + "px",
+      order: geometry.placement === "right" ? "1" : "0",
+    });
+  };
+  size(frame, page);
+  if (facing) size(other, facing);
+  const label = document.getElementById("pdf-zoom-value");
+  if (label) label.textContent = r.zoom + "%";
+}
+
 function zoomPDF(delta) {
+  if (fixedReaderPage(S.reader)) {
+    S.reader.zoom = clamp(S.reader.zoom + delta, 40, 260);
+    return resizeFixedPage();
+  }
   const viewport = document.getElementById("pdf-viewport");
   if (!viewport) return;
   const rect = viewport.getBoundingClientRect();
@@ -7785,14 +8165,23 @@ function mountChapter() {
   const frame = document.getElementById("book-frame"),
     r = S.reader;
   if (!frame || !r?.chapterData) return;
-  const chapter = r.chapterData;
-  const chapterIndex = r.chapter;
+  const fixed = fixedReaderPage(r);
+  if (fixed) resizeFixedPage();
+  mountChapterFrame(frame, r, r.chapterData, r.chapter, fixed, true);
+  const other = document.getElementById("book-spread-frame");
+  if (other) {
+    const { data, index } = r.spreadChapter;
+    mountChapterFrame(other, r, data, index, fixedReaderPage(r, data), false);
+  }
+}
+
+function mountChapterFrame(frame, r, chapter, chapterIndex, fixed, primary) {
   const html = sanitizedChapter(
     chapter.html ||
       chapter.blocks
         ?.map((b) => `<p id="${esc(b.id)}">${esc(b.text)}</p>`)
         .join(""),
-    r.session.id,
+    r.session.id, !!fixed,
   );
   frame.onload = () => {
     if (S.reader !== r || !frame.contentDocument) return;
@@ -7812,13 +8201,13 @@ function mountChapter() {
     }
     if (!doc.querySelector("[data-ls-block]"))
       candidates.forEach((el, i) => (el.dataset.lsBlock = String(i)));
-    applyHighlights(doc, r);
+    applyHighlights(doc, r, chapterIndex);
     const win = frame.contentWindow;
-    const layout = { frame, paged: S.config.reader.flow === "pages" };
+    const layout = { frame, paged: !fixed && S.config.reader.flow === "pages" };
     const current = () => S.reader === r && frame.isConnected && frame.contentDocument === doc;
     const restore = (position, anchor, moved = false) => {
       const width = frame.clientWidth, height = frame.clientHeight;
-      if (!scrollToReadingAnchor(frame, layout.paged, blocks, position, anchor)) {
+      if (!fixed && !scrollToReadingAnchor(frame, layout.paged, blocks, position, anchor)) {
         const fraction = clamp((position?.fraction || 0) * Math.max(1, r.session.chapter_count) - r.chapter, 0, 1);
         const root = doc.documentElement;
         if (layout.paged) {
@@ -7833,26 +8222,39 @@ function mountChapter() {
       r.textLayout = layout;
       r.frameReady = true;
       if (r.spokenPhrase) followNarrationPhrase(r, false);
-      if (hasCapability(r.session, "fixed_layout")) {
+      if (fixed || hasCapability(r.session, "fixed_layout")) {
         r.page = r.chapter + 1;
         r.position.page = r.page;
       }
       if (readCurrentPosition() && moved) queueSave();
     };
     if (!current()) return;
-    const pos = r.restore || r.position;
-    const id = r.restoreAnchor;
-    const anchor = id ? doc.getElementById(id) || doc.getElementById(decodeURIComponent(id)) : null;
-    r.restore = null;
-    r.restoreAnchor = "";
-    restore(pos, anchor, !!(anchor || pos?.seek));
-    if (doc.fonts?.status === "loading")
-      void doc.fonts.ready.then(() => {
-        if (current() && r.textLayout === layout) restore(r.position);
-      });
-    if (mobileReader()) readerTextSwipe(doc, r, layout);
+    if (primary) {
+      const pos = r.restore || r.position;
+      const id = r.restoreAnchor;
+      const anchor = id ? doc.getElementById(id) || doc.getElementById(decodeURIComponent(id)) : null;
+      r.restore = null;
+      r.restoreAnchor = "";
+      restore(pos, anchor, !!(anchor || pos?.seek));
+      if (doc.fonts?.status === "loading")
+        void doc.fonts.ready.then(() => {
+          if (current() && r.textLayout === layout) restore(r.position);
+        });
+    }
+    if (mobileReader()) {
+      if (fixed) mountComicSwipe(doc, r);
+      else readerTextSwipe(doc, r, layout);
+    }
     readerPinch(doc, (x, y) => {
       if (!current() || !r.frameReady) return;
+      if (fixed) {
+        const original = r.zoom;
+        return (scale) => {
+          if (!current()) return;
+          r.zoom = Math.round(clamp(original * scale, 40, 260));
+          resizeFixedPage();
+        };
+      }
       const onPoint = readingAnchorAtPoint(frame, blocks, x, y);
       const reference = onPoint || readingAnchor(frame, layout.paged, blocks);
       const original = Number.parseFloat(win.getComputedStyle(doc.body).fontSize);
@@ -7868,11 +8270,11 @@ function mountChapter() {
       };
     });
     win.addEventListener("resize", () => {
-      if (!current() || !r.frameReady || r.textLayout !== layout) return;
+      if (!primary || !current() || !r.frameReady || r.textLayout !== layout) return;
       restore(r.position);
     });
     doc.addEventListener("load", (event) => {
-      if (event.target.localName === "img" && current() && r.textLayout === layout)
+      if (primary && event.target.localName === "img" && current() && r.textLayout === layout)
         restore(r.position);
     }, true);
     win.addEventListener(
@@ -7884,12 +8286,15 @@ function mountChapter() {
       },
       { passive: true },
     );
-    if (S.config.reader.flow === "scroll" && !hasCapability(r.session, "fixed_layout")) {
+    if (!fixed && S.config.reader.flow === "scroll" && !hasCapability(r.session, "fixed_layout")) {
       doc.addEventListener("wheel", (event) => continueChapterOnWheel(event, frame, r), { passive: false });
     }
-    doc.addEventListener("mouseup", () => setTimeout(showSelectionBar, 20));
+    const selectionBar = () => {
+      if (current()) showSelectionBar(frame, chapterIndex);
+    };
+    doc.addEventListener("mouseup", () => setTimeout(selectionBar, 20));
     doc.addEventListener("keyup", (e) => {
-      if (e.key === "Shift") showSelectionBar();
+      if (e.key === "Shift") selectionBar();
     });
     if (shortcutsEnabled()) doc.addEventListener("keydown", handleReaderKey);
     doc.addEventListener("click", (e) => {
@@ -7907,7 +8312,7 @@ function mountChapter() {
         e.preventDefault();
         const target = doc.getElementById(decodeURIComponent(href.slice(1)));
         if (target) {
-          target.scrollIntoView({ block: "center" });
+          if (!fixed) target.scrollIntoView({ block: "center" });
           target.classList.add("ls-found");
           setTimeout(() => target.classList.remove("ls-found"), 1800);
         }
@@ -7918,17 +8323,17 @@ function mountChapter() {
     });
   };
   // WebKit допускает обработчики родительского окна при allow-scripts, а политика главы запрещает выполнение её скриптов.
-  const fontStyle = readerFontFamily(S.config.reader) === "Roboto Flex" ? '<link rel="stylesheet" href="/reader-font/face.css">' : "";
-  frame.srcdoc = `<!doctype html><html lang="${esc(r.book.metadata?.language || "ru")}"><head><meta charset="utf-8"><meta name="libreshelf-document" content="${chapterIndex}"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">${fontStyle}<style>${bookCSS()}</style></head><body>${html}</body></html>`;
+  const fontStyle = !fixed && readerFontFamily(S.config.reader) === "Roboto Flex" ? '<link rel="stylesheet" href="/reader-font/face.css">' : "";
+  frame.srcdoc = `<!doctype html><html lang="${esc(r.book.metadata?.language || "ru")}"><head><meta charset="utf-8"><meta name="libreshelf-document" content="${chapterIndex}"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src 'self' data: blob:; style-src ${fixed ? "" : "'self' "}'unsafe-inline'; font-src ${fixed ? "'none'" : "'self'"}; base-uri 'none'; form-action 'none'">${fontStyle}<style>${fixed ? "html{background:#fff;color:#000;overflow:hidden}" : bookCSS()}</style></head><body${fixed ? ` style="${esc(safeFixedStyle(fixed.body_style))}"` : ""}>${html}</body></html>`;
 }
 // Выделение сохраняет структуру разметки и может пересекать элементы и абзацы.
-function applyHighlights(doc, r) {
+function applyHighlights(doc, r, chapter = r.chapter) {
   for (const annotation of r.annotations.filter(
     (a) =>
       a.kind === "highlight" &&
       a.position?.content_id &&
       a.position.content_id === r.session.content_id &&
-      a.position?.chapter === r.chapter &&
+      a.position?.chapter === chapter &&
       a.position?.quote,
   )) {
     const target = doc.querySelector(
@@ -8001,6 +8406,7 @@ function applyHighlights(doc, r) {
 }
 function readerPositionLabel(r) {
   if (r.mode === "pdf") return `${tr("Страница", "Page")} ${r.page} / ${r.session.pages || "?"}`;
+  if (fixedReaderPage(r)) return `${tr("Страница", "Page")} ${r.chapter + 1} / ${r.session.chapter_count}`;
   return `${Math.round((r.position?.fraction || 0) * 100)}% · ${tr("Глава", "Chapter")} ${r.chapter + 1} / ${r.session.chapter_count || 1}`;
 }
 function readCurrentPosition() {
@@ -8129,8 +8535,9 @@ async function saveReaderPosition(keepalive = false) {
 async function loadReaderAnnotations() {
   const r = S.reader;
   if (!r?.book || S.lanReader) return;
+  const before = r.annotations;
   const res = await api(`/books/${encodeURIComponent(r.book.id)}/annotations`);
-  if (S.reader !== r) return;
+  if (S.reader !== r || before !== r.annotations) return;
   r.annotations = res.items || [];
   if (r.pdfTarget?.annotationID && !r.annotations.some(({ id }) => id === r.pdfTarget.annotationID)) r.pdfTarget = null;
   if (S.view === "reader") {
@@ -8150,7 +8557,7 @@ async function moveReader(delta) {
     if (delta > 0 && r.page + span > r.session.pages) return;
     return gotoPage(r.page + delta * span);
   }
-  if (S.config.reader.flow === "pages") {
+  if (!fixedReaderPage(r) && S.config.reader.flow === "pages") {
     const frame = document.getElementById("book-frame");
     if (frame?.contentWindow) {
       const x = frame.contentWindow.scrollX,
@@ -8165,8 +8572,8 @@ async function moveReader(delta) {
       }
     }
   }
-  if (r.chapter + delta >= 0 && r.chapter + delta < r.session.chapter_count)
-    await loadChapter(r.chapter + delta);
+  const chapter = nextTextChapter(r, delta);
+  if (chapter >= 0 && chapter < r.session.chapter_count) await loadChapter(chapter);
 }
 async function gotoPage(page, target = null) {
   const r = S.reader;
@@ -8325,9 +8732,8 @@ function selectedPDFPassage(r) {
   const position = { ...r.position, page: data.page, chapter: data.chapter, block: first.block, offset, quote, fraction: data.page / r.session.pages };
   return { quote, rect, position };
 }
-function selectedPassage() {
-  const r = S.reader,
-    frame = document.getElementById("book-frame");
+function selectedPassage(frame = document.getElementById("book-frame"), chapter = S.reader?.chapter) {
+  const r = S.reader;
   if (r?.mode === "pdf") return selectedPDFPassage(r);
   if (!r || !frame?.contentDocument) return null;
   const sel = frame.contentWindow.getSelection();
@@ -8345,7 +8751,8 @@ function selectedPassage() {
     quote: sel.toString().slice(0, 10000),
     position: {
       ...r.position,
-      chapter: r.chapter,
+      chapter,
+      ...(chapter !== r.chapter ? { page: chapter + 1, fraction: chapter / r.session.chapter_count } : {}),
       block: Number(block?.dataset.lsBlock) || 0,
       offset: runeLength(prefix.toString()),
       quote: sel.toString().slice(0, 10000),
@@ -8353,14 +8760,14 @@ function selectedPassage() {
     rect: range.getBoundingClientRect(),
   };
 }
-function showSelectionBar() {
+function showSelectionBar(frame = document.getElementById("book-frame"), chapter = S.reader?.chapter) {
   removeSelectionBar();
   if (S.lanReader && !navigator.clipboard) return;
-  const selected = selectedPassage();
+  const selected = selectedPassage(frame, chapter);
   if (!selected?.quote) return;
   S.reader.selection = selected;
-  const frame = document.getElementById("book-frame"),
-    box = frame?.getBoundingClientRect() || { left: 0, top: 0 };
+  const box = frame?.getBoundingClientRect() || { left: 0, top: 0 };
+  const scale = frame?.offsetWidth ? box.width / frame.offsetWidth : 1;
   const el = document.createElement("div");
   el.className = "selection-bar";
   el.setAttribute("role", "toolbar");
@@ -8381,12 +8788,12 @@ function showSelectionBar() {
     .join("") + btn("selection-note", tr("Заметка", "Note"), "edit", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy"), "copy", "ghost small")}`;
   document.body.append(el);
   const x = clamp(
-      box.left + selected.rect.left,
+      box.left + selected.rect.left * scale,
       12,
       Math.max(12, window.innerWidth - el.offsetWidth - 12),
     ),
     y = clamp(
-      box.top + selected.rect.top - el.offsetHeight - 9,
+      box.top + selected.rect.top * scale - el.offsetHeight - 9,
       60,
       window.innerHeight - el.offsetHeight - 12,
     );
@@ -8978,7 +9385,7 @@ async function editAnnotation(id) {
   showModal(
     tr("Изменить запись", "Edit annotation"),
     item.book_title || (S.reader && bookTitle(S.reader.book)) || "",
-    `<div class="stack">${item.position?.quote ? `<blockquote class="description">${esc(item.position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title"), input("title", item.title || ""))}${field(tr("Заметка", "Note"), `<textarea name="text" rows="6" ${item.kind === "note" ? "required" : ""}>${esc(item.text || "")}</textarea>`)}${field(tr("Теги", "Tags"), input("tags", (item.tags || []).join(", "))) }${
+    `<div class="stack">${item.position?.quote ? `<blockquote class="description">${esc(item.position.quote)}</blockquote>` : ""}${field(tr("Заголовок", "Title"), input("title", item.title || ""))}${field(tr("Заметка", "Note"), `<textarea name="text" rows="6" ${item.kind === "note" && !item.position?.ink ? "required" : ""}>${esc(item.text || "")}</textarea>`)}${field(tr("Теги", "Tags"), input("tags", (item.tags || []).join(", "))) }${
       item.kind === "highlight"
         ? field(
             tr("Цвет выделения", "Highlight color"),
@@ -9424,7 +9831,7 @@ function collectionMenu(id, anchor) {
   showMenu(
     [
       ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
-      ...(!androidClient && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
+      ...(studyNotesAvailable() && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "edit-collection",
         label: tr("Изменить коллекцию", "Edit collection"),
@@ -10138,16 +10545,20 @@ async function action(name, el, event) {
       return showStudyNoteEditor(id, el.dataset.note, el);
     case "study-note-source": {
       const form = el.closest("form"), editor = form?.studyNote;
-      if (!editor || editor.profile !== discoveryAccount()) return;
+      if (!editor || editor.profile !== studyNotesAccount()) return;
       const note = editor.note;
-      if (form.elements.title.value !== note.title || form.elements.body.value !== note.body || form.elements.citation.value.trim()) {
+      if (form.elements.title.value !== note.title || form.elements.body.value !== note.body || form.elements.citation?.value.trim()) {
         return toast(tr("Сохраните изменения, прежде чем открыть источник", "Save changes before opening the source"), "error");
       }
       closeModal();
       return openAnnotationLink(id);
     }
     case "study-note-markdown": {
-      if (el.closest("form")?.studyNote?.profile !== discoveryAccount()) return;
+      if (el.closest("form")?.studyNote?.profile !== studyNotesAccount()) return;
+      if (androidClient) {
+        const query = new URLSearchParams({ format: "study-markdown", collection_id: id, note_id: el.dataset.note });
+        return api("/android/notes-export?" + query, { method: "POST", reauthenticate: false });
+      }
       const query = new URLSearchParams();
       const base = annotationBrowserBase();
       if (base) query.set("annotation_base", base);
@@ -10224,6 +10635,34 @@ async function action(name, el, event) {
       return showMetadataCandidates();
     case "edit-annotation":
       return editAnnotation(id);
+    case "edit-review-card":
+      return editReviewCard(id);
+    case "review-queue":
+      return showReviewQueue();
+    case "review-reveal":
+      if (reviewQueue?.profile !== reviewAccount()) return;
+      reviewQueue.revealed = true;
+      return paintReviewQueue(reviewQueue, true);
+    case "review-grade":
+      return gradeReviewCard(el.dataset.remembered === "true");
+    case "review-source": {
+      const id = reviewQueue?.profile === reviewAccount() && reviewQueue.cards[0]?.id;
+      if (!id) return;
+      closeModal();
+      return openAnnotationLink(id);
+    }
+    case "export-review-cards": {
+      if (reviewQueue?.profile !== reviewAccount()) return;
+      const query = new URLSearchParams(reviewQueue.filters);
+      query.set("format", "tsv");
+      const base = annotationBrowserBase();
+      if (base) query.set("annotation_base", base);
+      if (androidClient) {
+        query.set("notes_scope", el.dataset.scope);
+        return api("/android/notes-export?" + query, { method: "POST", reauthenticate: false });
+      }
+      return download("/annotations/export?" + query);
+    }
     case "filter-note-tag":
       S.notesQuery = "";
       S.notesKind = "";
@@ -10443,7 +10882,7 @@ async function action(name, el, event) {
           else if (S.view === "library") await selectBook(S.selected.id);
           else {
             await loadAnnotations();
-            if (S.reader?.annotations.some((note) => note.id === id && note.position?.region)) await loadReaderAnnotations();
+            if (S.reader?.annotations.some((note) => note.id === id && (note.position?.region || note.position?.ink))) await loadReaderAnnotations();
           }
         },
         tr("Удалить", "Delete"),
@@ -10466,9 +10905,10 @@ async function action(name, el, event) {
         return openBook(annotation.book_id, annotation);
       const location = await locateAnnotation(r.session, annotation, abort("annotation-location"));
       if (S.reader !== r || S.view !== view) return;
-      if (location.status === "unresolved" && annotation.position?.region) return unavailablePDFRegion();
+      if (location.status === "unresolved" && (annotation.position?.region || annotation.position?.ink)) return unavailablePDFMark();
       const region = location.position.region;
-      if (region && !hasCapability(r.session, "page_rendering")) return unavailablePDFRegion("page_rendering");
+      const geometry = region || location.position.ink;
+      if (geometry && !hasCapability(r.session, "page_rendering")) return unavailablePDFMark("page_rendering");
       r.annotationReview = location.status === "unresolved" ? annotation : null;
       if (view !== "reader") await navigate("reader");
       if (S.reader !== r || S.view !== "reader") return;
@@ -10477,7 +10917,7 @@ async function action(name, el, event) {
         return;
       }
       if (compactReader()) r.compactPanel = "";
-      if (r.mode === "pdf" || region) return gotoPage(location.position.page || 1, location.position.quote || region ? {
+      if (r.mode === "pdf" || geometry) return gotoPage(location.position.page || 1, location.position.quote || region ? {
         ...location.position, length: runeLength(location.position.quote || ""), annotationID: region ? annotation.id : "",
       } : null);
       return loadChapter(location.position.chapter, location.position);
@@ -10905,7 +11345,19 @@ async function action(name, el, event) {
       return zoomPDF(20);
     case "pdf-zoom-out":
       return zoomPDF(-20);
+    case "pdf-ink":
+      S.reader.drawPDFInk = !S.reader.drawPDFInk;
+      S.reader.erasePDFInk = false;
+      S.reader.selectPDFRegion = false;
+      removeSelectionBar();
+      return render();
+    case "pdf-ink-erase":
+      S.reader.erasePDFInk = !S.reader.erasePDFInk;
+      return render();
+    case "pdf-ink-undo":
+      return removePDFInk(S.reader, lastPDFInk(S.reader)?.id);
     case "pdf-region-select":
+      S.reader.drawPDFInk = false;
       S.reader.selectPDFRegion = !S.reader.selectPDFRegion;
       removeSelectionBar();
       render();
@@ -11002,10 +11454,10 @@ function handleReaderKey(e) {
   if (selection && !selection.isCollapsed) return;
   if (e.key === "ArrowRight") {
     e.preventDefault();
-    fire(moveReader(S.reader.comicMode === "rtl" ? -1 : 1));
+    fire(moveReader(readerRTL(S.reader) ? -1 : 1));
   } else if (e.key === "ArrowLeft") {
     e.preventDefault();
-    fire(moveReader(S.reader.comicMode === "rtl" ? 1 : -1));
+    fire(moveReader(readerRTL(S.reader) ? 1 : -1));
   }
 }
 document.addEventListener("change", (event) => {
@@ -11457,6 +11909,14 @@ window.addEventListener("online", () => {
 });
 window.addEventListener("offline", mountLibraryDiscovery);
 window.addEventListener("resize", () => {
+  resizeFixedPage();
+  const r = S.reader;
+  if (fixedReaderPage(r)) {
+    for (const button of document.querySelectorAll(".reader-toolbar [data-action=reader-prev]"))
+      button.disabled = nextTextChapter(r, -1) < 0;
+    for (const button of document.querySelectorAll(".reader-toolbar [data-action=reader-next]"))
+      button.disabled = nextTextChapter(r, 1) >= r.session.chapter_count;
+  }
   removeSelectionBar();
   syncReaderPanelButtons();
 });
@@ -11547,8 +12007,10 @@ async function refreshAndroidStatus(checkNow = false) {
   if (S.view === "collections" && previous.online === next.online && !shelfChanged &&
     (previous.pending !== next.pending || previous.conflicts !== next.conflicts)) void refreshCollections();
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
+  if (pairingChanged && (layer.querySelector("form")?.studyNote || layer.querySelector("#study-note-results"))) closeModal();
   if (pairingChanged) {
     S.profile = null;
+    if (layer.querySelector("#review-queue, .review-card-editor")) closeModal();
     void resetAndroidInspector();
     importPreview = null;
     collectionsVersion++;

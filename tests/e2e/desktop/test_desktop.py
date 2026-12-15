@@ -12,6 +12,7 @@ import time
 BOOK_TITLE = "Нативная проверка Foliowake"
 PROBE = "nativeprobe"
 BOOK_TEXT = f"Текст проверен в нативном ридере Foliowake. {PROBE}"
+NOTE_TEXT = "Foliowake native annotation"
 AX_UNAVAILABLE = 77
 
 
@@ -47,7 +48,7 @@ def linux_driver(pid, pdf):
                     if text:
                         try:
                             value = node.queryText().getText(0, -1)
-                            if pattern in value:
+                            if pattern in value and (expected_role is None or role == expected_role):
                                 return node
                         except (NotImplementedError, RuntimeError):
                             pass
@@ -65,6 +66,17 @@ def linux_driver(pid, pdf):
                     return
         raise AssertionError(f"AT-SPI: не удалось нажать {node.name!r}")
 
+    def type_into(node, value):
+        component = node.queryComponent()
+        if not component.grabFocus():
+            bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
+            pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
+        end = time.monotonic() + 5
+        while not node.getState().contains(pyatspi.STATE_FOCUSED):
+            assert time.monotonic() < end, f"AT-SPI: поле {node.name!r} не получило фокус"
+            time.sleep(0.05)
+        pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
+
     if pdf:
         wait_for("Foliowake — Чтение")
         wait_for("Страница 2", expected_role="image")
@@ -76,16 +88,18 @@ def linux_driver(pid, pdf):
         wait_for("Текст книги")
         # Текст должен появиться в документе главы до открытия результатов поиска.
         wait_for(BOOK_TEXT, text=True)
-        search = wait_for("Поиск в книге", expected_role="entry")
-        component = search.queryComponent()
-        if not component.grabFocus():
-            bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
-            pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
-        pyatspi.Registry.generateKeyboardEvent(0, PROBE, pyatspi.KEY_STRING)
+        type_into(wait_for("Поиск в книге", expected_role="entry"), PROBE)
         wait_for(BOOK_TEXT, expected_role="push button")
     click(wait_for("Закладки", expected_role="toggle button"))
     click(wait_for("Добавить закладку", expected_role="push button"))
     wait_for("Изменить запись", expected_role="push button")
+    if not pdf:
+        click(wait_for("Заметки", expected_role="toggle button"))
+        click(wait_for("Новая заметка", expected_role="push button"))
+        type_into(wait_for("Заметка", expected_role="entry"), NOTE_TEXT)
+        wait_for(NOTE_TEXT, text=True, expected_role="entry")
+        click(wait_for("Сохранить", expected_role="push button"))
+        wait_for(NOTE_TEXT, text=True)
 
 
 def macos_driver():
@@ -145,6 +159,14 @@ def test_native(cli, desktop):
             and note["position"]["content_id"] == content_id
             for note in notes
         ), f"Закладка нативного ридера не сохранена: {notes!r}"
+        if platform_name == "Linux":
+            assert any(
+                note["kind"] == "note"
+                and note["text"] == NOTE_TEXT
+                and note["book_title"] == BOOK_TITLE
+                and note["position"]["content_id"] == content_id
+                for note in notes
+            ), f"Заметка из окна Linux не найдена после выхода: {notes!r}"
         assert book.read_bytes() == original
         pdf = Path(__file__).resolve().parents[2] / "testdata" / "scanned-two-pages.pdf"
         pdf_bytes = pdf.read_bytes()
@@ -158,7 +180,10 @@ def test_native(cli, desktop):
         ), f"Закладка на физической странице 2 не сохранена: {notes!r}"
         assert pdf.read_bytes() == pdf_bytes
         run_cli(cli, "verify", "--data", profile)
-        print(f"Native MyGo PASS ({platform_name}): текст TXT, страница 2 PDF и закладки после выхода.")
+        checks = "текст TXT, страница 2 PDF и закладки после выхода"
+        if platform_name == "Linux":
+            checks += ", заметка из нативного окна"
+        print(f"Native MyGo PASS ({platform_name}): {checks}.")
 
 
 if __name__ == "__main__":

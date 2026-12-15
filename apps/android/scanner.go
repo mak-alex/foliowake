@@ -30,12 +30,17 @@ func (a *mobileApp) scanQR() {
 	}
 	setup := a.setup
 	var found pairing
+	tr := nativeAndroidLanguage().tr
 	scan := &qrScanner{
-		prompt:      "Наведите камеру на QR-код в LibreShelf на компьютере.",
-		invalid:     "В кадре нет QR-кода приглашения, подключения или книги LibreShelf.",
-		denied:      "Разрешите камеру в настройках Android или введите адрес и токен вручную.",
-		unavailable: "Камера недоступна. Адрес и токен можно ввести вручную.",
-		closeLabel:  "Ввести вручную",
+		prompt: tr("Наведите камеру на QR-код в LibreShelf на компьютере.",
+			"Point the camera at the QR code in Foliowake on your computer.", "Камераны компьютердегі Foliowake QR кодына бағыттаңыз."),
+		invalid: tr("В кадре нет QR-кода приглашения, подключения или книги LibreShelf.",
+			"No Foliowake invitation, connection or book QR code was found.", "Foliowake шақыруының, қосылымының немесе кітабының QR коды табылмады."),
+		denied: tr("Разрешите камеру в настройках Android или введите адрес и токен вручную.",
+			"Allow camera access in Android settings or enter the address and token manually.", "Android баптауларында камераға рұқсат беріңіз немесе мекенжай мен токенді қолмен енгізіңіз."),
+		unavailable: tr("Камера недоступна. Адрес и токен можно ввести вручную.",
+			"The camera is unavailable. You can enter the address and token manually.", "Камера қолжетімсіз. Мекенжай мен токенді қолмен енгізуге болады."),
+		closeLabel: tr("Ввести вручную", "Enter manually", "Қолмен енгізу"),
 		accept: func(raw string) bool {
 			pair, err := parseDeviceInvitation(raw)
 			if err != nil {
@@ -137,7 +142,8 @@ func (a *mobileApp) scanNearbyQR(bookID string) {
 func (a *mobileApp) openQRScanner(parent context.Context, window *mygo.Window, scan *qrScanner, accepted func()) {
 	ctx, cancel := context.WithCancel(parent)
 	a.scanner = scan
-	scan.window = mygo.NewWindow(mygo.WindowOptions{Title: "Сканировать QR-код", Hidden: true, Content: ui.View(scan.view)})
+	title := nativeAndroidLanguage().tr("Сканировать QR-код", "Scan QR code", "QR кодын сканерлеу")
+	scan.window = mygo.NewWindow(mygo.WindowOptions{Title: title, Hidden: true, Content: ui.View(scan.view)})
 	scan.window.OnClosed(func() {
 		cancel()
 		if scan.camera != nil {

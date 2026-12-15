@@ -2,6 +2,8 @@ package web
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 
 	"libreshelf/book"
@@ -22,6 +24,19 @@ func StudyNoteMarkdown(title, body string, citations []AnnotationMarkdown) strin
 		output.WriteString(citation.String())
 	}
 	return output.String()
+}
+
+func WriteStudyNoteMarkdown(w http.ResponseWriter, r *http.Request, note book.StudyNote) {
+	citations := make([]AnnotationMarkdown, 0, len(note.Citations))
+	for _, c := range note.Citations {
+		citations = append(citations, AnnotationMarkdown{
+			BookTitle: c.Title, Author: c.Author, Format: c.Format, Link: ExportAnnotationLink(r, c.AnnotationID),
+			Position: book.Position{Chapter: c.Chapter, Page: c.Page, Quote: c.Quote},
+		})
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="foliowake-study-note.md"`)
+	_, _ = io.WriteString(w, StudyNoteMarkdown(note.Title, note.Body, citations))
 }
 
 func (a AnnotationMarkdown) String() string {
