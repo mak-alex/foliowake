@@ -633,7 +633,8 @@ func (s *readerSession) openLocal(w http.ResponseWriter, r *http.Request, id str
 	}
 	result := map[string]any{"id": opened.ID, "book_id": id, "content_id": doc.ContentID, "metadata": b.Record.Metadata,
 		"format": doc.Format, "capabilities": capabilities, "chapter_count": len(doc.Chapters), "toc": toc, "pages": doc.Pages,
-		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText, "pdf_ink": doc.Format == "pdf"}
+		"warnings": doc.Warnings, "resolved_encoding": doc.ResolvedEncoding, "position": position, "local_text": localText || doc.Format == "epub" && doc.Capabilities.FixedLayout && doc.Capabilities.Text,
+		"pdf_ink": doc.Format == "pdf"}
 	if doc.Audio != nil {
 		result["audio"], result["chapter_count"] = doc.Audio, len(doc.Audio.Chapters)
 	}

@@ -2420,7 +2420,8 @@ button.toc-item:hover {
 .fixed-reader-strip[data-single-slot="right"]::before,
 .fixed-reader-strip[data-single-slot="left"]::after {
   content: "";
-  flex: 0 0 var(--fixed-blank-width);
+  flex: none;
+  width: var(--fixed-blank-width);
 }
 .fixed-reader-sheet {
   position: relative;
