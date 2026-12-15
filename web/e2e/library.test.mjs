@@ -4728,7 +4728,7 @@ test("browser-21 Очередь метаданных показывает про
   await dialog.getByRole("button", { name: "Проверить источник", exact: true }).click();
   await dialog.getByRole("status").getByText("Источник проверен").waitFor();
   await dialog.getByRole("button", { name: "Подключить", exact: true }).click();
-  await page.getByText("63 книг", { exact: true }).waitFor();
+  await page.getByText("63 книги", { exact: true }).waitFor();
   await page.getByRole("button", { name: /Командная палитра/ }).click();
   await page.getByRole("button", { name: "Обложки и описания", exact: true }).click();
   await page.getByText("1–60 / 63", { exact: true }).waitFor();
