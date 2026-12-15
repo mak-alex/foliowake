@@ -1801,6 +1801,7 @@ img.cover-arrived {
 }
 .annotation footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 7px;
@@ -2410,9 +2411,20 @@ button.toc-item:hover {
   inset: 0;
   overflow: auto;
 }
+.fixed-reader-strip {
+  display: flex;
+  width: max-content;
+  margin-inline: auto;
+}
+/* Сторона через пустой слот действует и для одиночной страницы в режиме разворотов. */
+.fixed-reader-strip[data-single-slot="right"]::before,
+.fixed-reader-strip[data-single-slot="left"]::after {
+  content: "";
+  flex: 0 0 var(--fixed-blank-width);
+}
 .fixed-reader-sheet {
   position: relative;
-  margin-inline: auto;
+  flex: none;
   overflow: hidden;
 }
 .fixed-reader-sheet .book-frame {

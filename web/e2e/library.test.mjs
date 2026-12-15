@@ -1578,6 +1578,72 @@ with ZipFile(argv[1], 'w') as book:
   });
 });
 
+test("browser-epub-spread Разворот EPUB соблюдает стороны, ориентацию и позицию", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const file = join(temp, "spread.epub");
+  await runCLI("python3", ["-c", `
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    sides = ['page-spread-left','page-spread-right','page-spread-left','rendition:page-spread-center']
+    manifest = ''.join(f'<item id="p{i}" href="p{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(1, 5))
+    refs = ''.join(f'<itemref idref="p{i}" properties="{side}"/>' for i, side in enumerate(sides, 1))
+    book.writestr('package.opf', f'<package version="3.0" unique-identifier="uuid" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Разворот EPUB</dc:title><dc:identifier id="uuid">urn:uuid:a2f5a042-7c06-4b6c-84bb-0743da17470b</dc:identifier><dc:language>ru</dc:language><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">landscape</meta></metadata><manifest>{manifest}</manifest><spine page-progression-direction="rtl">{refs}</spine></package>')
+    for i in range(1, 5):
+        book.writestr(f'p{i}.xhtml', f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Лист {i}</title><meta name="viewport" content="width=600,height=900"/></head><body style="margin:0"><p>Лист {i}</p></body></html>')
+`, file]);
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "spread.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL("/?book=" + id, page.url()).href);
+  const primary = page.frameLocator("#book-frame");
+  const other = page.frameLocator("#book-spread-frame");
+  await primary.getByText("Лист 1", { exact: true }).waitFor();
+  assert.equal(await page.locator("#book-spread-frame").count(), 0);
+  const cover = await page.locator("#book-frame").boundingBox(), strip = await page.locator(".fixed-reader-strip").boundingBox();
+  assert.equal(cover.x, strip.x);
+  assert.ok(Math.abs(strip.width - 2 * cover.width) < 1, "справа от обложки оставлен пустой слот");
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  const left = await page.locator("#book-spread-frame").boundingBox(), right = await page.locator("#book-frame").boundingBox();
+  assert.ok(left.x < right.x, "первый лист разворота RTL находится справа");
+  assert.ok(Math.abs(left.x + left.width - right.x) < 1, "между листами нет зазора");
+  assert.equal(left.width, right.width);
+  await other.getByText("Лист 3", { exact: true }).evaluate((el) => {
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    el.ownerDocument.defaultView.getSelection().addRange(range);
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const savedHighlight = page.waitForResponse((response) => response.request().method() === "POST" &&
+    response.url().endsWith("/annotations"));
+  await page.locator('.selection-bar [data-action="highlight"]').first().click();
+  const annotation = await savedHighlight;
+  assert.ok(annotation.ok(), await annotation.text());
+  const { position } = await annotation.json();
+  assert.deepEqual([position.page, position.chapter, position.quote], [3, 2, "Лист 3"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#book-spread-frame").waitFor({ state: "hidden" });
+  await primary.getByText("Лист 2", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await other.getByText("Лист 3", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  await page.reload();
+  await primary.getByText("Лист 4", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await primary.getByText("Лист 3", { exact: true }).waitFor();
+  await other.getByText("Лист 2", { exact: true }).waitFor();
+});
+
 test("browser-djvu Импорт DjVu с обложкой и переход к физической странице", {
   timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
 }, async (t) => {
@@ -2099,6 +2165,137 @@ test("browser-study-notes Конспект полки сохраняет цит�
   await editor.getByRole("button", { name: "Открыть источник" }).first().click();
   await opened;
   await page.locator("#book-frame, #pdf-page-image").first().waitFor();
+});
+
+test("browser-review-cards Карточки заметок сохраняют источник, очередь и Anki TSV", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const origin = new URL(page.url()).origin;
+  const bookID = await (await findBook(page, fixture)).getAttribute("data-book");
+  const headers = { "X-LibreShelf-Client": "web" };
+  const titles = ["Первая запись", "Вторая запись"];
+  const notes = [];
+  for (const title of titles) {
+    const response = await page.request.post(`${origin}/api/v1/books/${bookID}/annotations`, {
+      headers, data: { title, kind: "note", text: "Исходная заметка", tags: ["курс истории"], position: {} },
+    });
+    assert.ok(response.ok(), await response.text());
+    notes.push(await response.json());
+  }
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.locator(".annotation footer").first().waitFor();
+  assert.ok(await page.locator(".annotation footer").evaluateAll((footers) =>
+    footers.every((footer) => footer.scrollWidth <= footer.clientWidth)));
+  await page.setViewportSize(wide);
+  const question = "# Маяк?\nВторая строка";
+  const answers = ['Ответ: "Маяк".\nВкладка\t<свет>', "Другой ответ"];
+  for (const [index, title] of titles.entries()) {
+    const item = page.locator("article.annotation").filter({ has: page.getByRole("heading", { name: title }) });
+    await item.getByRole("button", { name: "Сделать карточку", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Карточка для повторения" });
+    await editor.getByRole("textbox", { name: "Вопрос" }).fill(question);
+    await editor.getByRole("textbox", { name: "Ответ" }).fill(answers[index]);
+    await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    await item.getByRole("button", { name: "Изменить карточку" }).waitFor();
+  }
+  const response = await page.request.patch(`${origin}/api/v1/annotations/${notes[0].id}`, {
+    headers, data: { text: "Старая форма сохраняет запись" },
+  });
+  assert.ok(response.ok(), await response.text());
+  assert.equal((await response.json()).review.answer, answers[0]);
+  await page.reload();
+  const open = page.getByRole("button", { name: "Повторить карточки" });
+  await open.click();
+  const review = page.getByRole("dialog", { name: "Повторение карточек" });
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByRole("button", { name: "Открыть источник" }).click();
+  await page.locator("#book-frame").waitFor();
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Заметки", exact: true }).click();
+  await open.click();
+  await review.getByRole("heading", { name: question }).waitFor();
+  await review.getByText("курс истории", { exact: true }).waitFor();
+  assert.equal(await review.getByText(/Ответ:|Другой ответ/).count(), 0);
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByText(/Ответ:|Другой ответ/).waitFor();
+  await review.getByRole("button", { name: "Запомнил" }).click();
+  await review.getByText("К повторению · 1", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Показать ответ" }).click();
+  await review.getByRole("button", { name: "Повторить позже" }).click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+  const file = page.waitForEvent("download");
+  await review.getByRole("button", { name: "Экспорт Anki TSV" }).click();
+  const exportFile = await file;
+  assert.equal(exportFile.suggestedFilename(), "foliowake-cards.tsv");
+  const tsv = await readFile(await exportFile.path(), "utf8");
+  assert.ok(tsv.startsWith("#separator:tab\n#html:false\n#columns:Front\tBack\tTags\n#tags column:3\n"));
+  assert.equal(tsv.split(question).length - 1, 2);
+  assert.ok(tsv.includes('Ответ: ""Маяк"".\nВкладка\t<свет>'));
+  for (const note of notes) assert.ok(tsv.includes(`${origin}/#annotation=${note.id}"\t"курс_истории"`));
+  const cards = await (await page.request.get(`${origin}/api/v1/annotations?cards=true`)).json();
+  assert.deepEqual(cards.items.map(({ review }) => review.step), [0, 1]);
+  assert.ok(cards.items.every(({ review }) => review.due_at > Date.now()));
+
+  await page.reload();
+  await open.click();
+  await review.getByText("Карточек к повторению пока нет").waitFor();
+});
+
+test("browser-android-review-cards Карточки устройства доступны до ответа сервера", { timeout: 20000 }, async (t) => {
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(release.resolve);
+  const { page } = await openLibrary(t);
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const cards = ["Первый вопрос", "Второй вопрос", "Вопрос с сервера"].map((question, i) => ({
+    id: String(i + 1).repeat(32), kind: "note", title: question, updated_at: 1000,
+    review: { question, answer: question + " — ответ", due_at: i < 2 ? i : 0, step: 0 },
+  }));
+  const saved = [];
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1 } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/annotations") {
+      if (searchParams.get("notes_scope") === "device") {
+        return route.fulfill({ json: { items: cards.slice(0, 2) } });
+      }
+      if (searchParams.has("cards")) {
+        pending.resolve();
+        await release.promise;
+      }
+      return route.fulfill({ json: { items: [{ ...cards[0], updated_at: 2000 }, cards[2]] } });
+    }
+    if (pathname.startsWith("/api/v1/annotations/") && route.request().method() === "PATCH") {
+      const id = pathname.split("/").pop();
+      const body = route.request().postDataJSON();
+      assert.equal(body.updated_at_base, 1000);
+      assert.ok(body.review.due_at > Date.now());
+      saved.push(id);
+      return route.fulfill({ json: { ...cards.find((item) => item.id === id), updated_at: 3000, review: body.review } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByRole("button", { name: "Повторить карточки", exact: true }).click();
+  await pending.promise;
+  const dialog = page.getByRole("dialog", { name: "Повторение карточек" });
+  const reveal = dialog.getByRole("button", { name: "Показать ответ", exact: true });
+  const remember = dialog.getByRole("button", { name: "Запомнил", exact: true });
+  await dialog.getByRole("heading", { name: cards[0].review.question, exact: true }).waitFor({ timeout: 4000 });
+  await reveal.click();
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[1].review.question, exact: true }).waitFor();
+  await reveal.click();
+  await remember.focus();
+  release.resolve();
+  await dialog.getByText("К повторению · 2", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText(cards[1].review.answer, { exact: true }).isVisible(), true);
+  assert.equal(await remember.evaluate((button) => button === document.activeElement), true);
+  await remember.click();
+  await dialog.getByRole("heading", { name: cards[2].review.question, exact: true }).waitFor();
+  assert.deepEqual(saved, cards.slice(0, 2).map((item) => item.id));
 });
 
 test("browser-annotation-links Цитаты EPUB и PDF сохраняют источник и ссылку на исходный фрагмент", { timeout: 50000 }, async (t) => {

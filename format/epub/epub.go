@@ -466,6 +466,7 @@ func (h *Handler) Open(ctx context.Context, name string) (*book.Document, error)
 		}
 		d.Chapters = append(d.Chapters, book.Chapter{ID: fmt.Sprintf("c%d", ci), Title: title, HTML: safe, Blocks: blocks, FixedPage: fixedPage})
 	}
+	pairFixedPages(d.Chapters, defaultPage.Direction)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
