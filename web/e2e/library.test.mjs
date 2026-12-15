@@ -8599,13 +8599,15 @@ test("browser-android-import-bell Колокольчик показывает о
   releaseJobs.resolve();
 });
 
-test("browser-profile-kazakh Регистрация по приглашению и вход на казахском", { timeout: 30000 }, async (t) => {
+test("browser-profile-kazakh Регистрация по приглашению и повтор входа на RU, EN и KK", { timeout: 30000 }, async (t) => {
   const profile = await mkdtemp(join(tmpdir(), "foliowake-browser-family-"));
   const context = await browser.newContext({ locale: "kk-KZ", viewport: { width: 320, height: 720 } });
   const page = await context.newPage();
+  const loginContexts = [];
   let server;
   t.after(async () => {
     await page.unrouteAll({ behavior: "wait" });
+    await Promise.all(loginContexts.map((session) => session.close()));
     await context.close();
     await server?.stop();
     await rm(profile, { recursive: true, force: true });
@@ -8625,13 +8627,14 @@ test("browser-profile-kazakh Регистрация по приглашению 
 
   const accountOrigin = "https://family.example.test";
   // HTTPS снаружи, настоящий сервер в локальном профиле за обратным прокси.
-  await page.route(accountOrigin + "/**", async (route) => {
+  const proxyAccount = async (route) => {
     const url = new URL(route.request().url());
     const forwarded = route.request().headers();
     if (forwarded.origin === accountOrigin) forwarded.origin = server.origin;
     const response = await route.fetch({ url: server.origin + url.pathname + url.search, headers: forwarded });
     await route.fulfill({ response });
-  });
+  };
+  await page.route(accountOrigin + "/**", proxyAccount);
   await page.goto(accountOrigin + "/#invite=" + invite);
   const register = page.getByRole("dialog", { name: "Есептік жазба жасау", exact: true });
   const password = "synthetic-reader-password-2026";
@@ -8660,16 +8663,40 @@ test("browser-profile-kazakh Регистрация по приглашению 
   await totp.getByRole("button", { name: "Бас тарту", exact: true }).click();
   await page.getByRole("button", { name: "Шығу", exact: true }).click();
 
-  const login = page.getByRole("dialog", { name: "Foliowake жүйесіне кіру", exact: true });
-  await login.getByLabel("Лақап ат немесе электрондық пошта", { exact: true }).fill("reader");
-  await login.getByLabel("Құпиясөз", { exact: true }).fill("invalid-test-password");
-  await login.getByRole("button", { name: "Кіру", exact: true }).click();
-  await login.getByText("Лақап ат, электрондық пошта, құпиясөз немесе кодты тексеріңіз.", { exact: true }).waitFor();
-  await login.getByLabel("Құпиясөз", { exact: true }).fill(password);
-  await login.getByRole("button", { name: "Кіру", exact: true }).click();
-  await login.waitFor({ state: "hidden" });
+  for (const [locale, language, title, loginLabel, passwordLabel, submit, message] of [
+    ["kk-KZ", "kk", "Foliowake жүйесіне кіру", "Лақап ат немесе электрондық пошта", "Құпиясөз", "Кіру",
+      "Лақап ат, электрондық пошта, құпиясөз немесе кодты тексеріңіз."],
+    ["en-US", "en", "Sign in to Foliowake", "Nickname or email", "Password", "Sign in",
+      "Check your nickname, email, password, or code."],
+    ["ru-RU", "ru", "Войти в Foliowake", "Никнейм или почта", "Пароль", "Войти",
+      "Проверьте никнейм, почту, пароль или код."],
+  ]) {
+    let loginPage = page;
+    if (language !== "kk") {
+      const loginContext = await browser.newContext({ locale, viewport: { width: 320, height: 720 } });
+      loginContexts.push(loginContext);
+      loginPage = await loginContext.newPage();
+      await loginPage.route(accountOrigin + "/**", proxyAccount);
+      await loginPage.goto(accountOrigin);
+    }
+    const login = loginPage.getByRole("dialog", { name: title, exact: true });
+    const button = login.getByRole("button", { name: submit, exact: true });
+    await login.getByLabel(loginLabel, { exact: true }).fill("reader");
+    await login.getByLabel(passwordLabel, { exact: true }).fill("invalid-test-password");
+    const rejected = loginPage.waitForResponse(accountOrigin + "/api/v1/auth/login");
+    await button.click();
+    const response = await rejected;
+    assert.equal(response.status(), 401);
+    assert.equal((await response.json()).code, "invalid_credentials");
+    await login.getByText(message, { exact: true }).waitFor();
+    await login.getByLabel(passwordLabel, { exact: true }).fill(password);
+    const retried = loginPage.waitForResponse(accountOrigin + "/api/v1/auth/login");
+    await button.click();
+    assert.equal((await retried).status(), 200);
+    await login.waitFor({ state: "hidden" });
+    assert.equal(await loginPage.locator("html").getAttribute("lang"), language);
+  }
   await openAccount();
-  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
 });
 
 test("browser-mobile-account Вход в семейный профиль и скачивание личного индекса", { timeout: 30000 }, async (t) => {

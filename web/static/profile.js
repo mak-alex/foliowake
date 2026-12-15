@@ -13,28 +13,41 @@ export async function profileRequest(path, body, tr) {
   });
   const value = await response.json().catch(() => null);
   if (response.ok) return value;
-  const message = value?.error || response.statusText;
-  let kazakh;
-  switch (value?.code) {
-    case "invalid_credentials":
-      kazakh = "Лақап ат, электрондық пошта, құпиясөз немесе кодты тексеріңіз.";
-      break;
-    case "too_many_attempts":
-      kazakh = "Кіру әрекеті тым көп. Бір минуттан кейін қайталаңыз.";
-      break;
-    case "auth_unavailable":
-      kazakh = "Кіру қызметі уақытша қолжетімсіз.";
-      break;
-    case "upgrade_required":
-      kazakh = "Есептік жазбаны пайдалану үшін сервердің HTTPS мекенжайын ашыңыз.";
-      break;
-    case "invalid_request":
-      if (path === "register") kazakh = "Тіркелу мүмкін болмады. Шақыруды және енгізілген деректерді тексеріңіз.";
-      if (path.startsWith("totp/")) kazakh = "Растау мүмкін болмады. Құпиясөзді немесе кодты тексеріңіз.";
-      break;
+  let message = value?.error || response.statusText;
+  if (tr) {
+    switch (value?.code) {
+      case "invalid_credentials":
+        message = tr("Проверьте никнейм, почту, пароль или код.", "Check your nickname, email, password, or code.",
+          "Лақап ат, электрондық пошта, құпиясөз немесе кодты тексеріңіз.");
+        break;
+      case "too_many_attempts":
+        message = tr("Слишком много попыток входа. Повторите через минуту.", "Too many sign-in attempts. Try again in a minute.",
+          "Кіру әрекеті тым көп. Бір минуттан кейін қайталаңыз.");
+        break;
+      case "auth_unavailable":
+        message = tr("Служба входа временно недоступна.", "Sign-in is temporarily unavailable.",
+          "Кіру қызметі уақытша қолжетімсіз.");
+        break;
+      case "upgrade_required":
+        message = tr("Для входа откройте HTTPS-адрес сервера.", "Open the server’s HTTPS address to sign in.",
+          "Есептік жазбаны пайдалану үшін сервердің HTTPS мекенжайын ашыңыз.");
+        break;
+      case "invalid_registration":
+      case "invalid_request":
+        if (path === "register" || value.code === "invalid_registration") {
+          message = tr(message, "Could not create your account. Check the invitation and the details you entered.",
+            "Тіркелу мүмкін болмады. Шақыруды және енгізілген деректерді тексеріңіз.");
+        }
+        if (path.startsWith("totp/")) {
+          message = tr(message, "Could not verify your identity. Check your password or code.",
+            "Растау мүмкін болмады. Құпиясөзіңізді немесе кодты тексеріңіз.");
+        }
+        break;
+    }
   }
-  const error = new Error(kazakh && tr ? tr(message, message, kazakh) : message);
+  const error = new Error(message);
   error.code = value?.code;
+  error.status = response.status;
   throw error;
 }
 
