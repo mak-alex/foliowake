@@ -17,7 +17,20 @@ type palette struct {
 	monochrome                                                    bool
 }
 
-var tabNames = []string{"F2 Книги", "F3 Ридер", "F4 Заметки", "F5 Полки", "F6 Источн.", "F7 Задачи", "F8 Настр."}
+var tabNames = [][3]string{
+	{"F2 Книги", "F2 Books", "F2 Кітап"},
+	{"F3 Ридер", "F3 Read", "F3 Оқу"},
+	{"F4 Заметки", "F4 Notes", "F4 Жазба"},
+	{"F5 Полки", "F5 Shelves", "F5 Сөре"},
+	{"F6 Источн.", "F6 Sources", "F6 Дереккөз"},
+	{"F7 Задачи", "F7 Tasks", "F7 Тапсырма"},
+	{"F8 Настр.", "F8 Settings", "F8 Баптау"},
+}
+
+func (m *model) tabName(i int) string {
+	label := tabNames[i]
+	return m.tr(label[0], label[1], label[2])
+}
 
 func (m *model) colors() palette {
 	if m.cfg.Appearance.Theme == "monochrome" || m.cfg.Appearance.Theme == "eink" || m.screen.Colors() <= 2 {
@@ -234,15 +247,16 @@ func (m *model) render() {
 	m.screen.Fill(' ', p.base)
 	m.screen.HideCursor()
 	if w < 40 || h < 12 {
-		m.put(1, 1, w-2, "LibreShelf · увеличьте окно терминала", p.heading)
-		m.put(1, 3, w-2, "Рекомендуется 80 × 24 · Ctrl+Q выход", p.muted)
+		m.put(1, 1, w-2, m.tr("LibreShelf · увеличьте окно терминала", "LibreShelf · enlarge the terminal", "LibreShelf · терминал терезесін үлкейтіңіз"), p.heading)
+		m.put(1, 3, w-2, m.tr("Рекомендуется 80 × 24 · Ctrl+Q выход", "80 × 24 recommended · Ctrl+Q quit", "80 × 24 ұсынылады · Ctrl+Q шығу"), p.muted)
 		m.screen.Show()
 		return
 	}
 	m.put(1, 0, w-2, "▣ LibreShelf", p.accent.Bold(true))
-	m.put(16, 0, w-18, "Локальная библиотека · текстовый интерфейс", p.muted)
+	m.put(16, 0, w-18, m.tr("Локальная библиотека · текстовый интерфейс", "Local library · terminal interface", "Жергілікті кітапхана · терминал интерфейсі"), p.muted)
 	x := 1
-	for i, label := range tabNames {
+	for i := range tabNames {
+		label := m.tabName(i)
 		style := p.muted
 		if m.view == view(i) {
 			style = p.selected.Bold(true)
@@ -253,21 +267,31 @@ func (m *model) render() {
 			break
 		}
 	}
-	title := viewNames[m.view]
+	names := viewNames[m.view]
+	title := m.tr(names[0], names[1], names[2])
 	switch m.view {
 	case libraryView:
-		title += fmt.Sprintf("  ·  %d %s", m.page.Total, plural(m.page.Total, "книга", "книги", "книг"))
+		count := m.page.Total
+		englishUnit := "books"
+		if count == 1 {
+			englishUnit = "book"
+		}
+		title += fmt.Sprintf("  ·  %d %s", count, m.tr(
+			plural(m.page.Total, "книга", "книги", "книг"),
+			englishUnit,
+			"кітап",
+		))
 		if m.query.Author != "" {
-			title += "  ·  Автор: " + m.query.Author
+			title += m.tr("  ·  Автор: ", "  ·  Author: ", "  ·  Автор: ") + m.query.Author
 		}
 		if m.query.Series != "" {
-			title += "  ·  Серия: " + m.query.Series
+			title += m.tr("  ·  Серия: ", "  ·  Series: ", "  ·  Серия: ") + m.query.Series
 		}
 		if len(m.marked) > 0 {
-			title += fmt.Sprintf("  ·  Выбрано: %d", len(m.marked))
+			title += fmt.Sprintf(m.tr("  ·  Выбрано: %d", "  ·  Selected: %d", "  ·  Таңдалды: %d"), len(m.marked))
 		}
 		if m.query.Offset > 0 {
-			title += fmt.Sprintf("  ·  с %d", m.query.Offset+1)
+			title += fmt.Sprintf(m.tr("  ·  с %d", "  ·  from %d", "  ·  %d-ден бастап"), m.query.Offset+1)
 		}
 	case readerView:
 		if m.document != nil {
@@ -276,11 +300,11 @@ func (m *model) render() {
 	case notesView:
 		title += fmt.Sprintf("  ·  %d", len(m.notes))
 		if m.noteTag != "" {
-			title += "  ·  Тег: " + m.noteTag
+			title += m.tr("  ·  Тег: ", "  ·  Tag: ", "  ·  Тег: ") + m.noteTag
 		}
 	case settingsView:
 		if m.settingsDirty {
-			title += "  ·  есть несохранённые изменения"
+			title += m.tr("  ·  есть несохранённые изменения", "  ·  unsaved changes", "  ·  сақталмаған өзгерістер")
 		}
 	case sourcesView:
 		if m.feed != nil {
@@ -318,31 +342,31 @@ func (m *model) renderSearch() {
 	label, value := "", ""
 	switch m.view {
 	case libraryView:
-		label = "/ Поиск книг: "
+		label = m.tr("/ Поиск книг: ", "/ Search books: ", "/ Кітап іздеу: ")
 		value = m.query.Q
 	case notesView:
-		label = "/ Поиск заметок: "
+		label = m.tr("/ Поиск заметок: ", "/ Search notes: ", "/ Жазба іздеу: ")
 		value = m.noteQuery
 	case readerView:
-		label = "/ Поиск в книге: "
+		label = m.tr("/ Поиск в книге: ", "/ Search this book: ", "/ Кітаптан іздеу: ")
 		value = m.bookQuery
 		if m.document != nil && m.document.Capabilities.FixedLayout && !m.document.Capabilities.Text {
-			value = "Нет текстового слоя · графические страницы доступны в GUI"
+			value = m.tr("Нет текстового слоя · графические страницы доступны в GUI", "No text layer · open page images in the graphical app", "Мәтін қабаты жоқ · беттер графикалық қолданбада қолжетімді")
 		}
 	case collectionsView:
-		label = "n создать · e изменить · Enter открыть · d удалить"
+		label = m.tr("n создать · e изменить · Enter открыть · d удалить", "n create · e edit · Enter open · d delete", "n жасау · e өңдеу · Enter ашу · d жою")
 		if len(m.addBooksToCollection) > 0 {
-			label = fmt.Sprintf("Выберите полку · книг: %d · Enter добавить · c отменить", len(m.addBooksToCollection))
+			label = fmt.Sprintf(m.tr("Выберите полку · книг: %d · Enter добавить · c отменить", "Choose a shelf · %d books · Enter add · c cancel", "Сөрені таңдаңыз · кітап: %d · Enter қосу · c бас тарту"), len(m.addBooksToCollection))
 		}
 	case sourcesView:
-		label = "n источник · e изменить · s индексация · Enter открыть OPDS"
+		label = m.tr("n источник · e изменить · s индексация · Enter открыть OPDS", "n source · e edit · s index · Enter open OPDS", "n дереккөз · e өңдеу · s индекстеу · Enter OPDS ашу")
 		if m.feed != nil {
-			label = "OPDS: Enter раздел · a добавить · / поиск · ] следующая · Esc назад"
+			label = m.tr("OPDS: Enter раздел · a добавить · / поиск · ] следующая · Esc назад", "OPDS: Enter open · a add · / search · ] next · Esc back", "OPDS: Enter ашу · a қосу · / іздеу · ] келесі · Esc артқа")
 		}
 	case jobsView:
-		label = "p пауза · r продолжить · c отмена · исходники сохраняются"
+		label = m.tr("p пауза · r продолжить · c отмена · исходники сохраняются", "p pause · r resume · c cancel · originals are kept", "p кідірту · r жалғастыру · c бас тарту · түпнұсқалар сақталады")
 	case settingsView:
-		label = "Tab группы/поля · Enter изменить · j JSON группы · J полный JSON · Ctrl+S сохранить"
+		label = m.tr("Tab группы/поля · Enter изменить · j JSON группы · J полный JSON · Ctrl+S сохранить", "Tab groups/fields · Enter edit · j group JSON · J full JSON · Ctrl+S save", "Tab топтар/өрістер · Enter өңдеу · j топтың JSON-ы · J толық JSON · Ctrl+S сақтау")
 	}
 	m.put(1, 3, w-2, label, p.muted)
 	if m.searchEditing {
@@ -356,9 +380,9 @@ func (m *model) renderSearch() {
 func (m *model) renderLibrary() {
 	nav, main, right := m.libraryRects()
 	p := m.colors()
-	m.box(nav, "Разделы", m.focus == 1)
-	m.box(main, "Книги", m.focus == 0)
-	labels := []string{"Все книги", "Читаю", "Планирую", "Прочитано", "Избранное", "Нет файла", "Удалённые INPX"}
+	m.box(nav, m.tr("Разделы", "Sections", "Бөлімдер"), m.focus == 1)
+	m.box(main, m.tr("Книги", "Books", "Кітаптар"), m.focus == 0)
+	labels := []string{m.tr("Все книги", "All books", "Барлық кітап"), m.tr("Читаю", "Reading", "Оқып жүрмін"), m.tr("Планирую", "Planned", "Оқуды жоспарладым"), m.tr("Прочитано", "Finished", "Оқылды"), m.tr("Избранное", "Favorites", "Таңдаулылар"), m.tr("Нет файла", "Missing file", "Файл жоқ"), m.tr("Удалённые INPX", "Deleted INPX", "Жойылған INPX")}
 	for i, label := range labels {
 		style := p.muted
 		if i == m.sidebar && m.focus == 1 {
@@ -371,7 +395,7 @@ func (m *model) renderLibrary() {
 	}
 	y := 15
 	if y < nav.y+nav.h-2 {
-		m.put(nav.x+1, y, nav.w-2, "ЯЗЫКИ", p.muted)
+		m.put(nav.x+1, y, nav.w-2, m.tr("ЯЗЫКИ", "LANGUAGES", "ТІЛДЕР"), p.muted)
 		for i, f := range m.facets.Languages {
 			if i >= 4 || y+1+i >= nav.y+nav.h-1 {
 				break
@@ -382,13 +406,13 @@ func (m *model) renderLibrary() {
 	rows := (main.h - 3) / m.rowStride()
 	start := listStart(m.selection[libraryView], rows)
 	if len(m.page.Items) == 0 {
-		message := "Книг пока нет. F6 → n подключает локальный источник."
+		message := m.tr("Книг пока нет. F6 → n подключает локальный источник.", "No books yet. Press F6, then n to add a local source.", "Кітаптар әзірге жоқ. Жергілікті дереккөзді қосу үшін F6, содан кейін n басыңыз.")
 		if m.pending["library"] {
-			message = "Загрузка каталога…"
+			message = m.tr("Загрузка каталога…", "Loading catalog…", "Каталог жүктеліп жатыр…")
 		} else if m.facets.Total > 0 || m.query.Q != "" || len(m.query.Genres) > 0 || len(m.query.Formats) > 0 || len(m.query.Languages) > 0 {
-			message = "Совпадений нет. f открывает фильтры, / меняет запрос."
+			message = m.tr("Совпадений нет. f открывает фильтры, / меняет запрос.", "No matches. Press f for filters or / to edit your search.", "Сәйкестік жоқ. Сүзгілер үшін f, сұрауды өзгерту үшін / басыңыз.")
 		} else if m.pending["facets"] {
-			message = "Получаем сведения о каталоге…"
+			message = m.tr("Получаем сведения о каталоге…", "Loading catalog details…", "Каталог деректері жүктеліп жатыр…")
 		}
 		m.paragraph(rect{main.x + 2, main.y + 3, main.w - 4, main.h - 5}, message, p.muted, 0)
 	}
@@ -415,18 +439,18 @@ func (m *model) renderLibrary() {
 		m.put(main.x+2, y, available, truncate(prefix+record.Metadata.Title, available), style.Bold(i == m.selection[libraryView]))
 		m.put(main.x+main.w-2-displayWidth(suffix), y, displayWidth(suffix), suffix, style)
 		if m.rowStride() == 2 {
-			secondary := strings.Join(record.Metadata.Authors, ", ") + " · " + statusName(record.State.Status)
+			secondary := strings.Join(record.Metadata.Authors, ", ") + " · " + m.statusName(record.State.Status)
 			if record.State.Position.Fraction > 0 {
 				secondary += fmt.Sprintf(" · %.0f%%", record.State.Position.Fraction*100)
 			}
 			if record.Availability == "missing" {
-				secondary += " · нет файла"
+				secondary += m.tr(" · нет файла", " · missing file", " · файл жоқ")
 			}
 			m.put(main.x+3, y+1, main.w-5, truncate(secondary, main.w-5), style.Dim(true))
 		}
 	}
 	if right.w > 0 {
-		m.box(right, "Сведения", m.focus == 2)
+		m.box(right, m.tr("Сведения", "Details", "Мәліметтер"), m.focus == 2)
 		if record, ok := m.selectedBook(); ok {
 			m.bookDetails(rect{right.x + 2, right.y + 2, right.w - 4, right.h - 3}, record, m.detailOffset)
 		}
@@ -435,7 +459,7 @@ func (m *model) renderLibrary() {
 		r := rect{3, 5, main.w + nav.w - 3, main.h}
 		w, _ := m.screen.Size()
 		r.w = w - 6
-		m.box(r, "Сведения · Esc назад", true)
+		m.box(r, m.tr("Сведения · Esc назад", "Details · Esc back", "Мәліметтер · Esc артқа"), true)
 		if record, ok := m.selectedBook(); ok {
 			m.bookDetails(rect{r.x + 2, r.y + 2, r.w - 4, r.h - 3}, record, m.detailOffset)
 		}
@@ -447,7 +471,7 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	for i, value := range record.Metadata.Genres {
 		genres[i] = m.cfg.Library.GenreLabel(value)
 	}
-	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, availabilityName(record.Availability), statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
+	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
 	lines = append(lines, fmt.Sprintf("Личная оценка: %d / 5 · v изменить", record.State.Rating))
 	if record.IndexDeleted {
 		lines = append(lines, "Помечена удалённой в INPX")
@@ -479,7 +503,7 @@ func (m *model) renderReader() {
 	m.fitReaderFocus(w)
 	p := m.colors()
 	if m.document == nil {
-		m.paragraph(rect{4, 7, w - 8, h - 11}, "Откройте книгу из библиотеки клавишей Enter.\nПозиция, заметки и закладки общие для GUI и TUI.", p.muted, 0)
+		m.paragraph(rect{4, 7, w - 8, h - 11}, m.tr("Откройте книгу из библиотеки клавишей Enter.\nПозиция, заметки и закладки общие для GUI и TUI.", "Press Enter in the library to open a book.\nPosition, notes and bookmarks are shared with the graphical app.", "Кітапханада Enter басып, кітапты ашыңыз.\nОқу орны, жазбалар мен бетбелгілер графикалық қолданбада да қолжетімді."), p.muted, 0)
 		return
 	}
 	area := rect{2, 5, w - 4, h - 8}
@@ -806,31 +830,31 @@ func (m *model) renderSettings() {
 func (m *model) renderFooter() {
 	w, h := m.screen.Size()
 	p := m.colors()
-	help := "F1 справка · Ctrl+K команды · Ctrl+Q выход"
+	help := m.tr("F1 справка · Ctrl+K команды · Ctrl+Q выход", "F1 help · Ctrl+K commands · Ctrl+Q quit", "F1 анықтама · Ctrl+K пәрмендер · Ctrl+Q шығу")
 	switch m.view {
 	case libraryView:
-		help = "Enter читать · f фильтры · Ctrl+F по текстам · B действия · X экспорт · F1"
+		help = m.tr("Enter читать · f фильтры · Ctrl+F по текстам · B действия · X экспорт · F1", "Enter read · f filters · Ctrl+F full-text · B actions · X export · F1", "Enter оқу · f сүзгілер · Ctrl+F мәтіннен іздеу · B әрекет · X экспорт · F1")
 	case readerView:
-		help = "↑↓ текст · / поиск · b/n запись · h выделение · X экспорт · Esc библиотека"
+		help = m.tr("↑↓ текст · / поиск · b/n запись · h выделение · X экспорт · Esc библиотека", "↑↓ scroll · / search · b/n bookmark/note · h highlight · X export · Esc library", "↑↓ айналдыру · / іздеу · b/n бетбелгі/жазба · h белгілеу · X экспорт · Esc кітапхана")
 		if m.session.Metadata.Series != "" {
-			help = "↑↓ текст · / поиск · N следующая книга серии · b/n запись · Esc библиотека"
+			help = m.tr("↑↓ текст · / поиск · N следующая книга серии · b/n запись · Esc библиотека", "↑↓ scroll · / search · N next in series · b/n bookmark/note · Esc library", "↑↓ айналдыру · / іздеу · N сериядағы келесі кітап · b/n жазба · Esc кітапхана")
 		}
 		if m.annotationReview != "" {
-			help = "Нужно проверить место · R — привязать заметку к текущему месту"
+			help = m.tr("Нужно проверить место · R — привязать заметку к текущему месту", "Check the location · R attaches the note here", "Оқу орнын тексеріңіз · R жазбаны осы орынға байланыстырады")
 		}
 	case notesView:
-		help = "Enter к книге · e правка · t теги · g отбор · b закладки · d удалить · x экспорт"
+		help = m.tr("Enter к книге · e правка · t теги · g отбор · b закладки · d удалить · x экспорт", "Enter open book · e edit · t tags · g filter · b bookmarks · d delete · x export", "Enter кітапты ашу · e өңдеу · t тегтер · g сүзу · b бетбелгі · d жою · x экспорт")
 	case collectionsView:
-		help = "n создать · e изменить · d удалить · Enter открыть · F1"
+		help = m.tr("n создать · e изменить · d удалить · Enter открыть · F1", "n create · e edit · d delete · Enter open · F1", "n жасау · e өңдеу · d жою · Enter ашу · F1")
 	case sourcesView:
-		help = "n добавить · e правка · P перепривязать · s каталог · T индекс текста"
+		help = m.tr("n добавить · e правка · P перепривязать · s каталог · T индекс текста", "n add · e edit · P relink · s catalog · T text index", "n қосу · e өңдеу · P қайта байланыстыру · s каталог · T мәтін индексі")
 		if m.feed != nil {
-			help = "a добавить книгу · / поиск OPDS · ] следующая страница · Esc назад"
+			help = m.tr("a добавить книгу · / поиск OPDS · ] следующая страница · Esc назад", "a add book · / search OPDS · ] next page · Esc back", "a кітап қосу · / OPDS іздеу · ] келесі бет · Esc артқа")
 		}
 	case jobsView:
-		help = "p пауза · r продолжить · c отмена · Ctrl+Q выход"
+		help = m.tr("p пауза · r продолжить · c отмена · Ctrl+Q выход", "p pause · r resume · c cancel · Ctrl+Q quit", "p кідірту · r жалғастыру · c бас тарту · Ctrl+Q шығу")
 	case settingsView:
-		help = "Tab область · Enter изменить · j/J JSON · Ctrl+S сохранить · F1"
+		help = m.tr("Tab область · Enter изменить · j/J JSON · Ctrl+S сохранить · F1", "Tab focus · Enter edit · j/J JSON · Ctrl+S save · F1", "Tab аймақ · Enter өңдеу · j/J JSON · Ctrl+S сақтау · F1")
 	}
 	m.put(1, h-2, w-2, truncate(help, w-2), p.muted)
 	status := m.status
@@ -840,9 +864,9 @@ func (m *model) renderFooter() {
 	}
 	if status == "" {
 		if len(m.pending) > 0 {
-			status = "● Фоновая обработка…"
+			status = m.tr("● Фоновая обработка…", "● Working in the background…", "● Өңдеу фондық режимде жүріп жатыр…")
 		} else {
-			status = "Готово · оригиналы книг не изменяются"
+			status = m.tr("Готово · оригиналы книг не изменяются", "Ready · original books are kept intact", "Дайын · кітаптардың түпнұсқалары сақталады")
 		}
 	}
 	m.put(1, h-1, w-2, truncate(status, w-2), style)
@@ -986,15 +1010,15 @@ func (m *model) renderDialog() {
 		if len(d.choices) == 0 {
 			m.put(body.x, body.y, body.w, "Список пуст", p.muted)
 		}
-		m.put(body.x, r.y+r.h-3, body.w, truncate(d.help+m.updateText(" · i сведения", " · i details", " · i мәліметтер"), body.w), p.muted)
+		m.put(body.x, r.y+r.h-3, body.w, truncate(d.help+m.tr(" · i сведения", " · i details", " · i мәліметтер"), body.w), p.muted)
 	case "confirm":
 		m.paragraph(body, d.help, p.base, 0)
 		no, yes := p.selected, p.base
 		if d.accepted {
 			no, yes = p.base, p.selected
 		}
-		m.put(body.x, r.y+r.h-4, 14, m.updateText("  Отмена  ", "  Cancel  ", "  Бас тарту  "), no)
-		m.put(body.x+16, r.y+r.h-4, 22, m.updateText("  Подтвердить  ", "  Confirm  ", "  Растау  "), yes)
+		m.put(body.x, r.y+r.h-4, 14, m.tr("  Отмена  ", "  Cancel  ", "  Бас тарту  "), no)
+		m.put(body.x+16, r.y+r.h-4, 22, m.tr("  Подтвердить  ", "  Confirm  ", "  Растау  "), yes)
 	case "help":
 		m.paragraph(body, d.help, p.base, d.index)
 	}
@@ -1003,13 +1027,13 @@ func (m *model) renderDialog() {
 		bottom = "Ctrl+P предпросмотр · " + bottom
 	}
 	if d.kind == "choices" {
-		bottom = m.updateText("↑↓ выбрать · Enter открыть · i сведения · Esc назад", "↑↓ select · Enter open · i details · Esc back", "↑↓ таңдау · Enter ашу · i мәліметтер · Esc артқа")
+		bottom = m.tr("↑↓ выбрать · Enter открыть · i сведения · Esc назад", "↑↓ select · Enter open · i details · Esc back", "↑↓ таңдау · Enter ашу · i мәліметтер · Esc артқа")
 	}
 	if d.kind == "confirm" {
-		bottom = m.updateText("←/→ выбор · Enter · Esc отмена", "←/→ select · Enter · Esc cancel", "←/→ таңдау · Enter · Esc бас тарту")
+		bottom = m.tr("←/→ выбор · Enter · Esc отмена", "←/→ select · Enter · Esc cancel", "←/→ таңдау · Enter · Esc бас тарту")
 	}
 	if d.kind == "help" {
-		bottom = m.updateText("↑↓ / PgUp/PgDn прокрутка · Enter/Esc назад", "↑↓ / PgUp/PgDn scroll · Enter/Esc back", "↑↓ / PgUp/PgDn айналдыру · Enter/Esc артқа")
+		bottom = m.tr("↑↓ / PgUp/PgDn прокрутка · Enter/Esc назад", "↑↓ / PgUp/PgDn scroll · Enter/Esc back", "↑↓ / PgUp/PgDn айналдыру · Enter/Esc артқа")
 	}
 	if d.err != "" {
 		bottom = d.err

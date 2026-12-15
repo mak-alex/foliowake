@@ -363,7 +363,7 @@ func (m *model) runeKey(r rune) {
 				var list []choice
 				for _, value := range []string{"unread", "reading", "planned", "finished"} {
 					status := value
-					list = append(list, choice{label: statusName(status), action: func() {
+					list = append(list, choice{label: m.statusName(status), action: func() {
 						m.mutate(func(ctx context.Context) (any, error) {
 							return m.app.Catalog.PatchState(ctx, record.ID, catalog.StatePatch{Status: &status})
 						}, func(m *model, _ any, e error) {
@@ -713,8 +713,8 @@ func (m *model) mouse(e *tcell.EventMouse) {
 	}
 	if y == 1 {
 		offset := 1
-		for i, label := range tabNames {
-			length := displayWidth(label) + 2
+		for i := range tabNames {
+			length := displayWidth(m.tabName(i)) + 2
 			if x >= offset && x < offset+length {
 				m.show(view(i))
 				return
