@@ -91,6 +91,7 @@ async function installFromWindow(page, app, profile, install, target, childEnvir
 
   const update = page.locator(`[data-prepare-release="${target}"]`);
   await update.waitFor({ timeout: 30000 });
+  console.log(`Нативное окно Windows нашло выпуск ${target}.`);
   await update.locator('[data-prepare="Prepare"]').click();
   const installButton = update.locator('[data-prepare="Install"]');
   try {
@@ -98,6 +99,7 @@ async function installFromWindow(page, app, profile, install, target, childEnvir
   } catch (error) {
     throw new Error(await update.locator('[role="status"]').textContent(), { cause: error });
   }
+  console.log(`Пакет ${target} проверен и готов к установке.`);
   await installButton.click().catch((error) => {
     // Процесс может закрыть WebView2 до подтверждения нажатия.
     if (!page.isClosed()) throw error;
@@ -125,6 +127,7 @@ async function installFromWindow(page, app, profile, install, target, childEnvir
   const recoveryPath = relative(await realpath(temp), recovery);
   assert.ok(recoveryPath && recoveryPath !== ".." && !recoveryPath.startsWith("..\\") && !isAbsolute(recoveryPath));
 
+  console.log(`Установщик подтвердил запуск ${target}.`);
   await windowsShell(
     "$p = Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | Where-Object { $_.ExecutablePath -eq $env:FOLIOWAKE_SMOKE_EXE }; " +
     "if (@($p).Count -ne 1) { throw 'Foliowake did not restart in the updated directory.' }; " +
@@ -154,7 +157,7 @@ const title = "Проверка Windows Foliowake";
 const passage = "Текст книги из архива Windows доступен в читалке.";
 const book = join(temp, title + ".txt");
 const original = Buffer.from(`${title}\n\n${passage}\n`);
-let app, browser, updateEnvironment;
+let app, browser, updateEnvironment, failure;
 try {
   await windowsShell("Expand-Archive -LiteralPath $env:FOLIOWAKE_SMOKE_ZIP -DestinationPath $env:FOLIOWAKE_SMOKE_DIR -ErrorAction Stop", {
     ...process.env, FOLIOWAKE_SMOKE_ZIP: zip, FOLIOWAKE_SMOKE_DIR: temp,
@@ -226,13 +229,30 @@ try {
   assert.deepEqual(await readFile(book), original);
   if (!updateTo) console.log(`${stem}: ${arch === "386" ? "Foliowake.cmd + Edge" : "Foliowake.exe + WebView2"}, чтение и сохранённая закладка проверены.`);
 } catch (error) {
+  failure = error;
+  console.error(error.stack);
   if (app) console.error(app.output());
+  if (updateTo) {
+    const report = await readFile(join(profile, ".desktop-update-result.json"), "utf8").catch(() => "");
+    if (report) console.error(report);
+  }
   throw error;
 } finally {
   try {
     await app?.stop();
-  } finally {
     await browser?.close().catch(() => {});
-    await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    if (updateTo) {
+      await windowsShell(
+        "$root = $env:FOLIOWAKE_SMOKE_ROOT + [IO.Path]::DirectorySeparatorChar; " +
+        "Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | " +
+        "Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } | " +
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }",
+        { ...process.env, FOLIOWAKE_SMOKE_ROOT: await realpath(temp) },
+      );
+    }
+    await rm(temp, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
+  } catch (error) {
+    if (!failure) throw error;
+    console.error("Очистка тестовой папки завершилась ошибкой:", error);
   }
 }
