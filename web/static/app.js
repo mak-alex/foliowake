@@ -6689,7 +6689,7 @@ function setNarrationPosition(r, position, text, chapter = null) {
   }
 }
 
-async function toggleNarration(r) {
+async function toggleNarration(r, from = null) {
   if (!r || r.narrationStarting || r.narrationManual) return;
   if (r.narration) {
     if (r.narration.wanted) {
@@ -6716,11 +6716,12 @@ async function toggleNarration(r) {
   readCurrentPosition();
   const voice = selectedNarrationVoice(r);
   if (!voice) return;
+  const position = from || r.position;
   const url = `/reader/${encodeURIComponent(r.session.id)}`;
   const player = r.narration = useNative ? new NativeNarration({
     session: r.session.id, bookID: r.book.id,
     title: bookTitle(r.book), author: bookAuthors(r.book),
-    position: annotationPosition(r.position), voice: voice.id, voiceInfo: voice,
+    position: annotationPosition(position), voice: voice.id, voiceInfo: voice,
     onChange: () => paintNarration(r),
     onPosition: (position) => {
       const anchor = annotationPosition(position);
@@ -6732,7 +6733,7 @@ async function toggleNarration(r) {
   }) : new NarrationPlayer({
     session: r.session,
     chapter: { index: r.chapter, data: r.chapterData },
-    position: { ...r.position, chapter: r.chapter },
+    position: { ...position, chapter: from?.chapter ?? r.chapter },
     voice: voice.id,
     locale: voice.language,
     audio: new Audio(),
@@ -8407,6 +8408,55 @@ function selectedPassage() {
     rect: range.getBoundingClientRect(),
   };
 }
+function pronunciationSelection(r, selected) {
+  const word = selected?.quote.trim().normalize("NFC").toLowerCase().replaceAll("\u0301", "") || "";
+  if (!supportsNarration(r) || !/^sha256:[0-9a-f]{64}$/.test(r.session.content_id)) return "";
+  const language = narrationLanguage(r);
+  return (!language || language === "ru") && /^[а-яё]{1,64}$/.test(word) && /[аеёиоуыэюя]/.test(word) ? word : "";
+}
+
+function pronunciationForm(r, selected) {
+  const word = pronunciationSelection(r, selected);
+  if (!word) return;
+  removeSelectionBar();
+  const id = r.session.content_id;
+  const variants = [...word].flatMap((letter, index) => {
+    const prefix = word.slice(0, index), tail = word.slice(index + 1);
+    if (!"аеёиоуыэюя".includes(letter)) return [];
+    return letter === "е" ? [prefix + letter + "\u0301" + tail, prefix + "ё" + tail] : [prefix + letter + "\u0301" + tail];
+  });
+  const rules = S.config.reader.pronunciations || [];
+  const scope = (key, name, title) => {
+    const current = rules.find((entry) => (entry.content_id || "") === key && entry.word === word)?.spoken || "";
+    const values = [...new Set(current ? [...variants, current] : variants)];
+    return field(title, `<select name="${name}" aria-label="${esc(title)}">${option("", tr("Без поправки", "No correction"), current)}${values.map((value) => option(value, value, current)).join("")}</select>`);
+  };
+  const preview = narrationAvailable(r) && selectedNarrationVoice(r)?.language === "ru" && selected.position.chapter === r.chapter;
+  showModal(tr("Ударение", "Word stress"), word, `
+    <div class="stack">
+      ${scope(id, "book", tr("В этой книге", "In this book"))}
+      ${scope("", "general", tr("Во всех книгах", "In all books"))}
+      ${preview ? `<label class="check"><input type="checkbox" name="listen"><span>${esc(tr("После сохранения начать озвучку с выделения", "After saving, narrate from the selection"))}</span></label>` : ""}
+    </div>`,
+    async (data) => {
+      const saved = await updateReadingPreferences((settings) => {
+        const remaining = (settings.reader.pronunciations || []).filter((entry) =>
+          entry.word !== word || entry.content_id && entry.content_id !== id);
+        const book = data.get("book"), general = data.get("general");
+        if (general) remaining.push({ word, spoken: general });
+        if (book) remaining.push({ content_id: id, word, spoken: book });
+        settings.reader.pronunciations = remaining;
+      });
+      S.config = saved;
+      S.settingsDraft = null;
+      if (S.reader === r && S.view === "reader") {
+        await stopNarration(r);
+        if (preview && data.has("listen")) await toggleNarration(r, selected.position);
+      }
+      toast(tr("Словарь ударений сохранён", "Word stress dictionary saved"));
+    });
+}
+
 function showSelectionBar() {
   removeSelectionBar();
   if (S.lanReader && !navigator.clipboard) return;
@@ -8432,7 +8482,7 @@ function showSelectionBar() {
       ([color, hex]) =>
         `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить: ", "Highlight: ") + color)}"></button>`,
     )
-    .join("") + btn("selection-note", tr("Заметка", "Note"), "edit", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy"), "copy", "ghost small")}`;
+    .join("") + btn("selection-note", tr("Заметка", "Note"), "edit", "ghost small") : ""}${pronunciationSelection(S.reader, selected) ? btn("selection-pronunciation", tr("Ударение", "Word stress"), "headphones", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy"), "copy", "ghost small")}`;
   document.body.append(el);
   const x = clamp(
       box.left + selected.rect.left,
@@ -10930,6 +10980,8 @@ async function action(name, el, event) {
       return noteForm(false);
     case "book-note":
       return noteForm(false, S.books.find((book) => book.id === id) || await api(`/books/${encodeURIComponent(id)}`));
+    case "selection-pronunciation":
+      return pronunciationForm(S.reader, S.reader?.selection);
     case "selection-note":
       removeSelectionBar();
       return noteForm(true);

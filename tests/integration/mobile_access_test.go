@@ -5,6 +5,7 @@ import (
 	"libreshelf/httpapi"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -50,7 +51,7 @@ func TestMobileAccessHasIndependentTokenAndKeepsDesktopSettings(t *testing.T) {
 	if response.Header().Get("X-LibreShelf-Access") != "reader" || apiRequest(t, loopback, http.MethodGet, "/api/v1/settings", nil).Header().Get("X-LibreShelf-Access") != "" {
 		t.Fatal("возможности мобильного и настольного интерфейсов не различены")
 	}
-	if strings.Contains(response.Body.String(), cliToken) || strings.Contains(response.Body.String(), phoneToken) || visible.Reader != settings.Reader {
+	if strings.Contains(response.Body.String(), cliToken) || strings.Contains(response.Body.String(), phoneToken) || !reflect.DeepEqual(visible.Reader, settings.Reader) {
 		t.Fatal("настройки телефона содержат секрет или искажённые параметры чтения")
 	}
 	for _, blocked := range []struct{ method, path string }{

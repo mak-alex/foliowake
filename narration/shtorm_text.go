@@ -13,8 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 const (
@@ -289,14 +287,7 @@ func (w *ShtormWords) Fragments(text string) []string {
 		if word == "" {
 			return original
 		}
-		if original == strings.ToUpper(original) {
-			return strings.ToUpper(word)
-		}
-		if first, _ := utf8.DecodeRuneInString(original); unicode.IsUpper(first) {
-			letter, size := utf8.DecodeRuneInString(word)
-			return string(unicode.ToUpper(letter)) + word[size:]
-		}
-		return word
+		return matchWordCase(original, word)
 	})
 	remaining := []rune(strings.Join(strings.Fields(text), " "))
 	var fragments []string

@@ -7,6 +7,7 @@ import (
 	"libreshelf/source"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -189,7 +190,7 @@ func TestReaderPreferencesAcceptLegacyFilesAndPersistNewValues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := reopened.Snapshot().Reader; got != reader {
+			if got := reopened.Snapshot().Reader; !reflect.DeepEqual(got, reader) {
 				t.Fatalf("сохранённые настройки чтения: %+v", got)
 			}
 		})

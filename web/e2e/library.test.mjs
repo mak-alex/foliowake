@@ -7942,6 +7942,43 @@ test("browser-narration Озвучка подсвечивает фразы, пр
   await book.getByText(fourth, { exact: true }).waitFor();
 });
 
+test("browser-pronunciation Ударение сохраняется для книги и общего словаря, не меняя выделение", { timeout: 30000 }, async (t) => {
+  const { page, id, first, second, requests } = await openNarrationFixture(t);
+  const paragraph = page.frameLocator("#book-frame").getByText(second, { exact: false });
+  const selectWord = async () => {
+    await paragraph.evaluate((el) => {
+      const word = [...el.querySelectorAll("em")].find((node) => node.textContent === "шелестел");
+      if (!word) throw new Error("Слово для ударения отсутствует");
+      const range = word.ownerDocument.createRange();
+      range.selectNodeContents(word);
+      const selection = word.ownerDocument.defaultView.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      word.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    await page.getByRole("button", { name: "Ударение", exact: true }).click();
+  };
+  const readRules = async () => (await page.request.get(new URL("/api/v1/settings", page.url()).href).then((r) => r.json())).reader.pronunciations || [];
+  await selectWord();
+  await page.getByLabel("Во всех книгах", { exact: true }).selectOption("шеле́стел");
+  await page.getByLabel("В этой книге", { exact: true }).selectOption("шелесте́л");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.getByRole("dialog", { name: "Ударение", exact: true }).waitFor({ state: "hidden" });
+  const rules = await readRules();
+  assert.deepEqual(rules.map(({ word, spoken }) => [word, spoken]), [["шелестел", "шеле́стел"], ["шелестел", "шелесте́л"]]);
+  assert.match(rules[1].content_id, /^sha256:[0-9a-f]{64}$/);
+  await page.goto(new URL("/?book=" + id, page.url()).href);
+  await selectWord();
+  assert.equal(await page.getByLabel("В этой книге", { exact: true }).inputValue(), "шелесте́л");
+  assert.equal(await page.getByLabel("Во всех книгах", { exact: true }).inputValue(), "шеле́стел");
+  await page.getByLabel("В этой книге", { exact: true }).selectOption("");
+  await page.getByText("После сохранения начать озвучку с выделения", { exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expectNarrationHighlight(page, second);
+  assert.equal(requests[0].start, [...first].length + 1);
+  assert.deepEqual(await readRules(), [{ word: "шелестел", spoken: "шеле́стел" }]);
+});
+
 test("browser-narration-position После паузы озвучка запускается с нового места чтения", { timeout: 25000 }, async (t) => {
   const { page, first, third } = await openNarrationFixture(t);
   const listen = page.getByRole("button", { name: "Слушать", exact: true });

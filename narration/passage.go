@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+	"libreshelf/book"
 )
 
 // Passage разделяет исходный фрагмент и соседний текст, который нужен только для выбора подачи.
@@ -17,6 +18,9 @@ type Passage struct {
 	Text          string
 	Before, After string
 	ParagraphEnd  bool
+
+	ContentID      string
+	Pronunciations []book.Pronunciation
 }
 
 type utterance struct {
@@ -180,7 +184,7 @@ func narrationPlan(passage Passage, language string) []utterance {
 	for i, part := range parts {
 		end := i == len(parts)-1
 		pause := boundaryPause(part, end && passage.ParagraphEnd)
-		spoken := utterance{Text: normalizeRussian(part), PauseMS: pause}
+		spoken := utterance{Text: normalizeRussian(WithPronunciation(part, passage.ContentID, passage.Pronunciations)), PauseMS: pause}
 		if dialogue[i] {
 			cue := ""
 			if !end && !dialogue[i+1] {
