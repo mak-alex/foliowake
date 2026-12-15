@@ -42,12 +42,12 @@ function encodedRule(node) {
 
 export function ruleFieldLabels(tr, values = {}) {
   return {
-    title: tr("Название", "Title"), author: tr("Автор", "Author"), series: tr("Серия", "Series"),
-    language: tr("Язык", "Language", "Тіл"), genre: values.genre?.length ? tr("Жанр", "Genre") : tr("Код жанра", "Genre code"), format: tr("Формат", "Format", "Пішім"),
-    status: tr("Статус", "Status"), source_id: values.source_id?.length ? tr("Источник", "Source", "Дереккөз") : tr("ID источника", "Source ID"), availability: tr("Доступность", "Availability"),
-    favorite: tr("Избранное", "Favorite", "Таңдаулылар"), has_cover: tr("Есть обложка", "Has cover"), has_description: tr("Есть описание", "Has description"),
-    description: tr("Описание", "Description"), index_deleted: tr("Пометка INPX DEL", "INPX deletion flag"),
-    year: tr("Год", "Year", "Жыл"), rating: tr("Оценка", "Rating"), added_at: tr("Дата добавления", "Date added"),
+    title: tr("Название", "Title", "Атауы"), author: tr("Автор", "Author", "Автор"), series: tr("Серия", "Series", "Серия"),
+    language: tr("Язык", "Language", "Тіл"), genre: values.genre?.length ? tr("Жанр", "Genre", "Жанр") : tr("Код жанра", "Genre code", "Жанр коды"), format: tr("Формат", "Format", "Пішім"),
+    status: tr("Статус", "Status", "Күйі"), source_id: values.source_id?.length ? tr("Источник", "Source", "Дереккөз") : tr("ID источника", "Source ID", "Дереккөздің ID нөмірі"), availability: tr("Доступность", "Availability", "Қолжетімділігі"),
+    favorite: tr("Избранное", "Favorite", "Таңдаулылар"), has_cover: tr("Есть обложка", "Has cover", "Мұқабасы бар"), has_description: tr("Есть описание", "Has description", "Сипаттамасы бар"),
+    description: tr("Описание", "Description", "Сипаттама"), index_deleted: tr("Пометка INPX DEL", "INPX deletion flag", "INPX DEL белгісі"),
+    year: tr("Год", "Year", "Жыл"), rating: tr("Оценка", "Rating", "Баға"), added_at: tr("Дата добавления", "Date added", "Қосылған күні"),
   };
 }
 
@@ -208,22 +208,22 @@ export function opdsShelfRules(saved, filter) {
 export function mountRuleEditor(target, initial, tr, values = {}, genreLabel = (value) => value) {
   const esc = escapeHTML;
   const operations = {
-    and: tr("Все условия (И)", "All conditions (AND)"), or: tr("Любое условие (ИЛИ)", "Any condition (OR)"),
-    not: tr("Исключить (НЕ)", "Exclude (NOT)"), eq: tr("Равно", "Equals"),
-    match: tr("Содержит слова", "Matches words"), range: tr("Диапазон", "Range"),
+    and: tr("Все условия (И)", "All conditions (AND)", "Барлық шарт (ЖӘНЕ)"), or: tr("Любое условие (ИЛИ)", "Any condition (OR)", "Кез келген шарт (НЕМЕСЕ)"),
+    not: tr("Исключить (НЕ)", "Exclude (NOT)", "Алып тастау (ЕМЕС)"), eq: tr("Равно", "Equals", "Тең"),
+    match: tr("Содержит слова", "Matches words", "Сөздер кездеседі"), range: tr("Диапазон", "Range", "Аралық"),
   };
   const labels = ruleFieldLabels(tr, values);
   let root = normalizeDraft(initial || { op: "and", children: [condition()] });
   const option = (key, label, current) => `<option value="${esc(key)}" ${String(current) === key ? "selected" : ""}>${esc(label)}</option>`;
   const button = (action, label) => `<button type="button" class="btn small outline" data-rule-action="${action}">${esc(label)}</button>`;
   const control = (node, key, label) => {
-    if (booleanFields.includes(node.field)) return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("true", tr("Да", "Yes"), node[key])}${option("false", tr("Нет", "No"), node[key])}</select>`;
+    if (booleanFields.includes(node.field)) return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("true", tr("Да", "Yes", "Иә"), node[key])}${option("false", tr("Нет", "No", "Жоқ"), node[key])}</select>`;
     const options = values[node.field];
     const genreMode = node.field === "genre" && options?.length ?
-      button("genre-mode", node.manualGenre ? tr("Выбрать жанр", "Choose a genre") : tr("Указать код жанра", "Enter a genre code")) : "";
+      button("genre-mode", node.manualGenre ? tr("Выбрать жанр", "Choose a genre", "Жанрды таңдау") : tr("Указать код жанра", "Enter a genre code", "Жанр кодын енгізу")) : "";
     if (key === "value" && options?.length && !node.manualGenre) {
       const current = String(node.value ?? "");
-      return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("", tr("Выберите значение", "Choose a value"), current)}${options.map(([value, name]) => option(value, name, current)).join("")}${current && !options.some(([value]) => value === current) ? option(current, node.field === "genre" ? genreLabel(current) : current, current) : ""}</select>${genreMode}`;
+      return `<select data-rule-key="${key}" aria-label="${esc(label)}">${option("", tr("Выберите значение", "Choose a value", "Мәнді таңдаңыз"), current)}${options.map(([value, name]) => option(value, name, current)).join("")}${current && !options.some(([value]) => value === current) ? option(current, node.field === "genre" ? genreLabel(current) : current, current) : ""}</select>${genreMode}`;
     }
     const type = node.field === "added_at" ? "date" : numericFields.includes(node.field) ? "number" : "text";
     let value = node[key] ?? "";
@@ -234,15 +234,15 @@ export function mountRuleEditor(target, initial, tr, values = {}, genreLabel = (
     return `<input type="${type}" data-rule-key="${key}" aria-label="${esc(label)}" value="${esc(value)}">${genreMode}`;
   };
   function nodeHTML(node, path) {
-    const removal = path ? button("remove", tr("Убрать", "Remove")) : "";
-    const op = `<select data-rule-key="op" aria-label="${esc(tr("Условие", "Condition"))}">${Object.entries(operations).map(([value, label]) => option(value, label, node.op)).join("")}</select>`;
+    const removal = path ? button("remove", tr("Убрать", "Remove", "Алып тастау")) : "";
+    const op = `<select data-rule-key="op" aria-label="${esc(tr("Условие", "Condition", "Шарт"))}">${Object.entries(operations).map(([value, label]) => option(value, label, node.op)).join("")}</select>`;
     if (isGroup(node.op)) {
       const children = node.children.map((child, i) => nodeHTML(child, path ? `${path}.${i}` : String(i))).join("");
-      const add = node.op === "not" ? "" : button("condition", tr("Добавить условие", "Add condition")) + button("group", tr("Добавить группу", "Add group"));
+      const add = node.op === "not" ? "" : button("condition", tr("Добавить условие", "Add condition", "Шарт қосу")) + button("group", tr("Добавить группу", "Add group", "Топ қосу"));
       return `<fieldset class="catalog-rule stack" data-rule-path="${path}"><div class="row wrap rule-group-heading">${op}${removal}</div>${children}${add ? `<div class="row wrap rule-group-actions">${add}</div>` : ""}</fieldset>`;
     }
-    const fields = `<select data-rule-key="field" aria-label="${esc(tr("Поле", "Field"))}">${choices(node.op).map((key) => option(key, labels[key], node.field)).join("")}</select>`;
-    const values = node.op === "range" ? control(node, "min", tr("От", "From")) + control(node, "max", tr("До", "Through")) : control(node, "value", tr("Значение", "Value"));
+    const fields = `<select data-rule-key="field" aria-label="${esc(tr("Поле", "Field", "Өріс"))}">${choices(node.op).map((key) => option(key, labels[key], node.field)).join("")}</select>`;
+    const values = node.op === "range" ? control(node, "min", tr("От", "From", "Төменгі шек")) + control(node, "max", tr("До", "Through", "Жоғарғы шек")) : control(node, "value", tr("Значение", "Value", "Мән"));
     return `<div class="catalog-rule row wrap rule-condition" data-rule-path="${path}">${op}${fields}${values}${removal}</div>`;
   }
   function draw() { target.innerHTML = nodeHTML(root, ""); }
