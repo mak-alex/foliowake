@@ -8304,7 +8304,7 @@ function mountChapterFrame(frame, r, chapter, chapterIndex, fixed, primary) {
     doc.addEventListener("keyup", (e) => {
       if (e.key === "Shift") selectionBar();
     });
-    if (shortcutsEnabled()) doc.addEventListener("keydown", handleReaderKey);
+    if (androidClient || shortcutsEnabled()) doc.addEventListener("keydown", handleReaderKey);
     doc.addEventListener("click", (e) => {
       closeReaderTools();
       const options = document.querySelector(".narration-options[open]");
@@ -11469,9 +11469,31 @@ function settingsInput(target) {
   }
 }
 function handleReaderKey(e) {
-  if (e.type !== "keydown" || S.view !== "reader" || !S.reader?.session || !shortcutsEnabled()) return;
+  if (e.type !== "keydown" || S.view !== "reader" || !S.reader?.session) return;
   if (e.target.closest?.("input,textarea,select,[contenteditable=true]"))
     return;
+  if (androidClient && (e.key === "PageUp" || e.key === "PageDown")) {
+    const r = S.reader;
+    if (r.mode !== "text" || !r.frameReady || r.compactPanel || layer.firstChild || !menus.hidden ||
+        e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const frame = document.getElementById("book-frame");
+    const scrolling = frame?.contentDocument?.scrollingElement;
+    if (!scrolling || !frame.contentWindow.getSelection()?.isCollapsed) return;
+    const direction = e.key === "PageDown" ? 1 : -1;
+    e.preventDefault();
+    if (fixedReaderPage(r) || S.config.reader.flow === "pages") {
+      fire(moveReader(direction));
+      return;
+    }
+    const next = clamp(scrolling.scrollTop + direction * scrolling.clientHeight * .9, 0, scrolling.scrollHeight - scrolling.clientHeight);
+    if (Math.abs(scrolling.scrollTop - next) > 1) {
+      scrolling.scrollTop = next;
+    } else if (r.chapter + direction >= 0 && r.chapter + direction < r.session.chapter_count) {
+      fire(continueChapter(r, direction));
+    }
+    return;
+  }
+  if (!shortcutsEnabled()) return;
   if (e.key === "Escape") {
     const options = document.querySelector(".narration-options[open]");
     if (options) {
