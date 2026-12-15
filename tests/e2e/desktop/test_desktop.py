@@ -28,7 +28,7 @@ def run_cli(binary, *args):
     ).stdout
 
 
-def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False):
+def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=""):
     import pyatspi
 
     def wait_for(pattern, text=False, expected_role=None):
@@ -83,6 +83,15 @@ def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False):
             time.sleep(0.05)
         pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
 
+    if crash_frame:
+        wait_for("Foliowake — Библиотека")
+        click(wait_for("Foliowake · Фильтры и навигация", expected_role="push button"))
+        click(wait_for("Сообщить о сбое", expected_role="push button"))
+        preview = wait_for(crash_frame, text=True).queryText().getText(0, -1)
+        assert crash_frame in preview and "Linux · amd64" in preview, preview
+        assert "PRIVATE-TEST-PATH" not in preview and "synthetic-opaque-panic-message" not in preview
+        wait_for("Открыть черновик на GitHub", expected_role="link")
+        return
     if reopen_opds:
         wait_for("Foliowake — Чтение")
         wait_for(OPDS_TEXT, text=True)
@@ -124,7 +133,7 @@ def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False):
         wait_for(NOTE_TEXT, text=True)
 
 
-def test_macos_crash_preview(desktop, stage, profile, driver):
+def test_native_crash_preview(desktop, stage, profile, driver, platform_name):
     frame = "libreshelf/reader.Open"
     private_path = "/PRIVATE-TEST-PATH/book.epub"
     private_message = "synthetic-opaque-panic-message"
@@ -145,7 +154,7 @@ def test_macos_crash_preview(desktop, stage, profile, driver):
         desktop, profile, stage / "crash-preview.log",
         lambda pid, _pdf: driver(pid, False, crash_frame=frame),
     )
-    print("Native crash preview PASS (Darwin): предпросмотр открыт, личные данные исключены.")
+    print(f"Native crash preview PASS ({platform_name}): предпросмотр открыт, личные данные исключены.")
 
 
 def macos_driver():
@@ -309,8 +318,7 @@ def test_native(cli, desktop):
         ), f"Закладка на физической странице 2 не сохранена: {notes!r}"
         assert pdf.read_bytes() == pdf_bytes
         test_native_opds(cli, desktop, stage, profile, driver, platform_name)
-        if platform_name == "Darwin":
-            test_macos_crash_preview(desktop, stage, profile, driver)
+        test_native_crash_preview(desktop, stage, profile, driver, platform_name)
         run_cli(cli, "verify", "--data", profile)
         checks = "текст TXT, страница 2 PDF и закладки после выхода"
         if platform_name == "Linux":
