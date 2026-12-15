@@ -210,6 +210,85 @@ func TestSimulationShellLanguageAndNavigation(t *testing.T) {
 	}
 }
 
+func TestSimulationReaderLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		language, position, contents, search, missing, found            string
+		bookmark, newNote, emptyNote, savedNote, annotations, notesList string
+		bookmarkKind                                                    string
+	}{
+		{"ru", "Глава 1/1 · блок 1", "Оглавление", "/ Поиск в книге:", "В тексте книги совпадений нет", "Найдено 1 совпадений", "Закладка сохранена", "Новая заметка", "введите текст заметки", "Заметка сохранена", "Закладки и заметки книги", "Заметки, цитаты, закладки", "закладка"},
+		{"en", "Chapter 1/1 · block 1", "Contents", "/ Search this book:", "No matches in the book", "Matches found: 1", "Bookmark saved", "New note", "Enter the note text", "Note saved", "Book bookmarks and notes", "Notes, quotes and bookmarks", "bookmark"},
+		{"kk", "Тарау 1/1 · блок 1", "Мазмұны", "/ Кітаптан іздеу:", "Кітап мәтінінде сәйкестік жоқ", "Табылған сәйкестік: 1", "Бетбелгі сақталды", "Жаңа жазба", "Жазба мәтінін енгізіңіз", "Жазба сақталды", "Кітаптың бетбелгілері мен жазбалары", "Жазбалар, дәйексөздер және бетбелгілер", "бетбелгі"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			app, id := newApp(t)
+			cfg := app.Config()
+			cfg.Appearance.Language = tc.language
+			if err := app.SaveSettings(cfg); err != nil {
+				t.Fatal(err)
+			}
+			screen, done, _ := runObserved(t, app, 100, 30)
+			waitFrame(t, screen, "Тестовая книга")
+			screen.key(tcell.KeyEnter)
+			waitFrame(t, screen, tc.position)
+			screen.typeText("t")
+			waitFrame(t, screen, tc.contents)
+			screen.key(tcell.KeyEsc)
+			screen.typeText("/")
+			waitFrame(t, screen, tc.search)
+			screen.typeText("never found")
+			screen.key(tcell.KeyEnter)
+			waitFrame(t, screen, tc.missing)
+			screen.typeText("/")
+			screen.key(tcell.KeyCtrlA)
+			screen.typeText("строка 41")
+			screen.key(tcell.KeyEnter)
+			if frame := waitFrame(t, screen, tc.found); !strings.Contains(frame, "Читаемая строка 41") {
+				waitFrame(t, screen, "Читаемая строка 41")
+			}
+			screen.typeText("b")
+			waitFrame(t, screen, tc.bookmark)
+			screen.typeText("n")
+			waitFrame(t, screen, tc.newNote)
+			screen.key(tcell.KeyCtrlS)
+			waitFrame(t, screen, tc.emptyNote)
+			const note = "Заметка: оқу, read"
+			screen.typeText(note)
+			screen.key(tcell.KeyCtrlS)
+			waitFrame(t, screen, tc.savedNote)
+			screen.key(tcell.KeyHome)
+			waitFrame(t, screen, "Читаемая строка 0.")
+			screen.typeText("B")
+			if frame := waitFrame(t, screen, tc.annotations); !strings.Contains(frame, " · "+tc.bookmarkKind+" ") {
+				waitFrame(t, screen, " · "+tc.bookmarkKind+" ")
+			}
+			screen.key(tcell.KeyEnter)
+			waitFrame(t, screen, "Читаемая строка 41")
+			screen.key(tcell.KeyF4)
+			if frame := waitFrame(t, screen, tc.notesList); !strings.Contains(frame, note) {
+				waitFrame(t, screen, note)
+			}
+			screen.key(tcell.KeyCtrlQ)
+			if err := waitDone(t, done); err != nil {
+				t.Fatal(err)
+			}
+			annotations, err := app.Catalog.Annotations(t.Context(), id, "", "")
+			if err != nil || len(annotations) != 2 {
+				t.Fatalf("annotations = %+v, %v", annotations, err)
+			}
+			for _, a := range annotations {
+				if a.Position.ContentID == "" || a.Position.Block == 0 || (a.Kind == "note" && a.Text != note) {
+					t.Fatalf("annotation data changed: %+v", a)
+				}
+			}
+			record, err := app.Catalog.Get(t.Context(), id)
+			if err != nil || record.State.Position.Block != annotations[0].Position.Block {
+				t.Fatalf("reading position = %+v, %v", record.State.Position, err)
+			}
+		})
+	}
+}
+
 func TestSimulationSearchReadNoteSettingsQuit(t *testing.T) {
 	app, id := newApp(t)
 	s, done, _ := runObserved(t, app, 100, 30)

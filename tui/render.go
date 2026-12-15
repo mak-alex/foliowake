@@ -511,8 +511,8 @@ func (m *model) renderReader() {
 		area = rect{29, 5, w - 60, h - 8}
 		left := rect{1, 5, 26, h - 8}
 		right := rect{w - 29, 5, 28, h - 8}
-		m.box(left, "Оглавление · t", m.focus == 1)
-		m.box(right, "Заметки · B", m.focus == 2)
+		m.box(left, m.tr("Оглавление · t", "Contents · t", "Мазмұны · t"), m.focus == 1)
+		m.box(right, m.tr("Заметки · B", "Notes · B", "Жазбалар · B"), m.focus == 2)
 		start := listStart(m.sidebar, left.h-3)
 		for i := start; i < len(m.session.TOC) && i < start+left.h-3; i++ {
 			entry := m.session.TOC[i]
@@ -539,23 +539,24 @@ func (m *model) renderReader() {
 			m.put(right.x+2, right.y+2+i-start, right.w-4, truncate(icon+a.Title, right.w-4), style)
 		}
 	}
-	title := fmt.Sprintf("Раздел %d / %d", m.chapter+1, len(m.document.Chapters))
+	title := fmt.Sprintf(m.tr("Раздел %d / %d", "Section %d / %d", "Бөлім %d / %d"), m.chapter+1, len(m.document.Chapters))
 	if m.chapter >= 0 && m.chapter < len(m.document.Chapters) {
 		title = m.document.Chapters[m.chapter].Title
 	}
 	m.box(area, title, m.focus == 0)
 	if m.document.Capabilities.FixedLayout && !m.document.Capabilities.Text {
-		label := "PDF без доступного текстового слоя."
+		label := m.tr("PDF без доступного текстового слоя.", "This PDF has no accessible text layer.", "Бұл PDF файлында қолжетімді мәтін қабаты жоқ.")
 		if format.IsComic(m.document.Format) {
-			label = "Комикс " + strings.ToUpper(m.document.Format) + " содержит графические страницы."
+			label = fmt.Sprintf(m.tr("Комикс %s содержит графические страницы.", "This %s comic contains image pages.", "%s комиксінің беттері сурет түрінде."), strings.ToUpper(m.document.Format))
 		}
-		hint := "Для графического просмотра требуется Poppler."
+		hint := m.tr("Для графического просмотра требуется Poppler.", "Viewing page images requires Poppler.", "Бет суреттерін көру үшін Poppler қажет.")
 		if m.document.Capabilities.PageRendering {
-			hint = "G — открыть эту страницу в графическом клиенте."
+			hint = m.tr("G — открыть эту страницу в графическом клиенте.", "G — open this page in the graphical app.", "G — бетті графикалық қолданбада ашу.")
 		}
-		m.paragraph(rect{area.x + 3, area.y + 3, area.w - 6, area.h - 5}, label+"\n\n"+hint+"\n\n, / . меняют физическую страницу. Закладки и заметки доступны.", p.muted, 0)
+		keys := m.tr(", / . меняют физическую страницу. Закладки и заметки доступны.", ", / . turn physical pages. Bookmarks and notes are available.", ", / . файл беттерін ауыстырады. Бетбелгілер мен жазбалар қолжетімді.")
+		m.paragraph(rect{area.x + 3, area.y + 3, area.w - 6, area.h - 5}, label+"\n\n"+hint+"\n\n"+keys, p.muted, 0)
 	} else if len(m.lines) == 0 && !m.pending["layout"] {
-		m.put(area.x+3, area.y+3, area.w-6, "Раздел не содержит текстовых блоков", p.muted)
+		m.put(area.x+3, area.y+3, area.w-6, m.tr("Раздел не содержит текстовых блоков", "This section has no text blocks", "Бұл бөлімде мәтін блоктары жоқ"), p.muted)
 	} else {
 		for row := 0; row < area.h-3 && row+m.line < len(m.lines); row++ {
 			line := m.lines[row+m.line]
@@ -592,7 +593,9 @@ func (m *model) renderReader() {
 		}
 	}
 	pos := m.position()
-	m.put(2, h-3, w-4, fmt.Sprintf("Глава %d/%d · блок %d · %.1f%%  |  t оглавление · b закладка · n заметка · h выделить блок", m.chapter+1, len(m.document.Chapters), pos.Block+1, pos.Fraction*100), p.accent)
+	position := fmt.Sprintf(m.tr("Глава %d/%d · блок %d · %.1f%%", "Chapter %d/%d · block %d · %.1f%%", "Тарау %d/%d · блок %d · %.1f%%"), m.chapter+1, len(m.document.Chapters), pos.Block+1, pos.Fraction*100)
+	keys := m.tr("t оглавление · b закладка · n заметка · h выделить блок", "t contents · b bookmark · n note · h highlight block", "t мазмұны · b бетбелгі · n жазба · h блокты белгілеу")
+	m.put(2, h-3, w-4, position+"  |  "+keys, p.accent)
 }
 func (m *model) renderNotes() {
 	w, h := m.screen.Size()
@@ -603,7 +606,7 @@ func (m *model) renderNotes() {
 		left.w = w*3/5 - 2
 		right = rect{left.w + 2, 5, w - left.w - 3, h - 8}
 	}
-	m.box(left, "Заметки, цитаты, закладки", true)
+	m.box(left, m.tr("Заметки, цитаты, закладки", "Notes, quotes and bookmarks", "Жазбалар, дәйексөздер және бетбелгілер"), true)
 	rows := (left.h - 3) / 2
 	start := listStart(m.selection[notesView], rows)
 	for i := start; i < len(m.notes) && i < start+rows; i++ {
@@ -613,7 +616,7 @@ func (m *model) renderNotes() {
 			style = p.selected
 			m.fill(rect{left.x + 1, 7 + (i-start)*2, left.w - 2, 2}, style)
 		}
-		label := a.Title + " · " + a.Kind
+		label := a.Title + " · " + m.annotationKindLabel(a.Kind)
 		if len(a.Tags) > 0 {
 			label += " · " + strings.Join(a.Tags, ", ")
 		}
@@ -621,24 +624,26 @@ func (m *model) renderNotes() {
 		m.put(left.x+2, 8+(i-start)*2, left.w-4, truncate(a.BookTitle+" · "+a.Text, left.w-4), style.Dim(true))
 	}
 	if len(m.notes) == 0 {
-		message := "Пока нет записей. В ридере b создаёт закладку, n — заметку."
+		message := m.tr("Пока нет записей. В ридере b создаёт закладку, n — заметку.", "No entries yet. In the reader, press b for a bookmark or n for a note.", "Жазбалар әзірге жоқ. Оқу кезінде b бетбелгі, ал n жазба қосады.")
 		if m.pending["notes"] {
-			message = "Загрузка заметок…"
+			message = m.tr("Загрузка заметок…", "Loading notes…", "Жазбалар жүктеліп жатыр…")
 		} else if m.noteTag != "" || m.noteQuery != "" || m.noteKind != "" {
-			message = "Записей по выбранным условиям нет."
+			message = m.tr("Записей по выбранным условиям нет.", "No entries match your filters.", "Сүзгілерге сәйкес жазбалар жоқ.")
 		}
-		m.paragraph(rect{left.x + 3, 8, left.w - 6, left.h - 5}, message+"\n/ ищет записи · g — отбор по тегу · b — закладки.", p.muted, 0)
+		keys := m.tr("/ ищет записи · g — отбор по тегу · b — закладки.", "/ searches notes · g filters by tag · b shows bookmarks.", "/ жазбаларды іздеу · g тег бойынша сүзу · b бетбелгілерді көрсету.")
+		m.paragraph(rect{left.x + 3, 8, left.w - 6, left.h - 5}, message+"\n"+keys, p.muted, 0)
 	}
 	if right.w > 0 {
-		m.box(right, "Текст и позиция", false)
+		m.box(right, m.tr("Текст и позиция", "Text and position", "Мәтін және оқу орны"), false)
 		i := m.selection[notesView]
 		if i < len(m.notes) {
 			a := m.notes[i]
 			details := a.BookTitle + "\n\n" + a.Position.Quote + "\n\n" + a.Text
 			if len(a.Tags) > 0 {
-				details += "\n\nТеги: " + strings.Join(a.Tags, ", ")
+				details += "\n\n" + m.tr("Теги: ", "Tags: ", "Тегтер: ") + strings.Join(a.Tags, ", ")
 			}
-			m.paragraph(rect{right.x + 2, 7, right.w - 4, right.h - 3}, details+fmt.Sprintf("\n\nГлава %d · блок %d · %.1f%%", a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100), p.base, 0)
+			position := fmt.Sprintf(m.tr("Глава %d · блок %d · %.1f%%", "Chapter %d · block %d · %.1f%%", "Тарау %d · блок %d · %.1f%%"), a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
+			m.paragraph(rect{right.x + 2, 7, right.w - 4, right.h - 3}, details+"\n\n"+position, p.base, 0)
 		}
 	}
 }
@@ -1008,7 +1013,7 @@ func (m *model) renderDialog() {
 			m.paragraph(rect{body.x, body.y + rows + 1, body.w, 3}, d.choices[d.index].detail, p.muted, 0)
 		}
 		if len(d.choices) == 0 {
-			m.put(body.x, body.y, body.w, "Список пуст", p.muted)
+			m.put(body.x, body.y, body.w, m.tr("Список пуст", "No entries", "Тізім бос"), p.muted)
 		}
 		m.put(body.x, r.y+r.h-3, body.w, truncate(d.help+m.tr(" · i сведения", " · i details", " · i мәліметтер"), body.w), p.muted)
 	case "confirm":
@@ -1022,9 +1027,9 @@ func (m *model) renderDialog() {
 	case "help":
 		m.paragraph(body, d.help, p.base, d.index)
 	}
-	bottom := "Ctrl+S сохранить · Tab поле · Esc отменить"
+	bottom := m.tr("Ctrl+S сохранить · Tab поле · Esc отменить", "Ctrl+S save · Tab field · Esc cancel", "Ctrl+S сақтау · Tab өріс · Esc бас тарту")
 	if d.onPreview != nil {
-		bottom = "Ctrl+P предпросмотр · " + bottom
+		bottom = m.tr("Ctrl+P предпросмотр · ", "Ctrl+P preview · ", "Ctrl+P алдын ала қарау · ") + bottom
 	}
 	if d.kind == "choices" {
 		bottom = m.tr("↑↓ выбрать · Enter открыть · i сведения · Esc назад", "↑↓ select · Enter open · i details · Esc back", "↑↓ таңдау · Enter ашу · i мәліметтер · Esc артқа")

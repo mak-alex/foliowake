@@ -319,7 +319,7 @@ func (m *model) dialogKey(event *tcell.EventKey) {
 	m.dirty = true
 	if event.Key() == tcell.KeyEsc {
 		if d.kind == "editor" && string(d.editor.runes) != d.original {
-			m.confirm("Отбросить изменения?", "Изменения этого редактора ещё не сохранены.", func() { m.dialog = d.parent })
+			m.confirm(m.tr("Отбросить изменения?", "Discard changes?", "Өзгерістерден бас тарту керек пе?"), m.tr("Изменения этого редактора ещё не сохранены.", "The changes in this editor have not been saved.", "Өңдегіштегі өзгерістер әлі сақталған жоқ."), func() { m.dialog = d.parent })
 			return
 		}
 		m.dialog = d.parent

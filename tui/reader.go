@@ -48,7 +48,7 @@ func (m *model) openBook(id string, override *book.Position, annotationID string
 		copy := *override
 		target = &copy
 	}
-	m.toast("Открываем книгу…", false)
+	m.toast(m.tr("Открываем книгу…", "Opening the book…", "Кітап ашылып жатыр…"), false)
 	m.enqueue("open", func(ctx context.Context) (any, error) {
 		if savePrevious {
 			if _, err := m.app.Catalog.PatchState(ctx, previousID, statePosition(previousPosition)); err != nil {
@@ -79,6 +79,12 @@ func (m *model) openBook(id string, override *book.Position, annotationID string
 		return value, nil
 	}, func(m *model, v any, err error) {
 		if err != nil {
+			prefix := m.tr("", "Could not open the book: ", "Кітапты ашу мүмкін болмады: ")
+			width, _ := m.screen.Size()
+			// Keep the underlying reason visible in the single-line footer.
+			if prefix != "" && displayWidth(prefix)+displayWidth(err.Error()) <= width-2 {
+				err = fmt.Errorf("%s%w", prefix, err)
+			}
 			m.failure(err)
 			return
 		}
@@ -102,9 +108,9 @@ func (m *model) openBook(id string, override *book.Position, annotationID string
 		m.requestLayout()
 		m.refreshBookAnnotations()
 		if value.matchMissing {
-			m.toast("Совпадение не найдено в текущей версии книги", true)
+			m.toast(m.tr("Совпадение не найдено в текущей версии книги", "No match in this version of the book", "Кітаптың осы нұсқасында сәйкестік жоқ"), true)
 		} else {
-			m.toast("Книга открыта · b закладка · n заметка", false)
+			m.toast(m.tr("Книга открыта · b закладка · n заметка", "Book opened · b bookmark · n note", "Кітап ашылды · b бетбелгі · n жазба"), false)
 		}
 	})
 }
@@ -299,7 +305,7 @@ func (m *model) savePosition() {
 	}, func(m *model, _ any, err error) {
 		if err != nil {
 			if err != context.Canceled {
-				m.failure(err)
+				m.failure(fmt.Errorf("%s: %w", m.tr("Не удалось сохранить позицию", "Could not save the reading position", "Оқу орнын сақтау мүмкін болмады"), err))
 			}
 			return
 		}
@@ -400,7 +406,7 @@ func (m *model) toc() {
 			choices = append(choices, choice{label: ch.Title, action: func() { m.jump(chapter, 0, 0) }})
 		}
 	}
-	m.choices("Оглавление", "Enter — перейти · Esc — продолжить чтение", choices)
+	m.choices(m.tr("Оглавление", "Contents", "Мазмұны"), m.tr("Enter — перейти · Esc — продолжить чтение", "Enter — jump · Esc — resume reading", "Enter — өту · Esc — оқуды жалғастыру"), choices)
 }
 func (m *model) searchBook() {
 	if m.document == nil {
@@ -416,7 +422,7 @@ func (m *model) searchBook() {
 		}{hits, total}, e
 	}, func(m *model, v any, e error) {
 		if e != nil {
-			m.failure(e)
+			m.failure(fmt.Errorf("%s: %w", m.tr("Не удалось выполнить поиск в книге", "Could not search the book", "Кітаптан іздеу мүмкін болмады"), e))
 			return
 		}
 		r := v.(struct {
@@ -429,15 +435,15 @@ func (m *model) searchBook() {
 		if len(m.hits) > 0 {
 			h := m.hits[0]
 			m.jump(h.Chapter, h.Block, h.Offset)
-			m.toast(fmt.Sprintf("Найдено %d совпадений · f/F следующее/предыдущее", r.total), false)
+			m.toast(fmt.Sprintf(m.tr("Найдено %d совпадений · f/F следующее/предыдущее", "Matches found: %d · f/F next/previous", "Табылған сәйкестік: %d · f/F келесі/алдыңғы"), r.total), false)
 		} else if query != "" {
-			m.toast("В тексте книги совпадений нет", false)
+			m.toast(m.tr("В тексте книги совпадений нет", "No matches in the book", "Кітап мәтінінде сәйкестік жоқ"), false)
 		}
 	})
 }
 func (m *model) nextHit(delta int) {
 	if len(m.hits) == 0 {
-		m.toast("Сначала выполните поиск в книге клавишей /", false)
+		m.toast(m.tr("Сначала выполните поиск в книге клавишей /", "Press / to search the book first", "Алдымен / пернесімен кітаптан іздеңіз"), false)
 		return
 	}
 	m.hit = (m.hit + delta + len(m.hits)) % len(m.hits)
@@ -461,9 +467,22 @@ func (m *model) bookAnnotations() {
 	var items []choice
 	for _, annotation := range m.bookmarks {
 		a := annotation
-		items = append(items, choice{label: a.Title + " · " + a.Kind, detail: a.Text, action: func() { m.openAnnotation(a) }})
+		items = append(items, choice{label: a.Title + " · " + m.annotationKindLabel(a.Kind), detail: a.Text, action: func() { m.openAnnotation(a) }})
 	}
-	m.choices("Закладки и заметки книги", "Enter — перейти к сохранённому месту", items)
+	m.choices(m.tr("Закладки и заметки книги", "Book bookmarks and notes", "Кітаптың бетбелгілері мен жазбалары"), m.tr("Enter — перейти к сохранённому месту", "Enter — jump to the saved position", "Enter — сақталған орынға өту"), items)
+}
+
+func (m *model) annotationKindLabel(kind string) string {
+	switch kind {
+	case "bookmark":
+		return m.tr("закладка", "bookmark", "бетбелгі")
+	case "note":
+		return m.tr("заметка", "note", "жазба")
+	case "highlight":
+		return m.tr("выделение", "highlight", "белгіленген үзінді")
+	default:
+		return kind
+	}
 }
 
 func (m *model) openAnnotation(annotation catalog.Annotation) {
@@ -503,7 +522,7 @@ func (m *model) reanchorAnnotation() {
 		return
 	}
 	position := m.position()
-	m.confirm("Привязать заметку к текущему месту?", "Новая привязка заменит прежние координаты и связанную цитату.", func() {
+	m.confirm(m.tr("Привязать заметку к текущему месту?", "Attach the note to the current position?", "Жазбаны осы орынға байланыстыру керек пе?"), m.tr("Новая привязка заменит прежние координаты и связанную цитату.", "This replaces the saved position and linked quote.", "Сақталған орын мен оған байланысты дәйексөз ауыстырылады."), func() {
 		m.mutate(func(ctx context.Context) (any, error) {
 			return nil, m.app.Catalog.SetAnnotationPosition(ctx, id, position)
 		}, func(m *model, _ any, err error) {
@@ -514,7 +533,7 @@ func (m *model) reanchorAnnotation() {
 			if m.annotationReview == id {
 				m.annotationReview = ""
 			}
-			m.toast("Место заметки обновлено", false)
+			m.toast(m.tr("Место заметки обновлено", "Note position updated", "Жазбаның орны жаңартылды"), false)
 			m.refreshBookAnnotations()
 			if m.view == notesView {
 				m.refreshNotes()
@@ -533,32 +552,32 @@ func (m *model) addBookmark() {
 	a := catalog.Annotation{Kind: "bookmark", Title: title, Position: position, Color: "blue"}
 	m.mutate(func(ctx context.Context) (any, error) { return m.app.Catalog.AddAnnotation(ctx, id, a) }, func(m *model, _ any, e error) {
 		if e != nil {
-			m.failure(e)
+			m.failure(fmt.Errorf("%s: %w", m.tr("Не удалось сохранить закладку", "Could not save the bookmark", "Бетбелгіні сақтау мүмкін болмады"), e))
 			return
 		}
-		m.toast("Закладка сохранена", false)
+		m.toast(m.tr("Закладка сохранена", "Bookmark saved", "Бетбелгі сақталды"), false)
 		m.refreshBookAnnotations()
 	})
 }
 func (m *model) noteEditor(existing *catalog.Annotation) {
 	if existing == nil && m.document == nil {
-		m.toast("Откройте книгу для создания заметки", false)
+		m.toast(m.tr("Откройте книгу для создания заметки", "Open a book to add a note", "Жазба қосу үшін кітапты ашыңыз"), false)
 		return
 	}
 	annotation := catalog.Annotation{Kind: "note", Color: "blue"}
 	id := m.session.BookID
-	title := "Новая заметка"
+	title := m.tr("Новая заметка", "New note", "Жаңа жазба")
 	if existing != nil {
 		annotation = *existing
 		id = existing.BookID
-		title = "Редактировать заметку"
+		title = m.tr("Редактировать заметку", "Edit note", "Жазбаны өңдеу")
 	} else {
 		annotation.Position = m.position()
 		annotation.Title = m.document.Chapters[m.chapter].Title
 	}
-	m.openEditor(title, "Ctrl+S — сохранить · Enter — новая строка · Esc — отменить", annotation.Text, func(text string) error {
+	m.openEditor(title, m.tr("Ctrl+S — сохранить · Enter — новая строка · Esc — отменить", "Ctrl+S — save · Enter — new line · Esc — cancel", "Ctrl+S — сақтау · Enter — жаңа жол · Esc — бас тарту"), annotation.Text, func(text string) error {
 		if strings.TrimSpace(text) == "" {
-			return errors.New("введите текст заметки")
+			return errors.New(m.tr("введите текст заметки", "Enter the note text", "Жазба мәтінін енгізіңіз"))
 		}
 		annotation.Text = text
 		dlg := m.dialog
@@ -569,13 +588,13 @@ func (m *model) noteEditor(existing *catalog.Annotation) {
 			return m.app.Catalog.AddAnnotation(ctx, id, annotation)
 		}, func(m *model, _ any, e error) {
 			if e != nil {
-				m.failure(e)
+				m.failure(fmt.Errorf("%s: %w", m.tr("Не удалось сохранить заметку", "Could not save the note", "Жазбаны сақтау мүмкін болмады"), e))
 				return
 			}
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast("Заметка сохранена", false)
+			m.toast(m.tr("Заметка сохранена", "Note saved", "Жазба сақталды"), false)
 			m.refreshBookAnnotations()
 			if m.view == notesView {
 				m.refreshNotes()
