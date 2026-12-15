@@ -72,6 +72,12 @@ function launch(program, args, options = {}) {
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
       try {
         await run("taskkill", ["/F", "/T", "/PID", String(child.pid)], { timeout: 10000 });
+      } catch (error) {
+        // Edge can exit a helper while taskkill is traversing the process tree.
+        const reasons = error.stderr?.match(/^Reason: .+$/gm);
+        if (!reasons?.length || reasons.some((reason) => reason.trim() !== "Reason: There is no running instance of the task.")) {
+          throw error;
+        }
       } finally {
         await Promise.race([stopped, delay(5000, undefined, { ref: false }).then(() => { throw new Error("Проверочный процесс не завершился."); })]);
       }
