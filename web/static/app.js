@@ -896,9 +896,10 @@ function showModal(
       if (b) b.disabled = false;
     }
   });
-  requestAnimationFrame(() =>
-    layer.querySelector("input,select,textarea,button")?.focus(),
-  );
+  requestAnimationFrame(() => {
+    if (form.isConnected && !layer.contains(document.activeElement))
+      layer.querySelector("input,select,textarea,button")?.focus();
+  });
 }
 function closeModal(cancelled = true) {
   if (!layer.firstChild) return;

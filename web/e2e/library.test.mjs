@@ -3664,9 +3664,24 @@ for filename in sys.argv[1:]:
   assert.equal(branchRows[0].metadata.title, "Встроенный выпуск");
   assert.equal(branchRows[0].metadata.series_number, "27");
 
+  await page.evaluate(() => {
+    const layer = document.getElementById("layer");
+    const previous = layer.querySelector("textarea");
+    // Выбираем текст сразу после появления новой формы, до следующего кадра.
+    const observer = new MutationObserver(() => {
+      const field = layer.querySelector("textarea");
+      if (!field || field === previous) return;
+      observer.disconnect();
+      field.focus();
+      field.select();
+    });
+    observer.observe(layer, { childList: true });
+  });
   await enable.click();
   await disable.waitFor();
-  await foldersField.fill("");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  await page.keyboard.press("Delete");
+  assert.equal(await foldersField.inputValue(), "");
   await saveFolders.click();
   await group.waitFor({ state: "detached" });
   await waitForIndexes("ready");
