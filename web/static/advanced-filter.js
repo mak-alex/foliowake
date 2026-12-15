@@ -43,11 +43,11 @@ function encodedRule(node) {
 export function ruleFieldLabels(tr, values = {}) {
   return {
     title: tr("Название", "Title"), author: tr("Автор", "Author"), series: tr("Серия", "Series"),
-    language: tr("Язык", "Language"), genre: values.genre?.length ? tr("Жанр", "Genre") : tr("Код жанра", "Genre code"), format: tr("Формат", "Format"),
-    status: tr("Статус", "Status"), source_id: values.source_id?.length ? tr("Источник", "Source") : tr("ID источника", "Source ID"), availability: tr("Доступность", "Availability"),
-    favorite: tr("Избранное", "Favorite"), has_cover: tr("Есть обложка", "Has cover"), has_description: tr("Есть описание", "Has description"),
+    language: tr("Язык", "Language", "Тіл"), genre: values.genre?.length ? tr("Жанр", "Genre") : tr("Код жанра", "Genre code"), format: tr("Формат", "Format", "Пішім"),
+    status: tr("Статус", "Status"), source_id: values.source_id?.length ? tr("Источник", "Source", "Дереккөз") : tr("ID источника", "Source ID"), availability: tr("Доступность", "Availability"),
+    favorite: tr("Избранное", "Favorite", "Таңдаулылар"), has_cover: tr("Есть обложка", "Has cover"), has_description: tr("Есть описание", "Has description"),
     description: tr("Описание", "Description"), index_deleted: tr("Пометка INPX DEL", "INPX deletion flag"),
-    year: tr("Год", "Year"), rating: tr("Оценка", "Rating"), added_at: tr("Дата добавления", "Date added"),
+    year: tr("Год", "Year", "Жыл"), rating: tr("Оценка", "Rating"), added_at: tr("Дата добавления", "Date added"),
   };
 }
 
