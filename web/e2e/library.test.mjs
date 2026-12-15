@@ -1563,6 +1563,38 @@ test("browser-djvu Импорт DjVu с обложкой и переход к ф
   assert.ok((await annotations.json()).items.some((item) => item.kind === "bookmark" && item.position.page === 3));
 });
 
+for (const mobile of [false, true]) {
+  test(`browser-djvu Причина отсутствия поиска рядом с режимом чтения (${mobile ? "телефон" : "компьютер"})`, {
+    timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
+  }, async (t) => {
+    const options = mobile ? { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true } : {};
+    const { page } = await openLibrary(t, options);
+    const file = new URL("../../tests/testdata/synthetic-image-only.djvu", import.meta.url);
+    const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+      headers: { "X-LibreShelf-Client": "test" },
+      multipart: { files: { name: "Только страницы.djvu", mimeType: "image/vnd.djvu", buffer: await readFile(file) } },
+    });
+    assert.ok(upload.ok(), await upload.text());
+    const [{ id }] = (await upload.json()).items;
+    await Promise.all([
+      page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `/api/v1/books/${id}/annotations`),
+      page.goto(new URL(`/?book=${id}`, page.url()).href),
+    ]);
+    await page.waitForFunction(() => document.getElementById("pdf-page-image")?.naturalWidth > 0);
+    const controls = page.locator(".reader-toolbar");
+    const diagnostic = "DjVu не содержит текстового слоя; доступны графические страницы.";
+    await controls.getByText(diagnostic, { exact: true }).waitFor();
+    assert.equal(await controls.locator("[data-mode=text]").isDisabled(), true);
+    assert.equal(await page.locator("#reader-search").isVisible(), false);
+    if (!mobile) {
+      const aside = page.locator("#reader-aside");
+      if (!await aside.isVisible()) await controls.getByRole("button", { name: "Закладки и заметки", exact: true }).click();
+      await aside.waitFor();
+      assert.equal(await aside.getByText(diagnostic, { exact: true }).count(), 0);
+    }
+  });
+}
+
 test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "архив страниц.cbz");
