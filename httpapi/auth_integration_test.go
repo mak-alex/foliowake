@@ -26,7 +26,7 @@ import (
 	"libreshelf/web"
 )
 
-func TestReadingStatusChangesRefreshProfileFacets(t *testing.T) {
+func TestProfileStateAndVisibilityRefreshFacets(t *testing.T) {
 	ctx := t.Context()
 	app, err := service.New(ctx, service.Options{DataDir: t.TempDir()})
 	if err != nil {
@@ -56,7 +56,7 @@ func TestReadingStatusChangesRefreshProfileFacets(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		api.ServeHTTP(res, req)
-		if res.Code != http.StatusOK {
+		if res.Code != http.StatusOK && res.Code != http.StatusNoContent {
 			t.Fatalf("%s %s: HTTP %d: %s", method, path, res.Code, res.Body)
 		}
 		return res
@@ -83,6 +83,23 @@ func TestReadingStatusChangesRefreshProfileFacets(t *testing.T) {
 	checkStatus(owner, "planned")
 	checkStatus(member.Token, "unread")
 	request(http.MethodPost, path+"/open", member.Token, "")
+	checkStatus(member.Token, "reading")
+	checkStatus(owner, "planned")
+	visibilityPath := path + "/copies/visibility"
+	if res := request(http.MethodPut, visibilityPath, member.Token, `{"hidden":true}`); res.Code != http.StatusNoContent {
+		t.Fatalf("скрытие книги: HTTP %d", res.Code)
+	}
+	var hidden catalog.Facets
+	if err := json.Unmarshal(request(http.MethodGet, "/facets", member.Token, "").Body.Bytes(), &hidden); err != nil {
+		t.Fatal(err)
+	}
+	if hidden.Total != 0 || len(hidden.Formats) != 0 {
+		t.Fatalf("скрытая книга осталась в фильтрах: %+v", hidden)
+	}
+	checkStatus(owner, "planned")
+	if res := request(http.MethodPut, visibilityPath, member.Token, `{"hidden":false}`); res.Code != http.StatusNoContent {
+		t.Fatalf("возврат скрытой книги: HTTP %d", res.Code)
+	}
 	checkStatus(member.Token, "reading")
 	checkStatus(owner, "planned")
 }

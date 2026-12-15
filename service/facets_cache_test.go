@@ -59,7 +59,7 @@ func TestReadingFacetInvalidationLeavesOtherScopesAndDiscardsInFlightResult(t *t
 	get(member, 1)
 	get(guest, 2)
 	old, err := app.cachedFacets(t.Context(), owner, time.Minute, func(context.Context) (catalog.Facets, error) {
-		app.invalidateReadingFacets(owner.profile)
+		app.invalidateProfileFacets(owner.profile)
 		get(owner, 3)
 		return catalog.Facets{Total: 99}, nil
 	})
