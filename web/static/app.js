@@ -172,6 +172,7 @@ const lanUnavailableActions = new Set([
   "clear-reading-list", "command", "demo", "download-book", "download-inpx", "edit-book-metadata", "enrich-book", "source-inpx", "source-inpx-setting", "source-comic-aliases", "scan-source-comic-aliases", "enrich-inpx-folder", "cancel-inpx-enrichment",
   "favorite", "highlight", "import-audiobook-folder", "import-files", "new-note", "open-series-order", "rate", "reader-bookmark",
   "save-search", "saved-views", "selection-note", "series-next", "set-book-status", "table-columns",
+  "edit-review-card", "review-queue", "review-reveal", "review-grade", "review-source", "export-review-cards",
 ]);
 const actionAvailable = (name) => !S.lanReader || !lanUnavailableActions.has(name);
 const lanPositionKey = (id) => "libreshelf.lanPosition." + id;
@@ -4963,18 +4964,7 @@ async function loadAndroidNotes(source) {
   const serverSignal = loadServer && abort("annotations-server");
   const stale = (signal) => signal.aborted || androidNotes !== state || key !== notesKey() || S.view !== "notes";
   const paint = () => {
-    const device = new Map();
-    for (const item of state.device?.items || []) {
-      if (!device.has(item.id)) device.set(item.id, item);
-    }
-    const pending = new Set(state.device?.pending_ids);
-    state.visibleServer = state.server.filter((item) => {
-      if (pending.has(item.id)) return false;
-      const local = device.get(item.id);
-      return !local || item.updated_at > local.updated_at;
-    });
-    for (const item of state.visibleServer) device.delete(item.id);
-    state.visibleDevice = [...device.values()];
+    mergeAndroidNotes(state);
     S.annotations = [...state.visibleDevice, ...state.visibleServer];
     if (S.view === "notes") render();
   };
@@ -5016,6 +5006,148 @@ async function loadAndroidNotes(source) {
       state.loadingServer = false;
       paint();
     }
+  }
+}
+
+function mergeAndroidNotes(state) {
+  const device = new Map();
+  for (const item of state.device?.items || []) {
+    if (!device.has(item.id)) device.set(item.id, item);
+  }
+  const pending = new Set(state.device?.pending_ids);
+  state.visibleServer = state.server.filter((item) => {
+    if (pending.has(item.id)) return false;
+    const local = device.get(item.id);
+    return !local || item.updated_at > local.updated_at;
+  });
+  for (const item of state.visibleServer) device.delete(item.id);
+  state.visibleDevice = [...device.values()];
+}
+
+const reviewAccount = () => androidClient ? androidSearchAccount() : discoveryAccount();
+
+async function editReviewCard(id) {
+  const item = S.annotations.find((a) => a.id === id);
+  if (!item || S.view !== "notes") return;
+  const profile = reviewAccount();
+  const review = item.review || { question: "", answer: item.text || item.position?.quote || "", due_at: 0, step: 0 };
+  showModal(tr("Карточка для повторения", "Review card"), item.book_title || "",
+    `<div class="stack">${field(tr("Вопрос", "Question"), `<textarea name="question" rows="3" maxlength="8192" required>${esc(review.question)}</textarea>`)}${field(tr("Ответ", "Answer"), `<textarea name="answer" rows="5" maxlength="32768" required>${esc(review.answer)}</textarea>`)}</div>`,
+    async (form) => {
+      if (profile !== reviewAccount()) return;
+      await saveReviewCard(item, { ...review, question: String(form.get("question")), answer: String(form.get("answer")) });
+      if (profile === reviewAccount() && S.view === "notes") await loadAnnotations();
+    }, undefined, { className: "review-card-editor" });
+}
+
+function saveReviewCard(item, review) {
+  return api("/annotations/" + encodeURIComponent(item.id), {
+    method: "PATCH", body: { review, updated_at_base: item.updated_at }, reauthenticate: false,
+  });
+}
+
+let reviewQueue;
+async function showReviewQueue() {
+  if (layer.firstChild) closeModal();
+  const state = reviewQueue = {
+    cards: [], reviewed: new Set(), profile: reviewAccount(), filters: annotationFilters(), revealed: false, loading: true,
+  };
+  const signal = abort("review-queue");
+  const due = (items) => items.filter((item) => item.review && item.review.due_at <= Date.now() && !state.reviewed.has(item.id))
+    .sort((a, b) => a.review.due_at - b.review.due_at || a.id.localeCompare(b.id));
+  const load = (scope = "") => {
+    const query = new URLSearchParams(state.filters);
+    query.set("cards", "true");
+    if (scope) query.set("notes_scope", scope);
+    return api("/annotations?" + query, { signal, reauthenticate: false });
+  };
+  showModal(tr("Повторение карточек", "Review cards"), "",
+    '<div class="stack" id="review-queue"></div>', null, undefined, {
+      cancelText: tr("Закрыть", "Close"), onCancel: () => {
+        if (reviewQueue === state) {
+          reviewQueue = null;
+          controllers.get("review-queue")?.abort();
+        }
+      },
+    });
+  paintReviewQueue(state);
+  try {
+    if (androidClient) {
+      const notes = { device: await load("device"), server: [] };
+      mergeAndroidNotes(notes);
+      state.cards = due(notes.visibleDevice);
+      state.loading = false;
+      if (serverVisible() && !signal.aborted && state.profile === reviewAccount()) {
+        state.loadingServer = true;
+        paintReviewQueue(state);
+        try {
+          const result = await load("server");
+          if (!serverVisible()) return;
+          notes.server = result.items || [];
+          mergeAndroidNotes(notes);
+          const current = (state.revealed || state.busy) && state.cards[0];
+          state.cards = due([...notes.visibleDevice, ...notes.visibleServer]);
+          if (current) state.cards = [current, ...state.cards.filter((item) => item.id !== current.id)];
+        } catch {
+          state.message = tr("Карточки сервера недоступны", "Server cards are unavailable");
+        }
+      }
+    } else {
+      const result = await load();
+      state.cards = due(result.items || []);
+    }
+  } catch (error) {
+    state.message = error.message;
+  } finally {
+    state.loading = state.loadingServer = false;
+    if (!signal.aborted) paintReviewQueue(state);
+  }
+}
+
+function paintReviewQueue(state, focus = false) {
+  const output = document.getElementById("review-queue");
+  if (!output || reviewQueue !== state || state.profile !== reviewAccount()) return;
+  const item = state.cards[0];
+  const focused = output.contains(document.activeElement) && document.activeElement.dataset;
+  const exportButton = (scope, label) => btn("export-review-cards", label, "download", "small outline", `data-scope="${scope}"`);
+  const exportActions = androidClient
+    ? exportButton("device", tr("Anki TSV с устройства", "Device Anki TSV")) + (serverVisible() && !state.loadingServer && !state.message ? exportButton("server", tr("Anki TSV с сервера", "Server Anki TSV")) : "")
+    : exportButton("", tr("Экспорт Anki TSV", "Export Anki TSV"));
+  const textStyle = 'style="white-space:pre-wrap;overflow-wrap:anywhere"';
+  output.setAttribute("aria-busy", String(Boolean(state.loading || state.busy)));
+  output.innerHTML = `${state.message ? `<p role="status">${esc(state.message)}</p>` : ""}
+    ${(state.loading || state.loadingServer) && !item ? `<p role="status">${esc(tr("Загружаем карточки…", "Loading cards…"))}</p>` : item ? `
+      <p class="muted">${esc(tr("К повторению", "Due"))} · ${n(state.cards.length)}</p>
+      <h3 ${textStyle}>${esc(item.review.question)}</h3>
+      ${item.tags?.length ? `<p class="muted">${esc(item.tags.join(", "))}</p>` : ""}
+      ${state.revealed ? `<p ${textStyle}>${esc(item.review.answer)}</p><div class="row wrap">
+        ${btn("review-grade", tr("Повторить позже", "Review later"), "", "outline", state.busy ? "disabled" : "")}
+        ${btn("review-grade", tr("Запомнил", "Remembered"), "", "primary", state.busy ? 'data-remembered="true" disabled' : 'data-remembered="true"')}</div>`
+        : btn("review-reveal", tr("Показать ответ", "Show answer"), "", "primary")}
+      ${btn("review-source", tr("Открыть источник", "Open source"), "right", "small ghost")}
+    ` : !state.message ? `<p role="status">${esc(tr("Карточек к повторению пока нет", "No cards due yet"))}</p>` : ""}
+    ${!state.loading && !state.busy ? `<div class="row wrap">${exportActions}</div>` : ""}`;
+  if (focus) (output.querySelector("[data-action='review-grade'], [data-action='review-reveal'], [data-action='export-review-cards']") || layer.querySelector("button"))?.focus();
+  else if (focused?.action) Array.from(output.querySelectorAll("button")).find(({ dataset }) =>
+    dataset.action === focused.action && dataset.remembered === focused.remembered && dataset.scope === focused.scope)?.focus();
+}
+
+async function gradeReviewCard(remembered) {
+  const state = reviewQueue, item = state?.cards[0];
+  if (!item || state.profile !== reviewAccount() || !state.revealed || state.busy) return;
+  const step = remembered ? Math.min(item.review.step + 1, 5) : 0;
+  const delay = remembered ? [1, 3, 7, 14, 30][step - 1] * 86400000 : 600000;
+  state.busy = true;
+  paintReviewQueue(state);
+  try {
+    await saveReviewCard(item, { ...item.review, step, due_at: Date.now() + delay });
+    state.reviewed.add(item.id);
+    state.cards = state.cards.filter((card) => card.id !== item.id);
+    state.revealed = false;
+    if (state.profile === reviewAccount() && S.view === "notes") fire(loadAnnotations());
+  } finally {
+    state.busy = false;
+    paintReviewQueue(state, true);
   }
 }
 
@@ -5144,7 +5276,7 @@ function takeAnnotationLink() {
 }
 
 function annotationHTML(a, compact = false) {
-  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
+  return `<article class="annotation"><div class="annotation-actions">${ib("edit-annotation", tr("Изменить запись", "Edit annotation"), "edit", "", `data-id="${esc(a.id)}"`)}${ib("delete-annotation", tr("Удалить заметку", "Delete annotation"), "trash", "", `data-id="${esc(a.id)}"`)}</div><h3 class="row">${icon(a.kind === "bookmark" ? "bookmark" : a.kind === "highlight" ? "quote" : "notes")}<span>${esc(a.title || { bookmark: tr("Закладка", "Bookmark"), note: tr("Заметка", "Note"), highlight: tr("Выделение", "Highlight") }[a.kind] || "")}</span></h3>${!compact ? `<div class="annotation-book">${esc(a.book_title || "")}</div>` : ""}${a.position?.quote ? `<blockquote style="border-color:${esc(["blue", "yellow", "green", "pink"].includes(a.color) ? { blue: "#2f8cff", yellow: "#e6b563", green: "#76c9a3", pink: "#db81b8" }[a.color] : "var(--accent)")}">${esc(a.position.quote)}</blockquote>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}${a.tags?.length ? `<div class="row wrap">${a.tags.map((tag) => btn("filter-note-tag", tag, "tag", "small ghost", `data-tag="${esc(tag)}"`)).join("")}</div>` : ""}<footer><span>${date(a.created_at)}</span>${a.position?.quote ? ib("copy-annotation-quote", tr("Копировать цитату с источником", "Copy quote and source"), "quote", "", `data-id="${esc(a.id)}"`) : ""}${S.view === "notes" ? btn("edit-review-card", a.review ? tr("Изменить карточку", "Edit card") : tr("Сделать карточку", "Make card"), "", "small ghost", `data-id="${esc(a.id)}"`) : ""}${ib("copy-annotation-link", tr("Копировать ссылку на запись", "Copy annotation link"), "copy", "", `data-id="${esc(a.id)}"`)}${btn("goto-annotation", a.position?.page ? `${tr("Стр.", "Page")} ${a.position.page}` : `${tr("Глава", "Chapter")} ${(a.position?.chapter || 0) + 1}`, "right", "small ghost", `data-id="${esc(a.id)}"`)}</footer></article>`;
 }
 function androidNotesHTML() {
   const state = androidNotes?.key === notesKey() ? androidNotes : null;
@@ -5164,7 +5296,7 @@ function androidNotesHTML() {
       state?.serverError && "reload-server-notes") : ""}</div>`;
 }
 function notesHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Мысли, которые хочется сохранить", "Thoughts worth keeping"), tr("Закладки, цитаты и заметки с точным местом в книге.", "Bookmarks, quotes and notes linked to their place in the book."), btn("review-queue", tr("Повторить карточки", "Review cards"), "", "primary") + btn("export-notes-md", tr("Экспорт Markdown", "Export Markdown"), "download") + btn("export-notes-json", "JSON", "code", "outline") + btn("open-annotation-link", tr("Открыть ссылку", "Open link"), "right", "outline"))}<div class="filters-inline"><div class="searchbox" style="margin-left:0;max-width:520px">${icon("search")}<input type="search" id="notes-search" value="${esc(S.notesQuery)}" placeholder="${esc(tr("Поиск по заметкам", "Search your notes"))}" aria-label="${esc(tr("Поиск по заметкам", "Search notes"))}"></div><input type="text" id="notes-tag" value="${esc(S.notesTag)}" placeholder="${esc(tr("Фильтр по тегу", "Filter by tag"))}" aria-label="${esc(tr("Фильтр по тегу", "Filter by tag"))}"><select id="notes-kind" aria-label="${esc(tr("Тип заметки", "Annotation type"))}">${option("", tr("Все записи", "All annotations"), S.notesKind)}${option("bookmark", tr("Закладки", "Bookmarks"), S.notesKind)}${option("note", tr("Заметки", "Notes"), S.notesKind)}${option("highlight", tr("Цитаты", "Highlights"), S.notesKind)}</select><span class="result-count">${n(androidClient && androidNotes?.key !== notesKey() ? 0 : S.annotations.length)}</span></div>${androidClient ? androidNotesHTML() : S.notesLoading ? `<div class="center" style="padding:50px"><span class="spinner"></span></div>` : S.annotations.length ? `<div class="cards">${S.annotations.map((a) => annotationHTML(a)).join("")}</div>` : noData("notes", tr("Хорошие мысли не потеряются", "Keep a thought close"), tr("Выделите фрагмент в ридере, оставьте заметку или поставьте закладку. Всё появится здесь.", "Highlight a passage, leave a note, or add a bookmark while reading. It will appear here."), btn("navigate", tr("Выбрать книгу", "Choose a book"), "book", "primary", 'data-view="library"'))}</div></section>`;
 }
 function statsHTML() {
   const entries = [
@@ -10278,6 +10410,34 @@ async function action(name, el, event) {
       return showMetadataCandidates();
     case "edit-annotation":
       return editAnnotation(id);
+    case "edit-review-card":
+      return editReviewCard(id);
+    case "review-queue":
+      return showReviewQueue();
+    case "review-reveal":
+      if (reviewQueue?.profile !== reviewAccount()) return;
+      reviewQueue.revealed = true;
+      return paintReviewQueue(reviewQueue, true);
+    case "review-grade":
+      return gradeReviewCard(el.dataset.remembered === "true");
+    case "review-source": {
+      const id = reviewQueue?.profile === reviewAccount() && reviewQueue.cards[0]?.id;
+      if (!id) return;
+      closeModal();
+      return openAnnotationLink(id);
+    }
+    case "export-review-cards": {
+      if (reviewQueue?.profile !== reviewAccount()) return;
+      const query = new URLSearchParams(reviewQueue.filters);
+      query.set("format", "tsv");
+      const base = annotationBrowserBase();
+      if (base) query.set("annotation_base", base);
+      if (androidClient) {
+        query.set("notes_scope", el.dataset.scope);
+        return api("/android/notes-export?" + query, { method: "POST", reauthenticate: false });
+      }
+      return download("/annotations/export?" + query);
+    }
     case "filter-note-tag":
       S.notesQuery = "";
       S.notesKind = "";
@@ -11604,6 +11764,7 @@ async function refreshAndroidStatus(checkNow = false) {
   const pairingChanged = previous.connected !== next.connected || previous.auth_mode !== next.auth_mode;
   if (pairingChanged) {
     S.profile = null;
+    if (layer.querySelector("#review-queue, .review-card-editor")) closeModal();
     void resetAndroidInspector();
     importPreview = null;
     collectionsVersion++;
