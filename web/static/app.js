@@ -188,6 +188,11 @@ function readLocalJSON(key) {
 }
 const n = (value) =>
   new Intl.NumberFormat(uiLanguage()).format(Number(value) || 0);
+const russianBookCount = new Intl.PluralRules("ru");
+function bookCountLabel(count) {
+  const russian = { one: "книга", few: "книги" }[russianBookCount.select(count)] || "книг";
+  return `${n(count)} ${tr(russian, Number(count) === 1 ? "book" : "books", "кітап")}`;
+}
 const date = (value) => {
   if (!value) return "—";
   const d = new Date(value);
@@ -1757,7 +1762,7 @@ function libraryHTML(keepCatalog = false) {
     </div>
     <div class="filterbar"><div class="catalog-chips">${chips}${selection ? `<span class="chip">${n(selection)} ${esc(tr("выбрано", "selected", "таңдалды"))}</span>` : ""}</div>
       <div class="catalog-filter-actions">${S.filter.rules && !S.filter.folder_id ? btn("save-search", tr("Сохранить условие как полку", "Save rule as a shelf", "Шартты сөре ретінде сақтау"), "collections", "small ghost") : ""}${selection ? `${btn("bulk-collection", tr("На полку", "Add to shelf", "Сөреге қосу"), "collections", "small ghost")}${btn("bulk-favorite", tr("В избранное", "Favorite", "Таңдаулыларға қосу"), "star", "small ghost")}${btn("clear-selection", tr("Снять", "Clear", "Таңдауды алып тастау"), "close", "small ghost")}` : clearReading + reset}</div>
-      <span class="result-count" aria-live="polite">${pageKnown ? `${n(total)} ${esc(tr("книг", "books", "кітап"))}` : S.loading ? esc(tr("Загружаем…", "Loading…", "Жүктелуде…")) : ""}</span></div>
+      <span class="result-count" aria-live="polite">${pageKnown ? esc(bookCountLabel(total)) : S.loading ? esc(tr("Загружаем…", "Loading…", "Жүктелуде…")) : ""}</span></div>
     ${androidClient ? '<div id="connection-state"></div>' : ""}
     <div class="catalog-scroll" id="catalog-scroll" aria-busy="${S.loading}"><div id="library-discovery" class="library-discovery"></div>${androidCatalogGrouped() ? "" : `<h2 class="catalog-all-heading">${esc(tr("Все книги", "All books", "Барлық кітаптар"))}</h2>`}${keepCatalog ? "" : catalogContent(books, total)}</div></section>`;
 }
@@ -4479,7 +4484,6 @@ async function startScan(id, route = "scan") {
 
 const textSearchPageSize = 30;
 const directoryPageSize = 30;
-const russianBookCount = new Intl.PluralRules("ru");
 function directoryHTML(view) {
   const directory = S[view];
   const tabs = `<div class="segmented">${["authors", "series"].map((name) => btn("navigate", viewLabel(name), "", name === view ? "active" : "ghost", `data-view="${name}" ${name === view ? 'aria-current="page"' : ""}`)).join("")}</div>`;
@@ -4487,8 +4491,10 @@ function directoryHTML(view) {
     const comic = isComicSeriesGroup(item.series_group);
     const group = comic ? [comicVolumeLabel(item.volume), item.publisher, item.language, item.example_title].filter(Boolean).join(" · ")
       : [item.author, item.language].filter(Boolean).join(" · ");
-    const issueCount = tr({ one: "выпуск", few: "выпуска" }[russianBookCount.select(item.count)] || "выпусков", item.count === 1 ? "issue" : "issues");
-    return `<article class="directory-row panel row wrap">${btn("directory-open", item.name, view === "authors" ? "user" : "book", "ghost", `data-index="${i}"`)}${view === "series" ? `<span>${esc(group)}</span>` : btn("directory-author-series", tr("Серии автора", "Author’s series"), "layers", "small outline", `data-index="${i}"`)}<span class="muted">${n(item.count)} ${esc(comic ? issueCount : tr("книг", "books", "кітап"))}</span></article>`;
+    const count = comic
+      ? `${n(item.count)} ${tr({ one: "выпуск", few: "выпуска" }[russianBookCount.select(item.count)] || "выпусков", item.count === 1 ? "issue" : "issues", "шығарылым")}`
+      : bookCountLabel(item.count);
+    return `<article class="directory-row panel row wrap">${btn("directory-open", item.name, view === "authors" ? "user" : "book", "ghost", `data-index="${i}"`)}${view === "series" ? `<span>${esc(group)}</span>` : btn("directory-author-series", tr("Серии автора", "Author’s series"), "layers", "small outline", `data-index="${i}"`)}<span class="muted">${esc(count)}</span></article>`;
   }).join("");
   return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel(view), "", tabs)}${directory.author ? `<div class="row wrap"><span>${esc(directory.author)}</span>${btn("directory-all-series", tr("Все серии", "All series"), "close", "small ghost")}</div>` : ""}<form class="row" id="directory-form"><input id="directory-query" class="grow" type="search" name="q" value="${esc(directory.draft ?? directory.query)}" aria-label="${esc(view === "authors" ? tr("Имя автора", "Author name") : tr("Название серии", "Series name"))}" maxlength="2048"><button class="btn primary" type="submit">${esc(tr("Найти", "Search", "Іздеу"))}</button></form>${S.config.library.languages?.length && (directory.allLanguages || (!list && !directory.loading && !directory.error)) ? `<div class="row wrap" style="margin:10px 0">${btn("directory-toggle-language", directory.allLanguages ? tr("Вернуть мои языки", "Use preferred languages") : tr("Показать все языки", "Show all languages", "Барлық тілдерді көрсету"), "globe", "small outline")}</div>` : ""}${directory.error ? `<div class="error-box">${esc(directory.error)} ${btn("directory-retry", tr("Повторить", "Retry", "Қайталау"))}</div>` : directory.loading ? `<p role="status">${esc(tr("Загрузка…", "Loading…"))}</p>` : `<div class="stack">${list || `<p>${esc(tr("Совпадений нет.", "No matches."))}</p>`}</div>`}${directory.total > directoryPageSize ? `<div class="pagination">${btn("directory-page", tr("Назад", "Previous", "Артқа"), "left", "small", directory.offset === 0 ? "disabled" : 'data-delta="-1"')}${n(directory.offset + 1)}–${n(Math.min(directory.total, directory.offset + directoryPageSize))} / ${n(directory.total)}${btn("directory-page", tr("Далее", "Next", "Келесі"), "right", "small", directory.offset + directoryPageSize >= directory.total ? "disabled" : 'data-delta="1"')}</div>` : ""}</div></section>`;
 }
@@ -4858,7 +4864,7 @@ function collectionsListHTML() {
     const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
     const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf", "Сөре");
     const sync = collectionSyncMessage(c);
-    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions", "Жинақ әрекеттері"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books", "кітап"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions", "Жинақ әрекеттері"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${esc(bookCountLabel(c.count))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
   }).join("")}</div>`;
 }
 
@@ -5028,7 +5034,7 @@ async function addToCollection(ids) {
   }
   showModal(
     tr("Добавить в коллекцию", "Add to collection"),
-    `${n(ids.length)} ${tr("книг", "books", "кітап")}`,
+    bookCountLabel(ids.length),
     field(
       tr("Выберите полку", "Choose a shelf"),
       `<select name="collection_id">${shelves.map((c) => option(c.id, c.name, shelves[0].id)).join("")}</select>`,
