@@ -60,6 +60,14 @@ func click(_ caption: String) {
 let mode = CommandLine.arguments[4]
 let bookTitle = CommandLine.arguments[2]
 let bookText = CommandLine.arguments[3]
+if mode == "sync-pdf" {
+    _ = find("Foliowake — Чтение", role: kAXWindowRole)
+    _ = find("Страница 2 / 2")
+    _ = find("Страница 2", role: kAXImageRole)
+    click("Предыдущая")
+    _ = find("Страница 1 / 2")
+    exit(0)
+}
 if mode == "crash-preview" {
     _ = find("Foliowake — Библиотека", role: kAXWindowRole)
     click("Foliowake · Фильтры и навигация")
