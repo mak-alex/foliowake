@@ -2405,6 +2405,21 @@ button.toc-item:hover {
   display: block;
   background: transparent;
 }
+.fixed-reader-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+.fixed-reader-sheet {
+  position: relative;
+  margin-inline: auto;
+  overflow: hidden;
+}
+.fixed-reader-sheet .book-frame {
+  position: absolute;
+  inset: 0;
+  transform-origin: top left;
+}
 .reader-aside {
   width: 280px;
   min-width: 240px;

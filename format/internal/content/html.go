@@ -19,6 +19,7 @@ type HTMLPolicy struct {
 	Link     func(string) string
 	Image    func(string) string
 	SVGImage bool
+	Fixed    *FixedHTML
 }
 
 var allowed = map[string]bool{"p": true, "div": true, "span": true, "section": true, "article": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "blockquote": true, "pre": true, "code": true, "strong": true, "em": true, "b": true, "i": true, "s": true, "u": true, "sup": true, "sub": true, "mark": true, "ul": true, "ol": true, "li": true, "table": true, "thead": true, "tbody": true, "tfoot": true, "tr": true, "th": true, "td": true, "caption": true, "hr": true, "br": true, "img": true, "a": true, "small": true, "dl": true, "dt": true, "dd": true, "ruby": true, "rt": true, "rp": true}
@@ -35,6 +36,9 @@ func HTML(ctx context.Context, source string, policy HTMLPolicy) (string, []book
 			return "", nil, ctx.Err()
 		}
 		return "", nil, fmt.Errorf("%w: HTML: %v", format.ErrMalformed, err)
+	}
+	if policy.Fixed != nil {
+		*policy.Fixed = fixedStyles(ctx, parsed, policy.Image)
 	}
 	root := &html.Node{Type: html.ElementNode, Data: "div"}
 	count := 0
@@ -56,7 +60,11 @@ func HTML(ctx context.Context, source string, policy HTMLPolicy) (string, []book
 		}
 		tag := strings.ToLower(src.Data)
 		if tag == "svg" && policy.SVGImage && policy.Image != nil {
-			if image := svgRasterImage(src); image != nil {
+			image := svgRasterImage(src)
+			if policy.Fixed != nil && policy.Fixed.Supported {
+				image = fixedRasterImage(src)
+			}
+			if image != nil {
 				return copyNode(image, dst, depth+1)
 			}
 		}
@@ -69,6 +77,12 @@ func HTML(ctx context.Context, source string, policy HTMLPolicy) (string, []book
 			for _, a := range src.Attr {
 				key := strings.ToLower(a.Key)
 				switch key {
+				case "style":
+					if policy.Fixed != nil && policy.Fixed.Supported {
+						if style, ok := fixedInlineStyle(a.Val); ok && style != "" {
+							n.Attr = append(n.Attr, html.Attribute{Key: "style", Val: style})
+						}
+					}
 				case "id":
 					if goodID(a.Val) {
 						n.Attr = append(n.Attr, html.Attribute{Key: "id", Val: a.Val})

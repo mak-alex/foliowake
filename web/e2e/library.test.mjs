@@ -1507,6 +1507,76 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("browser-epub-fixed Сохраняет геометрию страницы EPUB и изолирует сложную вёрстку", { timeout: 35000 }, async (t) => {
+  const { page, temp } = await openLibrary(t);
+  const file = join(temp, "fixed.epub");
+  await runCLI("python3", ["-c", `
+from base64 import b64decode
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1], 'w') as book:
+    book.writestr('mimetype', 'application/epub+zip')
+    book.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    book.writestr('package.opf', """<package version="3.0" unique-identifier="uuid" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <metadata><dc:title>Фиксированный EPUB</dc:title><dc:identifier id="uuid">urn:uuid:d40860a9-3db8-47db-a846-3739e8546cd0</dc:identifier><dc:language>ru</dc:language><meta property="dcterms:modified">2026-12-13T00:00:00Z</meta><meta property="rendition:layout">pre-paginated</meta></metadata>
+    <manifest><item id="next" href="next.xhtml" media-type="application/xhtml+xml" properties="scripted svg"/><item id="art" href="pixel.png" media-type="image/png"/><item id="start" href="start.xhtml" media-type="application/xhtml+xml" properties="svg"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+    <spine page-progression-direction="rtl"><itemref idref="start"/><itemref idref="next"/></spine></package>""")
+    book.writestr('nav.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Содержание</title></head><body><nav epub:type="toc"><h1>Содержание</h1><ol><li><a href="start.xhtml">Первая</a></li><li><a href="next.xhtml">Вторая</a></li></ol></nav></body></html>""")
+    book.writestr('start.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Первая</title><meta name="viewport" content="width=800,height=1000"/></head>
+    <body style="margin:0"><div id="placed" style="position:absolute;left:120px;top:234px;width:280px">Первый блок <svg xmlns="http://www.w3.org/2000/svg" width="24" height="36" viewBox="0 0 24 36" aria-label="Локальный рисунок"><image href="pixel.png" width="24" height="36"/></svg></div></body></html>""")
+    book.writestr('next.xhtml', """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Вторая</title><meta name="viewport" content="width=900,height=1100"/><style>@import url('https://asset.example.invalid/page.css');</style></head>
+    <body><script>document.documentElement.className = 'unexpected';</script><form><input name="removed"/></form><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><p>Безопасный текст</p></body></html>""")
+    book.writestr('pixel.png', b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2aQAAAAASUVORK5CYII='))
+`, file]);
+  let external = 0;
+  await page.route("https://asset.example.invalid/**", (route) => { external++; return route.abort(); });
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "fixed.epub", mimeType: "application/epub+zip", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const frame = page.frameLocator("#book-frame");
+  const placed = frame.locator("#placed");
+  await placed.waitFor();
+  assert.deepEqual(await placed.evaluate((el) => {
+    const win = el.ownerDocument.defaultView;
+    const style = win.getComputedStyle(el);
+    return [win.innerWidth, win.innerHeight, style.position, style.left, style.top, style.width];
+  }), [800, 1000, "absolute", "120px", "234px", "280px"]);
+  const image = frame.getByRole("img", { name: "Локальный рисунок" });
+  await page.waitForFunction(() => document.querySelector("#book-frame")?.contentDocument?.querySelector("img")?.naturalWidth === 1);
+  assert.equal(await image.getAttribute("alt"), "Локальный рисунок");
+  assert.deepEqual(await image.evaluate((el) => {
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [style.width, style.height, style.objectFit];
+  }), ["24px", "36px", "contain"]);
+  const width = (await placed.boundingBox()).width;
+  await page.getByRole("button", { name: "Увеличить", exact: true }).click();
+  assert.ok((await placed.boundingBox()).width >= width * 1.15);
+  await page.keyboard.press("ArrowLeft");
+  await frame.getByText("Безопасный текст", { exact: true }).waitFor();
+  assert.equal(await page.locator(".fixed-reader-viewport").count(), 0);
+  assert.equal(await frame.locator("script, form, svg").count(), 0);
+  assert.equal(await frame.locator("html.unexpected").count(), 0);
+  assert.equal(external, 0);
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  await page.reload();
+  await frame.getByText("Безопасный текст", { exact: true }).waitFor();
+  if (!(await page.locator("#reader-toc").isVisible()))
+    await page.getByRole("button", { name: "Оглавление", exact: true }).click();
+  await page.locator("#reader-toc").getByRole("button", { name: "Первая", exact: true }).click();
+  await placed.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => {
+    const documentWidth = document.documentElement.clientWidth;
+    const frame = document.querySelector("#book-frame");
+    if (!frame?.contentWindow || frame.contentWindow.innerWidth !== 800) return false;
+    return frame.getBoundingClientRect().width <= documentWidth && document.documentElement.scrollWidth === documentWidth;
+  });
+});
+
 test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "архив страниц.cbz");
