@@ -61,6 +61,7 @@ type readerSession struct {
 	notesExport        atomic.Bool
 	offlineWrites      atomic.Bool
 	pdfInk             atomic.Bool
+	reviewCardsRemote  atomic.Bool
 	offlineAuthFailed  atomic.Bool
 	comicAliasCursor   string
 	nextAliasRefresh   time.Time
@@ -163,6 +164,7 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 			Ready         bool                              `json:"ready"`
 			OfflineWrites bool                              `json:"offline_writes"`
 			PDFInk        bool                              `json:"pdf_ink"`
+			ReviewCards   bool                              `json:"review_cards"`
 			ComicAliases  map[string][]string               `json:"comic_aliases"`
 			ComicDetails  map[string]book.ComicIssueDetails `json:"comic_issue_details"`
 		}
@@ -172,6 +174,7 @@ func (s *readerSession) probeCatalog(ctx context.Context, comicIDs []string) (_ 
 			}
 			s.offlineWrites.Store(health.OfflineWrites)
 			s.pdfInk.Store(health.PDFInk)
+			s.reviewCardsRemote.Store(health.ReviewCards)
 			return health.ComicDetails, nil
 		}
 	}
@@ -252,6 +255,10 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 		scope = "search_scope"
 	case "GET /api/v1/annotations":
 		scope = "notes_scope"
+	case "GET /api/v1/annotations/export":
+		if r.URL.Query().Get("format") == "tsv" {
+			scope = "notes_scope"
+		}
 	}
 	serverOnly := scope != "" && r.URL.Query().Get(scope) == "server"
 	if serverOnly {
@@ -260,6 +267,10 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 			return nil
 		}
 		values := r.URL.Query()
+		if scope == "notes_scope" && (values.Get("cards") == "true" || values.Get("format") == "tsv") && !s.reviewCardsRemote.Load() {
+			offlineError(w, http.StatusConflict, "review_cards_unavailable", "Сервер не поддерживает карточки для повторения")
+			return nil
+		}
 		values.Del(scope)
 		query = values.Encode()
 	}

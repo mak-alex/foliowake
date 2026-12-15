@@ -125,19 +125,20 @@ type StatePatch struct {
 
 // Annotation связывает пользовательский текст с устойчивой позицией ресурса.
 type Annotation struct {
-	ID         string        `json:"id"`
-	BookID     string        `json:"book_id"`
-	BookTitle  string        `json:"book_title"`
-	BookAuthor string        `json:"-"`
-	BookFormat string        `json:"-"`
-	Kind       string        `json:"kind"`
-	Title      string        `json:"title"`
-	Text       string        `json:"text"`
-	Color      string        `json:"color"`
-	Tags       []string      `json:"tags,omitempty"`
-	Position   book.Position `json:"position"`
-	CreatedAt  int64         `json:"created_at"`
-	UpdatedAt  int64         `json:"updated_at"`
+	ID         string           `json:"id"`
+	BookID     string           `json:"book_id"`
+	BookTitle  string           `json:"book_title"`
+	BookAuthor string           `json:"-"`
+	BookFormat string           `json:"-"`
+	Kind       string           `json:"kind"`
+	Title      string           `json:"title"`
+	Text       string           `json:"text"`
+	Color      string           `json:"color"`
+	Tags       []string         `json:"tags,omitempty"`
+	Review     *book.ReviewCard `json:"review,omitempty"`
+	Position   book.Position    `json:"position"`
+	CreatedAt  int64            `json:"created_at"`
+	UpdatedAt  int64            `json:"updated_at"`
 }
 
 // Collection является обычной полкой либо сохранённым запросом.

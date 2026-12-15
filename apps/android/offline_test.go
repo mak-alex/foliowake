@@ -315,7 +315,7 @@ func testOfflinePDFGeometry(t *testing.T, mode string) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true, "pdf_ink": supportsInk.Load()})
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "ready": true, "offline_writes": true, "review_cards": true, "pdf_ink": supportsInk.Load()})
 		case route:
 			_ = json.NewEncoder(w).Encode(localRecord{ID: id, Format: "pdf", Metadata: book.Metadata{Title: "Скан"}})
 		case route + "/download":
@@ -389,10 +389,17 @@ func testOfflinePDFGeometry(t *testing.T, mode string) {
 		t.Fatalf("сохранённая область: %+v %v", note, err)
 	}
 	path := "/api/v1/annotations/" + note.ID
-	request(s, http.MethodPatch, path, `{"text":"Уточнение к скану"}`, 200)
+	card := book.ReviewCard{Question: "Что на схеме?", Answer: "Маяк"}
+	patch, err := json.Marshal(map[string]any{"text": "Уточнение к скану", "review": card, "updated_at_base": note.UpdatedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(s, http.MethodPatch, path, string(patch), 200)
+	request(s, http.MethodPatch, path, string(patch), http.StatusConflict)
 	s.close()
 	s = open("pdf-reader")
-	if err := json.Unmarshal(request(s, http.MethodGet, path, "", 200), &note); err != nil || note.Position != region || note.Text != "Уточнение к скану" {
+	if err := json.Unmarshal(request(s, http.MethodGet, path, "", 200), &note); err != nil || note.Position != region ||
+		note.Text != "Уточнение к скану" || note.Review == nil || *note.Review != card {
 		t.Fatalf("область после перезапуска: %+v %v", note, err)
 	}
 	other := open("another-reader")
@@ -413,7 +420,8 @@ func testOfflinePDFGeometry(t *testing.T, mode string) {
 	s.syncOffline()
 	select {
 	case result := <-received:
-		if result.ID != note.ID || result.BookID != id || result.Position != region || result.Text != note.Text {
+		if result.ID != note.ID || result.BookID != id || result.Position != region || result.Text != note.Text ||
+			result.Review == nil || *result.Review != card {
 			t.Fatalf("область на сервере: %+v", result)
 		}
 	default:

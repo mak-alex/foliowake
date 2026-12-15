@@ -12,6 +12,7 @@ func (a *mobileApp) showServerMigration() {
 		return
 	}
 	previous := a.session
+	text := serverMigrationText(mygo.App.PreferredLanguages())
 	address := ""
 	a.message = ""
 	var window *mygo.Window
@@ -19,7 +20,7 @@ func (a *mobileApp) showServerMigration() {
 		if a.connecting || a.switching || a.importing || a.session != previous || a.setup != window {
 			return
 		}
-		a.message, a.connecting = "Проверяем прежний профиль по новому адресу…", true
+		a.message, a.connecting = text.checking, true
 		candidate := address
 		ctx, cancel := context.WithCancel(a.ctx)
 		off := window.OnClosed(cancel)
@@ -35,35 +36,49 @@ func (a *mobileApp) showServerMigration() {
 					return
 				}
 				if err != nil {
-					window.Update(func() { a.message, a.connecting = err.Error(), false })
+					window.Update(func() { a.message, a.connecting = text.connectionError(err), false })
 					return
 				}
 				if a.importing {
 					next.close()
 					window.Update(func() {
-						a.message, a.connecting = "Дождитесь завершения импорта книг.", false
+						a.message, a.connecting = text.importing, false
 					})
 					return
 				}
-				a.message, a.switching = "Открываем библиотеку…", true
+				a.message, a.switching = text.opening, true
 				window.Update(func() {})
 				go a.switchLibrary(window, previous, next)
 			})
 		}()
 	}
-	window = mygo.NewWindow(mygo.WindowOptions{Title: "Сменить адрес сервера", Hidden: true, Content: ui.View(func(c *ui.Context) {
+	window = mygo.NewWindow(mygo.WindowOptions{Title: text.title, Hidden: true, Content: ui.View(func(c *ui.Context) {
 		theme := c.Theme()
 		c.Root().Background(theme.Background)
-		ui.Column(c).Fill().Padding(16).Gap(14).Children(func() {
-			ui.Text(c, "Укажите новый адрес той же библиотеки после её переноса. Книги на устройстве и очередь синхронизации сохранятся.").TextColor(theme.TextMuted)
-			ui.Field(c, "Новый HTTPS-адрес", func() {
-				ui.TextInput(c, &address).FillWidth().Placeholder("https://").Disabled(a.connecting).
-					Keyboard(ui.KeyboardURL).Capitalize(ui.CapitalizeNone).Autocorrect(false).ReturnKey(ui.ReturnGo).OnSubmit(migrate)
+		ui.Column(c).Fill().Children(func() {
+			ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(16).Gap(14).Children(func() {
+					ui.Text(c, text.description).TextColor(theme.TextMuted)
+					ui.Field(c, text.address, func() {
+						ui.TextInput(c, &address).FillWidth().Placeholder("https://").Disabled(a.connecting).
+							Keyboard(ui.KeyboardURL).Capitalize(ui.CapitalizeNone).Autocorrect(false).ReturnKey(ui.ReturnGo).OnSubmit(migrate)
+					})
+					message := a.message
+					switch message {
+					case switchLibraryOpenFailed:
+						message = text.openFailed
+					case switchLibraryChangeFailed:
+						message = text.switchFailed
+					}
+					if message != "" {
+						ui.Text(c.Key("migration-status"), message).Role(ui.RoleStatus)
+					}
+				})
 			})
-			if a.message != "" {
-				ui.Text(c, a.message)
-			}
-			ui.PrimaryButton(c, "Перенести подключение").Disabled(a.connecting).OnClick(migrate)
+			ui.Divider(c)
+			ui.Column(c).FillWidth().Padding(12, 16).Children(func() {
+				ui.PrimaryButton(c, text.submit).FillWidth().Disabled(a.connecting).OnClick(migrate)
+			})
 		})
 	})})
 	a.setup = window
@@ -72,6 +87,7 @@ func (a *mobileApp) showServerMigration() {
 			a.setup = nil
 			if !a.switching {
 				a.connecting = false
+				a.message = ""
 			}
 		}
 	})

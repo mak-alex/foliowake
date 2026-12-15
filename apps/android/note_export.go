@@ -18,6 +18,8 @@ func (s *readerSession) saveNotesExport(w http.ResponseWriter, r *http.Request, 
 		name, expectedType = "foliowake-notes.md", "text/markdown"
 	case "json":
 		name, expectedType = "foliowake-notes.json", "application/json"
+	case "tsv":
+		name, expectedType = "foliowake-cards.tsv", "text/tab-separated-values"
 	default:
 		offlineError(w, http.StatusBadRequest, "invalid_notes_export_format", "Неизвестный формат экспорта заметок")
 		return
