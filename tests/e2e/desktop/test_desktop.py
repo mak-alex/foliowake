@@ -137,15 +137,10 @@ def test_native_crash_preview(desktop, stage, profile, driver, platform_name):
     frame = "libreshelf/reader.Open"
     private_path = "/PRIVATE-TEST-PATH/book.epub"
     private_message = "synthetic-opaque-panic-message"
-    synthetic_crash = (
-        f"panic: {private_message} {private_path}\n\n"
-        f"goroutine 1 [running]:\n{frame}(0x01)\n"
-        f"\t{private_path}:42 +0x3\n"
-        "github.com/test/dependency.Secret()\n\t/synthetic/dependency.go:21 +0x6\n"
-    )
+    fixture = Path(__file__).resolve().parents[2] / "testdata" / "desktop-synthetic-crash.txt"
     subprocess.run(
         [desktop, "--foliowake-crash-monitor", profile],
-        input=synthetic_crash, text=True, check=True, timeout=15,
+        input=fixture.read_bytes(), check=True, timeout=15,
     )
     report = (profile / ".desktop-crash.json").read_text(encoding="utf-8")
     assert json.loads(report)["frames"] == [frame], "В отчёте остались лишние кадры."
