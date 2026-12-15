@@ -2,9 +2,43 @@ package narration
 
 import (
 	"encoding/binary"
+	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 )
+
+func TestRussianPronunciationCorpusPreparationMatchesOnlineAndOffline(t *testing.T) {
+	var cases []struct {
+		ID, Text, Prepared string
+	}
+	raw, err := os.ReadFile("testdata/russian_utterances.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, sample := range cases {
+		if sample.Prepared == "" {
+			continue
+		}
+		checked++
+		t.Run(sample.ID, func(t *testing.T) {
+			plan := narrationPlan(Passage{Text: sample.Text}, "ru")
+			if len(plan) != 1 || plan[0].Text != sample.Prepared {
+				t.Errorf("настольный план синтеза: %+v, ожидалось %q", plan, sample.Prepared)
+			}
+			if got := (&ShtormWords{}).Fragments(sample.Text); !reflect.DeepEqual(got, []string{sample.Prepared}) {
+				t.Errorf("офлайн-фрагменты Shtorm: %q, ожидалось %q", got, sample.Prepared)
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("в корпусе нет примеров для проверки нормализации")
+	}
+}
 
 func TestNarrationPlanUsesDialogueAndNormalizedNumbers(t *testing.T) {
 	passage := Passage{Text: "К 03.12.2026 рост составил 24%, т. е. больше нормы. — Не шуми! — прошептала Марина.", ParagraphEnd: true}

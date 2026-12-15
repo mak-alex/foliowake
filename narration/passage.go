@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Passage разделяет исходный фрагмент и соседний текст, который нужен только для выбора подачи.
@@ -40,6 +42,7 @@ var ordinalYears = []string{"", "первого", "второго", "треть�
 var ordinalTens = []string{"", "", "двадцатого", "тридцатого", "сорокового", "пятидесятого", "шестидесятого", "семидесятого", "восьмидесятого", "девяностого"}
 
 func normalizeRussian(text string) string {
+	text = norm.NFC.String(text)
 	text = rewriteSpeech(text, calendarDate, func(before, date string) string {
 		parts := calendarDate.FindStringSubmatch(date)
 		day, _ := strconv.Atoi(parts[1])

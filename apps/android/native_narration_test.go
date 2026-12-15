@@ -14,6 +14,7 @@ import (
 
 	"libreshelf-android/internal/narrationandroid"
 	"libreshelf/book"
+	"libreshelf/narration"
 	"libreshelf/reader"
 )
 
@@ -53,6 +54,26 @@ func TestNativePhrasesPreserveUnicodeOffsets(t *testing.T) {
 	last, ok := nextNativePhrase(doc, book.Position{Chapter: 1, Offset: third.end})
 	if !ok || last.position.Offset != third.end+1 || last.end != len([]rune(long))-1 {
 		t.Fatalf("длинный блок потерял границу при продолжении: %+v", last)
+	}
+}
+
+func TestNativeShtormCanonicalSpellingKeepsReaderOffsets(t *testing.T) {
+	const (
+		prefix  = "Вступление. "
+		visible = "Фе\u0308дор видел за\u0341мок."
+		spoken  = "Фёдор видел за́мок."
+	)
+	doc := &book.Document{ContentID: "canonical-spelling", Chapters: []book.Chapter{
+		{Blocks: []book.Block{{Text: prefix + visible}}},
+	}}
+	start := len([]rune(prefix))
+	phrase, ok := nextNativePhrase(doc, book.Position{Offset: start})
+	if !ok || phrase.position.ContentID != doc.ContentID || phrase.position.Offset != start ||
+		phrase.end != start+len([]rune(visible)) || phrase.text != visible || phrase.position.Quote != visible {
+		t.Fatalf("озвучивание получило неверный исходный диапазон: %+v", phrase)
+	}
+	if got := (&narration.ShtormWords{}).Fragments(phrase.text); len(got) != 1 || got[0] != spoken {
+		t.Fatalf("текст для офлайн-движка: %q, ожидалось %q", got, spoken)
 	}
 }
 
