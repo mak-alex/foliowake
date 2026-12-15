@@ -69,6 +69,28 @@ def catalog_book_nodes(root, title):
             yield from row.iter("node")
 
 
+def check_narration_idle_start(adb):
+    original = adb("shell", "pidof", PACKAGE).strip()
+    assert original, "Приложение должно быть запущено перед проверкой сервиса"
+    timeout = b"ForegroundServiceDidNotStartInTimeException"
+    previous_timeouts = adb("logcat", "-b", "crash", "-d").count(timeout)
+    adb("shell", "am", "start-foreground-service", "-n", f"{PACKAGE}/dev.mygo.LibreShelfNarrationService")
+    # Allow longer than the timeout observed on the Android 16 test AVD.
+    deadline = time.monotonic() + 36
+    while time.monotonic() < deadline:
+        try:
+            current = adb("shell", "pidof", PACKAGE).strip()
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise
+            current = b""
+        assert current == original, "Неактивный сервис озвучки завершил Foliowake"
+        time.sleep(.5)
+    assert adb("logcat", "-b", "crash", "-d").count(timeout) == previous_timeouts, "Android остановил сервис озвучки"
+    services = adb("shell", "dumpsys", "activity", "services", PACKAGE)
+    assert b"LibreShelfNarrationService" not in services, "Неактивный сервис озвучки не остановился"
+
+
 def run_smoke(args, report):
     def adb(*command, timeout=15):
         return subprocess.check_output([args.adb, "-s", args.serial, *command], timeout=timeout)
@@ -177,6 +199,9 @@ def run_smoke(args, report):
         if error.returncode != 1 or error.output.strip():
             raise
 
+    if args.narration_idle_start and adb("shell", "id", "-u").strip() != b"0":
+        raise ValueError("Для проверки сервиса озвучки нужен adb root на одноразовом эмуляторе")
+
     manifest = json.loads(Path(str(args.apk) + ".json").read_text())
     with args.apk.open("rb") as apk:
         digest = hashlib.file_digest(apk, "sha256").hexdigest()
@@ -207,6 +232,9 @@ def run_smoke(args, report):
             other.write_text("A separate book for the smart shelf.", encoding="utf-8")
             adb("push", str(other), f"/sdcard/Download/{other.name}")
         launch()
+        if args.narration_idle_start:
+            report["stage"] = "narration_idle_start"
+            check_narration_idle_start(adb)
         import_book(FIXTURE)
         find(TITLE, class_name="android.widget.Image", part=True)
         tap("Начать чтение", "Start reading")
@@ -270,6 +298,8 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--narration-idle-start", action="store_true",
+                        help="проверить остановку сервиса озвучки без активного плеера")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     report = {"result": "FAIL", "stage": "preflight"}
