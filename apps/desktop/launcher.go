@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -13,9 +14,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"libreshelf/catalog"
+	"libreshelf/mobilehost"
 	"libreshelf/service"
 )
 
@@ -31,7 +34,7 @@ type desktopLauncher struct {
 	bookURL  func(string) (string, error)
 	shortcut string
 	quitting bool
-	english  bool
+	language string
 
 	query   string
 	results []catalog.Record
@@ -50,7 +53,7 @@ func setupDesktopLauncher(ctx context.Context, app *service.App, main *mygo.Wind
 	l := &desktopLauncher{
 		ctx: ctx, app: app, main: main, bookURL: bookURL,
 		openBook: mygo.NewEvent[string]("launcher-open-book"),
-		english:  app.Config().Appearance.Language == "en",
+		language: launcherLanguage(app.Config().Appearance.Language, mygo.App.PreferredLanguages()),
 	}
 	for _, shortcut := range []string{"Alt+Shift+Space", "CmdOrCtrl+Alt+Shift+Space"} {
 		if err := mygo.GlobalShortcut.Register(shortcut, l.toggle); err == nil {
@@ -60,17 +63,12 @@ func setupDesktopLauncher(ctx context.Context, app *service.App, main *mygo.Wind
 			log.Printf("Быстрый поиск · %s: %v", shortcut, err)
 		}
 	}
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: l.tr("Открыть библиотеку", "Open library"), Click: func(*mygo.MenuItem, *mygo.Window) { l.showMain() }},
-		{Label: l.tr("Быстрый поиск", "Quick search"), Accelerator: l.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { l.show() }},
-		mygo.Separator(),
-		{Label: l.tr("Выйти из Foliowake", "Quit Foliowake"), Role: mygo.RoleQuit},
-	})
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "libreshelf", Icon: launcherTrayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "Foliowake", Menu: menu})
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "libreshelf", Icon: launcherTrayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "Foliowake", Menu: l.menu()})
 	if err != nil {
 		log.Printf("Значок Foliowake: %v", err)
 	}
 	l.tray = tray
+	main.OnBlur(l.refreshLanguage)
 
 	main.OnClose(func(event *mygo.CloseEvent) {
 		if l.tray != nil && !l.quitting {
@@ -102,6 +100,40 @@ func setupDesktopLauncher(ctx context.Context, app *service.App, main *mygo.Wind
 	})
 }
 
+func launcherLanguage(preference string, preferred []string) string {
+	switch preference {
+	case "en", "ru", "kk":
+		return preference
+	}
+	if match := i18n.Match(preferred, []string{"ru", "en", "kk"}); match != "" {
+		return match
+	}
+	return "ru"
+}
+
+func (l *desktopLauncher) menu() *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Label: l.tr("Открыть библиотеку", "Open library", "Кітапхананы ашу"), Click: func(*mygo.MenuItem, *mygo.Window) { l.showMain() }},
+		{Label: l.tr("Быстрый поиск", "Quick search", "Жылдам іздеу"), Accelerator: l.shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { l.show() }},
+		mygo.Separator(),
+		{Label: l.tr("Выйти из Foliowake", "Quit Foliowake", "Foliowake қолданбасынан шығу"), Role: mygo.RoleQuit},
+	})
+}
+
+func (l *desktopLauncher) refreshLanguage() {
+	language := launcherLanguage(l.app.Config().Appearance.Language, mygo.App.PreferredLanguages())
+	if language == l.language {
+		return
+	}
+	l.language = language
+	if l.tray != nil {
+		l.tray.SetMenu(l.menu())
+	}
+	if l.panel != nil {
+		l.panel.SetTitle(l.tr("Быстрый поиск", "Quick search", "Жылдам іздеу"))
+	}
+}
+
 func (l *desktopLauncher) showMain() {
 	l.main.Show()
 	l.main.Focus()
@@ -111,10 +143,10 @@ func (l *desktopLauncher) show() {
 	if l.quitting {
 		return
 	}
-	l.english = l.app.Config().Appearance.Language == "en"
+	l.refreshLanguage()
 	if l.panel == nil {
 		l.panel = mygo.NewWindow(mygo.WindowOptions{
-			Title: l.tr("Быстрый поиск", "Quick search"), Panel: true, Hidden: true,
+			Title: l.tr("Быстрый поиск", "Quick search", "Жылдам іздеу"), Panel: true, Hidden: true,
 			Frameless: true, CornerRadius: 16, DisableResize: true,
 			Width: 640, Height: 408, Content: ui.View(l.view),
 		})
@@ -183,7 +215,7 @@ func (l *desktopLauncher) search() {
 			}
 			l.pending = false
 			if err != nil {
-				l.message = l.tr("Не удалось выполнить поиск", "Search failed")
+				l.message = l.tr("Не удалось выполнить поиск", "Search failed", "Іздеу мүмкін болмады")
 				return
 			}
 			l.results = books
@@ -259,7 +291,7 @@ func (l *desktopLauncher) openSelection() {
 		return
 	}
 	if err := l.openBook.Emit(l.main, l.results[l.chosen].ID); err != nil {
-		l.message = l.tr("Не удалось открыть книгу", "Could not open the book")
+		l.message = l.tr("Не удалось открыть книгу", "Could not open the book", "Кітапты ашу мүмкін болмады")
 		return
 	}
 	l.hide()
@@ -273,12 +305,16 @@ func (l *desktopLauncher) shareSelection() {
 	book := l.results[l.chosen]
 	link, err := l.bookURL(book.ID)
 	if err != nil {
-		l.message = err.Error()
+		if errors.Is(err, mobilehost.ErrServerNotRunning) {
+			l.message = l.tr(mobilehost.ErrServerNotRunning.Error(), "Start the mobile server in Settings first.", "Алдымен Баптаулар бөлімінде мобильді серверді іске қосыңыз.")
+		} else {
+			l.message = l.tr("Не удалось подготовить ссылку на книгу", "Could not create the book link", "Кітап сілтемесін жасау мүмкін болмады")
+		}
 		return
 	}
 	qr, err := qrcode.New(link, qrcode.Medium)
 	if err != nil {
-		l.message = l.tr("Не удалось подготовить QR-код", "Could not create the QR code")
+		l.message = l.tr("Не удалось подготовить QR-код", "Could not create the QR code", "QR кодын жасау мүмкін болмады")
 		return
 	}
 	l.qr, l.qrTitle, l.message = ui.NewBitmap(qr.Image(256)), book.Metadata.Title, ""

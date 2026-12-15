@@ -379,6 +379,9 @@ func (m *Server) closeLocked() {
 	m.lastError = ""
 }
 
+// ErrServerNotRunning означает, что мобильный сервер не запущен.
+var ErrServerNotRunning = errors.New("сначала запустите мобильный сервер в настройках")
+
 // BookURL формирует ссылку на текущий слушатель без данных аутентификации.
 func (m *Server) BookURL(bookID string) (string, error) {
 	query, err := ReaderLaunchQuery(bookID, 0)
@@ -391,7 +394,7 @@ func (m *Server) BookURL(bookID string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active == nil {
-		return "", errors.New("сначала запустите мобильный сервер в настройках")
+		return "", ErrServerNotRunning
 	}
 	m.active.updateURL(mobileAddresses())
 	return m.active.url + "/?" + query.Encode(), nil
