@@ -41,7 +41,9 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256(comic.Bytes()))
 	series := book.Metadata{Series: "Берег", SeriesNumber: "007"}
 	location := source.Locator{Path: "/collection/Берег 007.cbz"}
-	var offline, detailsAvailable atomic.Bool
+	var offline, detailsAvailable, positionSent atomic.Bool
+	queuedID := strings.Repeat("d", 32)
+	queuedPosition := book.Position{Page: 2, Fraction: .5}
 	var proofCalls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if offline.Load() {
@@ -58,12 +60,32 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 		case "/api/v1/health":
 			health := map[string]any{"ready": true, "version": "0.3.5"}
 			if detailsAvailable.Load() && r.URL.Query().Get("comic_issue_details") == "1" {
-				health["comic_issue_details"] = map[string]book.ComicIssueDetails{
-					id: series.ComicIssueDetails(), replacedID: series.ComicIssueDetails(), manualID: series.ComicIssueDetails(),
+				requested := r.URL.Query()["comic_alias_book"]
+				if len(requested) > comicAliasBatchSize {
+					t.Errorf("слишком большая порция выпусков: %d", len(requested))
 				}
+				found := make(map[string]book.ComicIssueDetails)
+				for _, key := range requested {
+					switch key {
+					case id, replacedID, manualID:
+						found[key] = series.ComicIssueDetails()
+					}
+				}
+				health["comic_issue_details"] = found
 			}
 			_ = json.NewEncoder(w).Encode(health)
+		case "/api/v1/books/" + queuedID + "/state":
+			var update localPatch
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&update) != nil ||
+				update.Position == nil || *update.Position != queuedPosition {
+				t.Errorf("неверная отправка сохранённой позиции: %+v", update)
+			}
+			positionSent.Store(true)
+			_ = json.NewEncoder(w).Encode(localRecord{ID: queuedID, State: recordState{Position: queuedPosition}})
 		case "/api/v1/books/" + id, "/api/v1/books/" + replacedID:
+			if !positionSent.Load() {
+				t.Error("сверка файла началась до отправки позиции")
+			}
 			if r.Method != http.MethodGet || r.Header.Get(web.ComicContentProofHeader) != digest {
 				t.Errorf("запрос не сверил контрольную сумму выпуска: %s %s", r.Method, r.URL.Path)
 			}
@@ -129,11 +151,36 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 	if !s.online.Load() || proofCalls.Load() != 0 {
 		t.Fatal("сведения об идентичности появились без поддержки сервера")
 	}
+	s.local.mu.Lock()
+	for index := 1; index <= comicAliasBatchSize; index++ {
+		filler := fmt.Sprintf("%032x", index)
+		err = s.local.setLocked(filler, localBook{Record: localRecord{ID: filler, Format: "cbz"}})
+		if err != nil {
+			break
+		}
+	}
+	s.local.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	detailsAvailable.Store(true)
 	s.nextAliasRefresh = time.Now().Add(-time.Second)
 	s.syncOffline()
+	if proofCalls.Load() != 0 || s.comicAliasCursor != fmt.Sprintf("%032x", comicAliasBatchSize) {
+		t.Fatal("первая порция не завершилась на последнем запрошенном выпуске")
+	}
+	s.local.mu.Lock()
+	err = s.local.setLocked(queuedID, localBook{Pending: true, Record: localRecord{
+		ID: queuedID, Format: "txt", State: recordState{Position: queuedPosition},
+	}})
+	s.local.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.syncOffline()
-	if proofCalls.Load() != 1 || s.comicProofRetry.id != id || s.comicProofRetry.next.IsZero() {
+	s.syncOffline()
+	if !positionSent.Load() || proofCalls.Load() != 1 || s.comicProofRetry.id != id || s.comicProofRetry.next.IsZero() {
 		t.Fatal("сверка не дождалась повтора после временной ошибки")
 	}
 	s.comicProofRetry.next = time.Time{}
@@ -143,6 +190,7 @@ func TestOfflineComicIssueMetadataRefreshOnReconnect(t *testing.T) {
 		t.Fatalf("ожидались временная ошибка, успешная сверка и отказ для другого исходника: %d", proofCalls.Load())
 	}
 	s.nextAliasRefresh = time.Now().Add(-time.Second)
+	s.syncOffline()
 	s.syncOffline()
 	if proofCalls.Load() != 3 {
 		t.Fatal("плановая проверка повторила сверку несовпавшего исходника")
