@@ -53,6 +53,26 @@ func TestNativeConnectionStatusUsesSystemLanguage(t *testing.T) {
 	}
 }
 
+func TestNativeConnectionModesFitNarrowScreen(t *testing.T) {
+	for _, test := range []struct {
+		language      androidLanguage
+		device, token string
+	}{
+		{"ru", "Как устройство", "По токену"},
+		{"en", "As a device", "Use token"},
+		{"kk", "Құрылғы ретінде", "Токен арқылы"},
+	} {
+		app := &mobileApp{mode: "account", setupLanguage: test.language}
+		screen := ui.NewTester(app.setupView, 240, 600)
+		for _, label := range []string{test.device, test.token} {
+			bounds, ok := screen.Find(label)
+			if !ok || bounds.X+bounds.W > 224 {
+				t.Errorf("%s: кнопка %q выходит за отступ формы: %+v", test.language, label, bounds)
+			}
+		}
+	}
+}
+
 func TestNativeConnectionLinkErrorsKeepTheirMeaning(t *testing.T) {
 	_, err := parsePairing("https://192.168.1.12:7411?page=2", "")
 	if err == nil {

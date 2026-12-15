@@ -269,7 +269,7 @@ func (a *mobileApp) setupView(c *ui.Context) {
 					}
 				})
 				if !deviceInvite {
-					ui.Row(c).Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 						if a.mode != "device" {
 							ui.Button(c, tr("Как устройство", "As a device", "Құрылғы ретінде")).Disabled(a.connecting).OnClick(func() {
 								a.changeLANMode("device")
