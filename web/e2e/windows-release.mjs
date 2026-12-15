@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -128,12 +128,15 @@ async function installFromWindow(page, app, profile, install, target) {
   assert.ok(recoveryPath && recoveryPath !== ".." && !recoveryPath.startsWith("..\\") && !isAbsolute(recoveryPath));
 
   console.log(`Установщик подтвердил запуск ${target}.`);
-  await windowsShell(
-    "$p = Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | Where-Object { $_.ExecutablePath -eq $env:FOLIOWAKE_SMOKE_EXE }; " +
-    "if (@($p).Count -ne 1) { throw 'Foliowake did not restart in the updated directory.' }; " +
-    "taskkill /F /T /PID $p.ProcessId; exit $LASTEXITCODE",
-    { ...process.env, FOLIOWAKE_SMOKE_EXE: await realpath(join(updated, "Foliowake.exe")) },
+  // Завершаем дочернее окно, принадлежащее только этому временному профилю.
+  const { stdout } = await windowsShell(
+    "Get-CimInstance Win32_Process -Filter \"Name = 'Foliowake.exe'\" | " +
+    "Where-Object { $_.CommandLine -like ('*' + $env:FOLIOWAKE_SMOKE_RUN + '*--foliowake-install-ready*') } | " +
+    "ForEach-Object { taskkill /F /T /PID $_.ProcessId; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }",
+    { ...process.env, FOLIOWAKE_SMOKE_RUN: basename(temp) },
   );
+  if (stdout.trim()) console.log(stdout.trim());
+  await assertMachine(join(updated, "Foliowake.exe"));
   const publishedCLI = join(updated, "foliowake-cli.exe");
   await assertMachine(publishedCLI);
   assert.equal((await run(publishedCLI, ["version"])).stdout.trim(), "Foliowake " + target);
