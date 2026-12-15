@@ -409,6 +409,8 @@ func (s *Store) SaveCollection(ctx context.Context, c Collection) (Collection, e
 // ErrCollectionConflict сообщает об изменении описания полки на другом устройстве.
 var ErrCollectionConflict = errors.New("коллекция изменилась на другом устройстве")
 
+var ErrShelfDeleteStudyNotes = errors.New("на полке есть конспекты. Для удаления откройте полку в браузере")
+
 // SaveCollectionCompare сверяет предыдущее описание полки перед сохранением правки.
 func (s *Store) SaveCollectionCompare(ctx context.Context, c Collection, base *Collection, absent bool) (Collection, error) {
 	c.Name = strings.TrimSpace(c.Name)
@@ -429,6 +431,15 @@ func (s *Store) SaveCollectionCompare(ctx context.Context, c Collection, base *C
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if c.Query != "" {
+		var hasStudyNotes bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM study_notes n JOIN collections c ON c.id=n.collection_id WHERE c.id=? AND c.account_id=?)`, c.ID, ProfileID(ctx)).Scan(&hasStudyNotes); err != nil {
+			return c, err
+		}
+		if hasStudyNotes {
+			return c, errors.New("полку с конспектами нельзя превратить в умную подборку")
+		}
+	}
 	if base != nil || absent {
 		current, err := s.CollectionDetails(ctx, c.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -454,13 +465,27 @@ func (s *Store) SaveCollectionCompare(ctx context.Context, c Collection, base *C
 
 // DeleteCollection удаляет полку и её связи, сохраняя книги.
 func (s *Store) DeleteCollection(ctx context.Context, id string) error {
-	return s.DeleteCollectionCompare(ctx, id, nil)
+	return s.deleteCollection(ctx, id, nil, false)
 }
 
-// DeleteCollectionCompare проверяет описание полки перед удалением её связей.
+// DeleteCollectionCompare защищает отложенное удаление полки с конспектами.
 func (s *Store) DeleteCollectionCompare(ctx context.Context, id string, base *Collection) error {
+	return s.deleteCollection(ctx, id, base, true)
+}
+
+func (s *Store) deleteCollection(ctx context.Context, id string, base *Collection, deferred bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if deferred {
+		var hasNotes bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM study_notes n JOIN collections c ON c.id=n.collection_id
+			WHERE c.id=? AND c.account_id=?)`, id, ProfileID(ctx)).Scan(&hasNotes); err != nil {
+			return err
+		}
+		if hasNotes {
+			return ErrShelfDeleteStudyNotes
+		}
+	}
 	if base != nil {
 		current, err := s.CollectionDetails(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {

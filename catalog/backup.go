@@ -15,6 +15,7 @@ type PersonalData struct {
 	Annotations []Annotation `json:"annotations"`
 	Collections []Collection `json:"collections"`
 	Members     []Membership `json:"members"`
+	StudyNotes  []StudyNote  `json:"study_notes,omitempty"`
 }
 
 // Membership связывает устойчивые идентификаторы обычной полки и книги.
@@ -110,6 +111,17 @@ func (s *Store) PersonalSnapshot(ctx context.Context, coverRoot string, maxBytes
 	}, `SELECT collection_id,book_id FROM collection_books`+memberships+` ORDER BY collection_id,book_id`)
 	if err != nil {
 		return data, 0, err
+	}
+	var studyNotesTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_notes')`).Scan(&studyNotesTable); err != nil {
+		return data, 0, err
+	}
+	if studyNotesTable {
+		data.StudyNotes, err = backupRows(ctx, tx, &maxBytes, scanStudyNote, `SELECT `+studyNoteColumns+
+			` FROM study_notes n JOIN collections c ON c.id=n.collection_id WHERE c.account_id='' AND c.query='' ORDER BY n.id`)
+		if err != nil {
+			return data, 0, err
+		}
 	}
 	return data, maxBytes, tx.Commit()
 }
@@ -223,6 +235,20 @@ func (s *Store) applyPersonalData(ctx context.Context, data PersonalData, merge 
 	for _, member := range data.Members {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO collection_books(collection_id,book_id) SELECT id,? FROM collections WHERE id=? AND account_id='' ON CONFLICT DO NOTHING`,
 			member.BookID, member.CollectionID); err != nil {
+			return err
+		}
+	}
+	for _, note := range data.StudyNotes {
+		if err := note.Validate(); err != nil {
+			return err
+		}
+		citations, err := json.Marshal(note.Citations)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO study_notes(id,collection_id,title,body,citations,revision)
+			SELECT ?,id,?,?,?,? FROM collections WHERE id=? AND account_id='' AND query='' ON CONFLICT(id) DO NOTHING`,
+			note.ID, note.Title, note.Body, string(citations), note.Revision, note.CollectionID); err != nil {
 			return err
 		}
 	}

@@ -1890,6 +1890,90 @@ function citationPDF(title, author, secondPageGeometry = "") {
   return pdf + `xref\n0 10\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 10 /Root 1 0 R /Info 9 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
 }
 
+test("browser-study-notes Конспект полки сохраняет цитаты, поиск и Markdown после перезапуска", { timeout: 45000 }, async (t) => {
+  const { page, restart } = await openLibrary(t);
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  await findBook(page, fixture);
+  const origin = new URL(page.url()).origin;
+  const headers = { "X-LibreShelf-Client": "web" };
+  async function send(path, data, method = "POST") {
+    const response = await page.request.fetch(origin + "/api/v1" + path, { method, headers, data });
+    assert.ok(response.ok(), await response.text());
+    return response.json();
+  }
+  const sources = [];
+  for (const title of [fixture, "Архитектура тишины"]) {
+    const bookID = await (await findBook(page, title)).getAttribute("data-book");
+    const bookPath = "/books/" + bookID;
+    const session = await send(bookPath + "/open", {});
+    const reader = "/reader/" + session.id;
+    const { blocks } = await send(reader + "/chapters/1", undefined, "GET");
+    const block = blocks.findIndex((item) => item.text.length > 40 && /^\p{Script=Cyrillic}/u.test(item.text));
+    assert.ok(block >= 0);
+    const quote = blocks[block].text.split(/\s+/).slice(0, 4).join(" ");
+    const note = await send(bookPath + "/annotations", { kind: "highlight", title: "Ссылка",
+      position: { chapter: 1, block, quote, content_id: session.content_id } });
+    sources.push({ link: `${origin}/#annotation=${note.id}`, quote, bookID, title });
+    await page.request.delete(origin + "/api/v1" + reader, { headers });
+  }
+  assert.equal(sources.length, 2);
+  const shelf = await send("/collections", { name: "Курс истории" });
+  const root = `/collections/${shelf.id}/study-notes`;
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).click();
+  await page.getByRole("button", { name: "Действия с коллекцией", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Учебные конспекты" }).click();
+  const list = page.getByRole("dialog", { name: "Учебные конспекты" });
+  await list.getByRole("button", { name: "Новый конспект" }).click();
+  let editor = page.getByRole("dialog", { name: "Новый конспект" });
+  await editor.getByRole("textbox", { name: "Заголовок" }).fill("Два берега");
+  await editor.getByRole("textbox", { name: "Текст", exact: true }).fill("Сравнение морских маршрутов.\nЛичная мысль.");
+  await editor.getByRole("textbox", { name: "Ссылка на цитату" }).fill(sources[0].link);
+  await editor.getByRole("button", { name: "Сохранить" }).click();
+  await list.getByRole("button", { name: "Два берега" }).click();
+  editor = page.getByRole("dialog", { name: "Изменить конспект" });
+  await editor.getByText(sources[0].quote).waitFor();
+  await editor.getByRole("textbox", { name: "Ссылка на цитату" }).fill(sources[1].link);
+  await editor.getByRole("button", { name: "Сохранить" }).click();
+  const query = list.getByRole("searchbox", { name: "Поиск по заголовку и тексту" });
+  await query.fill("не найдено");
+  await list.getByRole("button", { name: "Найти", exact: true }).click();
+  await list.getByText("Конспекты не найдены").waitFor();
+  await query.fill("МОРСКИХ");
+  await list.getByRole("button", { name: "Найти", exact: true }).click();
+  await list.getByRole("button", { name: "Два берега" }).click();
+  await editor.locator("blockquote").filter({ hasText: sources[1].title }).getByText(sources[1].quote).waitFor();
+  const file = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "Экспорт Markdown" }).click();
+  const markdown = await readFile(await (await file).path(), "utf8");
+  assert.match(markdown, /^# Два берега\n\nСравнение морских маршрутов\.\nЛичная мысль\./);
+  for (const source of sources) {
+    assert.ok(markdown.includes("> " + source.quote));
+    assert.ok(markdown.includes(source.link));
+  }
+  const saved = await send(root + "?q=Два", undefined, "GET");
+  assert.equal(saved.items.length, 1);
+  const conflict = await page.request.patch(`${origin}/api/v1${root}/${saved.items[0].id}`, {
+    headers, data: { title: "Устаревшая версия", body: "Правка другого сеанса", revision: 1 },
+  });
+  assert.equal(conflict.status(), 409);
+  await restart();
+  const restored = await page.request.get(new URL("/api/v1" + root + "?q=Два", page.url()).href, { headers });
+  assert.ok(restored.ok(), await restored.text());
+  assert.deepEqual(await restored.json(), saved);
+  await page.getByRole("navigation", { name: "Основные разделы" }).getByRole("button", { name: "Коллекции", exact: true }).click();
+  await page.getByRole("button", { name: "Действия с коллекцией", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Учебные конспекты" }).click();
+  await list.getByRole("button", { name: "Два берега" }).click();
+  for (const source of sources) {
+    await editor.locator("blockquote").filter({ hasText: source.title }).getByText(source.quote).waitFor();
+  }
+  const opened = page.waitForResponse((response) => response.ok() &&
+    new URL(response.url()).pathname === `/api/v1/books/${sources[0].bookID}/open`);
+  await editor.getByRole("button", { name: "Открыть источник" }).first().click();
+  await opened;
+  await page.locator("#book-frame, #pdf-page-image").first().waitFor();
+});
+
 test("browser-annotation-links Цитаты EPUB и PDF сохраняют источник и ссылку на исходный фрагмент", { timeout: 50000 }, async (t) => {
   const { page, temp } = await openLibrary(t, { permissions: ["clipboard-read", "clipboard-write"] });
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
