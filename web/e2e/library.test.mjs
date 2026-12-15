@@ -6497,6 +6497,11 @@ test("browser-android-nearby QR, подтверждённые байты и от
   await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
   assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).getAttribute("src"), qr);
   assert.equal(await transfer.getByRole("textbox", { name: "Одноразовое приглашение" }).inputValue(), link);
+  job = { ...job, phase: "awaiting_consent", qr: "", link: "" };
+  await transfer.getByText("Ждём согласия получателя", { exact: true }).waitFor({ timeout: 3500 });
+  assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).count(), 0);
+  assert.equal(await transfer.getByRole("progressbar", { name: "Подтверждённые байты" }).evaluate((meter) => meter.value), 0);
+  assert.equal(await transfer.getByRole("button", { name: "Отменить передачу" }).isEnabled(), true);
   job = { ...job, phase: "transferring", bytes: total / 4 };
   await transfer.getByText(/^25%/).waitFor();
   assert.equal(await transfer.getByRole("progressbar", { name: "Подтверждённые байты" }).evaluate((meter) => meter.value), total / 4);

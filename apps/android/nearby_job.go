@@ -156,7 +156,11 @@ func (s *readerSession) runNearbyJob(ctx context.Context, job *nearbyJob, bookID
 			change(&job.view)
 		}
 	}
-	action := nearbyBookAction{SendBookID: bookID, Progress: func(progress nearbyBookProgress) {
+	action := nearbyBookAction{SendBookID: bookID, Offered: func() {
+		update(func(view *nearbyJobView) {
+			view.Phase, view.QR, view.Link = "awaiting_consent", "", ""
+		})
+	}, Progress: func(progress nearbyBookProgress) {
 		update(func(view *nearbyJobView) {
 			view.QR, view.Link = "", ""
 			view.Phase, view.Bytes, view.Total = "transferring", progress.Acknowledged, progress.Total

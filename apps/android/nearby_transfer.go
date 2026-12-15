@@ -37,6 +37,7 @@ var (
 
 type nearbyBookAction struct {
 	SendBookID string
+	Offered    func()
 	// Accept решает, сохранять ли предложенную книгу, и завершается при отмене ctx.
 	Accept func(context.Context, nearbyBookOffer) bool
 	// Progress вызывается в задаче передачи и не должен ждать действий пользователя.

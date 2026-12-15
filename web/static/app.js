@@ -3481,6 +3481,7 @@ function nearbyStatus(job) {
   return {
     starting: tr("Устанавливаем связь…", "Connecting…"),
     waiting: tr("Ждём второе устройство", "Waiting for the other device"),
+    awaiting_consent: tr("Ждём согласия получателя", "Waiting for the recipient to accept"),
     offered: tr("Книга готова к получению", "A book is ready to receive"),
     transferring: job.sending ? tr("Отправляем книгу", "Sending book") : tr("Получаем книгу", "Receiving book"),
     saving: job.sending ? tr("Получатель проверяет и сохраняет книгу", "The recipient is verifying and saving the book") : tr("Проверяем и сохраняем книгу", "Verifying and saving book"),
@@ -3491,7 +3492,7 @@ function nearbyStatus(job) {
   }[job.phase] || "";
 }
 function nearbyProgressHTML(job) {
-  if (!job || !["transferring", "saving", "stopping", "done"].includes(job.phase) ||
+  if (!job || !["awaiting_consent", "transferring", "saving", "stopping", "done"].includes(job.phase) ||
       !Number.isSafeInteger(job.total) || job.total <= 0 || !Number.isSafeInteger(job.bytes)) return "";
   return `<progress class="android-import-progress" data-nearby-progress max="${job.total}" value="0" aria-label="${esc(tr("Подтверждённые байты", "Confirmed bytes"))}"></progress><p class="muted" data-nearby-bytes></p>`;
 }
