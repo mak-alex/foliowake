@@ -4780,7 +4780,7 @@ async function collectionForm(c = {}) {
       ${field(tr("Название", "Name"), input("name", c.name || "", "text", 'required maxlength="120"'))}
       ${field(tr("Описание", "Description"), `<textarea name="description" rows="2">${esc(c.description || "")}</textarea>`)}
       <fieldset class="collection-types"><legend>${esc(tr("Тип коллекции", "Collection type"))}</legend>
-        <label class="check"><input type="radio" name="type" value="manual" ${c.query ? "" : "checked"}><span>${esc(tr("Обычная полка", "Regular shelf"))}</span></label>
+        <label class="check"><input type="radio" name="type" value="manual" ${c.query ? "" : "checked"}><span>${esc(tr("Обычная полка", "Regular shelf", "Кәдімгі сөре"))}</span></label>
         <label class="check"><input type="radio" name="type" value="smart" ${c.query ? "checked" : ""}><span>${esc(tr("Умная коллекция", "Smart collection"))}</span></label>
       </fieldset>
       <section id="collection-conditions" class="stack" ${c.query ? "" : "hidden"}>
@@ -4851,18 +4851,18 @@ function collectionSyncMessage(collection) {
   return "";
 }
 function collectionsListHTML() {
-  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf"), "plus", "primary"));
+  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf", "Алғашқы сөрені жасау"), "plus", "primary"));
   return `<div class="cards">${S.collections.map((c) => {
     const deleting = deletingCollections.has(collectionDeleteKey(c.id));
     const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
     const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf", "Сөре");
     const sync = collectionSyncMessage(c);
-    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books", "кітап"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions", "Жинақ әрекеттері"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${n(c.count)} ${esc(tr("книг", "books", "кітап"))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
   }).join("")}</div>`;
 }
 
 function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection", "Жинақ жасау"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
 }
 
 const studyNotesPath = (shelf, note = "") => "/collections/" + encodeURIComponent(shelf) +
@@ -4887,16 +4887,16 @@ async function showStudyNotes(shelf) {
     }
     if (signal.aborted || !form.isConnected || profile !== studyNotesAccount()) return;
     form.querySelector("#study-note-results").innerHTML =
-      (result.cached ? `<p class="muted">${esc(tr("Показаны конспекты, открытые или созданные на этом устройстве.", "Showing study notes opened or created on this device."))}</p>` : "") +
+      (result.cached ? `<p class="muted">${esc(tr("Показаны конспекты, открытые или созданные на этом устройстве.", "Showing study notes opened or created on this device.", "Осы құрылғыда ашылған немесе жасалған конспектілер көрсетілген."))}</p>` : "") +
       (result.items.length ? result.items.map((item) => {
-        const status = item.sync_conflict ? tr("Нужна сверка", "Review conflict")
-          : item.sync_pending ? tr("Ждёт отправки", "Waiting to sync") : "";
+        const status = item.sync_conflict ? tr("Нужна сверка", "Review conflict", "Салыстыру қажет")
+          : item.sync_pending ? tr("Ждёт отправки", "Waiting to sync", "Синхрондауды күтіп тұр") : "";
         return btn("study-note-edit", [item.title, status].filter(Boolean).join(" · "), "notes", "outline", attrs + ` data-note="${esc(item.id)}"`);
-      }).join("") : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found"))}</p>`);
+      }).join("") : `<p role="status">${esc(tr("Конспекты не найдены", "No study notes found", "Конспектілер табылмады"))}</p>`);
   };
-  showModal(tr("Учебные конспекты", "Study notes"), collection.name,
-    `<div class="stack">${field(tr("Поиск по заголовку и тексту", "Search title and text"), input("q", "", "search"))}
-      ${btn("study-note-edit", tr("Новый конспект", "New study note"), "plus", "outline", attrs)}
+  showModal(tr("Учебные конспекты", "Study notes", "Оқу конспектілері"), collection.name,
+    `<div class="stack">${field(tr("Поиск по заголовку и тексту", "Search title and text", "Тақырып пен мәтіннен іздеу"), input("q", "", "search"))}
+      ${btn("study-note-edit", tr("Новый конспект", "New study note", "Жаңа конспект"), "plus", "outline", attrs)}
       <div class="stack" id="study-note-results" aria-live="polite"></div></div>`,
     (values, form) => load(values.get("q"), form),
     tr("Найти", "Search", "Іздеу"), { keepOpen: true });
@@ -4919,36 +4919,36 @@ async function showStudyNoteEditor(shelf, noteID, origin) {
   const canResolve = note.sync_conflict && (remote || changedQuote && !note.revision);
   const readonly = note.sync_conflict && !canResolve;
   const reviewedBody = remote && remote.body !== note.body ? [note.body, remote.body].filter(Boolean).join("\n\n") : note.body || "";
-  const notice = remote ? `<section class="panel stack"><h3>${esc(tr("Версия на сервере", "Server version"))}</h3>
+  const notice = remote ? `<section class="panel stack"><h3>${esc(tr("Версия на сервере", "Server version", "Сервердегі нұсқа"))}</h3>
     <strong>${esc(remote.title)}</strong><p style="white-space:pre-wrap">${esc(remote.body)}</p>${citations(remote.citations)}</section>`
-    : note.sync_conflict && !canResolve ? `<p role="status">${esc(tr("Серверная версия недоступна. Черновик сохранён и доступен для экспорта.", "The server version is unavailable. Your draft is saved and can be exported."))}</p>`
-    : note.sync_pending && !canResolve ? `<p role="status">${esc(tr("Черновик сохранён на устройстве и ждёт отправки.", "Your draft is saved on this device and waiting to sync."))}</p>` : "";
+    : note.sync_conflict && !canResolve ? `<p role="status">${esc(tr("Серверная версия недоступна. Черновик сохранён и доступен для экспорта.", "The server version is unavailable. Your draft is saved and can be exported.", "Сервердегі нұсқа қолжетімсіз. Нобай сақталды, оны экспорттауға болады."))}</p>`
+    : note.sync_pending && !canResolve ? `<p role="status">${esc(tr("Черновик сохранён на устройстве и ждёт отправки.", "Your draft is saved on this device and waiting to sync.", "Нобай құрылғыда сақталды және синхрондауды күтіп тұр."))}</p>` : "";
   const resolution = canResolve ? `<label class="check"><input type="checkbox" name="resolve" value="${changedQuote ? "quote_as_text" : "merge"}" required>
-    <span>${esc(changedQuote ? tr("Сохранить исходную офлайн-цитату в тексте", "Keep the original offline quote as text")
-      : tr("Подтверждаю объединение текста и цитат", "I confirm the merge of text and quotes"))}</span></label>` : "";
+    <span>${esc(changedQuote ? tr("Сохранить исходную офлайн-цитату в тексте", "Keep the original offline quote as text", "Құрылғыдағы бастапқы дәйексөзді мәтінде сақтау")
+      : tr("Подтверждаю объединение текста и цитат", "I confirm the merge of text and quotes", "Мәтін мен дәйексөздерді біріктіруді растаймын"))}</span></label>` : "";
   const citationHint = androidClient
-    ? tr("Ссылка на сохранённую на устройстве цитату из «Заметок».", "A link to a quote saved on this device in Notes.")
-    : tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes.");
-  showModal(noteID ? tr("Изменить конспект", "Edit study note") : tr("Новый конспект", "New study note"), "",
+    ? tr("Ссылка на сохранённую на устройстве цитату из «Заметок».", "A link to a quote saved on this device in Notes.", "Осы құрылғыдағы «Жазбалар» бөлімінде сақталған дәйексөзге сілтеме.")
+    : tr("Вставьте ссылку, скопированную у цитаты в «Заметках».", "Paste a link copied from a quote in Notes.", "«Жазбалар» бөліміндегі дәйексөзден көшірілген сілтемені қойыңыз.");
+  showModal(noteID ? tr("Изменить конспект", "Edit study note", "Конспектіні өңдеу") : tr("Новый конспект", "New study note", "Жаңа конспект"), "",
     `<div class="stack">${notice}
-      ${note.sync_conflict ? `<h3>${esc(tr("Черновик на устройстве", "Draft on this device"))}</h3>` : ""}
+      ${note.sync_conflict ? `<h3>${esc(tr("Черновик на устройстве", "Draft on this device", "Құрылғыдағы нобай"))}</h3>` : ""}
       ${field(tr("Заголовок", "Title", "Тақырып"), input("title", note.title || "", "text", `required maxlength=512 ${readonly ? "readonly" : ""}`))}
       ${field(tr("Текст", "Text", "Мәтін"), `<textarea name="body" rows="8" maxlength="131072" ${readonly ? "readonly" : ""}>${esc(reviewedBody)}</textarea>`)}
-      ${note.sync_pending ? "" : field(tr("Ссылка на цитату", "Link to quote"), input("citation", ""), citationHint)}
+      ${note.sync_pending ? "" : field(tr("Ссылка на цитату", "Link to quote", "Дәйексөз сілтемесі"), input("citation", ""), citationHint)}
       ${citations(note.citations)}${resolution}
       ${noteID ? btn("study-note-markdown", tr("Экспорт Markdown", "Export Markdown", "Markdown экспорты"), "download", "outline", attrs) : ""}</div>`,
     readonly ? null : async (form, element) => {
       if (profile !== studyNotesAccount()) return;
       const link = String(form.get("citation") || "").trim();
       const citationID = link ? annotationLinkID(link) : "";
-      if (link && !citationID) throw new Error(tr("Вставьте ссылку на цитату из этой библиотеки", "Paste a quote link from this library"));
+      if (link && !citationID) throw new Error(tr("Вставьте ссылку на цитату из этой библиотеки", "Paste a quote link from this library", "Осы кітапханадағы дәйексөздің сілтемесін қойыңыз"));
       const body = { title: form.get("title"), body: form.get("body"), citation_id: citationID, revision: remote?.revision || note.revision || 0 };
       if (note.draft_version) body.draft_version = note.draft_version;
       if (canResolve) body.resolve = form.get("resolve");
       await api(path, { method: noteID ? "PATCH" : "POST", reauthenticate: false,
         body });
       if (androidClient && profile === studyNotesAccount()) {
-        toast(tr("Черновик сохранён на устройстве", "Draft saved on this device"));
+        toast(tr("Черновик сохранён на устройстве", "Draft saved on this device", "Нобай құрылғыда сақталды"));
         fire(refreshAndroidStatus());
       }
       if (element.isConnected && profile === studyNotesAccount()) await showStudyNotes(shelf);
@@ -7773,18 +7773,18 @@ function exportPDFAnnotations() {
   const controller = new AbortController();
   const rows = r.annotations.filter(exportablePDFAnnotation);
   showModal(
-    tr("Экспорт PDF с пометками", "Export annotated PDF"),
+    tr("Экспорт PDF с пометками", "Export annotated PDF", "Белгілері бар PDF экспорты"),
     bookTitle(r.book),
-    `<p class="muted">${esc(tr("Пометки, уже встроенные в исходный PDF, сохранятся в копии.", "Annotations already embedded in the original PDF will remain in the copy."))}</p><fieldset class="stack"><legend>${esc(tr("Выберите заметки и выделения для отдельной копии", "Choose notes and highlights for a separate copy"))}</legend>${rows.map(a => {
-      const preview = (a.title || a.position?.quote || a.text || tr("Без названия", "Untitled")).slice(0, 160);
+    `<p class="muted">${esc(tr("Пометки, уже встроенные в исходный PDF, сохранятся в копии.", "Annotations already embedded in the original PDF will remain in the copy.", "Бастапқы PDF файлындағы белгілер көшірмеде сақталады."))}</p><fieldset class="stack"><legend>${esc(tr("Выберите заметки и выделения для отдельной копии", "Choose notes and highlights for a separate copy", "Бөлек көшірмеге кіретін жазбалар мен белгіленген үзінділерді таңдаңыз"))}</legend>${rows.map(a => {
+      const preview = (a.title || a.position?.quote || a.text || tr("Без названия", "Untitled", "Атаусыз")).slice(0, 160);
       const page = a.position?.page || (Number.isInteger(a.position?.chapter) ? a.position.chapter + 1 : "");
       return `<label class="check"><input type="checkbox" name="ids" value="${esc(a.id)}"><span>${esc(preview)}${page ? ` <small>· ${esc(tr("Страница", "Page", "Бет"))} ${page}</small>` : ""}</span></label>`;
     }).join("")}</fieldset><p role="status" id="pdf-annotation-export-status"></p>`,
     async (form) => {
       const ids = form.getAll("ids");
-      if (!ids.length || ids.length > 128) throw new Error(tr("Выберите от 1 до 128 аннотаций", "Select 1 to 128 annotations"));
+      if (!ids.length || ids.length > 128) throw new Error(tr("Выберите от 1 до 128 аннотаций", "Select 1 to 128 annotations", "1–128 белгі таңдаңыз"));
       const status = document.getElementById("pdf-annotation-export-status");
-      status.textContent = tr("Подготавливаем копию PDF…", "Preparing the PDF copy…");
+      status.textContent = tr("Подготавливаем копию PDF…", "Preparing the PDF copy…", "PDF көшірмесі дайындалып жатыр…");
       try {
         const response = await api(`/reader/${encodeURIComponent(r.session.id)}/annotations/pdf`, {
           method: "POST", body: { ids }, signal: controller.signal, fileType: "application/pdf",
@@ -7799,7 +7799,7 @@ function exportPDFAnnotations() {
         status.textContent = "";
       }
     },
-    tr("Скачать PDF", "Download PDF"),
+    tr("Скачать PDF", "Download PDF", "PDF жүктеп алу"),
     { onCancel: () => controller.abort() },
   );
 }
@@ -9976,7 +9976,7 @@ function collectionMenu(id, anchor) {
   showMenu(
     [
       ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
-      ...(studyNotesAvailable() && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
+      ...(studyNotesAvailable() && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes", "Оқу конспектілері"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "edit-collection",
         label: tr("Изменить коллекцию", "Edit collection"),

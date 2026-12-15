@@ -2554,6 +2554,21 @@ test("browser-study-notes Конспект полки сохраняет цит�
   await editor.getByRole("button", { name: "Открыть источник" }).first().click();
   await opened;
   await page.locator("#book-frame, #pdf-page-image").first().waitFor();
+
+  const kk = await browser.newPage({ locale: "kk-KZ" });
+  try {
+    await kk.goto(new URL("/#collections", page.url()).href);
+    await kk.getByRole("button", { name: "Жинақ әрекеттері", exact: true }).click();
+    await kk.getByRole("menuitem", { name: "Оқу конспектілері" }).click();
+    const kkList = kk.getByRole("dialog", { name: "Оқу конспектілері" });
+    await kkList.getByRole("button", { name: "Два берега" }).click();
+    const kkEditor = kk.getByRole("dialog", { name: "Конспектіні өңдеу" });
+    await kkEditor.getByRole("textbox", { name: "Дәйексөз сілтемесі" }).waitFor();
+    assert.equal(await kkEditor.getByRole("textbox", { name: "Тақырып", exact: true }).inputValue(), "Два берега");
+    await kkEditor.getByRole("button", { name: "Дереккөзді ашу" }).first().waitFor();
+  } finally {
+    await kk.close();
+  }
 });
 
 test("browser-review-cards Карточки заметок сохраняют источник, очередь и Anki TSV", { timeout: 45000 }, async (t) => {
@@ -3198,6 +3213,21 @@ test("browser-pdf-export Выбранные пометки скачиваютс�
   assert.deepEqual(await source.body(), original);
   await dialog.waitFor({ state: "detached" });
   assert.equal(downloads, 1);
+
+  const kk = await browser.newPage({ locale: "kk-KZ" });
+  try {
+    await kk.goto(`${origin}/?book=${id}`);
+    await kk.locator("#pdf-page-image").waitFor();
+    const kkPanel = kk.locator(".reader-aside");
+    if (!(await kkPanel.isVisible())) await kk.getByRole("button", { name: "Бетбелгілер мен жазбалар", exact: true }).click();
+    await kkPanel.getByRole("button", { name: "Жазбалар", exact: true }).click();
+    await kkPanel.getByRole("button", { name: "Белгілері бар PDF файлын экспорттау", exact: true }).click();
+    const kkExport = kk.getByRole("dialog", { name: "Белгілері бар PDF экспорты" });
+    await kkExport.getByRole("group", { name: "Бөлек көшірмеге кіретін жазбалар мен белгіленген үзінділерді таңдаңыз" }).waitFor();
+    await kkExport.getByRole("button", { name: "PDF жүктеп алу", exact: true }).waitFor();
+  } finally {
+    await kk.close();
+  }
 });
 
 test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {
