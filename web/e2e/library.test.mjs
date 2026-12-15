@@ -1507,6 +1507,62 @@ for file, (title, writer, volume, number, _) in zip(loads(argv[1]), loads(argv[2
   await page.locator(".book-card").getByText("Выпуск с буквой", { exact: true }).waitFor({ state: "detached" });
 });
 
+test("browser-djvu Импорт DjVu с обложкой и переход к физической странице", {
+  timeout: 35000, skip: !process.env.FOLIOWAKE_DJVULIBRE_DIR,
+}, async (t) => {
+  const { page } = await openLibrary(t);
+  const file = new URL("../../tests/testdata/synthetic-pages.djvu", import.meta.url);
+  const upload = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
+    headers: { "X-LibreShelf-Client": "test" },
+    multipart: { files: { name: "Скан.djvu", mimeType: "image/vnd.djvu", buffer: await readFile(file) } },
+  });
+  assert.ok(upload.ok(), await upload.text());
+  const [{ id }] = (await upload.json()).items;
+  const cover = await page.request.get(new URL(`/api/v1/books/${id}/cover`, page.url()).href);
+  assert.ok(cover.ok(), await cover.text());
+  assert.equal(cover.headers()["content-type"], "image/png");
+  const api = new URL("/api/v1/", page.url());
+  const headers = { "X-LibreShelf-Client": "test" };
+  const indexing = await page.request.post(new URL("text-index", api).href, { headers, data: { book_ids: [id] } });
+  assert.ok(indexing.ok(), await indexing.text());
+  const job = await indexing.json();
+  let snapshot;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const response = await page.request.get(new URL("jobs", api).href);
+    assert.ok(response.ok(), await response.text());
+    snapshot = (await response.json()).items.find((item) => item.id === job.id);
+    if (["failed", "completed", "cancelled"].includes(snapshot?.state)) break;
+    await delay(100);
+  }
+  assert.equal(snapshot?.state, "completed", JSON.stringify(snapshot));
+  const search = await page.request.get(new URL("text-search?q=Synthetic+page+number+2", api).href);
+  assert.ok(search.ok(), await search.text());
+  const hits = await search.json();
+  assert.ok(hits.items.some((hit) => hit.book_id === id && hit.position.page === 3), JSON.stringify({ hits, index: snapshot }));
+  await page.goto(new URL(`/?book=${id}`, page.url()).href);
+  const waitPage = (number) => page.waitForFunction((expected) => {
+    const image = document.getElementById("pdf-page-image");
+    return image?.parentElement.dataset.sheetPage === String(expected) && image.naturalWidth > 0;
+  }, number);
+  await waitPage(1);
+  const next = page.locator(".reader-toolbar [data-action=reader-next]");
+  await next.click();
+  await waitPage(2);
+  await next.click();
+  await waitPage(3);
+  await page.getByRole("button", { name: "Текст", exact: true }).click();
+  await page.frameLocator("#book-frame").getByText("Synthetic page number 2", { exact: true }).waitFor();
+  await page.getByText("Позиция сохранена", { exact: true }).waitFor();
+  const annotationURL = new URL(`books/${id}/annotations`, api).href;
+  const bookmark = await page.request.post(annotationURL, { headers, data: { kind: "bookmark", title: "Страница 3", position: { chapter: 2, page: 3 } } });
+  assert.ok(bookmark.ok(), await bookmark.text());
+  await page.reload();
+  await waitPage(3);
+  const annotations = await page.request.get(annotationURL);
+  assert.ok(annotations.ok(), await annotations.text());
+  assert.ok((await annotations.json()).items.some((item) => item.kind === "bookmark" && item.position.page === 3));
+});
+
 test("browser-cbz Перелистывание справа налево и вебтун сохраняют физическую страницу", { timeout: 35000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
   const file = join(temp, "архив страниц.cbz");

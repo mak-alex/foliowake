@@ -51,8 +51,9 @@ jobs:
             sudo mv -- "$microsoft_source" "$RUNNER_TEMP/"
           fi
           sudo apt-get update
-          sudo apt-get install -y poppler-utils libgtk-3-0t64 libwebkit2gtk-4.1-0 \
+          sudo apt-get install -y poppler-utils djvulibre-bin libgtk-3-0t64 libwebkit2gtk-4.1-0 \
             xvfb xauth dbus-x11 at-spi2-core python3-pyatspi
+          printf 'FOLIOWAKE_DJVULIBRE_DIR=/usr/bin\n' >> "$GITHUB_ENV"
           npm --prefix web ci
           npm --prefix web exec -- playwright install-deps chromium
       - name: Install macOS PDF backend
