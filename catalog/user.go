@@ -99,10 +99,10 @@ func (s *Store) UpdateAnnotation(ctx context.Context, id string, a Annotation) (
 // ErrAnnotationConflict означает, что заметка обновилась на другом устройстве.
 var ErrAnnotationConflict = errors.New("заметка уже изменена в другом сеансе")
 
-var errAnnotationRegion = errors.New("область заметки должна находиться на странице этой версии PDF")
+var errAnnotationGeometry = errors.New("пометка должна находиться на странице этой версии PDF")
 
-func validAnnotationRegion(a Annotation, format string) bool {
-	return !a.Position.HasPageRegion() || (a.Kind == "note" && format == "pdf" && a.Position.ValidPageRegion())
+func validAnnotationGeometry(a Annotation, format string) bool {
+	return !a.Position.HasPDFGeometry() || (a.Kind == "note" && format == "pdf" && a.Position.ValidPDFGeometry())
 }
 
 // UpdateAnnotationCompare сохраняет запись только для совпадающей версии синхронизации.
@@ -134,11 +134,11 @@ func (s *Store) UpdateAnnotationCompare(ctx context.Context, id string, a Annota
 		return a, err
 	}
 	// Старые клиенты правят комментарий, не передавая геометрию.
-	if current.Position.HasPageRegion() && !a.Position.HasPageRegion() {
+	if current.Position.HasPDFGeometry() && !a.Position.HasPDFGeometry() {
 		a.Position = current.Position
 	}
-	if !validAnnotationRegion(a, current.BookFormat) {
-		return a, errAnnotationRegion
+	if !validAnnotationGeometry(a, current.BookFormat) {
+		return a, errAnnotationGeometry
 	}
 	p, _ := json.Marshal(a.Position)
 	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET kind=?,title=?,text=?,color=?,tags=?,position=?,review=COALESCE(?,review),updated_at=MAX(updated_at+1,?)
@@ -173,8 +173,8 @@ func (s *Store) SetAnnotationPosition(ctx context.Context, id string, position b
 	if err != nil {
 		return err
 	}
-	if current.Position.HasPageRegion() || position.HasPageRegion() {
-		return errAnnotationRegion
+	if current.Position.HasPDFGeometry() || position.HasPDFGeometry() {
+		return errAnnotationGeometry
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE annotations SET position=?,updated_at=MAX(updated_at+1,?) WHERE id=? AND account_id=?`, string(p), time.Now().UnixMilli(), id, ProfileID(ctx))
 	if err != nil {
@@ -240,7 +240,7 @@ func (s *Store) patchState(ctx context.Context, id string, p StatePatch) (Record
 		}
 	}
 	if p.Position != nil {
-		if p.Position.Fraction < 0 || p.Position.Fraction > 1 || p.Position.Chapter < 0 || p.Position.Block < 0 || p.Position.Page < 0 || p.Position.Offset < 0 {
+		if p.Position.Ink != "" || p.Position.Fraction < 0 || p.Position.Fraction > 1 || p.Position.Chapter < 0 || p.Position.Block < 0 || p.Position.Page < 0 || p.Position.Offset < 0 {
 			return Record{}, errors.New("неверная позиция чтения")
 		}
 		state.Position = *p.Position
@@ -279,8 +279,8 @@ func (s *Store) AddAnnotation(ctx context.Context, id string, a Annotation) (Ann
 	if err != nil {
 		return a, err
 	}
-	if !validAnnotationRegion(a, r.Format) {
-		return a, errAnnotationRegion
+	if !validAnnotationGeometry(a, r.Format) {
+		return a, errAnnotationGeometry
 	}
 	if a.ID == "" {
 		a.ID = NewID()

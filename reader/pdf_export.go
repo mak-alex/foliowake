@@ -59,6 +59,8 @@ func (m *Manager) ExportAnnotatedPDF(ctx context.Context, id, revision string, s
 		}
 		mark := pdf.ExportAnnotation{ID: "foliowake-" + item.ID, Page: p.Page, Title: item.Title, Text: item.Text, Color: item.Color}
 		switch {
+		case p.Ink != "":
+			return nil, errors.New("рукописные штрихи доступны в читалке Foliowake")
 		case p.HasPageRegion():
 			mark.Kind, mark.Areas = "area", []book.PageRegion{p.Region}
 		case p.Quote != "" || item.Kind == "highlight":

@@ -2466,6 +2466,108 @@ test("browser-11 PDF показывает настоящий разворот", 
   await first.waitFor();
 });
 
+test("browser-android-pdf-ink Перо, координаты, отмена и удаление штрихов", { timeout: 45000 }, async (t) => {
+  const { page } = await openLibrary(t, { viewport: { width: 740, height: 830 }, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://pdf.reader.mygo.localhost";
+  await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
+  const id = await (await findBook(page, "The Geometry of Quiet")).getAttribute("data-book");
+  const routeBook = "/api/v1/books/" + id;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: false, downloaded: 1 } });
+    const headers = { ...route.request().headers() };
+    if (headers.origin === android) headers.origin = backend;
+    const response = await route.fetch({ url: backend + pathname + search, headers });
+    if (pathname === routeBook + "/open" && response.ok()) {
+      return route.fulfill({ response, json: { ...await response.json(), pdf_ink: true } });
+    }
+    return route.fulfill({ response });
+  });
+  const annotations = () => page.request.get(backend + routeBook + "/annotations")
+    .then(response => response.json()).then(data => data.items.filter(item => item.position.ink));
+  const originalPDF = await page.request.get(backend + routeBook + "/download").then(response => response.body());
+  const pen = await page.context().newCDPSession(page);
+  const tool = async (name) => {
+    const menu = page.locator(".reader-tools");
+    if (await menu.getAttribute("open") === null) await menu.locator("summary").click();
+    await menu.getByRole("button", { name, exact: true }).click();
+  };
+  const canvas = page.locator(".pdf-ink-layer");
+  const image = page.locator("#pdf-page-image");
+  const box = async () => {
+    await page.waitForFunction(() => document.querySelector("#pdf-page-image")?.naturalWidth > 0);
+    return image.boundingBox();
+  };
+  const send = (type, x, y) => pen.send("Input.dispatchMouseEvent", {
+    type, x, y, pointerType: "pen", button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1,
+    clickCount: type === "mouseMoved" ? 0 : 1,
+  });
+  const draw = async (start, end) => {
+    await send("mousePressed", ...start);
+    await send("mouseMoved", ...end);
+    await send("mouseReleased", ...end);
+  };
+  await page.goto(`${android}/?book=${id}`);
+  await box();
+  await tool("Рисовать пером");
+  const touch = (type, y) => pen.send("Input.dispatchTouchEvent", { type, touchPoints: y ? [{ x: 320, y }] : [] });
+  await touch("touchStart", 470);
+  await touch("touchMove", 421);
+  await touch("touchMove", 365);
+  await touch("touchEnd");
+  await page.waitForFunction(() => document.getElementById("pdf-viewport").scrollTop > 20);
+  assert.deepEqual(await annotations(), [], "Свайп пальцем прокручивает страницу без штриха");
+  await page.reload();
+  await box();
+  await tool("Рисовать пером");
+  const initial = await box();
+  const left = initial.x + initial.width * .28, top = initial.y + initial.height * .18;
+  const right = initial.x + initial.width * .43, bottom = initial.y + initial.height * .30;
+  await page.touchscreen.tap(left, top);
+  assert.deepEqual(await annotations(), [], "Палец не рисует");
+  await draw([left, top], [right, bottom]);
+  await canvas.locator("g").waitFor();
+  const [note] = await annotations();
+  const start = note.position.ink.split(" ")[0].split(",").map(Number);
+  assert.ok(Math.abs(start[0] - 2800) < 40 && Math.abs(start[1] - 1800) < 40, note.position.ink);
+  assert.equal(note.position.page, 1);
+  const invalid = await page.request.post(backend + routeBook + "/annotations", { headers: { "X-LibreShelf-Client": "web" }, data: {
+    kind: "note", position: { ...note.position, ink: "0,0 10001,200" },
+  } });
+  assert.equal(invalid.status(), 400);
+  await tool("Повернуть страницу");
+  await tool("Увеличить");
+  await canvas.locator("g").waitFor();
+  const rotated = await box();
+  const drawn = await canvas.locator("g polyline").first().evaluate(line => {
+    const point = line.points.getItem(0).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  assert.ok(Math.abs((drawn[0] - rotated.x) / rotated.width - (1 - start[1] / 10000)) < .008);
+  assert.ok(Math.abs((drawn[1] - rotated.y) / rotated.height - start[0] / 10000) < .008);
+  await page.reload();
+  await canvas.locator("g").waitFor();
+  assert.equal(await canvas.locator("g polyline").first().getAttribute("points"), note.position.ink);
+  await tool("Рисовать пером");
+  const reopened = await box();
+  await draw([reopened.x + reopened.width * .26, reopened.y + reopened.height * .37],
+    [reopened.x + reopened.width * .45, reopened.y + reopened.height * .40]);
+  await canvas.locator("g").nth(1).waitFor();
+  await page.getByRole("button", { name: "Отменить штрих", exact: true }).click();
+  await canvas.locator("g").nth(1).waitFor({ state: "detached" });
+  assert.deepEqual((await annotations()).map(item => item.id), [note.id]);
+  await page.getByRole("button", { name: "Стереть штрих", exact: true }).click();
+  const erase = await canvas.locator("g polyline").first().evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await send("mousePressed", ...erase);
+  await send("mouseReleased", ...erase);
+  await canvas.locator("g").waitFor({ state: "detached" });
+  assert.deepEqual(await annotations(), []);
+  assert.deepEqual(await page.request.get(backend + routeBook + "/download").then(response => response.body()), originalPDF);
+});
+
 test("browser-pdf-region Комментарии к области сохраняют страницу и координаты", { timeout: 45000 }, async (t) => {
   const { page, restart, temp } = await openLibrary(t);
   const origin = new URL(page.url()).origin;

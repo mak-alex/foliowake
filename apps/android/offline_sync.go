@@ -51,7 +51,7 @@ func (s *readerSession) patchLocal(w http.ResponseWriter, id string, p localPatc
 	}
 	if p.Position != nil {
 		pos := *p.Position
-		if pos.Fraction < 0 || pos.Fraction > 1 || pos.Page < 0 || pos.Chapter < 0 || pos.Block < 0 || pos.Offset < 0 || len(pos.Quote) > 8192 {
+		if pos.Ink != "" || pos.Fraction < 0 || pos.Fraction > 1 || pos.Page < 0 || pos.Chapter < 0 || pos.Block < 0 || pos.Offset < 0 || len(pos.Quote) > 8192 {
 			offlineError(w, 400, "invalid_request", "Некорректная позиция книги")
 			return
 		}
