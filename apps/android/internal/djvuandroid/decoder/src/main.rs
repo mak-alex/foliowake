@@ -108,6 +108,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("input limit exceeded".into());
     }
     if directory {
+        // The pinned BZZ API decodes eagerly with 4 MiB blocks and a 256 MiB total output limit.
+        // Go runs one Android decoder at a time and cancels each child process after 20 seconds.
         let decoded = djvu_bzz::decode(&data)?;
         if decoded.len() as u64 > DIRECTORY_LIMIT {
             return Err("directory limit exceeded".into());
