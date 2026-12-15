@@ -239,7 +239,7 @@ func TestOfflineReaderSurvivesRestartAndSynchronizesPosition(t *testing.T) {
 	remote, reachable = otherDevice, true
 	lock.Unlock()
 	s.syncOffline()
-	if conflicts := request(s, http.MethodGet, "/android/conflicts", "", 200).Body.String(); !strings.Contains(conflicts, id) || !strings.Contains(conflicts, `"offset":11`) || !strings.Contains(conflicts, `"offset":7`) {
+	if conflicts := request(s, http.MethodGet, "/android/conflicts", "", 200).Body.String(); !strings.Contains(conflicts, id) || !strings.Contains(conflicts, `"format":"fb2"`) || !strings.Contains(conflicts, `"offset":11`) || !strings.Contains(conflicts, `"offset":7`) {
 		t.Fatalf("обе позиции должны сохраняться: %s", conflicts)
 	}
 	lock.Lock()

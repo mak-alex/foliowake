@@ -3368,8 +3368,12 @@ async function showAndroidConflicts() {
       return note ? [note.title, note.text, note.position?.quote].filter(Boolean).join(" · ") || tr("Закладка", "Bookmark") : tr("Запись удалена", "Entry removed");
     }
     const state = item[side + "_state"], position = state?.position || item[side];
-    const location = position?.page ? tr("Страница ", "Page ") + position.page : position ? Math.round(100 * (position.fraction || 0)) + "%" : "—";
-    return [location, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
+    const paged = ["pdf", "djvu", "cbr", "cbz"].includes(item.format);
+    const location = !position ? "—" : paged && position.page
+      ? `${tr("Страница", "Page")} ${n(position.page)}`
+      : `${tr("Глава", "Chapter")} ${n((position.chapter || 0) + 1)}`;
+    const progress = position ? `${n(Math.round((position.fraction || 0) * 100))}%` : "";
+    return [location, progress, state?.status ? stateLabel(state.status) : "", state?.favorite ? tr("В избранном", "Favorite") : "", state?.rating ? state.rating + "/5" : ""].filter(Boolean).join(" · ");
   };
   showModal(tr("Изменения на двух устройствах", "Changes on two devices"), "", `<div class="stack">${items.map((item) => `<article class="panel stack"><strong>${esc(item.title)}</strong>${item.kind === "study_note"
     ? btn("study-note-edit", tr("Сверить конспект", "Review study note"), "notes", "outline", `data-id="${esc(item.collection_id)}" data-note="${esc(item.id)}"`)
