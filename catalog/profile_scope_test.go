@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -53,6 +55,66 @@ func TestFacetsCountOnlyBooksVisibleToTheProfile(t *testing.T) {
 	owner, err := store.Facets(ctx)
 	if err != nil || owner.Total != 2 || !reflect.DeepEqual(owner.Sources, []Facet{{"public", "public", 2}}) {
 		t.Fatalf("неверные фильтры владельца: %+v, ошибка: %v", owner, err)
+	}
+}
+
+func TestProfileGenreFacetsExcludePrivateAndHiddenBooksBeforeLimit(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	member, other := WithProfile(ctx, NewID()), WithProfile(ctx, NewID())
+	tied := make([]string, 1001)
+	for i := range tied {
+		tied[i] = fmt.Sprintf("tie-%04d", i)
+	}
+	for _, entry := range []struct {
+		ctx    context.Context
+		key    string
+		genres []string
+	}{
+		{ctx, "visible", append([]string{"common"}, tied...)},
+		{ctx, "hidden", []string{"common", "a-hidden"}},
+		{member, "own", []string{"common", "a-own"}},
+		{other, "other", []string{"common", "a-other"}},
+	} {
+		if err := store.UpsertBatch(entry.ctx, []source.Entry{{
+			SourceID: "library", Key: entry.key, Format: "fb2",
+			Metadata: book.Metadata{Title: entry.key, Genres: entry.genres},
+		}}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetCopyHidden(member, ID("library", "hidden"), true); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		top  []Facet
+	}{
+		{"owner", ctx, []Facet{{"common", "common", 2}, {"a-hidden", "a-hidden", 1}}},
+		{"member", member, []Facet{{"common", "common", 2}, {"a-own", "a-own", 1}}},
+		{"other", other, []Facet{{"common", "common", 3}, {"a-hidden", "a-hidden", 1}, {"a-other", "a-other", 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facets, err := store.Facets(tc.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(facets.Genres) != 1000 || !reflect.DeepEqual(facets.Genres[:len(tc.top)], tc.top) {
+				t.Fatalf("первые жанры или лимит неверны: %+v", facets.Genres[:min(len(facets.Genres), 3)])
+			}
+			for i, facet := range facets.Genres[len(tc.top):] {
+				if want := (Facet{tied[i], tied[i], 1}); facet != want {
+					t.Fatalf("жанр на позиции %d: %+v, ожидался %+v", i+len(tc.top), facet, want)
+				}
+			}
+		})
 	}
 }
 
