@@ -50,3 +50,21 @@ fn rejects_bad_input_and_page_numbers() {
             .contains("unsupported decoder arguments")
     );
 }
+
+#[test]
+fn decompresses_bundled_component_directory() {
+    let test_book =
+        include_bytes!("../../../../../../tests/testdata/synthetic-shared-dictionary.djvu");
+    let end = 24 + u32::from_be_bytes(test_book[20..24].try_into().unwrap()) as usize;
+    let files = u16::from_be_bytes(test_book[25..27].try_into().unwrap()) as usize;
+    let directory = decode(
+        &["--decode-directory", "-"],
+        &test_book[27 + 4 * files..end],
+    );
+    assert!(directory.status.success());
+    assert_eq!(&directory.stdout[3 * files..4 * files], &[0, 1, 1]);
+    assert_eq!(
+        &directory.stdout[4 * files..],
+        b"p1.iff\0p1.djvu\0p2.djvu\0"
+    );
+}

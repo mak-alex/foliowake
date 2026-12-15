@@ -1,4 +1,4 @@
-// Package djvu использует раздельно установленный DjVuLibre для автономных DjVu.
+// Package djvu использует установленный DjVuLibre или встроенный Android-декодер для автономных DjVu.
 package djvu
 
 import (
@@ -65,22 +65,71 @@ func (*Handler) Capabilities() book.Capabilities {
 	return book.Capabilities{Metadata: true, Text: true, TOC: true, Images: true, PageRendering: true, FixedLayout: true}
 }
 
-func (h *Handler) input(ctx context.Context, filename string) (*os.File, int64, int, error) {
+type decoderInput struct {
+	*os.File
+	snapshot bool
+}
+
+func (f decoderInput) Close() {
+	name := f.Name()
+	_ = f.File.Close()
+	if f.snapshot {
+		_ = os.Remove(name)
+	}
+}
+
+func (h *Handler) input(ctx context.Context, filename string) (decoderInput, int64, int, error) {
 	f, err := content.OpenFile(ctx, filename, h.options.MaxFileBytes)
 	if err != nil {
-		return nil, 0, 0, err
+		return decoderInput{}, 0, 0, err
 	}
 	stat, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, 0, 0, err
+		return decoderInput{}, 0, 0, err
 	}
-	pages, err := pageCount(ctx, f, stat.Size(), min(h.options.MaxPages, h.options.MaxChapters), h.options.MaxArchiveEntries)
+	input := decoderInput{File: f}
+	size := stat.Size()
+	limit, components := min(h.options.MaxPages, h.options.MaxChapters), h.options.MaxArchiveEntries
+	pages, err := pageCount(ctx, input, size, limit, components, nil)
+	if err == errSharedDirectory {
+		// Декодер должен получить те же байты, по которым проверены ссылки.
+		snapshot, copyErr := os.CreateTemp("", "foliowake-djvu-*")
+		if copyErr == nil {
+			input = decoderInput{File: snapshot, snapshot: true}
+			var written int64
+			written, copyErr = io.Copy(snapshot, content.Reader{Context: ctx, Source: io.NewSectionReader(f, 0, size)})
+			if copyErr == nil && written != size {
+				copyErr = format.ErrMalformed
+			}
+		}
+		if snapshot != nil {
+			_ = f.Close()
+		}
+		if copyErr == nil {
+			pages, err = pageCount(ctx, input, size, limit, components, func(compressed io.Reader) ([]byte, error) {
+				return h.decodeDirectory(ctx, compressed)
+			})
+		} else {
+			err = copyErr
+		}
+	}
 	if err != nil {
-		f.Close()
-		return nil, 0, 0, err
+		input.Close()
+		return decoderInput{}, 0, 0, err
 	}
-	return f, stat.Size(), pages, nil
+	return input, size, pages, nil
+}
+
+func (h *Handler) decodeDirectory(ctx context.Context, compressed io.Reader) ([]byte, error) {
+	if h.slot != nil {
+		return h.decode(ctx, h.raster, compressed, directoryLimit, "--decode-directory", "-")
+	}
+	program, err := exec.LookPath(filepath.Join(filepath.Dir(h.raster), "bzz"))
+	if err != nil {
+		return nil, fmt.Errorf("%w: установите DjVuLibre (bzz) для общих компонентов DjVu", format.ErrUnsupported)
+	}
+	return h.decode(ctx, program, compressed, directoryLimit, "-d", "-", "-")
 }
 
 func (h *Handler) Inspect(ctx context.Context, filename string) (book.Metadata, error) {

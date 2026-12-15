@@ -6,4 +6,5 @@ rust-version = "1.99"
 publish = false
 
 [dependencies]
+djvu-bzz = { version = "=0.46.0", default-features = false }
 djvu-rs = "=0.46.0"

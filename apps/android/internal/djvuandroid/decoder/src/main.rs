@@ -8,6 +8,7 @@ use std::{
     io::{self, BufWriter, Read, Write},
 };
 
+const DIRECTORY_LIMIT: u64 = 4 << 20;
 const INPUT_LIMIT: u64 = 128 << 20;
 const LIMITS: ResourceLimits = ResourceLimits {
     max_file_bytes: Some(INPUT_LIMIT),
@@ -22,10 +23,14 @@ const LIMITS: ResourceLimits = ResourceLimits {
 enum Command {
     Render { page: usize, edge: u32 },
     Text,
+    Directory,
 }
 
 fn command(args: &[String]) -> Option<Command> {
     match args {
+        [directory, input] if directory == "--decode-directory" && input == "-" => {
+            Some(Command::Directory)
+        }
         [detail, input] if detail == "--detail=page" && input == "-" => Some(Command::Text),
         [format, page, size, input, output]
             if format == "-format=ppm" && input == "-" && output == "-" =>
@@ -91,13 +96,24 @@ fn extract_text(document: &Document, out: &mut impl Write) -> Result<(), Box<dyn
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     let command = command(&args).ok_or("unsupported decoder arguments")?;
+    let directory = matches!(command, Command::Directory);
+    let limit = if directory {
+        DIRECTORY_LIMIT
+    } else {
+        INPUT_LIMIT
+    };
     let mut data = Vec::new();
-    io::stdin()
-        .lock()
-        .take(INPUT_LIMIT + 1)
-        .read_to_end(&mut data)?;
-    if data.len() as u64 > INPUT_LIMIT {
+    io::stdin().lock().take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
         return Err("input limit exceeded".into());
+    }
+    if directory {
+        let decoded = djvu_bzz::decode(&data)?;
+        if decoded.len() as u64 > DIRECTORY_LIMIT {
+            return Err("directory limit exceeded".into());
+        }
+        io::stdout().lock().write_all(&decoded)?;
+        return Ok(());
     }
     let document = Document::from_bytes_with_options(
         data,
@@ -109,6 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     match command {
         Command::Render { page, edge } => render(&document, page, edge, &mut out)?,
         Command::Text => extract_text(&document, &mut out)?,
+        Command::Directory => unreachable!(),
     }
     out.flush()?;
     Ok(())
