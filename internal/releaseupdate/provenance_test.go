@@ -33,7 +33,7 @@ exit "$TEST_GH_STATUS"
 	t.Setenv("TEST_GH_LOG", log)
 	t.Setenv("TEST_GH_VERSION", "2.101.0")
 	release := downloadFixture()
-	if _, err := provenanceVerifier(t.Context(), release.Version); err == nil || !strings.Contains(err.Error(), "2.102.0") {
+	if _, err := provenanceVerifier(t.Context(), release); err == nil || !strings.Contains(err.Error(), "2.102.0") {
 		t.Fatalf("старый GitHub CLI принят: %v", err)
 	}
 	t.Setenv("TEST_GH_VERSION", "2.102.0")
@@ -44,7 +44,7 @@ exit "$TEST_GH_STATUS"
 		t.Run(status, func(t *testing.T) {
 			t.Setenv("TEST_GH_STATUS", status)
 			directory := t.TempDir()
-			verify, err := provenanceVerifier(t.Context(), release.Version)
+			verify, err := provenanceVerifier(t.Context(), release)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,6 +74,55 @@ exit "$TEST_GH_STATUS"
 			}
 		})
 	}
+
+	t.Run("закреплённая аттестация только для официального 0.3.5", func(t *testing.T) {
+		t.Setenv("TEST_GH_STATUS", "1")
+		transport := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = transport })
+		bundleRequests := 0
+		http.DefaultTransport = testTransport(func(request *http.Request) (*http.Response, error) {
+			if request.URL.String() != published035Bundle || request.Header.Get("Authorization") != "" {
+				t.Fatalf("неверный запрос публичной аттестации: %s", request.URL.Host)
+			}
+			bundleRequests++
+			return assetResponse(http.StatusOK, `{"mediaType":"unverified bundle"}`, -1), nil
+		})
+		official := downloadFixture()
+		official.Version = "0.3.5"
+		official.URL = releases + "/tag/v0.3.5"
+		official.Package.Name, official.Package.URL = portablePackage(official.Version, currentPackageTarget())
+		for _, test := range []struct {
+			label string
+			url   string
+			body  string
+			calls int
+			cause string
+		}{
+			{"подменённая аттестация", official.URL, downloadTestBytes, 1, "SHA-256 публичной аттестации"},
+			{"подменённый архив", official.URL, strings.Repeat("x", len(downloadTestBytes)), 0, "SHA-256 архива"},
+			{"другой репозиторий", "https://github.com/other/project/releases/tag/v0.3.5", downloadTestBytes, 0, "Проверьте вход"},
+			{"локальный выпуск", "", downloadTestBytes, 0, "Проверьте вход"},
+		} {
+			t.Run(test.label, func(t *testing.T) {
+				bundleRequests = 0
+				release := official
+				release.URL = test.url
+				directory := t.TempDir()
+				verify, err := provenanceVerifier(t.Context(), release)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+					return assetResponse(http.StatusOK, test.body, release.Package.Size), nil
+				})}
+				path, err := download(t.Context(), client, release, currentPackageTarget(), directory, verify, nil)
+				files, readErr := os.ReadDir(directory)
+				if path != "" || err == nil || !strings.Contains(err.Error(), test.cause) || readErr != nil || len(files) != 0 || bundleRequests != test.calls {
+					t.Fatalf("архив %q, ошибка %v, файлы %v (%v), запросов аттестации %d", path, err, files, readErr, bundleRequests)
+				}
+			})
+		}
+	})
 }
 
 func TestGitHubCLIFallbackPreservesPATH(t *testing.T) {
