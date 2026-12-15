@@ -141,7 +141,7 @@ def macos_driver():
             arguments = [OPDS_TITLE, OPDS_TEXT, "opds-offline"]
         else:
             arguments = [BOOK_TITLE, BOOK_TEXT, "pdf" if pdf else "txt"]
-        subprocess.run(["swift", helper, str(pid), *arguments], check=True, timeout=70)
+        subprocess.run(["swift", helper, str(pid), *arguments], check=True, timeout=55)
 
     return drive
 
