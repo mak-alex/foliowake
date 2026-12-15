@@ -95,15 +95,36 @@ func canReadCopy(record catalog.Record) bool {
 }
 
 func (a *App) copyDigest(ctx context.Context, location source.Locator) ([sha256.Size]byte, error) {
+	return a.boundedCopyDigest(ctx, location, 0)
+}
+
+// MatchesDownloadedComic сверяет текущий локальный исходник в пределах размера загрузки Android.
+func (a *App) MatchesDownloadedComic(ctx context.Context, record catalog.Record, expected [sha256.Size]byte) bool {
+	if (record.Format != "cbr" && record.Format != "cbz") || !canReadCopy(record) || record.Size <= 0 || record.Size > 128<<20 {
+		return false
+	}
+	actual, err := a.boundedCopyDigest(ctx, record.Location, record.Size)
+	return err == nil && actual == expected
+}
+
+func (a *App) boundedCopyDigest(ctx context.Context, location source.Locator, expectedSize int64) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	input, err := a.Resolver.Open(ctx, location)
 	if err != nil {
 		return digest, err
 	}
 	defer input.Close()
+	var body io.Reader = input
+	if expectedSize > 0 {
+		body = io.LimitReader(body, expectedSize+1)
+	}
 	hash := sha256.New()
-	if _, err = io.Copy(hash, input); err != nil {
+	n, err := io.Copy(hash, body)
+	if err != nil {
 		return digest, err
+	}
+	if expectedSize > 0 && n != expectedSize {
+		return digest, errors.New("размер исходного файла изменился")
 	}
 	hash.Sum(digest[:0])
 	return digest, ctx.Err()

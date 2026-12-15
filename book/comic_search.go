@@ -15,6 +15,18 @@ type ComicIssueSearch struct {
 	LiteralSeries string
 }
 
+// ComicIssueDetails содержит только сведения, необходимые для поиска выпуска.
+type ComicIssueDetails struct {
+	Series string  `json:"series"`
+	Volume string  `json:"volume,omitempty"`
+	Number string  `json:"number,omitempty"`
+	Index  float64 `json:"index,omitempty"`
+}
+
+func (m Metadata) ComicIssueDetails() ComicIssueDetails {
+	return ComicIssueDetails{m.Series, m.SeriesVolume, m.SeriesNumber, m.SeriesIndex}
+}
+
 // ParseComicIssueSearch распознаёт отдельный номер с # или № в конце запроса.
 func ParseComicIssueSearch(query string) (ComicIssueSearch, bool) {
 	if len(query) > 2048 {
