@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, createPublicKey } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -354,6 +354,40 @@ async function startOPDS() {
   };
 }
 
+const crashFrame = "libreshelf/reader.Open";
+const crashPrivatePath = "PRIVATE-TEST-PATH";
+const crashPrivateMessage = "synthetic-opaque-panic-message";
+
+function assertCrashRedaction(text) {
+  assert.ok(text.includes(crashFrame), "В диагностике нет разрешённого кадра.");
+  assert.ok(![crashPrivatePath, crashPrivateMessage, "github.com/test/dependency.Secret"].some((value) => text.includes(value)),
+    "В диагностике остались данные синтетической паники.");
+}
+
+async function saveSyntheticCrash(desktop, profile) {
+  const fixture = new URL("../../tests/testdata/desktop-synthetic-crash.txt", import.meta.url);
+  execFileSync(desktop, ["--foliowake-crash-monitor", profile], {
+    input: await readFile(fixture), timeout: 15000, windowsHide: true,
+  });
+  const report = await readFile(join(profile, ".desktop-crash.json"), "utf8");
+  assert.deepEqual(JSON.parse(report).frames, [crashFrame]);
+  assertCrashRedaction(report);
+}
+
+async function assertCrashPreview(page) {
+  await page.getByRole("searchbox", { name: "Название, автор или серия" }).waitFor();
+  await page.getByRole("button", { name: "Foliowake · Фильтры и навигация", exact: true }).click();
+  await page.getByRole("button", { name: "Сообщить о сбое", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Сообщить о сбое", exact: true });
+  const preview = await dialog.getByRole("textbox", { name: "Диагностические данные", exact: true }).inputValue();
+  assert.ok(preview.includes("Windows · " + arch), "В диагностике указана неверная платформа.");
+  assertCrashRedaction(preview);
+  await dialog.getByRole("link", { name: "Открыть черновик на GitHub", exact: true }).waitFor();
+  await dialog.locator("footer").getByRole("button", { name: "Закрыть", exact: true }).click();
+  assert.equal(await page.locator("#catalog-sidebar-toggle").getAttribute("aria-expanded"), "false");
+  console.log("Windows WebView2: предпросмотр отчёта открыт, данные синтетической паники исключены.");
+}
+
 async function bookmark(page) {
   const saved = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/annotations"));
   await page.getByRole("button", { name: "Поставить закладку", exact: true }).click();
@@ -426,10 +460,12 @@ try {
   await writeFile(settingsPath, JSON.stringify(preferences));
   await run(cli, ["import", "--data", profile, "--kind", "opds", "--name", "Проверочный OPDS",
     "--url", opds.url, "--register-only"]);
+  if (arch !== "386") await saveSyntheticCrash(desktop, profile);
   let page;
   ({ app, browser, page } = await openPackage(packageDir, profile, home?.address));
   const health = await page.request.get(new URL("/api/v1/health", page.url()).href);
   assert.equal((await health.json()).version, version);
+  if (arch !== "386") await assertCrashPreview(page);
   await openCatalogBook(page, title, passage);
   await bookmark(page);
   const opdsNote = await downloadOPDSBook(page, opds);
