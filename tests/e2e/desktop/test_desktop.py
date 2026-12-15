@@ -48,7 +48,7 @@ def linux_driver(pid, pdf):
                     if text:
                         try:
                             value = node.queryText().getText(0, -1)
-                            if pattern in value:
+                            if pattern in value and (expected_role is None or role == expected_role):
                                 return node
                         except (NotImplementedError, RuntimeError):
                             pass
@@ -71,6 +71,10 @@ def linux_driver(pid, pdf):
         if not component.grabFocus():
             bounds = component.getExtents(pyatspi.DESKTOP_COORDS)
             pyatspi.Registry.generateMouseEvent(bounds.x + bounds.width // 2, bounds.y + bounds.height // 2, "b1c")
+        end = time.monotonic() + 5
+        while not node.getState().contains(pyatspi.STATE_FOCUSED):
+            assert time.monotonic() < end, f"AT-SPI: поле {node.name!r} не получило фокус"
+            time.sleep(0.05)
         pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
 
     if pdf:
@@ -93,6 +97,7 @@ def linux_driver(pid, pdf):
         click(wait_for("Заметки", expected_role="toggle button"))
         click(wait_for("Новая заметка", expected_role="push button"))
         type_into(wait_for("Заметка", expected_role="entry"), NOTE_TEXT)
+        wait_for(NOTE_TEXT, text=True, expected_role="entry")
         click(wait_for("Сохранить", expected_role="push button"))
         wait_for(NOTE_TEXT, text=True)
 
