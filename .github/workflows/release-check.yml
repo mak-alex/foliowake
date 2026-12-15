@@ -180,13 +180,22 @@ jobs:
           CGO_ENABLED: '0'
           GH_PROMPT_DISABLED: '1'
           GH_CONFIG_DIR: ${{ runner.temp }}/foliowake-native-update/gh
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $proof = Join-Path $env:RUNNER_TEMP 'foliowake-native-update'
           $stem = "foliowake-0.3.4-windows-$env:GOARCH"
           $package = Join-Path $proof $stem
           New-Item -ItemType Directory -Path $package | Out-Null
+          $release = Invoke-RestMethod 'https://api.github.com/repos/mak-alex/foliowake/releases/latest' -Headers @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            'X-GitHub-Api-Version' = '2026-03-10'
+          }
           Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          if ($release.tag_name -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $release.draft -or $release.prerelease) {
+            throw 'GitHub не вернул стабильный выпуск Foliowake.'
+          }
+          $target = $release.tag_name.Substring(1)
           npm --prefix web ci
 
           # Исходная стабильная 0.3.4 предшествует встроенному установщику.
@@ -204,4 +213,4 @@ jobs:
           Set-Content -LiteralPath (Join-Path $proof 'SHA256SUMS') -Value "$hash  $stem.zip" -Encoding utf8NoBOM
           $gh = Join-Path $env:RUNNER_TEMP 'foliowake-published-windows-update/github-cli/bin'
           $env:Path = "$gh;$env:Path"
-          node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH '0.3.5'
+          node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target
