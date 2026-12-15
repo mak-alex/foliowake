@@ -151,7 +151,11 @@ class LibreShelfNarrationService : MediaSessionService(), Player.Listener {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != START) return super.onStartCommand(intent, flags, startId)
+        // Media3 starts the service again without an action before updating its foreground notification.
+        // Stop may clear playback before that start is delivered, but Android still expects promotion.
+        val stoppedMediaStart = intent?.action == null && intent?.component?.className == javaClass.name &&
+            id.isEmpty() && pending == null
+        if (intent?.action != START && !stoppedMediaStart) return super.onStartCommand(intent, flags, startId)
         val start = pending?.takeUnless { it.cancelled }
         pending = null
         starting = true
