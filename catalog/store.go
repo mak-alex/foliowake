@@ -23,9 +23,10 @@ import (
 
 // Store использует WAL: короткие записи не удерживают поток чтения интерфейса.
 type Store struct {
-	db                    *sql.DB
-	writeMu               sync.Mutex
-	comicSeriesAliasRules func() map[string][]book.ComicSeriesAlias
+	db                     *sql.DB
+	writeMu                sync.Mutex
+	comicSeriesAliasRules  func() map[string][]book.ComicSeriesAlias
+	onReadingStatusChanged func(profile string)
 }
 
 // Open открывает каталог и применяет идемпотентную начальную схему.
