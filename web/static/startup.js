@@ -36,20 +36,26 @@ export const startupText = {
 
 const preferenceKey = "libreshelf.startupLanguage";
 
-function startupLanguage() {
+export const supportsInterfaceLanguage = (language) => Object.prototype.hasOwnProperty.call(startupText, language);
+
+export function interfaceLanguage(preference, preferred = globalThis.navigator?.languages) {
+  if (supportsInterfaceLanguage(preference)) return preference;
+  const languages = preferred?.length ? preferred : [globalThis.navigator?.language || ""];
+  return languages.map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find(supportsInterfaceLanguage) || "ru";
+}
+
+export function startupLanguage() {
   let saved;
   try { saved = localStorage.getItem(preferenceKey); } catch {}
-  if (saved === "ru" || saved === "en") return saved;
-  const profile = window.foliowakeStartupLanguage;
-  if (profile === "ru" || profile === "en") return profile;
-  const preferred = navigator.languages?.length ? navigator.languages : [navigator.language];
-  return preferred.map((tag) => tag.toLowerCase().split("-")[0])
-    .find((language) => Object.prototype.hasOwnProperty.call(startupText, language)) || "ru";
+  if (supportsInterfaceLanguage(saved)) return saved;
+  return interfaceLanguage(window.foliowakeStartupLanguage);
 }
 
 export function rememberStartupLanguage(language) {
-  if (language !== "ru" && language !== "en") return;
-  try { localStorage.setItem(preferenceKey, language); } catch {}
+  try {
+    if (supportsInterfaceLanguage(language)) localStorage.setItem(preferenceKey, language);
+    else localStorage.removeItem(preferenceKey);
+  } catch {}
 }
 
 export function applyDocumentLanguage(language) {

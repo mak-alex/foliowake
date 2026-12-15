@@ -120,7 +120,7 @@ export function defaultConfig() {
       accent: "blue",
       density: "comfortable",
       ui_scale: 1,
-      language: "ru",
+      language: "system",
       reduce_motion: false,
     },
     library: {

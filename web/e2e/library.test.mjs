@@ -96,6 +96,7 @@ test("browser-startup-locales Начальный экран и повторно�
     const [locale, language, opening, loading, failure, retry, details] = scenario;
     const context = await browser.newContext({ locale, viewport: { width: 320, height: 720 } });
     const page = await context.newPage();
+    if (language === "kk") await page.addInitScript(() => { Object.hasOwn = undefined; });
     const finish = Promise.withResolvers();
     let first = true;
     try {
@@ -119,7 +120,9 @@ test("browser-startup-locales Начальный экран и повторно�
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
       await screen.getByRole("button", { name: retry, exact: true }).click();
       await screen.waitFor({ state: "detached" });
-      assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+      assert.equal(await page.locator("html").getAttribute("lang"), language);
+      const search = { en: "Title, author or series", ru: "Название, автор или серия", kk: "Атауы, авторы немесе сериясы" };
+      await page.getByRole("searchbox", { name: search[language], exact: true }).waitFor();
     } finally {
       finish.resolve();
       await context.unrouteAll({ behavior: "wait" });
@@ -137,49 +140,68 @@ test("browser-startup-language-restart Сохранённый язык дост�
     if (server) await server.stop();
     await rm(temp, { recursive: true, force: true });
   });
-  server = await serve(temp);
+  const profile = join(temp, "profile");
+  const books = join(temp, "books");
+  await mkdir(books);
+  const title = "Көкжиектегі жарық";
+  await writeFile(join(books, title + ".txt"), "Бүгін аспан ашық.");
+  await runCLI(binary, ["import", "--data", profile, "--kind", "files", "--path", books]);
+  server = await serve(profile);
   const { origin } = server;
-  const options = { locale: "kk-KZ", viewport: { width: 320, height: 720 } };
+  const options = { locale: "en-US", viewport: { width: 320, height: 720 } };
   const previous = await browser.newContext(options);
   contexts.push(previous);
   const settings = await previous.newPage();
   await settings.goto(origin + "/#settings");
-  await settings.locator("#setting-appearance-language").selectOption("en");
-  await settings.getByRole("button", { name: "Сохранить настройки", exact: true }).click();
-  await settings.getByText("Settings saved", { exact: true }).waitFor();
-  assert.equal(await settings.locator("html").getAttribute("lang"), "en");
+  const selector = settings.getByRole("combobox", { name: "Interface language", exact: true });
+  await selector.waitFor();
+  assert.equal(await selector.inputValue(), "system");
+  assert.deepEqual(await selector.locator("option").allTextContents(), ["System language", "English", "Русский", "Қазақша"]);
+  await settings.getByRole("textbox", { name: "Search settings", exact: true }).fill("Қазақша");
+  await selector.selectOption("kk");
+  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await settings.getByText("Баптаулар сақталды", { exact: true }).waitFor();
+  assert.equal(await settings.locator("html").getAttribute("lang"), "kk");
   const storageState = await previous.storageState();
 
   await server.stop();
-  server = await serve(temp, { port: new URL(origin).port });
+  server = await serve(profile, { port: new URL(origin).port });
   const restarted = await browser.newContext({ ...options, storageState });
   contexts.push(restarted);
   const page = await restarted.newPage();
   await page.route(origin + "/api/v1/settings", (route) =>
     route.fulfill({ status: 503, json: { error: "Библиотека временно недоступна" } }), { times: 1 });
   await page.goto(origin + "/#settings");
-  await page.getByRole("heading", { name: "Could not connect to Foliowake", exact: true }).waitFor();
-  assert.equal(await page.locator("html").getAttribute("lang"), "en");
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await page.locator("#setting-appearance-language").waitFor();
-  assert.equal(await page.locator("#setting-appearance-language").inputValue(), "en");
+  await page.getByRole("heading", { name: "Foliowake жүйесіне қосылу мүмкін болмады", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "kk");
+  await page.getByRole("button", { name: "Қайталау", exact: true }).click();
+  const saved = page.getByRole("combobox", { name: "Интерфейс тілі", exact: true });
+  await saved.waitFor();
+  assert.equal(await saved.inputValue(), "kk");
+  await page.getByRole("combobox", { name: "Екпін түсі", exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
+  assert.equal((await page.request.get(origin + "/api/v1/settings").then((r) => r.json())).appearance.language, "kk");
+  await page.getByRole("navigation", { name: "Негізгі бөлімдер", exact: true }).getByRole("button", { name: "Кітапхана", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Атауы, авторы немесе сериясы", exact: true }).fill(title);
+  await page.getByRole("row", { name: title, exact: true }).waitFor();
+  await page.getByText("1 кітап", { exact: true }).waitFor();
 
   // Новое начало native окна не разделяет localStorage со старым origin.
   const native = await browser.newContext(options);
   contexts.push(native);
-  await native.addInitScript(() => { window.foliowakeStartupLanguage = "en"; });
+  await native.addInitScript(() => { window.foliowakeStartupLanguage = "kk"; });
   const windowPage = await native.newPage();
   await windowPage.route(origin + "/api/v1/settings", (route) =>
     route.fulfill({ status: 503, json: { error: "Библиотека временно недоступна" } }), { times: 1 });
   await windowPage.goto(origin);
-  await windowPage.getByRole("button", { name: "Retry", exact: true }).waitFor();
-  assert.equal(await windowPage.locator("html").getAttribute("lang"), "en");
+  await windowPage.getByRole("button", { name: "Қайталау", exact: true }).waitFor();
+  assert.equal(await windowPage.locator("html").getAttribute("lang"), "kk");
 });
 
 test("browser-server-upgrade Обновление интерфейса ждёт сохранения открытой книги", { timeout: 45000 }, async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "foliowake-browser-restart-"));
   const profile = join(temp, "profile"), books = join(temp, "books");
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: "ru-RU" });
   const page = await context.newPage();
   const saveGate = Promise.withResolvers();
   const phaseWait = { timeout: 8000 };
@@ -850,7 +872,7 @@ async function openLibrary(t, { listDefault = false, ...options } = {}) {
   let tracing = false;
   let page;
   const errors = [];
-  const context = await browser.newContext({ viewport: { width: 1550, height: 980 }, ...options });
+  const context = await browser.newContext({ locale: "ru-RU", viewport: { width: 1550, height: 980 }, ...options });
   t.after(async () => {
     try {
       if (coveragePath && page) {
@@ -1467,7 +1489,7 @@ test("browser-audiobook MP3 и M4B играют, глава и время дос
   await page.waitForFunction(() => Math.abs(document.querySelector(".audiobook audio")?.currentTime - 2.4) < .05);
   assert.equal(await page.getByLabel("Глава", { exact: true }).inputValue(), "1");
 
-  const secondContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const secondContext = await browser.newContext({ locale: "ru-RU", viewport: { width: 390, height: 844 }, hasTouch: true });
   t.after(() => secondContext.close());
   const secondClient = await secondContext.newPage();
   secondClient.setDefaultTimeout(10000);
@@ -5393,7 +5415,7 @@ test("browser-34 Тема, типографика и позиция ридера
   assert.ok(await totalPages() > more);
   assert.ok(await positionOnScreen(p));
 
-  const phone = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newContext({ locale: "ru-RU", viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
   t.after(() => phone.close());
   const mobile = await phone.newPage();
   await mobile.goto(url);

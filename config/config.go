@@ -148,7 +148,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Version:    1,
-		Appearance: Appearance{"graphite", "blue", "comfortable", 1, "ru", false},
+		Appearance: Appearance{"graphite", "blue", "comfortable", 1, "system", false},
 		Library:    Library{Languages: []string{}, StartScreen: "library", HomeSections: []string{"reading", "recent", "collections"}, PinnedShelves: []string{}, ShowMissing: true, View: "list", PageSize: 60, GenreMapping: map[string]string{}},
 		Reader:     Reader{FontFamily: "Georgia", FontSize: 22, LineHeight: 1.7, Alignment: "left", Width: 780, Theme: "system", Flow: "scroll", PDFDPI: 120, RememberPosition: true, TextEncoding: "auto"},
 		Indexing:   Indexing{Workers: 2, BatchSize: 512, EnrichOnImport: false, ExtractVisibleCovers: true, WatchIntervalSeconds: 0}, Storage: Storage{CacheMB: 512, CoverCacheMB: 256, MaxBookMB: 128, MaxResourceMB: 16, MaxOpenDocuments: 3, MaxTotalResourceMB: 64, MaxArchiveEntries: 100000, MaxChapters: 10000, MaxPDFPages: 20000, MaxOpenArchives: 8},
@@ -195,7 +195,7 @@ func (c Config) Validate() error {
 	check(slices.Contains([]string{"", "ltr", "rtl", "webtoon"}, c.Reader.ComicMode), "неподдерживаемый режим комиксов")
 	check(slices.Contains([]string{"auto", "utf-8", "windows-1251", "utf-16le", "utf-16be"}, c.Reader.TextEncoding), "неподдерживаемая кодировка TXT")
 	check(c.Appearance.UIScale >= 0.75 && c.Appearance.UIScale <= 2, "масштаб интерфейса должен находиться между 0.75 и 2")
-	check(c.Appearance.Language == "ru" || c.Appearance.Language == "en", "язык интерфейса: ru или en")
+	check(slices.Contains([]string{"system", "en", "ru", "kk"}, c.Appearance.Language), "язык интерфейса: system, en, ru или kk")
 	check(c.Library.PageSize >= 12 && c.Library.PageSize <= 200, "размер страницы: 12–200")
 	check(c.Reader.FontSize >= 12 && c.Reader.FontSize <= 48, "размер шрифта: 12–48")
 	check(c.Reader.LineHeight >= 1 && c.Reader.LineHeight <= 2.5, "межстрочный интервал: 1–2.5")

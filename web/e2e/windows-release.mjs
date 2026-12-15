@@ -304,6 +304,10 @@ try {
     home = await seedHomeProfile(profile, "0.0.0.0:" + (port - 1), port, "sha256:" + sha256(original));
   }
   let page;
+  const settingsPath = join(profile, "settings.json");
+  const preferences = JSON.parse(await readFile(settingsPath, "utf8"));
+  preferences.appearance.language = "ru";
+  await writeFile(settingsPath, JSON.stringify(preferences));
   if (arch === "386") {
     const launcher = join(packageDir, "Foliowake.cmd");
     await readFile(launcher);
