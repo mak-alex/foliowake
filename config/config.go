@@ -28,18 +28,19 @@ type Appearance struct {
 
 // Library задаёт начальные фильтры и пользовательское представление жанров.
 type Library struct {
-	Languages     []string             `json:"languages"`
-	StartScreen   string               `json:"start_screen,omitempty"`
-	HomeSections  []string             `json:"home_sections"`
-	PinnedShelves []string             `json:"pinned_shelves"`
-	HideStats     bool                 `json:"hide_stats"`
-	ShowDeleted   bool                 `json:"show_deleted"`
-	ShowMissing   bool                 `json:"show_missing"`
-	View          string               `json:"view"`
-	PageSize      int                  `json:"page_size"`
-	GenreMapping  map[string]string    `json:"genre_mapping"`
-	TableColumns  []TableColumn        `json:"table_columns,omitempty"`
-	Views         map[string]SavedView `json:"views,omitempty"`
+	Languages       []string             `json:"languages"`
+	StartScreen     string               `json:"start_screen,omitempty"`
+	HomeSections    []string             `json:"home_sections"`
+	HiddenDiscovery []string             `json:"hidden_discovery"`
+	PinnedShelves   []string             `json:"pinned_shelves"`
+	HideStats       bool                 `json:"hide_stats"`
+	ShowDeleted     bool                 `json:"show_deleted"`
+	ShowMissing     bool                 `json:"show_missing"`
+	View            string               `json:"view"`
+	PageSize        int                  `json:"page_size"`
+	GenreMapping    map[string]string    `json:"genre_mapping"`
+	TableColumns    []TableColumn        `json:"table_columns,omitempty"`
+	Views           map[string]SavedView `json:"views,omitempty"`
 }
 
 // TableColumn определяет порядок и ширину одного видимого столбца каталога.
@@ -149,7 +150,7 @@ func Default() Config {
 	return Config{
 		Version:    1,
 		Appearance: Appearance{"graphite", "blue", "comfortable", 1, "system", false},
-		Library:    Library{Languages: []string{}, StartScreen: "library", HomeSections: []string{"reading", "recent", "collections"}, PinnedShelves: []string{}, ShowMissing: true, View: "list", PageSize: 60, GenreMapping: map[string]string{}},
+		Library:    Library{Languages: []string{}, StartScreen: "library", HomeSections: []string{"reading", "recent", "collections"}, HiddenDiscovery: []string{}, PinnedShelves: []string{}, ShowMissing: true, View: "list", PageSize: 60, GenreMapping: map[string]string{}},
 		Reader:     Reader{FontFamily: "Georgia", FontSize: 22, LineHeight: 1.7, Alignment: "left", Width: 780, Theme: "system", Flow: "scroll", PDFDPI: 120, RememberPosition: true, TextEncoding: "auto"},
 		Indexing:   Indexing{Workers: 2, BatchSize: 512, EnrichOnImport: false, ExtractVisibleCovers: true, WatchIntervalSeconds: 0}, Storage: Storage{CacheMB: 512, CoverCacheMB: 256, MaxBookMB: 128, MaxResourceMB: 16, MaxOpenDocuments: 3, MaxTotalResourceMB: 64, MaxArchiveEntries: 100000, MaxChapters: 10000, MaxPDFPages: 20000, MaxOpenArchives: 8},
 		PDF: PDF{"pdftotext", "pdfinfo", "pdftoppm", 45}, Network: Network{TimeoutSeconds: 30, MaxDownloadMB: 128, AllowRemoteMetadata: false, MetadataEndpoint: "https://openlibrary.org", CoverEndpoint: "https://covers.openlibrary.org", MetadataIntervalMS: 1200},
@@ -177,6 +178,10 @@ func (c Config) Validate() error {
 	check(len(c.Library.HomeSections) <= 3, "главная содержит до трёх разных разделов")
 	for _, section := range c.Library.HomeSections {
 		check(slices.Contains([]string{"reading", "recent", "collections"}, section), "неизвестный раздел главной")
+	}
+	check(len(c.Library.HiddenDiscovery) <= 4, "не более четырёх скрытых подборок")
+	for _, section := range c.Library.HiddenDiscovery {
+		check(slices.Contains([]string{"opds", "genres", "series", "next"}, section), "неизвестная подборка библиотеки")
 	}
 	check(len(c.Library.PinnedShelves) <= 100, "на главной допускается до 100 закреплённых коллекций")
 	for _, id := range c.Library.PinnedShelves {

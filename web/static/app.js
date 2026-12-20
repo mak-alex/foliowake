@@ -1506,6 +1506,7 @@ function focusRestore(before) {
   }
 }
 function render({ keepCatalog = false, animateCatalog = false, keepScroll = false } = {}) {
+  cancelHiddenWidgets();
   if (S.view !== "library" && androidLibrarySearch) {
     stopAndroidSearch();
     stopLibraryOPDS();
@@ -1839,6 +1840,7 @@ function libraryHTML(keepCatalog = false) {
       <label class="sr-only hidden" for="catalog-sort">${esc(tr("Сортировка", "Sort", "Сұрыптау"))}</label><select class="toolbar-select" id="catalog-sort" aria-label="${esc(tr("Сортировка", "Sort", "Сұрыптау"))}">${option("added", tr("Недавно добавленные", "Recently added", "Жақында қосылғандар"), S.filter.sort)}${option("title", tr("По названию", "Title", "Атауы бойынша"), S.filter.sort)}${option("author", tr("По автору", "Author", "Авторы бойынша"), S.filter.sort)}${S.lanReader ? "" : option("progress", tr("По прогрессу", "Reading progress", "Оқу барысы бойынша"), S.filter.sort)}${S.filter.series ? option("series", tr("Порядок серии", "Series order", "Сериядағы рет"), S.filter.sort) : ""}</select>
       ${catalogScaleHTML()}
       <div class="searchbox">${icon("search")}<input id="catalog-search" type="search" placeholder="${esc(tr("Поиск по библиотеке", "Search your library", "Кітапханадан іздеу"))}" aria-label="${esc(tr("Название, автор или серия", "Title, author or series", "Атауы, авторы немесе сериясы"))}" value="${esc(S.filter.q)}"><kbd class="keyhint">⌘ F</kbd></div>
+      ${S.lanReader ? "" : ib("widgets", widgetsLabel(), "settings", "catalog-wide-action")}
       ${ib("saved-views", tr("Представления", "Saved views", "Сақталған көріністер"), "layers", "catalog-wide-action")}
       ${S.config.library.view === "list" ? ib("table-columns", tr("Столбцы таблицы", "Table columns", "Кесте бағандары"), "list", "catalog-wide-action") : ""}
       ${viewAvailable("text-search") ? ib("navigate", viewLabel("text-search"), "file", "catalog-wide-action", 'data-view="text-search"') : ""}
@@ -3359,12 +3361,32 @@ function androidHomeBooksHTML(key) {
   return `<div class="stack">${group("device")}${S.android?.connected || serverVisible() ? group("server") : ""}</div>`;
 }
 
+const homeWidgetLabels = () => ({
+  reading: tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру"),
+  recent: tr("Последние поступления", "Recent arrivals", "Соңғы түскен кітаптар"),
+  collections: tr("Закреплённые коллекции", "Pinned shelves", "Бекітілген сөрелер"),
+});
+const widgetsLabel = () => tr("Настроить виджеты", "Customize widgets", "Виджеттерді баптау");
+function widgetsForm() {
+  const library = S.config.library;
+  const checks = (name, labels, selected) => Object.entries(labels).map(([key, label]) =>
+    `<label class="check"><input type="checkbox" name="${name}" value="${key}" ${selected(key) ? "checked" : ""}><span>${esc(label)}</span></label>`).join("");
+  const home = homeWidgetLabels();
+  const discovery = Object.fromEntries(Object.entries(discoveryLabels).map(([key, label]) => [key, tr(...label)]));
+  showModal(widgetsLabel(), "", `<div class="stack"><h3>${esc(viewLabel("home"))}</h3>${checks("home", home, (key) => library.home_sections?.includes(key))}<h3>${esc(viewLabel("library"))}</h3>${checks("discovery", discovery, (key) => !library.hidden_discovery?.includes(key))}</div>`, async (data) => {
+    const fresh = await api("/settings");
+    const selected = data.getAll("home");
+    fresh.library.home_sections = [...new Set([...(fresh.library.home_sections || []).filter((key) => selected.includes(key)), ...selected])];
+    fresh.library.hidden_discovery = Object.keys(discovery).filter((key) => !data.getAll("discovery").includes(key));
+    const saved = await api("/settings", { method: "PUT", body: fresh });
+    Object.assign(S.config.library, { home_sections: saved.library.home_sections, hidden_discovery: saved.library.hidden_discovery });
+    S.settingsDraft = null;
+    if (S.view === "home") fire(loadHome());
+    else render();
+  }, tr("Сохранить", "Save", "Сақтау"));
+}
 function homeSectionHTML(key) {
-  const labels = {
-    reading: tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру"),
-    recent: tr("Последние поступления", "Recent arrivals"),
-    collections: tr("Закреплённые коллекции", "Pinned shelves"),
-  };
+  const labels = homeWidgetLabels();
   if (androidClient && key !== "collections")
     return `<section class="panel" id="home-${esc(key)}"><h2>${esc(labels[key])}</h2>${androidHomeBooksHTML(key)}</section>`;
   const items = S.home[key];
@@ -3381,7 +3403,7 @@ function homeSectionHTML(key) {
 
 function homeHTML() {
   const sections = (S.config.library.home_sections || []).map(homeSectionHTML).join("");
-  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("home"), "", btn("navigate", tr("Открыть библиотеку", "Open library"), "book", "primary", 'data-view="library"'))}<div class="stack">${sections}</div></div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("home"), "", (!S.lanReader ? btn("widgets", widgetsLabel(), "settings", "outline") : "") + btn("navigate", tr("Открыть библиотеку", "Open library"), "book", "primary", 'data-view="library"'))}<div class="stack">${sections}</div></div></section>`;
 }
 
 function paintHomeSection(key) {
@@ -3420,7 +3442,6 @@ async function loadHome(section, scope) {
   const filters = homeFilters();
   if (section && scope) return loadAndroidHomeBooks(section, filters, scope);
   const home = S.home;
-  const signal = abort("home");
   home.errors = {};
   if (S.view === "home") render();
   const pins = S.config.library.pinned_shelves || [];
@@ -3428,6 +3449,7 @@ async function loadHome(section, scope) {
   const version = collectionsVersion, auth = collectionsAccount();
   await Promise.all(sections.map(async (key) => {
     if (androidClient && key !== "collections") return loadAndroidHomeBooks(key, filters);
+    const signal = abort(`home-${key}`);
     const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion && auth === collectionsAccount());
     try {
       let items = [];
@@ -3487,6 +3509,14 @@ const appearanceThemes = {
   eink: ["Электронные чернила (E‑Ink)", "E‑Ink", "Электрондық сия (E‑Ink)"],
 };
 const appearanceFields = {
+  "library.home_sections": {
+    label: ["Разделы главной", "Home widgets", "Басты бет виджеттері"],
+    description: ["Доступны reading, recent и collections", "Available: reading, recent and collections", "Қолжетімді: reading, recent және collections"],
+  },
+  "library.hidden_discovery": {
+    label: ["Скрытые подборки", "Hidden selections", "Жасырылған топтамалар"],
+    description: ["Настраиваются через виджеты главной", "Customize through the widgets dialog", "Виджеттерді баптау арқылы өзгертіледі"],
+  },
   "appearance.theme": {
     label: ["Тема", "Theme", "Тақырып"],
     choices: appearanceThemes,
@@ -5684,8 +5714,8 @@ const opdsSearchWorkers = 3;
 const opdsRequestLimit = opdsSearchWorkers + 1;
 
 const discoveryLabels = {
-  opds: ["Новинки OPDS", "New in OPDS"], genres: ["По жанру", "By genre"],
-  series: ["По серии", "Series to discover"], next: ["Следующая в серии", "Next in the series"],
+  opds: ["Новинки OPDS", "New in OPDS", "OPDS жаңалықтары"], genres: ["По жанру", "By genre", "Жанр бойынша"],
+  series: ["По серии", "Series to discover", "Серия бойынша"], next: ["Следующая в серии", "Next in the series", "Сериядағы келесі кітап"],
 };
 const discoveryLanes = new Map();
 const discoveryPageCache = new Map();
@@ -5694,6 +5724,20 @@ let discoveryRevision = 0, preferredDiscoverySource = "";
 let onlineDiscoverySources = null, offlineDiscoverySources = null, discoverySourcesFailed = false;
 const discoveryAccount = () => JSON.stringify([authToken, S.profile?.id]);
 const discoveryRemoteAvailable = () => serverVisible() && (androidClient || !S.offline && navigator.onLine !== false);
+
+function cancelHiddenWidgets() {
+  for (const name of S.config.library.hidden_discovery || []) {
+    const lane = discoveryLanes.get(name);
+    lane?.controller.abort();
+    lane?.device?.controller.abort();
+    discoveryLanes.delete(name);
+  }
+  for (const name of ["reading", "recent", "collections"]) {
+    if (S.config.library.home_sections?.includes(name)) continue;
+    controllers.get(`home-${name}`)?.abort();
+    if (androidClient) for (const scope of ["device", "server"]) controllers.get(`home-${name}-${scope}`)?.abort();
+  }
+}
 
 function clearLibraryDiscovery() {
   for (const lane of discoveryLanes.values()) {
@@ -5826,11 +5870,16 @@ function updateDiscoveryTrack(track, lane, newScope) {
   }
 }
 
+function opdsErrorMessage(error, fallback = error) {
+  return /x509: certificate has expired or is not yet valid/i.test(error || "")
+    ? tr("Сертификат внешнего каталога истёк или ещё не действует. Проверьте дату устройства и повторите позже.", "The external catalog certificate has expired or is not yet valid. Check your device date and try again later.", "Сыртқы каталог сертификатының мерзімі өткен немесе ол әлі жарамсыз. Құрылғының күнін тексеріп, кейінірек қайталаңыз.")
+    : fallback;
+}
 function discoveryPlaceholder(lane, attrs, loading, error) {
   if (error) return ["warning", lane.name === "opds"
-    ? tr("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "Could not load new OPDS releases. Check your internet connection.")
+    ? opdsErrorMessage(error, tr("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "Could not load new OPDS releases. Check your internet connection."))
     : tr("Не удалось загрузить подборку", "Could not load this selection"),
-    btn("discovery-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", attrs)];
+    btn("discovery-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", attrs) + (lane.name === "opds" ? btn("widgets", widgetsLabel(), "settings", "small ghost") : "")];
   if (loading) return ["clock", lane.name === "opds" ? tr("Загружаем новинки OPDS…", "Loading new OPDS releases…")
     : tr("Загружаем подборку…", "Loading selection…")];
   if (lane.name === "opds") {
@@ -6080,6 +6129,10 @@ function mountLibraryDiscovery() {
   const currentSource = opdsReachable ? preferredSource : null;
   for (const name of Object.keys(discoveryLabels)) {
     let lane = discoveryLanes.get(name);
+    if (S.config.library.hidden_discovery?.includes(name)) {
+      root.querySelector(`[data-discovery-lane="${name}"]`)?.remove();
+      continue;
+    }
     const source = name === "opds" ? currentSource || (!remote && lane?.auth === auth && lane.items.length ? lane.source : null) : null;
     const available = name === "opds" ? !!currentSource : remote;
     const sourceURL = source?.url || (lane?.auth === auth && lane.source?.id === source?.id ? lane.source?.url : "") || "";
@@ -6387,7 +6440,7 @@ function opdsHTML() {
   const next = o.offset + opdsPageSize < sections.length + entries.length;
   const pagination = `<nav class="row wrap opds-pagination" aria-label="${esc(tr("Навигация каталога", "Catalog navigation", "Каталог навигациясы"))}">${o.offset ? btn("opds-page", tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "left", "small outline", 'data-delta="-1"') : previous ? opdsLink(previous, tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "left") : ""}${up ? opdsLink(up, tr("На уровень выше", "Up one level", "Бір деңгей жоғары"), "folder") : ""}${next ? btn("opds-page", tr("Следующая страница", "Next page", "Келесі бет"), "right", "primary", 'data-delta="1"') : o.feed?.next ? opdsLink({ url: o.feed.next }, tr("Следующая страница", "Next page", "Келесі бет"), "right", "primary") : ""}</nav>`;
   const content = o.loading ? `<div class="center" role="status" aria-label="${esc(tr("Загружаем каталог…", "Loading catalog…", "Каталог жүктеліп жатыр…"))}" style="padding:70px"><span class="spinner"></span></div>`
-    : o.error ? noData("warning", tr("Каталог недоступен", "Catalog unavailable", "Каталог қолжетімсіз"), o.error, btn("opds-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"))
+    : o.error ? noData("warning", tr("Каталог недоступен", "Catalog unavailable", "Каталог қолжетімсіз"), opdsErrorMessage(o.error), btn("opds-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary") + btn("widgets", widgetsLabel(), "settings", "outline"))
       : `${sectionButtons ? `<div class="cards opds-sections">${sectionButtons}</div>` : ""}${books ? `<div class="panel">${books}</div>` : ""}${!sectionButtons && !books ? `<p class="muted">${esc(tr("В этом разделе нет книг или подразделов.", "This section has no books or subsections.", "Бұл бөлімде кітаптар немесе ішкі бөлімдер жоқ."))}</p>` : ""}${o.offset || next || previous || up || o.feed?.next ? pagination : ""}`;
   return `<section class="page"><div class="page-inner">${sectionTitle(o.feed?.title || o.source.name, o.source.url, controls)}${form}${content}</div></section>`;
 }
@@ -9804,6 +9857,7 @@ function catalogActions(anchor) {
     { action: "catalog-view", icon: "list", label: tr("Список", "List", "Тізім"), attrs: 'data-view="list"' },
     { action: "saved-views", icon: "layers", label: tr("Представления", "Saved views", "Сақталған көріністер") },
   ];
+  if (!S.lanReader) items.push({ action: "widgets", icon: "settings", label: widgetsLabel() });
   if (S.config.library.view === "list")
     items.push({ action: "table-columns", icon: "list", label: tr("Столбцы таблицы", "Table columns", "Кесте бағандары") });
   items.push(
@@ -10592,6 +10646,8 @@ async function action(name, el, event) {
       S.settingsDraft = null;
       return viewsForm();
     }
+    case "widgets":
+      return widgetsForm();
     case "refresh-home":
       return loadHome(el.dataset.section, el.dataset.scope);
     case "refresh-overview":

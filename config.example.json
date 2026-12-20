@@ -15,6 +15,7 @@
     "view": "list",
     "start_screen": "library",
     "home_sections": ["reading", "recent", "collections"],
+    "hidden_discovery": [],
     "pinned_shelves": [],
     "hide_stats": false,
     "page_size": 60,

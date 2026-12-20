@@ -4333,6 +4333,107 @@ test("browser-home Загрузка новинок не задерживает �
   await page.locator("#home-recent .home-books button").first().waitFor();
 });
 
+test("browser-home-widgets Виджеты можно скрыть и вернуть без автоматических запросов к OPDS", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  await page.goto(origin + "/?preview=widgets#home");
+  await page.locator("#home-reading").waitFor();
+  let opdsRequests = 0;
+  await page.route(/\/api\/v1\/sources\/[^/]+\/browse\?/, async (route) => {
+    opdsRequests++;
+    return route.fulfill({ status: 502, json: { error: "tls: failed to verify certificate: x509: certificate has expired or is not yet valid" } });
+  });
+  await page.getByRole("button", { name: "Настроить виджеты" }).click();
+  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
+  await dialog.getByRole("checkbox", { name: "Последние поступления" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "По жанру" }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#home-recent").count(), 0);
+  const saved = await page.request.get(origin + "/api/v1/settings").then((r) => r.json());
+  assert.deepEqual(saved.library.home_sections, ["reading", "collections"]);
+  assert.deepEqual(saved.library.hidden_discovery, ["opds", "genres"]);
+  await page.goto(origin + "/#library");
+  await page.locator('[data-discovery-lane="series"]').waitFor();
+  assert.equal(await page.locator('[data-discovery-lane="opds"], [data-discovery-lane="genres"]').count(), 0);
+  assert.equal(opdsRequests, 0);
+  await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).check();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const lane = page.locator('[data-discovery-lane="opds"]');
+  await lane.getByText(/Сертификат внешнего каталога истёк/).waitFor();
+  assert.ok(opdsRequests > 0);
+  assert.equal(await page.locator('[data-discovery-lane="genres"]').count(), 0);
+  await lane.getByRole("button", { name: "Настроить виджеты" }).click();
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await lane.count(), 0);
+  // Even with no widgets, the controls remain reachable and the catalog still exists.
+  await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
+  for (const checkbox of await dialog.getByRole("checkbox").all()) await checkbox.uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[data-discovery-lane]").count(), 0);
+  await page.goto(origin + "/#home");
+  await page.getByRole("button", { name: "Настроить виджеты" }).focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  for (const checkbox of await dialog.getByRole("checkbox").all()) {
+    await checkbox.focus();
+    await page.keyboard.press("Space");
+  }
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator("#home-recent").waitFor();
+  assert.deepEqual((await page.request.get(origin + "/api/v1/settings").then((r) => r.json())).library.hidden_discovery, []);
+  for (const [language, title, widget] of [["en", "Customize widgets", "New in OPDS"], ["kk", "Виджеттерді баптау", "OPDS жаңалықтары"]]) {
+    const settings = await page.request.get(origin + "/api/v1/settings").then((r) => r.json());
+    settings.appearance.language = language;
+    const response = await page.request.put(origin + "/api/v1/settings", { data: settings, headers: { "X-LibreShelf-Client": "web" } });
+    assert.ok(response.ok(), await response.text());
+    await page.reload();
+    await page.getByRole("button", { name: title, exact: true }).click();
+    const translated = page.getByRole("dialog", { name: title });
+    assert.equal(await translated.getByRole("checkbox", { name: widget }).isChecked(), true);
+    await page.keyboard.press("Escape");
+    await translated.waitFor({ state: "hidden" });
+  }
+});
+
+test("browser-home-widgets Скрытие OPDS с главной отменяет незавершённую загрузку подборки", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let requests = 0;
+  const rootFeed = `http://127.0.0.1:${defaultOPDS.address().port}/opds`;
+  await page.route(/\/api\/v1\/sources\/[^/]+\/browse\?/, async (route) => {
+    if (++requests === 1) {
+      started.resolve();
+      await release.promise;
+      return route.fulfill({ json: { url: rootFeed, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: rootFeed + "/new/0" }] } }).catch(() => {});
+    }
+    return route.fulfill({ json: { url: rootFeed + "/new/0", entries: [] } });
+  });
+  await page.reload();
+  await started.promise;
+  await page.getByRole("button", { name: "Главная", exact: true }).click();
+  await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  release.resolve();
+  await page.waitForTimeout(300);
+  assert.equal(requests, 1, "скрытый OPDS продолжил переход по ссылкам каталога");
+  await page.getByRole("button", { name: "Библиотека", exact: true }).click();
+  await page.locator('[data-discovery-lane="genres"]').waitFor();
+  assert.equal(await page.locator('[data-discovery-lane="opds"]').count(), 0);
+});
+
 test("browser-android-home-local На главной сохранённые книги видны до ответа сервера", { timeout: 25000 }, async (t) => {
   const { page } = await openLibrary(t);
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -7058,7 +7159,7 @@ test("browser-discovery-opds Новинки появляются первыми 
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
   const source = { id: "flibusta-opds", name: "Flibusta OPDS", kind: "opds", enabled: true, url: "https://flibusta.is/opds" };
   const independentReads = Promise.withResolvers();
-  let unavailable = true, remoteRecommendations = 0;
+  let unavailable = true, remoteRecommendations = 0, browseRequests = 0;
   t.after(() => independentReads.resolve());
   await page.route(`${android}/**`, async (route) => {
     const { pathname, search, searchParams } = new URL(route.request().url());
@@ -7070,13 +7171,16 @@ test("browser-discovery-opds Новинки появляются первыми 
       return route.fulfill({ json: { items: [], total: 0 } }).catch(() => {});
     }
     if (pathname === `/api/v1/sources/${source.id}/browse`) {
+      browseRequests++;
       if (unavailable) return route.fulfill({ status: 502, json: { error: "Каталог недоступен" } });
       const news = `${source.url}/new/0`;
       return route.fulfill({ json: searchParams.get("url") ? { url: news, entries: [
         { key: "first", metadata: { title: "Новинка без домашнего сервера" } },
       ] } : { url: source.url, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: news }] } });
     }
-    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+    const headers = { ...route.request().headers() };
+    if (headers.origin === android) headers.origin = backend;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
   });
   await page.goto(android);
   const shelf = page.locator('[data-discovery-lane="opds"]');
@@ -7091,6 +7195,19 @@ test("browser-discovery-opds Новинки появляются первыми 
   assert.equal(await shelf.evaluate((element) => element.offsetHeight), before);
   assert.equal(remoteRecommendations, 0);
   independentReads.resolve();
+  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
+  await page.getByText("Настроить виджеты", { exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await shelf.count(), 0);
+  const requests = browseRequests;
+  await page.reload();
+  await page.locator('[data-discovery-lane="genres"]').waitFor();
+  assert.equal(await shelf.count(), 0);
+  assert.equal(browseRequests, requests);
+  assert.equal((await page.request.get(backend + "/api/v1/settings").then((r) => r.json())).library.hidden_discovery.includes("opds"), true);
 });
 
 test("browser-discovery-bounded Android ограничивает карточки новинок и открывает весь список по частям", { timeout: 30000 }, async (t) => {

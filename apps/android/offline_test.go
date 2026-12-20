@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -502,6 +503,85 @@ func TestOfflineDeviceBooksStayAfterPairing(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestOfflineWidgetSettingsAreProfileScoped(t *testing.T) {
+	dir := t.TempDir()
+	origin, err := url.Parse("https://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(account string, paired bool) *readerSession {
+		t.Helper()
+		pair := pairing{}
+		if paired {
+			pair = pairing{origin: origin, accountID: account}
+		}
+		s, err := newOfflineSession(t.Context(), pair, lanClient(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	settings := func(s *readerSession, input *config.Config) config.Config {
+		t.Helper()
+		method := http.MethodGet
+		var body io.Reader
+		if input != nil {
+			method = http.MethodPut
+			data, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = strings.NewReader(string(data))
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(method, s.androidOrigin()+"/api/v1/settings", body))
+		var result config.Config
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("settings %s: HTTP %d %s", method, w.Code, w.Body)
+		}
+		return result
+	}
+	local := open("", false)
+	original := settings(local, nil)
+	original.Appearance.Language = "kk"
+	original.Library.HomeSections = []string{"recent"}
+	settings(local, &original)
+	local.close()
+
+	first := open("first", true)
+	migrated := settings(first, nil)
+	if migrated.Appearance.Language != "kk" || !slices.Equal(migrated.Library.HomeSections, []string{"recent"}) {
+		t.Fatalf("не перенесены существующие предпочтения: %+v", migrated.Library)
+	}
+	migrated.Library.HomeSections = []string{}
+	migrated.Library.HiddenDiscovery = []string{"opds", "genres"}
+	settings(first, &migrated)
+	first.close()
+
+	second := open("second", true)
+	other := settings(second, nil)
+	if !slices.Equal(other.Library.HomeSections, []string{"recent"}) || len(other.Library.HiddenDiscovery) != 0 {
+		t.Fatal("чужие настройки виджетов перешли в другой профиль")
+	}
+	second.close()
+
+	first = open("first", true)
+	defer first.close()
+	restored := settings(first, nil)
+	if len(restored.Library.HomeSections) != 0 || !slices.Equal(restored.Library.HiddenDiscovery, migrated.Library.HiddenDiscovery) || restored.Appearance.Language != "kk" {
+		t.Fatal("настройки первого профиля не восстановились офлайн")
+	}
+	restored.Library.HiddenDiscovery = []string{}
+	if now := settings(first, &restored); len(now.Library.HiddenDiscovery) != 0 {
+		t.Fatal("возврат всех виджетов не очистил настройки в текущем сеансе")
+	}
+	local = open("", false)
+	defer local.close()
+	if now := settings(local, nil); !slices.Equal(now.Library.HomeSections, original.Library.HomeSections) || len(now.Library.HiddenDiscovery) != 0 {
+		t.Fatal("настройки локального профиля изменились при входе в аккаунт")
 	}
 }
 

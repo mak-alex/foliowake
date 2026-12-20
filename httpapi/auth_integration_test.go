@@ -15,12 +15,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"libreshelf/book"
 	"libreshelf/catalog"
+	"libreshelf/config"
 	"libreshelf/service"
 	"libreshelf/source"
 	"libreshelf/web"
@@ -176,6 +178,23 @@ func TestFamilyProfilesShareCatalogAndIsolatePersonalData(t *testing.T) {
 
 	first := register("ReaderOne")
 	second := register("ReaderTwo")
+	var widgets config.Config
+	request("GET", "/settings", first.Token, nil, 200, &widgets)
+	widgets.Library.HomeSections = []string{}
+	widgets.Library.HiddenDiscovery = []string{"opds", "next"}
+	request("PUT", "/settings", first.Token, widgets, 200, nil)
+	var saved config.Config
+	request("GET", "/settings", first.Token, nil, 200, &saved)
+	if len(saved.Library.HomeSections) != 0 || !slices.Equal(saved.Library.HiddenDiscovery, widgets.Library.HiddenDiscovery) {
+		t.Fatal("профиль не сохранил скрытые виджеты")
+	}
+	for _, token := range []string{second.Token, owner} {
+		var other config.Config
+		request("GET", "/settings", token, nil, 200, &other)
+		if !slices.Equal(other.Library.HomeSections, config.Default().Library.HomeSections) || len(other.Library.HiddenDiscovery) != 0 {
+			t.Fatal("настройки виджетов перешли в чужой профиль")
+		}
+	}
 	id := "/books/" + shared.ID
 	request("POST", "/auth/invites", first.Token, nil, 403, nil)
 	request("POST", "/maintenance/enrich", first.Token, nil, 403, nil)
