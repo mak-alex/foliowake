@@ -15,7 +15,7 @@ func (a *mobileApp) addressField(c *ui.Context, language androidLanguage, title,
 		if label == "" {
 			label = hint
 		}
-		ui.Button(c, label).FillWidth().Disabled(a.connecting || a.addressEditing).OnClick(func() {
+		ui.Button(c, label).Label(title + ": " + label).FillWidth().Disabled(a.connecting || a.addressEditing).OnClick(func() {
 			window := a.setup
 			if window == nil || a.connecting || a.addressEditing {
 				return

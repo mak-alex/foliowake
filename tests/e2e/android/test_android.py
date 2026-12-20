@@ -145,7 +145,7 @@ def run_smoke(args, report):
         tap("Connect a server", "Подключить сервер")
         find("Server address or link", "Адрес сервера или ссылка")
         placeholder = "192.168.1.12:7410"
-        tap(placeholder, class_name="android.widget.Button")
+        tap(placeholder, part=True, class_name="android.widget.Button")
         find(placeholder, class_name="android.widget.EditText")
         address = "https://192.168.2.123:7411"
         report["address_input_progress"] = 0
@@ -163,22 +163,25 @@ def run_smoke(args, report):
         find(address, class_name="android.widget.EditText")
         report["address_paste"] = True
         tap("Done", "Готово", class_name="android.widget.Button")
-        find(address, class_name="android.widget.Button")
-        tap(address, class_name="android.widget.Button")
+        find(address, part=True, class_name="android.widget.Button")
+        tap(address, part=True, class_name="android.widget.Button")
         find(address, class_name="android.widget.EditText")
         adb("shell", "input", "text", "wrong")
         find(address + "wrong", class_name="android.widget.EditText")
         tap("Cancel", "Отмена", class_name="android.widget.Button")
-        find(address, class_name="android.widget.Button")
-        tap(address, class_name="android.widget.Button")
+        find(address, part=True, class_name="android.widget.Button")
+        tap(address, part=True, class_name="android.widget.Button")
         find(address, class_name="android.widget.EditText")
         adb("shell", "input", "text", "wrong")
         find(address + "wrong", class_name="android.widget.EditText")
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        find(address, class_name="android.widget.Button")
+        try:
+            find(address, part=True, class_name="android.widget.Button", wait=3)
+        except AssertionError:
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            find(address, part=True, class_name="android.widget.Button")
         report["address_cancel_back"] = True
-        tap(address, class_name="android.widget.Button")
+        tap(address, part=True, class_name="android.widget.Button")
         find(address, class_name="android.widget.EditText")
         adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
         adb("shell", "input", "text", "https://8.8.8.8")
@@ -186,6 +189,33 @@ def run_smoke(args, report):
         tap("Done", "Готово", class_name="android.widget.Button")
         tap("Connect device", "Подключить устройство", class_name="android.widget.Button")
         find("private IPv4", "частный IPv4", part=True)
+        tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
+        find("https://8.8.8.8", class_name="android.widget.EditText")
+        adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+        find("private IPv4", "частный IPv4", part=True)
+        find("https://8.8.8.8", part=True, class_name="android.widget.Button")
+        report["address_explicit_submit"] = True
+        tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
+        find("https://8.8.8.8", class_name="android.widget.EditText")
+        adb("shell", "input", "text", "wrong")
+        find("https://8.8.8.8wrong", class_name="android.widget.EditText")
+        original_pid = adb("shell", "pidof", PACKAGE).strip()
+        adb("shell", "settings", "put", "global", "always_finish_activities", "1")
+        try:
+            adb("shell", "input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+            activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+                           "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
+            assert activity.startswith(PACKAGE + "/"), activity
+            adb("shell", "am", "start", "-W", "-n", activity)
+            find("https://8.8.8.8", part=True, class_name="android.widget.Button")
+            assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
+            tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
+            find("https://8.8.8.8", class_name="android.widget.EditText")
+            tap("Cancel", "Отмена", class_name="android.widget.Button")
+        finally:
+            adb("shell", "settings", "put", "global", "always_finish_activities", "0")
+        report["address_activity_recreated"] = True
         assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
         report["address_input"] = True
 

@@ -24,6 +24,9 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
@@ -82,7 +85,15 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                 true
             } else false
         }
-        dialog.setOnDismissListener { reply.success(result) }
+        val lifecycle = (activity as? LifecycleOwner)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) dialog.dismiss()
+        }
+        dialog.setOnDismissListener {
+            lifecycle?.removeObserver(observer)
+            reply.success(result)
+        }
+        lifecycle?.addObserver(observer)
         edit.requestFocus()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dialog.show()
