@@ -20,7 +20,7 @@ jobs:
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-probe-apk
-          run-id: 50640796053
+          run-id: 50644913001
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: matrix.resolution == 'replacement'
