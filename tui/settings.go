@@ -15,7 +15,7 @@ import (
 )
 
 func (m *model) settingsKey(event *tcell.EventKey) {
-	groups := config.Schema()
+	groups := m.settingsSchema()
 	if len(groups) == 0 {
 		return
 	}
@@ -81,7 +81,7 @@ func (m *model) settingsKey(event *tcell.EventKey) {
 				m.cycleSetting(fields[m.setting], 1)
 			}
 		case 'r':
-			m.confirm("Сбросить эту группу?", "Изменения будут применены только после Ctrl+S.", func() {
+			m.confirm(m.tr("Сбросить эту группу?", "Reset this group?", "Осы топты қалпына келтіру керек пе?"), m.tr("Изменения будут применены только после Ctrl+S.", "Changes apply after Ctrl+S.", "Өзгерістер Ctrl+S басылғаннан кейін қолданылады."), func() {
 				raw, _ := configValue(config.Default(), groups[m.group].ID)
 				_ = m.setSetting(groups[m.group].ID, raw)
 			})
@@ -224,7 +224,7 @@ func (m *model) editSetting(f config.Field) {
 		var items []choice
 		for _, v := range f.Options {
 			value := v
-			items = append(items, choice{label: value, action: func() {
+			items = append(items, choice{label: m.settingOption(value), action: func() {
 				raw, _ := json.Marshal(value)
 				if e := m.setSetting(f.Path, raw); e != nil {
 					m.failure(e)
@@ -237,7 +237,7 @@ func (m *model) editSetting(f config.Field) {
 	value := settingString(m.settings, f)
 	help := f.Path + " · " + f.Description
 	if f.Restart {
-		help += " · применяется после перезапуска"
+		help += m.tr(" · применяется после перезапуска", " · applied after restart", " · қайта іске қосылғаннан кейін қолданылады")
 	}
 	if f.Type == "array" || f.Type == "object" {
 		var pretty bytes.Buffer
@@ -280,14 +280,14 @@ func (m *model) settingsJSON(group string) {
 	_ = json.Indent(&pretty, raw, "", "  ")
 	title := "JSON · " + group
 	if group == "" {
-		title = "Полная конфигурация JSON"
+		title = m.tr("Полная конфигурация JSON", "Complete JSON configuration", "Толық JSON конфигурациясы")
 	}
-	m.openEditor(title, "Ctrl+S — принять в черновик; затем Ctrl+S настроек — сохранить. JSON может содержать секреты.", pretty.String(), func(value string) error {
+	m.openEditor(title, m.tr("Ctrl+S — принять в черновик; затем Ctrl+S настроек — сохранить. JSON может содержать секреты.", "Ctrl+S applies the draft; then Ctrl+S in settings saves it. JSON may contain secrets.", "Ctrl+S — жобаға қабылдау, одан кейін баптауларда Ctrl+S — сақтау. JSON құпия деректерді қамтуы мүмкін."), pretty.String(), func(value string) error {
 		if e := m.setSetting(group, []byte(value)); e != nil {
 			return e
 		}
 		m.dialog = nil
-		m.toast("Изменения приняты в черновик; Ctrl+S сохраняет настройки", false)
+		m.toast(m.tr("Изменения приняты в черновик; Ctrl+S сохраняет настройки", "Changes added to the draft; Ctrl+S saves settings", "Өзгерістер жобаға қосылды; Ctrl+S баптауларды сақтайды"), false)
 		return nil
 	})
 }
@@ -315,7 +315,7 @@ func (m *model) saveSettings() {
 			m.settingsDirty = false
 			m.sourcesEdited = false
 		}
-		m.toast("Настройки сохранены · параметры с ↻ требуют перезапуска", false)
+		m.toast(m.tr("Настройки сохранены · параметры с ↻ требуют перезапуска", "Settings saved · options marked ↻ require restart", "Баптаулар сақталды · ↻ белгісі бар параметрлер қайта іске қосуды талап етеді"), false)
 		m.refreshLibrary()
 		m.refreshSources()
 	})
