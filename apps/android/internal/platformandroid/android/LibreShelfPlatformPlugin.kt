@@ -2,6 +2,7 @@ package dev.mygo
 
 import android.accounts.AccountManager
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
@@ -16,6 +17,16 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
@@ -32,12 +43,99 @@ internal fun String.shareText(ru: String, en: String, kk: String): String = when
 
 @Suppress("DEPRECATION")
 class LibreShelfPlatformPlugin : MyGoPlugin {
+    private var addressDialog: AlertDialog? = null
+    private var addressFinish: (() -> Unit)? = null
+    private var addressEditID = 0L
+
     private val signatureFlags: Int
         get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
     private fun version(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
     private fun signers(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+
+    private fun editServerAddress(args: JSONObject, reply: PluginReply) {
+        val language = args.optString("ui_language")
+        val activity = PluginHost.activity ?: return reply.failure(PluginFailure("AddressEditor", language.shareText("Откройте Foliowake", "Open Foliowake", "Foliowake қолданбасын ашыңыз")))
+        val editID = args.optLong("id")
+        if (editID <= addressEditID) return reply.success(JSONObject().put("accepted", false))
+        addressEditID = editID
+        val previous = addressDialog
+        addressFinish?.invoke()
+        previous?.let { runCatching { it.dismiss() } }
+        val submit = args.optBoolean("submit")
+        val edit = EditText(activity).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            imeOptions = if (submit) EditorInfo.IME_ACTION_GO else EditorInfo.IME_ACTION_DONE
+            hint = args.optString("hint")
+            setText(args.optString("address"))
+            setSelection(length())
+            isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val content = FrameLayout(activity).apply {
+            val padding = (24 * resources.displayMetrics.density).toInt()
+            setPadding(padding, 0, padding, 0)
+            addView(edit, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        var result = JSONObject().put("accepted", false)
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle(args.optString("title"))
+            .setView(content)
+            .setNegativeButton(language.shareText("Отмена", "Cancel", "Бас тарту"), null)
+            .setPositiveButton(language.shareText("Готово", "Done", "Дайын")) { _, _ ->
+                result = JSONObject().put("accepted", true).put("submitted", false).put("address", edit.text.toString())
+            }.create()
+        edit.setOnEditorActionListener { _, action, event ->
+            if (action == EditorInfo.IME_ACTION_GO || action == EditorInfo.IME_ACTION_DONE ||
+                event?.let { it.keyCode == KeyEvent.KEYCODE_ENTER && it.action == KeyEvent.ACTION_DOWN } == true) {
+                result = JSONObject().put("accepted", true).put("submitted", submit).put("address", edit.text.toString())
+                dialog.dismiss()
+                true
+            } else false
+        }
+        val lifecycle = (activity as? LifecycleOwner)?.lifecycle
+        lateinit var observer: LifecycleEventObserver
+        var completed = false
+        fun finish() {
+            if (completed) return
+            completed = true
+            if (addressDialog === dialog) {
+                addressDialog = null
+                addressFinish = null
+            }
+            lifecycle?.removeObserver(observer)
+            reply.success(result)
+        }
+        observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                finish()
+                dialog.dismiss()
+            }
+        }
+        dialog.setOnDismissListener { finish() }
+        // Android can remove the old Activity's dialog window without delivering OnDismiss.
+        edit.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) = finish()
+        })
+        lifecycle?.addObserver(observer)
+        edit.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        addressDialog = dialog
+        addressFinish = ::finish
+        try {
+            dialog.show()
+        } catch (error: Exception) {
+            if (addressDialog === dialog) {
+                addressDialog = null
+                addressFinish = null
+            }
+            lifecycle?.removeObserver(observer)
+            throw error
+        }
+    }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         val context = PluginHost.context
@@ -127,6 +225,7 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                     }
                 }
             }
+            "editServerAddress" -> editServerAddress(args, reply)
             "shareBookFile" -> BookSharing.share(args, reply)
             "install" -> {
                 val activity = PluginHost.activity

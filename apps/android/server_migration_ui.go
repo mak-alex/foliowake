@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"libreshelf-android/internal/platformandroid"
 )
 
 func (a *mobileApp) showServerMigration() {
@@ -12,7 +13,8 @@ func (a *mobileApp) showServerMigration() {
 		return
 	}
 	previous := a.session
-	text := serverMigrationText(a.nativeAndroidLanguage())
+	language := a.nativeAndroidLanguage()
+	text := serverMigrationText(language)
 	address := ""
 	a.message = ""
 	var window *mygo.Window
@@ -59,12 +61,18 @@ func (a *mobileApp) showServerMigration() {
 			ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(16).Gap(14).Children(func() {
 					ui.Text(c, text.description).TextColor(theme.TextMuted)
-					ui.Field(c, text.address, func() {
-						ui.TextInput(c, &address).FillWidth().Placeholder("https://").Disabled(a.connecting).
-							Keyboard(ui.KeyboardURL).Capitalize(ui.CapitalizeNone).Autocorrect(false).ReturnKey(ui.ReturnGo).OnSubmit(migrate)
+					a.addressField(c, language, text.address, address, "https://", true, func(result platformandroid.ServerAddressEdit) {
+						if result.Accepted {
+							address = result.Address
+							if result.Submitted {
+								migrate()
+							}
+						}
 					})
 					message := a.message
 					switch message {
+					case serverAddressEditorError:
+						message = language.connectionStatus(message)
 					case switchLibraryOpenFailed:
 						message = text.openFailed
 					case switchLibraryChangeFailed:
@@ -85,6 +93,7 @@ func (a *mobileApp) showServerMigration() {
 	window.OnClosed(func() {
 		if a.setup == window {
 			a.setup = nil
+			a.addressCancel = nil
 			if !a.switching {
 				a.connecting = false
 				a.message = ""

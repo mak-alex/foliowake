@@ -77,3 +77,17 @@ func ShareBookFile(ctx context.Context, path, name, language string) error {
 func ShareDeviceInvitation(ctx context.Context, invitation, apk, language string) error {
 	return mygo.Native("libreshelfPlatform").Call(ctx, "shareDeviceInvitation", map[string]string{"url": invitation, "apk": apk, "ui_language": language}, nil)
 }
+
+type ServerAddressEdit struct {
+	Accepted  bool   `json:"accepted"`
+	Submitted bool   `json:"submitted"`
+	Address   string `json:"address"`
+}
+
+func EditServerAddress(ctx context.Context, id int64, title, address, hint, language string, submit bool) (ServerAddressEdit, error) {
+	var result ServerAddressEdit
+	err := mygo.Native("libreshelfPlatform").Call(ctx, "editServerAddress", map[string]any{
+		"id": id, "title": title, "address": address, "hint": hint, "ui_language": language, "submit": submit,
+	}, &result)
+	return result, err
+}
