@@ -187,6 +187,12 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   const pdfBusy = { code: "pdf_busy", error: raw };
   assert.equal(localizeAPIError(pdfBusy, en), `PDF queue is busy · ${raw}`);
   assert.equal(localizeAPIError({ code: "pdf_text", error: "PDF: Текстовый слой требует Android 15" }, kk), "Мәтін қабаты Android 15 немесе одан жаңа нұсқаны қажет етеді");
+  const permission = { code: "update_unavailable", error: "Permission: Разрешите установку для LibreShelf, затем снова выберите обновление" };
+  assert.equal(localizeAPIError(permission, en), "Allow Foliowake to install apps, then choose the update again");
+  assert.equal(localizeAPIError(permission, kk), "Foliowake қолданбасына орнатуға рұқсат беріп, жаңартуды қайта таңдаңыз");
+  assert.equal(localizeAPIError(permission, ru), permission.error);
+  assert.equal(apiResponseError({ status: 503 }, permission, kk).detail, permission.error);
+  assert.equal(localizeAPIError({ code: "update_unavailable", error: raw }, en), `Update unavailable · ${raw}`);
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });
 

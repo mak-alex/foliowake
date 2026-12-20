@@ -1342,7 +1342,7 @@ function paintAndroidInstall(state) {
   const status = state.attempt === null ? (state.progressUnavailable
     ? tr("Не удалось проверить состояние установки. Повторяем…", "Could not check installation status. Retrying…", "Орнату күйін тексеру мүмкін болмады. Қайталап жатырмыз…")
     : tr("Проверяем состояние установки…", "Checking installation status…", "Орнату күйі тексеріліп жатыр…"))
-    : error ? state.report.error || tr("Не удалось установить обновление.", "Could not install the update.", "Жаңартуды орнату мүмкін болмады.")
+    : error ? state.report.error && localizeAPIError(state.report, tr) || tr("Не удалось установить обновление.", "Could not install the update.", "Жаңартуды орнату мүмкін болмады.")
       : complete ? tr("APK передан Android. Подтвердите установку в системном окне.", "The APK was handed to Android. Confirm installation in the system prompt.", "APK Android жүйесіне берілді. Жүйелік терезеде орнатуды растаңыз.")
         : state.active ? tr(...androidInstallStages[stage]) : "";
   const section = dialog.querySelector(".android-update-progress");
@@ -7522,10 +7522,10 @@ function readerHTML() {
   const ocr = canRequestReaderOCR(r) && r.ocr?.languages.length
     ? btn("reader-ocr", tr("Распознать скан", "Recognize scanned pages", "Скандағы мәтінді тану"), "file", "small ghost", 'aria-controls="reader-aside"')
     : "";
-  const chapterTitle =
-    r.chapterData?.title ||
-    session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title ||
-    "";
+  const syntheticPage = r.book.format === "pdf" && /^page-([1-9]\d*)$/.exec(r.chapterData?.id || "");
+  const chapterTitle = syntheticPage && r.chapterData.title === `Страница ${syntheticPage[1]}`
+    ? `${tr("Страница", "Page", "Бет")} ${syntheticPage[1]}`
+    : r.chapterData?.title || session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title || "";
   const review = r.annotationReview
     ? `<div class="reader-anchor-review info-box"><span role="status"><strong>${esc(tr("Нужно проверить место", "Location needs review", "Мәтіндегі орынды тексеру қажет"))}</strong>${r.annotationReview.title ? ` · ${esc(r.annotationReview.title)}` : ""}</span>${btn("reattach-annotation", tr("Привязать к текущему месту", "Attach here", "Осы орынға байланыстыру"), "bookmark", "small outline")}${ib("dismiss-annotation-review", tr("Закрыть подсказку о привязке", "Dismiss location reminder", "Орын туралы ескертуді жабу"), "close")}</div>`
     : "";

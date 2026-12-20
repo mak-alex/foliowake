@@ -3518,9 +3518,12 @@ test("browser-pdf-export Выбранные пометки скачиваютс�
   }
 });
 
-test("browser-pdf-recovery PDF search recovers from a localized native timeout", { timeout: 30000 }, async (t) => {
-  const { page } = await openLibrary(t, { locale: "kk-KZ" });
-  await page.getByRole("button", { name: "Үлгі жинақты көру" }).click();
+for (const [locale, demo, timeoutMessage, pageLabel] of [
+  ["en-US", "Try demo library", "PDF processing timed out. Try again", "Page"],
+  ["kk-KZ", "Үлгі жинақты көру", "PDF өңдеу уақыты аяқталды. Қайта көріңіз", "Бет"],
+]) test(`browser-pdf-recovery ${locale} PDF search retries and localizes synthetic page labels`, { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale });
+  await page.getByRole("button", { name: demo }).click();
   await page.locator(".book-card").filter({ hasText: "The Geometry of Quiet" }).press("Enter");
   const image = page.locator("#pdf-page-image");
   await image.waitFor();
@@ -3531,13 +3534,21 @@ test("browser-pdf-recovery PDF search recovers from a localized native timeout",
   });
   const search = page.locator("#reader-search");
   await search.fill("independent");
-  await page.getByText("PDF өңдеу уақыты аяқталды. Қайта көріңіз", { exact: true }).waitFor();
+  await page.getByText(timeoutMessage, { exact: true }).waitFor();
   fail = false;
   await search.fill("");
   await search.fill("independent");
   await page.locator(".reader-search-result").filter({ hasText: "independent" }).click();
   await page.locator(".pdf-word.pdf-search-hit").getByText("independent", { exact: true }).waitFor();
-  assert.equal(await image.getAttribute("alt"), "Бет 2");
+  assert.equal(await image.getAttribute("alt"), `${pageLabel} 2`);
+  const chapterResponse = page.waitForResponse((res) => /\/reader\/[^/]+\/chapters\/1(?:\?|$)/.test(res.url()));
+  await page.locator('.reader-toolbar [data-action="reader-mode"][data-mode="text"]').click();
+  const chapter = await (await chapterResponse).json();
+  assert.equal(chapter.id, "page-2");
+  assert.equal(chapter.title, "Страница 2");
+  const heading = page.locator(".reader-heading > small").filter({ hasText: new RegExp(`^${pageLabel} 2$`) });
+  await heading.waitFor();
+  assert.equal(await heading.textContent(), `${pageLabel} 2`);
 });
 
 test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {
@@ -9435,6 +9446,35 @@ test("browser-mobile-account Вход в семейный профиль и ск
   const file = await downloading;
   assert.equal(file.suggestedFilename(), "books.inpx");
   assert.equal(await readFile(await file.path(), "utf8"), "Личный индекс");
+});
+
+test("browser-android-update-kazakh Native update recovery localizes the installer failure", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  let installs = 0;
+  let progress = { stage: "idle", attempt: 0 };
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, update_source: true } });
+    if (pathname === "/android/update") return route.fulfill({ json: { version: "0.1.9", changes: [] } });
+    if (pathname === "/android/update-progress") return route.fulfill({ json: progress });
+    if (pathname === "/android/install-update") {
+      installs++;
+      progress = { stage: "error", attempt: installs, code: "update_unavailable", error: installs === 1
+        ? "Permission: Разрешите установку для LibreShelf, затем снова выберите обновление" : "unknown native detail" };
+      return route.fulfill({ status: 204 });
+    }
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(android);
+  const dialog = page.getByRole("dialog", { name: "Foliowake жаңартуы 0.1.9" });
+  await dialog.getByRole("link", { name: "Жаңарту", exact: true }).click();
+  await dialog.getByText("Foliowake қолданбасына орнатуға рұқсат беріп, жаңартуды қайта таңдаңыз", { exact: true }).waitFor();
+  await dialog.getByRole("link", { name: "Қайталау", exact: true }).click();
+  await dialog.getByText("Жаңарту қолжетімсіз · unknown native detail", { exact: true }).waitFor();
+  assert.equal(installs, 2);
 });
 
 test("browser-android-update Android показывает список изменений и передаёт установку системе", { timeout: 30000 }, async (t) => {
