@@ -1039,10 +1039,10 @@ function scheduleDesktopReleaseCheck(delay = 5000) {
 }
 
 const desktopPreparationStages = {
-  checking: ["Проверяем выпуск…", "Checking the release…"],
-  downloading: ["Скачиваем пакет…", "Downloading the package…"],
-  verifying: ["Проверяем целостность и происхождение…", "Checking integrity and provenance…"],
-  unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…"],
+  checking: ["Проверяем выпуск…", "Checking the release…", "Шығарылым тексеріліп жатыр…"],
+  downloading: ["Скачиваем пакет…", "Downloading the package…", "Пакет жүктеліп жатыр…"],
+  verifying: ["Проверяем целостность и происхождение…", "Checking integrity and provenance…", "Тұтастығы мен шығу тегі тексеріліп жатыр…"],
+  unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…", "Тексерілген пакет ашылып жатыр…"],
 };
 
 function mountDesktopPreparation(scope) {
@@ -1293,10 +1293,10 @@ function showReleaseCheck() {
 }
 
 const androidInstallStages = {
-  checking: ["Проверяем обновление…", "Checking the update…"],
-  downloading: ["Загружаем APK…", "Downloading the APK…"],
-  verifying: ["Проверяем скачанный файл…", "Verifying the downloaded file…"],
-  installing: ["Открываем установщик Android…", "Opening the Android installer…"],
+  checking: ["Проверяем обновление…", "Checking the update…", "Жаңарту тексеріліп жатыр…"],
+  downloading: ["Загружаем APK…", "Downloading the APK…", "APK жүктеліп жатыр…"],
+  verifying: ["Проверяем скачанный файл…", "Verifying the downloaded file…", "Жүктелген файл тексеріліп жатыр…"],
+  installing: ["Открываем установщик Android…", "Opening the Android installer…", "Android орнатқышы ашылып жатыр…"],
 };
 
 function paintAndroidInstall(state) {
