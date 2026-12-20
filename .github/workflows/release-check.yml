@@ -10,6 +10,10 @@ on:
         description: Test official Windows ZIPs 0.3.4 → 0.3.5 and profile recovery
         type: boolean
         default: false
+      published_desktop_update:
+        description: Test official Linux ZIP 0.3.6 and latest portable release with native recovery
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       published_windows_update:
@@ -26,7 +30,7 @@ permissions:
 
 jobs:
   release-check:
-    if: github.event_name != 'workflow_dispatch' || !inputs.published_windows_update
+    if: github.event_name != 'workflow_dispatch' || (!inputs.published_windows_update && !inputs.published_desktop_update)
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +103,7 @@ jobs:
           fi
 
   windows-portable:
+    if: github.event_name != 'workflow_dispatch' || !inputs.published_desktop_update || inputs.published_windows_update
     permissions:
       contents: read
       attestations: read
@@ -240,3 +245,35 @@ jobs:
               Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
             }
           }
+
+  published-linux-update:
+    if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_update
+    name: Published Linux native upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_PROMPT_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 xvfb xauth dbus-x11 at-spi2-core python3-pyatspi
+      - name: Test published native upgrade and recovery
+        shell: bash
+        run: |
+          stage="$RUNNER_TEMP/foliowake-linux-published"
+          mkdir -p "$stage"
+          baseline=foliowake-0.3.6-linux-amd64
+          gh release download v0.3.6 --repo "$GITHUB_REPOSITORY" --pattern "$baseline.zip" --dir "$stage"
+          printf '%s  %s\n' 'ce0317bdd57e7aab73c59e3140ee2c9a0d3802fd0cacadcf8f4cd0acac4e4b31' "$stage/$baseline.zip" | sha256sum -c -
+          gh attestation verify "$stage/$baseline.zip" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          unzip -q "$stage/$baseline.zip" -d "$stage"
+          target="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")')"
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/e2e/desktop/test_published_update.py "$stage/$baseline" "$target"
