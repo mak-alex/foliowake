@@ -172,5 +172,12 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   assert.equal(apiResponseError(response, opds, ru).message, opds.error);
   assert.equal(apiResponseError(response, opds, en).detail, opds.error);
   assert.equal(localizeAPIError({ error: "Соединение для передачи книги прервалось." }, kk), "Кітапты тасымалдау байланысы үзілді.");
+  const nearby = { code: "nearby_transfer", error: "контрольная сумма полученной книги не совпала" };
+  assert.equal(localizeAPIError(nearby, en), "The received book checksum did not match");
+  assert.equal(localizeAPIError(nearby, ru), nearby.error);
+  assert.equal(localizeAPIError(nearby, kk), "Алынған кітаптың бақылау сомасы сәйкес келмеді");
+  const share = { code: "share_unavailable", error: "Не удалось открыть меню Android. Скопируйте приглашение вручную" };
+  assert.equal(localizeAPIError(share, en), "Could not open the Android share menu. Copy the invitation manually");
+  assert.equal(localizeAPIError(share, kk), "Android бөлісу мәзірін ашу мүмкін болмады. Шақыруды қолмен көшіріңіз");
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });

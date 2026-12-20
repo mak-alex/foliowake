@@ -25,8 +25,9 @@ internal object BookSharing {
     private fun authority(context: Context) = context.packageName + ".book-share"
 
     fun share(args: JSONObject, reply: PluginReply) {
+        val language = args.optString("ui_language")
         val activity = PluginHost.activity
-            ?: return reply.failure(PluginFailure("Share", "Откройте Foliowake, чтобы поделиться книгой"))
+            ?: return reply.failure(PluginFailure("Share", language.shareText("Откройте Foliowake, чтобы поделиться книгой", "Open Foliowake to share a book", "Кітаппен бөлісу үшін Foliowake қолданбасын ашыңыз")))
         Thread {
             try {
                 val name = args.getString("name")
@@ -40,14 +41,14 @@ internal object BookSharing {
                     .apply { clipData = ClipData.newRawUri(name, uri) }
                 activity.runOnUiThread {
                     try {
-                        activity.startActivity(Intent.createChooser(send, "Поделиться книгой"))
+                        activity.startActivity(Intent.createChooser(send, language.shareText("Поделиться книгой", "Share book", "Кітаппен бөлісу")))
                         reply.success(null)
                     } catch (_: Exception) {
-                        reply.failure(PluginFailure("Share", "Не удалось открыть меню Android"))
+                        reply.failure(PluginFailure("Share", language.shareText("Не удалось открыть меню Android", "Could not open the Android share menu", "Android бөлісу мәзірін ашу мүмкін болмады")))
                     }
                 }
             } catch (_: Exception) {
-                reply.failure(PluginFailure("Share", "Не удалось подготовить файл книги"))
+                reply.failure(PluginFailure("Share", language.shareText("Не удалось подготовить файл книги", "Could not prepare the book file", "Кітап файлын дайындау мүмкін болмады")))
             }
         }.start()
     }

@@ -66,14 +66,14 @@ func InstallUpdate(ctx context.Context, path string) error {
 	return mygo.Native("libreshelfPlatform").Call(ctx, "install", map[string]string{"path": path}, nil)
 }
 
-func ShareURL(ctx context.Context, address string) error {
-	return mygo.Native("libreshelfPlatform").Call(ctx, "shareURL", map[string]string{"url": address}, nil)
+func ShareURL(ctx context.Context, address, language string) error {
+	return mygo.Native("libreshelfPlatform").Call(ctx, "shareURL", map[string]string{"url": address, "ui_language": language}, nil)
 }
 
-func ShareBookFile(ctx context.Context, path, name string) error {
-	return mygo.Native("libreshelfPlatform").Call(ctx, "shareBookFile", map[string]string{"path": path, "name": name}, nil)
+func ShareBookFile(ctx context.Context, path, name, language string) error {
+	return mygo.Native("libreshelfPlatform").Call(ctx, "shareBookFile", map[string]string{"path": path, "name": name, "ui_language": language}, nil)
 }
 
-func ShareDeviceInvitation(ctx context.Context, invitation, apk string) error {
-	return mygo.Native("libreshelfPlatform").Call(ctx, "shareDeviceInvitation", map[string]string{"url": invitation, "apk": apk}, nil)
+func ShareDeviceInvitation(ctx context.Context, invitation, apk, language string) error {
+	return mygo.Native("libreshelfPlatform").Call(ctx, "shareDeviceInvitation", map[string]string{"url": invitation, "apk": apk, "ui_language": language}, nil)
 }

@@ -2583,7 +2583,7 @@ test("browser-android-localized-errors Типизированная ошибка
   await page.route(`${android}/**`, async (route) => {
     const { pathname, search, searchParams } = new URL(route.request().url());
     if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1,
-      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "Соединение для передачи книги прервалось." } } });
+      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "соединение для передачи книги прервалось или не установлено" } } });
     if (pathname === "/android/update") return route.fulfill({ status: 204 });
     if (pathname === "/api/v1/annotations") {
       if (searchParams.get("notes_scope") === "device") return route.fulfill({ json: { items: [note] } });
@@ -2598,7 +2598,7 @@ test("browser-android-localized-errors Типизированная ошибка
   await page.getByRole("button", { name: "Қайталау", exact: true }).click();
   await page.getByText("Сервердегі жазба", { exact: true }).waitFor();
   await page.locator(".notification-button").click();
-  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді.", { exact: true }).waitFor();
+  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді немесе орнатылмады", { exact: true }).waitFor();
 });
 
 test("browser-android-local-notes Заметки устройства видны до ответа сервера и после тайм-аута", { timeout: 25000 }, async (t) => {
@@ -8154,6 +8154,13 @@ test("browser-android-share Локальная книга и публичный 
     }
     return route.fulfill({ response });
   });
+  const openBookActions = async () => {
+    await catalogSearch(page).fill(title);
+    // Both groups replace catalog cards when their search response arrives.
+    await page.locator('[data-search-group="device"][aria-busy="false"]').waitFor();
+    await page.locator('[data-search-group="server"][aria-busy="false"]').waitFor();
+    await page.locator(`[data-search-group] .book-card[data-book="${id}"]`).getByRole("button", { name: "Действия с книгой" }).tap();
+  };
   await page.goto(android);
   const actions = page.getByRole("button", { name: "Действия каталога", exact: true });
   await actions.tap();
@@ -8187,7 +8194,7 @@ test("browser-android-share Локальная книга и публичный 
   assert.equal(await apk.getByRole("img").getAttribute("src"), png);
   await apk.getByRole("button", { name: "Отправить ссылку" }).tap();
   await apk.waitFor({ state: "hidden" });
-  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await openBookActions();
   await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
   const book = page.getByRole("dialog", { name: "Поделиться книгой", exact: true });
   assert.equal(await book.getByRole("textbox").inputValue(), address + `/?book=${id}`);
@@ -8207,12 +8214,12 @@ test("browser-android-share Локальная книга и публичный 
   await app.getByRole("button", { name: "Отправить ссылку" }).tap();
   await app.waitFor({ state: "hidden" });
   await page.goto(android);
-  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await openBookActions();
   const file = page.waitForResponse((response) => response.url() === android + "/android/share" &&
     response.request().postDataJSON()?.kind === "book-file");
   await page.getByRole("menuitem", { name: "Поделиться книгой", exact: true }).tap();
   assert.equal((await file).status(), 204);
-  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await openBookActions();
   const archive = page.waitForResponse((response) => response.url() === android + "/android/share" &&
     response.request().postDataJSON()?.kind === "book-zip");
   await page.getByRole("menuitem", { name: "Поделиться в ZIP", exact: true }).tap();

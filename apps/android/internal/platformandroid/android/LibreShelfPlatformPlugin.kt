@@ -24,6 +24,12 @@ import java.net.Inet4Address
 
 private const val APK_TYPE = "application/vnd.android.package-archive"
 
+internal fun String.shareText(ru: String, en: String, kk: String): String = when (this) {
+    "en" -> en
+    "kk" -> kk
+    else -> ru
+}
+
 @Suppress("DEPRECATION")
 class LibreShelfPlatformPlugin : MyGoPlugin {
     private val signatureFlags: Int
@@ -76,7 +82,8 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                 reply.failure(PluginFailure("AccountChooser", "Почту можно ввести вручную"))
             }
             "shareURL", "shareDeviceInvitation" -> {
-                val activity = PluginHost.activity ?: return reply.failure(PluginFailure("Share", "Откройте LibreShelf, чтобы поделиться ссылкой"))
+                val language = args.optString("ui_language")
+                val activity = PluginHost.activity ?: return reply.failure(PluginFailure("Share", language.shareText("Откройте LibreShelf, чтобы поделиться ссылкой", "Open Foliowake to share a link", "Сілтемемен бөлісу үшін Foliowake қолданбасын ашыңыз")))
                 val address = args.optString("url")
                 val uri = Uri.parse(address)
                 val appSite = address == "https://mak-alex.github.io/foliowake/?lang=auto"
@@ -95,28 +102,28 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
                     val installer = apk.length <= 240 && (download.scheme == "http" || download.scheme == "https") &&
                         download.host != null && download.userInfo == null && download.encodedPath == "/downloads/libreshelf.apk" &&
                         download.encodedQuery == null && download.encodedFragment == null
-                    if (!invitation || apk.isNotEmpty() && !installer) return reply.failure(PluginFailure("Share", "Приглашение имеет неверный формат"))
-                    val install = if (apk.isEmpty()) "" else "Скачать LibreShelf для Android\n$apk\n\n"
+                    if (!invitation || apk.isNotEmpty() && !installer) return reply.failure(PluginFailure("Share", language.shareText("Приглашение имеет неверный формат", "The invitation has an invalid format", "Шақыру пішімі жарамсыз")))
+                    val install = if (apk.isEmpty()) "" else language.shareText("Скачать LibreShelf для Android", "Download Foliowake for Android", "Android жүйесіне Foliowake жүктеп алу") + "\n$apk\n\n"
                     if (webPage) {
                         val server = Uri.parse(payload.getQueryParameter("server").orEmpty())
                         if (server.scheme != "https" || server.host != uri.host || server.userInfo != null) {
-                            return reply.failure(PluginFailure("Share", "Адрес приглашения не совпадает с домашним сервером"))
+                            return reply.failure(PluginFailure("Share", language.shareText("Адрес приглашения не совпадает с домашним сервером", "The invitation does not match the home server", "Шақыру үй серверіне сәйкес келмейді")))
                         }
-                        "Приглашение LibreShelf для одного устройства. Откройте ссылку в той же сети Wi-Fi.\n$address"
+                        language.shareText("Приглашение LibreShelf для одного устройства. Откройте ссылку в той же сети Wi-Fi.", "Foliowake invitation for one device. Open the link on the same Wi-Fi network.", "Бір құрылғыға арналған Foliowake шақыруы. Сілтемені сол Wi-Fi желісінде ашыңыз.") + "\n$address"
                     } else {
-                        "${install}Приглашение LibreShelf для одного устройства. После установки откройте ссылку или вставьте её в поле «Адрес сервера или ссылка». Для подключения нужна та же сеть Wi-Fi.\n$address"
+                        install + language.shareText("Приглашение LibreShelf для одного устройства. После установки откройте ссылку или вставьте её в поле «Адрес сервера или ссылка». Для подключения нужна та же сеть Wi-Fi.", "Foliowake invitation for one device. After installation, open the link or paste it into the Server address or link field. Connect to the same Wi-Fi network.", "Бір құрылғыға арналған Foliowake шақыруы. Орнатқаннан кейін сілтемені ашыңыз немесе «Сервер мекенжайы немесе сілтеме» өрісіне қойыңыз. Сол Wi-Fi желісіне қосылыңыз.") + "\n$address"
                     }
                 } else {
-                    if (!publicLink) return reply.failure(PluginFailure("Share", "Ссылка LibreShelf имеет неверный формат"))
+                    if (!publicLink) return reply.failure(PluginFailure("Share", language.shareText("Ссылка LibreShelf имеет неверный формат", "The Foliowake link has an invalid format", "Foliowake сілтемесінің пішімі жарамсыз")))
                     address
                 }
                 activity.runOnUiThread {
                     try {
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                        activity.startActivity(Intent.createChooser(send, "Поделиться ссылкой"))
+                        activity.startActivity(Intent.createChooser(send, language.shareText("Поделиться ссылкой", "Share link", "Сілтемемен бөлісу")))
                         reply.success(null)
                     } catch (_: Exception) {
-                        reply.failure(PluginFailure("Share", "Не удалось открыть меню Android"))
+                        reply.failure(PluginFailure("Share", language.shareText("Не удалось открыть меню Android", "Could not open the Android share menu", "Android бөлісу мәзірін ашу мүмкін болмады")))
                     }
                 }
             }

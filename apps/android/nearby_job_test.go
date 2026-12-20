@@ -316,3 +316,30 @@ func TestNearbyCancelledCopyLeavesPublishedFileUntouched(t *testing.T) {
 		t.Fatalf("существующий манифест изменился: %q %v", content, err)
 	}
 }
+
+func TestNativeNearbyJobMessagesUseScreenLanguage(t *testing.T) {
+	for _, test := range []struct {
+		err    error
+		en, kk string
+	}{
+		{errNearbyInvite, "The transfer invitation is invalid or has expired", "Тасымалдау шақыруы жарамсыз немесе мерзімі аяқталған"},
+		{errNearbyBusy, "A book transfer is already in progress", "Құрылғыда кітап тасымалданып жатыр"},
+		{errNearbyTrust, "Could not verify the device key from the invitation", "Шақырудағы құрылғы кілтін тексеру мүмкін болмады"},
+		{errNearbyRole, "Choose a sender and a receiver for the transfer", "Тасымалдау үшін жіберуші мен алушыны таңдаңыз"},
+		{errNearbyProtocol, "Invalid transfer data received", "Тасымалдаудың жарамсыз деректері алынды"},
+		{errNearbyDeclined, "The recipient did not accept the book", "Алушы кітапты қабылдамады"},
+		{errNearbySave, "Could not save the book on the recipient's device", "Кітапты алушының құрылғысында сақтау мүмкін болмады"},
+		{errNearbyHash, "The received book checksum did not match", "Алынған кітаптың бақылау сомасы сәйкес келмеді"},
+		{errNearbyConnection, "The book transfer connection was interrupted or could not be established", "Кітапты тасымалдау байланысы үзілді немесе орнатылмады"},
+		{errNearbyNotLocal, "The book is not saved on this device or exceeds the size limit", "Кітап құрылғыда сақталмаған немесе өлшем шегінен асып кеткен"},
+		{context.DeadlineExceeded, "The transfer timed out. Start it again.", "Тасымалдаудың күту уақыты аяқталды. Оны қайта бастаңыз."},
+		{errors.New("unknown"), "Could not transfer the book. Check the local network and free space on the device.", "Кітапты тасымалдау мүмкін болмады. Жергілікті желі мен құрылғыдағы бос орынды тексеріңіз."},
+	} {
+		cause := errors.Join(test.err, errors.New("diagnostic"))
+		for language, want := range map[androidLanguage]string{"ru": nearbyJobError(cause), "en": test.en, "kk": test.kk} {
+			if got := language.nearbyJobMessage(cause); got != want {
+				t.Errorf("%s: %q: got %q, want %q", language, test.err, got, want)
+			}
+		}
+	}
+}

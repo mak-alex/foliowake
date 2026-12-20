@@ -170,9 +170,18 @@ func TestAndroidShareLocalBookFileWithoutServer(t *testing.T) {
 		Record: localRecord{ID: localID, Format: "cbr", DeviceBook: true},
 	}
 	session.local.books[localID] = item
+	settings := session.local.preferences.Snapshot()
+	settings.Appearance.Language = "kk"
+	if err := session.local.preferences.Replace(settings); err != nil {
+		t.Fatal(err)
+	}
+	wantLanguage := "kk"
 	handedOff := 0
-	shareFile := func(_ context.Context, path, name string) error {
+	shareFile := func(_ context.Context, path, name, language string) error {
 		handedOff++
+		if language != wantLanguage {
+			t.Fatalf("язык нативного меню: %q вместо %q", language, wantLanguage)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil || path != filename || string(data) != contents || name != "Тестовый комикс.CBR" {
 			t.Fatalf("В Android передан неверный оригинал: %q, %q, %v", path, name, err)
@@ -186,6 +195,11 @@ func TestAndroidShareLocalBookFileWithoutServer(t *testing.T) {
 	}
 	item.RemoteID = remoteID
 	session.local.books[localID] = item
+	settings.Appearance.Language = "en"
+	if err := session.local.preferences.Replace(settings); err != nil {
+		t.Fatal(err)
+	}
+	wantLanguage = "en"
 	rec = httptest.NewRecorder()
 	session.shareBookFile(t.Context(), rec, remoteID, false, shareFile)
 	if rec.Code != http.StatusNoContent || handedOff != 2 {
