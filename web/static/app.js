@@ -2203,7 +2203,7 @@ function columnsForm() {
     const width = esc(`${tr("Ширина", "Width", "Ені")} ${labels[key]}`);
     return `<div class="form-grid">${visible}<input aria-label="${label}" name="order-${key}" type="number" min="1" max="${keys.length}" value="${i + 1}"><input aria-label="${width}" name="width-${key}" type="number" min="52" max="1200" value="${current?.width || ""}" placeholder="${esc(tr("Авто", "Auto", "Автоматты"))}"></div>`;
   }).join("");
-  showModal(tr("Столбцы таблицы", "Table columns", "Кесте бағандары"), tr("Порядок слева направо и ширина в пикселях. Пустая ширина подбирается автоматически.", "Order from left to right and width in pixels. Leave a width blank to size it automatically."), rows,
+  showModal(tr("Столбцы таблицы", "Table columns", "Кесте бағандары"), tr("Порядок слева направо и ширина в пикселях. Пустая ширина подбирается автоматически.", "Order from left to right and width in pixels. Leave a width blank to size it automatically.", "Солдан оңға қарай реті және пиксельмен ені. Ені бос қалса, автоматты түрде таңдалады."), rows,
     async (data) => {
       const selected = ["title", ...data.getAll("visible")];
       selected.sort((a, b) => Number(data.get(`order-${a}`)) - Number(data.get(`order-${b}`)));
@@ -2213,11 +2213,11 @@ function columnsForm() {
       S.config.library.table_columns = saved.library.table_columns;
       S.settingsDraft = null;
       render();
-    }, tr("Сохранить столбцы", "Save columns"), { wide: true });
+    }, tr("Сохранить столбцы", "Save columns", "Бағандарды сақтау"), { wide: true });
 }
 function viewsForm() {
-  const views = Object.keys(S.config.library.views || {}).map((name) => `<div class="row between">${btn("apply-view", name, "list", "ghost", `data-name="${esc(name)}"`)}${ib("delete-view", tr("Удалить представление", "Delete view"), "trash", "", `data-name="${esc(name)}"`)}</div>`).join("");
-  showModal(tr("Представления", "Saved views", "Сақталған көріністер"), tr("В представление входят вид, плотность, столбцы и сортировка.", "A saved view includes layout, density, columns, and sorting."), `<div class="stack">${views}${field(tr("Название представления", "View name"), input("name", "", "text", "required maxlength=64"))}</div>`, async (data) => {
+  const views = Object.keys(S.config.library.views || {}).map((name) => `<div class="row between">${btn("apply-view", name, "list", "ghost", `data-name="${esc(name)}"`)}${ib("delete-view", tr("Удалить представление", "Delete view", "Көріністі жою"), "trash", "", `data-name="${esc(name)}"`)}</div>`).join("");
+  showModal(tr("Представления", "Saved views", "Сақталған көріністер"), tr("В представление входят вид, плотность, столбцы и сортировка.", "A saved view includes layout, density, columns, and sorting.", "Көрініске орналасуы, тығыздығы, бағандары және сұрыптауы кіреді."), `<div class="stack">${views}${field(tr("Название представления", "View name", "Көрініс атауы"), input("name", "", "text", "required maxlength=64"))}</div>`, async (data) => {
     const name = String(data.get("name")).trim();
     const fresh = await api("/settings");
     const view = { layout: S.config.library.view, density: S.config.appearance.density, sort: S.filter.sort || "added", columns: tableColumns() };
@@ -2225,8 +2225,8 @@ function viewsForm() {
     const saved = await api("/settings", { method: "PUT", body: fresh });
     S.config.library.views = saved.library.views;
     S.settingsDraft = null;
-    toast(tr("Представление сохранено", "View saved"));
-  }, tr("Сохранить представление", "Save view"));
+    toast(tr("Представление сохранено", "View saved", "Көрініс сақталды"));
+  }, tr("Сохранить представление", "Save view", "Көріністі сақтау"));
 }
 function localBookFile(book) {
   const loc = book.location;
@@ -2303,22 +2303,22 @@ function inspectorDeviceBook() {
 function audiobookOfflineAction(book) {
   if (!androidClient || !S.android?.audiobook_downloads || !["mp3", "m4b", "audiobook"].includes(book.format)) return "";
   if (inspectorDeviceBook() || S.filter.device)
-    return `<p class="muted">${esc(tr("Сохранено на устройстве", "Saved on this device"))}</p>`;
+    return `<p class="muted">${esc(tr("Сохранено на устройстве", "Saved on this device", "Құрылғыда сақталды"))}</p>`;
   if (!S.android.online || book.index_deleted ||
       ["missing", "error", "corrupt", "offline", "unavailable", "remote"].includes(book.availability)) return "";
-  return btn("save-audiobook-offline", tr("Сохранить офлайн", "Save offline"), "download", "outline",
+  return btn("save-audiobook-offline", tr("Сохранить офлайн", "Save offline", "Офлайнға сақтау"), "download", "outline",
     `data-id="${esc(book.id)}"`);
 }
 function showAudiobookDownload(book) {
   const path = "/android/audiobook-download/" + encodeURIComponent(book.id);
   const account = androidSearchAccount(), inspection = androidInspection;
-  const label = tr("Скачивание аудиокниги", "Audiobook download");
+  const label = tr("Скачивание аудиокниги", "Audiobook download", "Аудиокітапты жүктеп алу");
   let timer, busy = false;
   showModal(label, bookTitle(book), `<div class="stack" id="audiobook-download">
     <p role="status"></p>
     <progress aria-label="${esc(label)}" hidden></progress><small hidden></small>
     <div class="row wrap">
-      <button type="button" class="btn outline" data-download-cancel hidden>${esc(tr("Отменить скачивание", "Cancel download"))}</button>
+      <button type="button" class="btn outline" data-download-cancel hidden>${esc(tr("Отменить скачивание", "Cancel download", "Жүктеп алудан бас тарту"))}</button>
       <button type="button" class="btn outline" data-download-retry hidden>${esc(tr("Повторить", "Retry", "Қайталау"))}</button>
     </div>
   </div>`, null, undefined, { cancelText: tr("Закрыть", "Close", "Жабу"), onCancel: () => clearTimeout(timer) });
@@ -2331,21 +2331,21 @@ function showAudiobookDownload(book) {
     clearTimeout(timer);
     busy = true;
     cancel.disabled = retry.disabled = true;
-    if (method === "POST") status.textContent = tr("Подготавливаем скачивание…", "Preparing the download…");
+    if (method === "POST") status.textContent = tr("Подготавливаем скачивание…", "Preparing the download…", "Жүктеп алуға дайындалып жатыр…");
     try {
       const result = await withRequestTimeout(6000, (signal) => fetch(path, { method, signal, cache: "no-store" }));
       const download = await result.json().catch(() => null);
       if (!live()) return;
-      const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook");
+      const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook", "Аудиокітапты жүктеу мүмкін болмады");
       if (!result.ok || method === "POST" && !download) throw new Error(download?.error || errorMessage);
       const state = download?.state;
       const active = state === "downloading" || state === "cancelling";
       const message = ({
-        downloading: tr("Скачиваем на устройство…", "Saving to this device…"),
-        cancelling: tr("Отменяем скачивание…", "Cancelling the download…"),
-        ready: tr("Сохранено на устройстве", "Saved on this device"),
+        downloading: tr("Скачиваем на устройство…", "Saving to this device…", "Құрылғыға жүктеліп жатыр…"),
+        cancelling: tr("Отменяем скачивание…", "Cancelling the download…", "Жүктеп алу тоқтатылып жатыр…"),
+        ready: tr("Сохранено на устройстве", "Saved on this device", "Құрылғыда сақталды"),
         failed: download?.error || errorMessage,
-      })[state] || tr("Скачивание отменено", "Download cancelled");
+      })[state] || tr("Скачивание отменено", "Download cancelled", "Жүктеп алу тоқтатылды");
       if (status.textContent !== message) status.textContent = message;
       bar.hidden = size.hidden = !active || !(download?.total > 0);
       if (!bar.hidden) {
@@ -2371,7 +2371,7 @@ function showAudiobookDownload(book) {
     } catch (error) {
       if (!live()) return;
       status.textContent = error.name === "AbortError"
-        ? tr("Устройство не ответило. Попробуйте ещё раз.", "The device did not respond. Try again.")
+        ? tr("Устройство не ответило. Попробуйте ещё раз.", "The device did not respond. Try again.", "Құрылғы жауап бермеді. Қайталап көріңіз.")
         : error.message;
       cancel.hidden = bar.hidden = size.hidden = true;
       retry.hidden = false;
@@ -3836,18 +3836,18 @@ async function showAndroidShare(kind, id) {
   const link = new URL(share.url);
   if (!/^https?:$/.test(link.protocol) || link.username || link.password || link.hash ||
       !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(share.qr)) {
-    throw new Error(tr("Ссылка для отправки недоступна", "Share link unavailable"));
+    throw new Error(tr("Ссылка для отправки недоступна", "Share link unavailable", "Бөлісу сілтемесі қолжетімсіз"));
   }
   const appSite = kind === "app", apk = kind === "apk";
   const book = id && (S.books.find((item) => item.id === id) || (S.selected?.id === id && S.selected));
-  const caption = appSite ? tr("Сайт Foliowake", "Foliowake website")
-    : apk ? tr("Скачивание APK Foliowake", "Foliowake APK download") : tr("Ссылка на книгу", "Book link");
-  const description = appSite ? tr("Отсканируйте QR-код, чтобы открыть сайт и выбрать сборку для своего устройства.", "Scan the QR code to open the website and choose a download for your device.")
-    : apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.") + (link.protocol === "https:"
-    ? " " + tr("Браузер может запросить подтверждение сертификата домашнего сервера.", "The browser may ask you to trust the home server certificate.") : "")
-    : tr("Ссылка откроет книгу у читателя с доступом к этой библиотеке в локальной сети.", "Readers with access to this library can open the book on the local network.");
+  const caption = appSite ? tr("Сайт Foliowake", "Foliowake website", "Foliowake сайты")
+    : apk ? tr("Скачивание APK Foliowake", "Foliowake APK download", "Foliowake APK жүктеп алу") : tr("Ссылка на книгу", "Book link", "Кітап сілтемесі");
+  const description = appSite ? tr("Отсканируйте QR-код, чтобы открыть сайт и выбрать сборку для своего устройства.", "Scan the QR code to open the website and choose a download for your device.", "Сайтты ашып, құрылғыңызға арналған жинақты таңдау үшін QR кодын сканерлеңіз.")
+    : apk ? tr("Отсканируйте QR-код с другого телефона в той же локальной сети.", "Scan this QR code with another phone on the same local network.", "Сол жергілікті желідегі басқа телефонмен QR кодын сканерлеңіз.") + (link.protocol === "https:"
+    ? " " + tr("Браузер может запросить подтверждение сертификата домашнего сервера.", "The browser may ask you to trust the home server certificate.", "Браузер үй серверінің сертификатын растауды сұрауы мүмкін.") : "")
+    : tr("Ссылка откроет книгу у читателя с доступом к этой библиотеке в локальной сети.", "Readers with access to this library can open the book on the local network.", "Сілтеме жергілікті желідегі осы кітапханаға қол жеткізе алатын оқырманға кітапты ашады.");
   showModal(appSite ? tr("Поделиться приложением", "Share Foliowake", "Foliowake қолданбасын бөлісу")
-    : apk ? tr("Поделиться APK", "Share APK") : tr("Поделиться книгой", "Share book"),
+    : apk ? tr("Поделиться APK", "Share APK", "APK файлымен бөлісу") : tr("Поделиться книгой", "Share book", "Кітаппен бөлісу"),
     book ? bookTitle(book) : "",
     `<div class="stack"><p>${esc(description)}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(caption)}">
       ${field(caption, input("share-link", link.href, "text", 'id="android-share-url" readonly spellcheck="false"'))}
@@ -3859,7 +3859,7 @@ async function showAndroidShare(kind, id) {
         body: JSON.stringify(request),
       });
       if (!result.ok) throw new Error((await result.json()).error);
-    }), tr("Отправить ссылку", "Send link"), { cancelText: tr("Готово", "Done", "Дайын") });
+    }), tr("Отправить ссылку", "Send link", "Сілтемені жіберу"), { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function androidDeviceShare(invitation) {
   return withRequestTimeout(7500, async (signal) => {
@@ -3874,9 +3874,9 @@ async function androidDeviceShare(invitation) {
 }
 async function showDeviceInvite() {
   if (androidClient && !S.android?.device_invites) {
-    showModal(tr("Приглашение устройства", "Device invitation"), "", `<p>${esc(tr(
+    showModal(tr("Приглашение устройства", "Device invitation", "Құрылғыны шақыру"), "", `<p>${esc(tr(
       "Создайте приглашение на компьютере в разделе «Настройки → Сервер». Чтобы отправлять приглашения с телефона, подключите его через защищённый QR владельца в том же разделе.",
-      "Create an invitation on the computer under Settings → Server. To send invitations from this phone, connect it with the secure owner QR there."
+      "Create an invitation on the computer under Settings → Server. To send invitations from this phone, connect it with the secure owner QR there.", "Компьютерде «Баптаулар → Сервер» бөлімінде шақыру жасаңыз. Телефоннан шақыру жіберу үшін оны сол бөлімдегі иесінің қорғалған QR коды арқылы қосыңыз."
     ))}</p>`, null, undefined, { cancelText: tr("Готово", "Done", "Дайын") });
     return;
   }
@@ -3889,39 +3889,39 @@ async function showDeviceInvite() {
   if ((!browserInvitation && !legacyInvitation) || invitation.username || invitation.password ||
       !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(share.qr) ||
       apk && (!/^https?:$/.test(apk.protocol) || apk.username || apk.password || apk.hash || apk.search || apk.pathname !== "/downloads/libreshelf.apk")) {
-    throw new Error(tr("Приглашение недоступно", "Invitation unavailable"));
+    throw new Error(tr("Приглашение недоступно", "Invitation unavailable", "Шақыру қолжетімсіз"));
   }
-  const label = tr("Ссылка-приглашение", "Invitation link");
-  showModal(tr("Приглашение устройства", "Device invitation"),
-    tr("Действует 15 минут. На новом устройстве появится отдельный профиль для коллекций, заметок и прогресса.", "Valid for 15 minutes. The new device gets its own profile for collections, notes, and reading progress."),
+  const label = tr("Ссылка-приглашение", "Invitation link", "Шақыру сілтемесі");
+  showModal(tr("Приглашение устройства", "Device invitation", "Құрылғыны шақыру"),
+    tr("Действует 15 минут. На новом устройстве появится отдельный профиль для коллекций, заметок и прогресса.", "Valid for 15 minutes. The new device gets its own profile for collections, notes, and reading progress.", "15 минут жарамды. Жаңа құрылғыда жинақтар, жазбалар және оқу барысына арналған жеке профиль пайда болады."),
     `<div class="stack"><p>${esc(browserInvitation ? tr(
       "Отсканируйте QR обычной камерой в той же сети Wi-Fi. На странице приглашения нажмите «Открыть Foliowake». Если приложения ещё нет, скачайте APK с этой страницы, установите его и вернитесь к приглашению.",
-      "Scan the QR code with your camera on the same Wi-Fi network. On the invitation page, tap Open Foliowake. If you need the app, download and install the APK from that page, then return to the invitation."
+      "Scan the QR code with your camera on the same Wi-Fi network. On the invitation page, tap Open Foliowake. If you need the app, download and install the APK from that page, then return to the invitation.", "Сол Wi-Fi желісінде QR кодын кәдімгі камерамен сканерлеңіз. Шақыру бетінде «Foliowake ашу» түймесін басыңыз. Қолданба әлі орнатылмаған болса, осы беттен APK файлын жүктеп, орнатып, шақыруға қайта оралыңыз."
     ) : tr(
       "В той же сети Wi-Fi откройте приглашение из сообщения или отсканируйте QR в настройках сервера в Foliowake. Ссылку также можно вставить в поле адреса сервера.",
-      "On the same Wi-Fi network, open the invitation from your message or scan the QR code in Foliowake server settings. You can also paste the link in the server address field."
+      "On the same Wi-Fi network, open the invitation from your message or scan the QR code in Foliowake server settings. You can also paste the link in the server address field.", "Сол Wi-Fi желісінде хабарламадағы шақыруды ашыңыз немесе Foliowake сервер баптауларында QR кодын сканерлеңіз. Сілтемені сервер мекенжайы өрісіне де қоюға болады."
     ))}</p><img class="share-qr" src="${esc(share.qr)}" width="224" height="224" alt="${esc(label)}">
     ${field(label, input("device-invite-link", invitation.href, "text", 'id="device-invite-url" readonly spellcheck="false"'))}
     ${apk ? field(tr("Скачать APK", "Download APK", "APK жүктеп алу"), input("device-invite-apk", apk.href, "text", 'id="device-invite-apk" readonly spellcheck="false"')) : ""}
-    <div class="row wrap">${btn("mobile-server-copy", tr("Копировать приглашение", "Copy invitation"), "copy", "outline", 'data-target="device-invite-url"')}
-    ${apk ? btn("mobile-server-copy", tr("Копировать адрес APK", "Copy APK address"), "copy", "outline", 'data-target="device-invite-apk"') : ""}
-    ${androidClient ? btn("android-share-apk-only", tr("Поделиться только APK", "Share APK only"), "download", "ghost") : ""}</div></div>`,
+    <div class="row wrap">${btn("mobile-server-copy", tr("Копировать приглашение", "Copy invitation", "Шақыруды көшіру"), "copy", "outline", 'data-target="device-invite-url"')}
+    ${apk ? btn("mobile-server-copy", tr("Копировать адрес APK", "Copy APK address", "APK мекенжайын көшіру"), "copy", "outline", 'data-target="device-invite-apk"') : ""}
+    ${androidClient ? btn("android-share-apk-only", tr("Поделиться только APK", "Share APK only", "Тек APK файлымен бөлісу"), "download", "ghost") : ""}</div></div>`,
     androidClient ? () => androidDeviceShare(invitation.href) : null,
-    apk ? tr("Отправить APK и приглашение", "Send APK and invitation") : tr("Отправить приглашение", "Send invitation"), { cancelText: tr("Готово", "Done", "Дайын") });
+    apk ? tr("Отправить APK и приглашение", "Send APK and invitation", "APK пен шақыруды жіберу") : tr("Отправить приглашение", "Send invitation", "Шақыру жіберу"), { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function showDeviceList() {
   const devices = await profileRequest("devices");
   showModal(tr("Подключённые устройства", "Connected devices", "Қосылған құрылғылар"), "",
     devices.length ? `<div class="stack">${devices.map((device) => `<div class="row wrap"><strong>${esc(device.nickname)}</strong>
-      ${btn("device-revoke", tr("Отозвать доступ", "Revoke access"), "key", "small outline", `data-id="${esc(device.id)}" data-name="${esc(device.nickname)}"`)}</div>`).join("")}</div>`
-      : `<p class="muted">${esc(tr("Устройств, подключённых по приглашению, пока нет.", "No devices have joined with an invitation yet."))}</p>`, null,
+      ${btn("device-revoke", tr("Отозвать доступ", "Revoke access", "Қолжетімділікті қайтарып алу"), "key", "small outline", `data-id="${esc(device.id)}" data-name="${esc(device.nickname)}"`)}</div>`).join("")}</div>`
+      : `<p class="muted">${esc(tr("Устройств, подключённых по приглашению, пока нет.", "No devices have joined with an invitation yet.", "Шақыру бойынша қосылған құрылғылар әзірге жоқ."))}</p>`, null,
     undefined, { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function showOwnerQR() {
   const { qr } = await window.mygo.call("MobileServer.OwnerQR");
-  showModal(tr("Защищённый QR владельца", "Secure owner QR"),
-    tr("Код открывает полный доступ к библиотеке. Отсканируйте его со своего устройства.", "This code grants full library access. Scan it from your own device."),
-    `<img class="share-qr" src="${esc(qr)}" width="224" height="224" alt="${esc(tr("QR владельца", "Owner QR"))}">`, null,
+  showModal(tr("Защищённый QR владельца", "Secure owner QR", "Иесінің қорғалған QR коды"),
+    tr("Код открывает полный доступ к библиотеке. Отсканируйте его со своего устройства.", "This code grants full library access. Scan it from your own device.", "Код кітапханаға толық қол жеткізуге мүмкіндік береді. Оны өз құрылғыңызбен сканерлеңіз."),
+    `<img class="share-qr" src="${esc(qr)}" width="224" height="224" alt="${esc(tr("QR владельца", "Owner QR", "Иесінің QR коды"))}">`, null,
     undefined, { cancelText: tr("Готово", "Done", "Дайын") });
 }
 const profileSettingsAvailable = () => androidClient ? !!S.android?.online : location.protocol === "https:";
