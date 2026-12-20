@@ -11,10 +11,15 @@ const previews = {
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
 const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes-0.3.5.webp"];
+const studyPreviews = {
+  notebooks: "study-note-0.3.6.webp",
+  pdf: "pdf-region-0.3.6.webp",
+  review: "review-card-0.3.6.webp",
+};
 const wikiPages = {
-  en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android", notes: "EN-Collections" },
-  ru: { guide: "Home", installation: "Установка-и-первый-запуск", desktop: "Библиотека-и-поиск", web: "Домашний-сервер", android: "Чтение-на-Android", notes: "Коллекции-и-заметки" },
-  kk: { guide: "KK-Home", installation: "KK-Installation", desktop: "KK-Library", web: "KK-Home-Server", android: "KK-Android", notes: "KK-Collections" },
+  en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android", notes: "EN-Collections", study: "EN-Study-workflows" },
+  ru: { guide: "Home", installation: "Установка-и-первый-запуск", desktop: "Библиотека-и-поиск", web: "Домашний-сервер", android: "Чтение-на-Android", notes: "Коллекции-и-заметки", study: "Работа-и-учёба" },
+  kk: { guide: "KK-Home", installation: "KK-Installation", desktop: "KK-Library", web: "KK-Home-Server", android: "KK-Android", notes: "KK-Collections", study: "KK-Study-workflows" },
 };
 const roadmap = repository + "/issues/13";
 const arrows = {
@@ -30,7 +35,7 @@ const arrows = {
 const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${arrows[name]}</svg>`;
 const esc = (value) => value.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]);
 
-function render(t, locale, release) {
+function render(t, locale, release, showStudy) {
   const [language, folder, ogLanguage] = languages[locale];
   const upstream = folder ? "../" : "./";
   const asset = (name) => upstream + "assets/" + name;
@@ -55,6 +60,20 @@ function render(t, locale, release) {
   }).join("");
   const featureCards = ["reading", "offline", "server"].map((type) =>
     `<article class="feature-card"><span class="feature-icon">${icon(type)}</span><h3>${esc(t.features[type].title)}</h3><p>${esc(t.features[type].description)}</p></article>`).join("");
+  const studySection = showStudy ? `
+    <section class="section container" id="study">
+      <div class="section-heading">
+        <h2>${esc(t.study.title)}</h2>
+        <a class="text-link" href="${wiki + encodeURIComponent(wikiPages[locale].study)}">${esc(t.study.guide)}${icon("right")}</a>
+      </div>
+      <div class="demo-grid">${Object.entries(studyPreviews).map(([type, name]) => {
+        const item = t.study[type];
+        return `<article class="demo-card">
+          <div class="demo-card-copy"><h3>${esc(item.title)}</h3><p>${esc(item.description)}</p></div>
+          <div class="demo-visual"><img src="${asset(name)}" width="1240" height="940" alt="${esc(item.alt)}" loading="lazy" decoding="async"></div>
+        </article>`;
+      }).join("")}</div>
+    </section>` : "";
   const downloads = Object.entries(packages).map(([platform, targets]) => {
     const items = targets.flatMap(([arch, key, title]) => {
       const url = release.downloads.get(key);
@@ -145,7 +164,7 @@ function render(t, locale, release) {
           <figcaption>${esc(t.quote.caption)}</figcaption>
         </figure>
       </div>
-    </section>
+    </section>${studySection}
     <section class="section container" id="downloads">
       <div class="downloads">
         <div class="section-heading">
@@ -177,8 +196,11 @@ function render(t, locale, release) {
 }
 
 const release = await latestRelease();
+const [major, minor, patch] = release.version.slice(1).split(".").map(Number);
+const showStudy = major > 0 || minor > 3 || (minor === 3 && patch >= 6);
 await mkdir(new URL("assets/", output), { recursive: true });
 const files = [
+  ...(showStudy ? Object.values(studyPreviews).map((name) => ["docs/media/" + name, name]) : []),
   ...media.map((name) => ["docs/media/" + name, name]),
   ...["favicon.svg", "touch-icon.png"].map((name) => ["web/static/" + name, name]),
   ...["roboto-flex-latin.woff2", "roboto-flex-latin-ext.woff2", "roboto-flex-cyrillic.woff2", "roboto-flex-cyrillic-ext.woff2", "OFL.txt"]
@@ -190,6 +212,6 @@ await Promise.all(Object.entries(languages).map(async ([locale, [, folder]]) => 
   const strings = JSON.parse(await readFile(new URL("locales/" + locale + ".json", import.meta.url), "utf8"));
   const directory = new URL(folder, output);
   await mkdir(directory, { recursive: true });
-  await writeFile(new URL("index.html", directory), render(strings, locale, release));
+  await writeFile(new URL("index.html", directory), render(strings, locale, release, showStudy));
 }));
 console.log("dist/site · EN / RU / KK · " + (release.version || "GitHub Releases"));

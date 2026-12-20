@@ -78,6 +78,25 @@
     "caption": "Notes in Foliowake 0.3.5 with a book from the demo library.",
     "alt": "Notes shows a saved passage, a comment, and the Export Markdown action"
   },
+  "study": {
+    "title": "Study with your books",
+    "guide": "Open the step-by-step study guide",
+    "notebooks": {
+      "title": "Collect quotes in a study note",
+      "description": "Create a study note for a collection, add quotes from different books, and follow their links back to the original passages.",
+      "alt": "Study note editor with two quotes and links to their sources"
+    },
+    "pdf": {
+      "title": "Take notes on parts of a PDF",
+      "description": "Select a region on a PDF page and add a note. Open its source link to return to the marked area.",
+      "alt": "PDF page with a marked area and its note"
+    },
+    "review": {
+      "title": "Review from your notes",
+      "description": "Turn a note into a review card. Reveal the answer, record how well you remembered it, and reopen the source when you need context.",
+      "alt": "Review card with an answer and recall ratings"
+    }
+  },
   "downloads": {
     "title": "Download Foliowake",
     "description": "Choose your operating system and processor. GitHub Releases hosts the archives, APK, SPK, and checksums.",
