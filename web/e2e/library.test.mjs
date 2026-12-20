@@ -1567,6 +1567,81 @@ test("browser-source-jobs-locale Источники, индексация и и�
   await page.getByRole("button", { name: "Импортталған файлдарды көрсету", exact: true }).waitFor();
 });
 
+test("browser-source-form-kazakh Подключение и проверка источника на казахском", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t, { locale: "kk-KZ" });
+  const origin = new URL(page.url()).origin;
+  const directory = join(temp, "kazakh-source");
+  await mkdir(directory);
+  await writeFile(join(directory, "Кітап.txt"), "Кітап\n\nСынақ мәтіні.");
+  await page.goto(origin + "/#sources");
+  await page.locator(".page-head").getByRole("button", { name: "Дереккөз қосу", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Жинақты қосу" });
+  const kind = dialog.getByRole("combobox", { name: "Дереккөз түрі" });
+  await kind.selectOption("opds");
+  await dialog.getByLabel("Каталог мекенжайы", { exact: true }).waitFor();
+  await kind.selectOption("inpx");
+  await dialog.getByLabel("ZIP мұрағаттары бумасы").waitFor();
+  await kind.selectOption("files");
+  await dialog.getByRole("checkbox", { name: "INPX индекстерін автоматты түрде жаңарту" }).waitFor();
+  await dialog.getByText("Комикс сериялары атауларының нұсқалары", { exact: true }).waitFor();
+  await dialog.getByRole("textbox", { name: "Атауы", exact: true }).fill("Жаңа кітаптар");
+  await dialog.getByRole("textbox", { name: "Бума немесе INPX файлының жолы" }).fill(directory);
+  await dialog.getByRole("button", { name: "Дереккөзді тексеру" }).click();
+  await dialog.getByRole("status").getByText(/Дереккөз тексерілді/).waitFor();
+  await dialog.getByRole("button", { name: "Қосылу", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".source-card").getByRole("heading", { name: "Жаңа кітаптар" }).waitFor();
+});
+
+test("browser-backup-form-kazakh Режимы, проверка и восстановление профиля на казахском", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t, { locale: "kk-KZ" });
+  await page.goto(new URL("/#settings", page.url()).href);
+  await page.getByRole("button", { name: "Деректер мен кэш", exact: true }).click();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Сақтық көшірмені жүктеп алу", exact: true }).click();
+  const backup = join(temp, "backup.json");
+  await (await downloaded).saveAs(backup);
+  await page.getByRole("button", { name: "Профильді қалпына келтіру", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Профильді қалпына келтіру" });
+  const mode = dialog.getByRole("combobox", { name: "Қалпына келтіру режимі" });
+  assert.deepEqual(await mode.locator("option").allTextContents(), ["Жаңа профиль", "Жабық профильмен біріктіру", "Жабық профильді ауыстыру"]);
+  await dialog.getByLabel("Сақтық көшірме файлы").setInputFiles(backup);
+  await dialog.getByRole("status").getByText(/Оқу орындары 0 · Жазбалар мен бетбелгілер 0/).waitFor();
+  const target = join(temp, "restored-profile");
+  await mode.selectOption("merge");
+  await dialog.getByRole("textbox", { name: "Жабық профильдің абсолютті жолы" }).fill(target);
+  await dialog.getByRole("button", { name: "Профильді тексеру", exact: true }).click();
+  await dialog.getByText("Бұл жолда профиль жоқ.", { exact: true }).waitFor();
+  await mode.selectOption("new");
+  await dialog.getByRole("textbox", { name: "Жаңа профильдің абсолютті жолы" }).waitFor();
+  await dialog.getByRole("button", { name: "Қалпына келтіру", exact: true }).click();
+  await page.getByText("Профиль қалпына келтірілді. Қолданбаны жаңа деректер бумасымен ашыңыз.", { exact: true }).waitFor();
+  await runCLI(binary, ["verify", "--data", target], { timeout: 10000 });
+});
+
+test("browser-collection-form-kazakh Создание умной коллекции и предпросмотр на казахском", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ" });
+  await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
+  await page.locator(".book-card").first().waitFor();
+  await page.goto(new URL("/#collections", page.url()).href);
+  await page.getByRole("button", { name: "Жинақ жасау", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Жаңа жинақ" });
+  await dialog.getByRole("textbox", { name: "Атауы", exact: true }).fill("Сынақ жинағы");
+  await dialog.getByRole("textbox", { name: "Сипаттамасы", exact: true }).fill("Тек FB2 кітаптары");
+  await dialog.getByRole("radio", { name: "Ақылды жинақ", exact: true }).check();
+  await dialog.getByRole("combobox", { name: "Өріс", exact: true }).selectOption("format");
+  await dialog.getByRole("combobox", { name: "Мән", exact: true }).selectOption("fb2");
+  await dialog.getByRole("button", { name: "Нәтижелерді алдын ала қарау" }).click();
+  await dialog.getByText(/Табылған кітаптар: [1-9]/).waitFor();
+  await dialog.getByRole("button", { name: "Сақтау", exact: true }).click();
+  await page.locator(".collection-card").filter({ hasText: "Сынақ жинағы" }).getByText("Ақылды жинақ", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Сынақ жинағы", exact: true }).click();
+  await page.waitForFunction(() => {
+    const formats = [...document.querySelectorAll(".book-card .pill")];
+    return formats.length > 0 && formats.every((badge) => badge.textContent === "FB2");
+  });
+});
+
 test("browser-audiobook MP3 и M4B играют, глава и время доступны другому клиенту", { timeout: 40000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   const files = ["audiobook-sine.mp3", "audiobook-chapters.m4b"].map((name) =>

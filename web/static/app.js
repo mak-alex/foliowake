@@ -3889,7 +3889,7 @@ function settingsContent(draft) {
       ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline")}</section>`;
   }
   if (id === "storage") {
-    html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile"), "undo", "outline")}</div></div>`;
+    html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup", "Сақтық көшірме"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup", "Сақтық көшірмені жүктеп алу"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile", "Профильді қалпына келтіру"), "undo", "outline")}</div></div>`;
   }
   if (id === "appearance") {
     html = `<h3>${esc(tr("Тема оформления", "Appearance theme", "Безендіру тақырыбы"))}</h3><div class="theme-grid">${Object.entries(appearanceThemes)
@@ -3973,21 +3973,21 @@ function restoreBackupForm() {
   let verified;
   let checkedTarget = "";
   showModal(
-    tr("Восстановить профиль", "Restore profile"),
-    tr("Выберите копию и каталог профиля на этом компьютере.", "Choose a backup and a profile directory on this computer."),
-    `<div class="stack">${field(tr("Резервная копия", "Backup file"), '<input type="file" name="backup" accept=".json,application/json" required>')}
-    <div role="status" id="backup-summary"></div>${field(tr("Режим восстановления", "Restore mode"), `<select name="mode">${option("new", tr("Новый профиль", "New profile"), "new")}${option("merge", tr("Объединить с закрытым профилем", "Merge into a closed profile"))}${option("replace", tr("Заменить закрытый профиль", "Replace a closed profile"))}</select>`)}${field(tr("Абсолютный путь нового профиля", "Absolute path for the new profile"), input("target", "", "text", "required"))}<button class="btn outline" type="button" id="backup-check-target" hidden>${esc(tr("Проверить профиль", "Preview target profile"))}</button><p role="status" id="backup-conflicts"></p></div>`,
+    tr("Восстановить профиль", "Restore profile", "Профильді қалпына келтіру"),
+    tr("Выберите копию и каталог профиля на этом компьютере.", "Choose a backup and a profile directory on this computer.", "Осы компьютердегі сақтық көшірме мен профиль бумасын таңдаңыз."),
+    `<div class="stack">${field(tr("Резервная копия", "Backup file", "Сақтық көшірме файлы"), '<input type="file" name="backup" accept=".json,application/json" required>')}
+    <div role="status" id="backup-summary"></div>${field(tr("Режим восстановления", "Restore mode", "Қалпына келтіру режимі"), `<select name="mode">${option("new", tr("Новый профиль", "New profile", "Жаңа профиль"), "new")}${option("merge", tr("Объединить с закрытым профилем", "Merge into a closed profile", "Жабық профильмен біріктіру"))}${option("replace", tr("Заменить закрытый профиль", "Replace a closed profile", "Жабық профильді ауыстыру"))}</select>`)}${field(tr("Абсолютный путь нового профиля", "Absolute path for the new profile", "Жаңа профильдің абсолютті жолы"), input("target", "", "text", "required"))}<button class="btn outline" type="button" id="backup-check-target" hidden>${esc(tr("Проверить профиль", "Preview target profile", "Профильді тексеру"))}</button><p role="status" id="backup-conflicts"></p></div>`,
     async (data) => {
       if (!verified || picker.files[0] !== verified)
-        throw new Error(tr("Сначала дождитесь проверки состава копии.", "Wait for the backup preview first."));
+        throw new Error(tr("Сначала дождитесь проверки состава копии.", "Wait for the backup preview first.", "Алдымен сақтық көшірмені тексеру аяқталғанша күтіңіз."));
       if (data.get("mode") !== "new" && String(data.get("target")).trim() !== checkedTarget)
-        throw new Error(tr("Сначала проверьте выбранный профиль и конфликты.", "Preview conflicts in the selected profile first."));
+        throw new Error(tr("Сначала проверьте выбранный профиль и конфликты.", "Preview conflicts in the selected profile first.", "Алдымен таңдалған профиль мен ондағы қайшылықтарды тексеріңіз."));
       const result = await api("/backup/restore", { method: "POST", body: data });
       toast(result.previous_profile
-        ? `${tr("Профиль восстановлен. Предыдущий сохранён в", "Profile restored. The previous profile is saved in")} ${result.previous_profile}`
-        : tr("Профиль восстановлен. Откройте приложение с новым каталогом данных.", "Profile restored. Open the app with the new data directory."));
+        ? `${tr("Профиль восстановлен. Предыдущий сохранён в", "Profile restored. The previous profile is saved in", "Профиль қалпына келтірілді. Алдыңғы профиль мына жерде сақталды:")} ${result.previous_profile}`
+        : tr("Профиль восстановлен. Откройте приложение с новым каталогом данных.", "Profile restored. Open the app with the new data directory.", "Профиль қалпына келтірілді. Қолданбаны жаңа деректер бумасымен ашыңыз."));
     },
-    tr("Восстановить", "Restore"),
+    tr("Восстановить", "Restore", "Қалпына келтіру"),
     { onCancel: () => controllers.get("backup-preview")?.abort() },
   );
   const form = layer.querySelector("form");
@@ -4007,8 +4007,8 @@ function restoreBackupForm() {
     clearTarget();
     checkTarget.hidden = mode.value === "new";
     target.closest("label").querySelector("span").textContent = mode.value === "new"
-      ? tr("Абсолютный путь нового профиля", "Absolute path for the new profile")
-      : tr("Абсолютный путь закрытого профиля", "Absolute path for the closed profile");
+      ? tr("Абсолютный путь нового профиля", "Absolute path for the new profile", "Жаңа профильдің абсолютті жолы")
+      : tr("Абсолютный путь закрытого профиля", "Absolute path for the closed profile", "Жабық профильдің абсолютті жолы");
   });
   picker.addEventListener("change", async () => {
     verified = undefined;
@@ -4018,14 +4018,14 @@ function restoreBackupForm() {
       summary.textContent = "";
       return;
     }
-    summary.textContent = tr("Проверяем копию…", "Checking backup…");
+    summary.textContent = tr("Проверяем копию…", "Checking backup…", "Сақтық көшірме тексерілуде…");
     const body = new FormData();
     body.set("backup", file);
     try {
       const result = await api("/backup/inspect", { method: "POST", body, signal: abort("backup-preview") });
       if (picker.files[0] !== file) return;
       verified = file;
-      summary.textContent = `${tr("Позиций чтения", "Reading positions")} ${n(result.reading_states)} · ${tr("Заметок и закладок", "Notes and bookmarks")} ${n(result.annotations)} · ${tr("Коллекций", "Collections", "Жинақтар")} ${n(result.collections)} · ${tr("Обложек", "Covers")} ${n(result.covers)}`;
+      summary.textContent = `${tr("Позиций чтения", "Reading positions", "Оқу орындары")} ${n(result.reading_states)} · ${tr("Заметок и закладок", "Notes and bookmarks", "Жазбалар мен бетбелгілер")} ${n(result.annotations)} · ${tr("Коллекций", "Collections", "Жинақтар")} ${n(result.collections)} · ${tr("Обложек", "Covers", "Мұқабалар")} ${n(result.covers)}`;
     } catch (error) {
       if (error.name !== "AbortError") summary.textContent = error.message;
     }
@@ -4034,21 +4034,21 @@ function restoreBackupForm() {
     if (!verified || !target.reportValidity()) return;
     const path = target.value.trim();
     clearTarget();
-    conflicts.textContent = tr("Проверяем профиль…", "Inspecting profile…");
+    conflicts.textContent = tr("Проверяем профиль…", "Inspecting profile…", "Профиль тексерілуде…");
     const body = new FormData();
     body.set("backup", verified);
     body.set("target", path);
     try {
       const result = await api("/backup/inspect", { method: "POST", body, signal: abort("backup-target") });
       if (!result.target_exists) {
-        conflicts.textContent = tr("Профиль по этому пути отсутствует.", "There is no profile at this path.");
+        conflicts.textContent = tr("Профиль по этому пути отсутствует.", "There is no profile at this path.", "Бұл жолда профиль жоқ.");
         return;
       }
       checkedTarget = path;
       const c = result.conflicts;
-      const summary = `${tr("Конфликты", "Conflicts")} · ${tr("позиции", "positions")} ${n(c.reading_states)} · ${tr("заметки", "notes")} ${n(c.annotations)} · ${tr("полки", "shelves")} ${n(c.collections)} · ${tr("метаданные и обложки", "metadata and covers")} ${n(c.manual_metadata + c.covers)}${c.settings ? ` · ${tr("настройки различаются", "settings differ")}` : ""}`;
+      const summary = `${tr("Конфликты", "Conflicts", "Қайшылықтар")} · ${tr("позиции", "positions", "оқу орындары")} ${n(c.reading_states)} · ${tr("заметки", "notes", "жазбалар")} ${n(c.annotations)} · ${tr("полки", "shelves", "сөрелер")} ${n(c.collections)} · ${tr("метаданные и обложки", "metadata and covers", "метадеректер мен мұқабалар")} ${n(c.manual_metadata + c.covers)}${c.settings ? ` · ${tr("настройки различаются", "settings differ", "баптаулар әртүрлі")}` : ""}`;
       conflicts.textContent = mode.value === "replace"
-        ? `${summary}. ${tr("При замене прежний профиль сохранится для отката.", "Replacing keeps the previous profile for recovery.")}`
+        ? `${summary}. ${tr("При замене прежний профиль сохранится для отката.", "Replacing keeps the previous profile for recovery.", "Ауыстырған кезде алдыңғы профиль кейін қалпына келтіру үшін сақталады.")}`
         : summary;
     } catch (error) {
       if (error.name !== "AbortError") conflicts.textContent = error.message;
@@ -4116,11 +4116,11 @@ async function saveSettings() {
   toast(tr("Настройки сохранены", "Settings saved", "Баптаулар сақталды"));
   await refreshOverview();
 }
-const comicAliasesLabel = () => tr("Варианты названий серий комиксов", "Comic series aliases");
+const comicAliasesLabel = () => tr("Варианты названий серий комиксов", "Comic series aliases", "Комикс сериялары атауларының нұсқалары");
 const comicAliasLines = (rules = []) => rules.map((rule) => rule.variant + " => " + rule.series).join("\n");
 function comicAliasesField(source) {
   return field(comicAliasesLabel(), `<textarea name="comic_series_aliases" rows="3">${esc(comicAliasLines(source.comic_series_aliases || []))}</textarea>`,
-    tr("По одному соответствию на строке: вариант => название серии. Для подтверждения названия повторите его с обеих сторон. Обновление по именам заполнит пропуски у добавленных выпусков и уточнит названия, взятые из имён файлов.", "One pair per line: alias => series name. Repeat a name on both sides to confirm it. Applying filenames fills gaps in existing issues and updates series names inferred from filenames."));
+    tr("По одному соответствию на строке: вариант => название серии. Для подтверждения названия повторите его с обеих сторон. Обновление по именам заполнит пропуски у добавленных выпусков и уточнит названия, взятые из имён файлов.", "One pair per line: alias => series name. Repeat a name on both sides to confirm it. Applying filenames fills gaps in existing issues and updates series names inferred from filenames.", "Әр жолға бір сәйкестік жазыңыз: нұсқа => серия атауы. Атауды растау үшін оны екі жаққа да жазыңыз. Файл атаулары бойынша жаңарту қосылған шығарылымдардағы бос мәліметтерді толтырады және файл атауларынан алынған серия атауларын нақтылайды."));
 }
 function parseComicAliasLines(text) {
   return String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
@@ -4131,13 +4131,13 @@ function parseComicAliasLines(text) {
 function sourceComicAliasesForm(source) {
   if (!source?.comic_alias_access) return;
   const id = `data-id="${esc(source.id)}"`;
-  const scan = source.enabled ? btn("scan-source-comic-aliases", tr("Обновить по именам файлов", "Apply to filenames"), "refresh", "outline", id) : "";
+  const scan = source.enabled ? btn("scan-source-comic-aliases", tr("Обновить по именам файлов", "Apply to filenames", "Файл атаулары бойынша жаңарту"), "refresh", "outline", id) : "";
   showModal(comicAliasesLabel(), source.name, `<div class="stack">${comicAliasesField(source)}${scan}</div>`, async (data) => {
     await api(`/sources/${encodeURIComponent(source.id)}/comic-aliases`, {
       method: "PUT", body: { comic_series_aliases: parseComicAliasLines(data.get("comic_series_aliases")) },
     });
     await refreshOverview();
-    toast(tr("Варианты серий сохранены", "Series aliases saved"));
+    toast(tr("Варианты серий сохранены", "Series aliases saved", "Серия атауларының нұсқалары сақталды"));
   });
 }
 function sourceForm(source = {}) {
@@ -4159,28 +4159,28 @@ function sourceForm(source = {}) {
   });
   const moved = (payload) => payload.path !== (source.path || "") || payload.archive_root !== (source.archive_root || "");
   const maintainedIndexes = `<div class="full" data-source-files hidden>
-    <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date"))}</span></label>
-    <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile."))}</small>
+    <label class="check"><input type="checkbox" name="maintain_inpx" aria-describedby="maintain-inpx-hint" ${source.maintain_inpx ? "checked" : ""}><span>${esc(tr("Обновлять индексы INPX автоматически", "Keep INPX indexes up to date", "INPX индекстерін автоматты түрде жаңарту"))}</span></label>
+    <small id="maintain-inpx-hint" class="muted">${esc(tr("Для папки книг. Два файла, books.inpx и comics.inpx, сохраняются в профиле Foliowake.", "For a book folder. Foliowake saves books.inpx and comics.inpx in its profile.", "Кітаптар бумасы үшін. Foliowake books.inpx және comics.inpx файлдарын өз профилінде сақтайды."))}</small>
     ${comicAliasesField(source)}
   </div>`;
   showModal(
     source.id
-      ? tr("Изменить источник", "Edit source")
-      : tr("Подключить коллекцию", "Connect a collection"),
+      ? tr("Изменить источник", "Edit source", "Дереккөзді өзгерту")
+      : tr("Подключить коллекцию", "Connect a collection", "Жинақты қосу"),
     tr(
       "Файлы останутся на своих местах. Каталог станет доступен во время обработки.",
-      "Your files stay where they are. The catalog becomes available during indexing.",
+      "Your files stay where they are. The catalog becomes available during indexing.", "Файлдарыңыз өз орындарында қалады. Каталог индекстеу кезінде қолжетімді болады.",
     ),
-    `<div class="form-grid">${field(tr("Название", "Name"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library")) + '"'))}${field(tr("Тип источника", "Source type"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders"))}</span></label>${maintainedIndexes}<label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source"))}</button><div id="source-preview" role="status"></div></div>`,
+    `<div class="form-grid">${field(tr("Название", "Name", "Атауы"), input("name", source.name || "", "text", 'required placeholder="' + esc(tr("Моя библиотека", "My library", "Менің кітапханам")) + '"'))}${field(tr("Тип источника", "Source type", "Дереккөз түрі"), `<select name="kind" id="source-kind" ${source.id ? "disabled" : ""}>${source.id ? "" : option("auto", tr("Определить автоматически", "Detect automatically", "Автоматты түрде анықтау"), "auto")}${option("inpx", "ZIP + INPX", source.kind)}${option("files", tr("Папка с книгами", "Book folder", "Кітаптар бумасы"), source.kind)}${option("opds", tr("Каталог OPDS", "OPDS catalog", "OPDS каталогы"), source.kind)}</select>`)}<div class="full" data-source-local>${field(tr("Путь к папке или файлу INPX", "Folder or INPX file path", "Бума немесе INPX файлының жолы"), input("path", source.path || "", "text", 'placeholder="/Users/alex/Books"'), tr("Абсолютный путь на компьютере, где запущено приложение.", "Absolute path on the computer running Foliowake.", "Foliowake іске қосылған компьютердегі абсолютті жол."))}</div><div class="full" data-source-inpx>${field(tr("Папка с ZIP-архивами", "ZIP archive folder", "ZIP мұрағаттары бумасы"), input("archive_root", source.archive_root || "", "text", 'placeholder="/Users/alex/Books/archives"'), tr("Оставьте пустым, если архивы находятся рядом с INPX.", "Leave empty if archives are next to the INPX file.", "Мұрағаттар INPX файлының жанында болса, бос қалдырыңыз."))}</div><div class="full" data-source-opds>${field(tr("Адрес каталога", "Catalog URL", "Каталог мекенжайы"), input("url", source.url || "", "url", 'placeholder="https://example.org/opds"'))}</div><label class="check"><input type="checkbox" name="enabled" ${source.enabled !== false ? "checked" : ""}><span>${esc(tr("Источник включён", "Source enabled", "Дереккөз қосулы"))}</span></label><label class="check" data-source-local><input type="checkbox" name="recursive" ${source.recursive !== false ? "checked" : ""}><span>${esc(tr("Включая вложенные папки", "Include subfolders", "Ішкі бумаларды қоса"))}</span></label>${maintainedIndexes}<label class="check full"><input type="checkbox" name="include_deleted" ${source.include_deleted ? "checked" : ""}><span>${esc(tr("Включать записи с пометкой удаления INPX", "Include INPX entries marked as deleted", "INPX ішінде жойылған деп белгіленген жазбаларды қосу"))}</span></label><div class="full">${field(tr("Расширения файлов", "File extensions", "Файл кеңейтімдері"), input("extensions", (source.extensions || []).join(", "), "text", 'placeholder="fb2, epub, pdf, txt"'), tr("Пустое поле — все поддерживаемые форматы.", "Leave empty for all supported formats.", "Барлық қолдау көрсетілетін пішімдер үшін бос қалдырыңыз."))}</div><div data-source-opds>${field(tr("Предел страниц OPDS", "OPDS page limit", "OPDS беттерінің шегі"), input("max_pages", source.max_pages || 10, "number", 'min="1" max="1000"'))}</div></div><div class="stack"><button id="source-check" class="btn outline" type="button">${esc(tr("Проверить источник", "Preview source", "Дереккөзді тексеру"))}</button><div id="source-preview" role="status"></div></div>`,
     async (data) => {
       const payload = payloadFor(data);
       const needsReview = !source.id || moved(payload) || payload.url !== (source.url || "");
       if (needsReview && (!reviewed?.summary.can_save || reviewed.input !== JSON.stringify(payload)))
-        throw new Error(tr("Сначала проверьте выбранный источник.", "Preview the selected source first."));
+        throw new Error(tr("Сначала проверьте выбранный источник.", "Preview the selected source first.", "Алдымен таңдалған дереккөзді тексеріңіз."));
       const location = needsReview ? reviewed.summary.definition : payload;
       const definition = { ...payload, kind: location.kind, path: location.path, archive_root: location.archive_root, url: location.url };
       if (definition.maintain_inpx && needsReview && reviewed.summary.type !== "directory")
-        throw new Error(tr("Для автоматического обновления INPX укажите папку.", "Choose a folder to keep INPX indexes up to date."));
+        throw new Error(tr("Для автоматического обновления INPX укажите папку.", "Choose a folder to keep INPX indexes up to date.", "INPX индекстерін автоматты түрде жаңарту үшін буманы көрсетіңіз."));
       const path = source.id ? `/sources/${encodeURIComponent(source.id)}` : "/sources";
       let result;
       if (source.id && source.kind !== "opds" && moved(payload)) {
@@ -4199,7 +4199,7 @@ function sourceForm(source = {}) {
         result = await api(path, { method: source.id ? "PUT" : "POST", body: definition });
       }
       await refreshOverview();
-      toast(tr("Источник сохранён", "Source saved"));
+      toast(tr("Источник сохранён", "Source saved", "Дереккөз сақталды"));
       if (!source.id && definition.kind !== "opds") await startScan(result.id);
     },
     source.id ? tr("Сохранить", "Save", "Сақтау") : tr("Подключить", "Connect", "Қосылу"),
@@ -4218,16 +4218,16 @@ function sourceForm(source = {}) {
     const input = JSON.stringify(payload);
     const signal = abort("source-preview");
     reviewed = undefined;
-    output.textContent = tr("Проверяем источник…", "Checking source…");
+    output.textContent = tr("Проверяем источник…", "Checking source…", "Дереккөз тексерілуде…");
     try {
       const summary = await api("/sources/preview", { method: "POST", body: payload.kind === "opds" ? { ...payload, id: undefined } : payload, signal });
       if (input !== JSON.stringify(payloadFor(new FormData(form)))) return;
       reviewed = { input, summary };
-      const lines = [summary.can_save ? tr("Источник проверен", "Source checked") : tr("Требуется уточнение", "Source needs attention")];
+      const lines = [summary.can_save ? tr("Источник проверен", "Source checked", "Дереккөз тексерілді") : tr("Требуется уточнение", "Source needs attention", "Нақтылау қажет")];
       if (summary.definition.path) lines.push(summary.definition.path);
-      if (summary.checked) lines.push(`${tr("Совпало", "Matched")} ${n(summary.matched)} ${tr("из", "of")} ${n(summary.checked)}`);
-      if (summary.archives_present || summary.archives_missing) lines.push(`${tr("Архивов найдено", "Archives found")} ${n(summary.archives_present)} · ${tr("Отсутствует", "Missing")} ${n(summary.archives_missing)}`);
-      if (summary.limited) lines.push(tr("Проверена часть коллекции.", "Only part of the collection was checked."));
+      if (summary.checked) lines.push(`${tr("Совпало", "Matched", "Сәйкес келгені")} ${n(summary.matched)} ${tr("из", "of", "/")} ${n(summary.checked)}`);
+      if (summary.archives_present || summary.archives_missing) lines.push(`${tr("Архивов найдено", "Archives found", "Табылған мұрағаттар")} ${n(summary.archives_present)} · ${tr("Отсутствует", "Missing", "Жоқ")} ${n(summary.archives_missing)}`);
+      if (summary.limited) lines.push(tr("Проверена часть коллекции.", "Only part of the collection was checked.", "Жинақтың бір бөлігі тексерілді."));
       for (const warning of summary.warnings || []) lines.push(warning);
       output.textContent = lines.join(" · ");
       showComicSourceAmbiguities(output, summary, input === initialInput);
@@ -4257,23 +4257,23 @@ function showComicSourceAmbiguities(output, summary, canEdit) {
   if (!issues.length) return;
   const box = document.createElement("section");
   box.className = "stack";
-  const heading = tr("Неоднозначные имена комиксов", "Ambiguous comic filenames");
+  const heading = tr("Неоднозначные имена комиксов", "Ambiguous comic filenames", "Комикс файлдарының екіұшты атаулары");
   const coverage = summary.comic_ambiguity_count > issues.length
-    ? tr(`Показаны ${n(issues.length)} из ${n(summary.comic_ambiguity_count)} найденных в выборке.`, `Showing ${n(issues.length)} of ${n(summary.comic_ambiguity_count)} found in the sample.`)
+    ? tr(`Показаны ${n(issues.length)} из ${n(summary.comic_ambiguity_count)} найденных в выборке.`, `Showing ${n(issues.length)} of ${n(summary.comic_ambiguity_count)} found in the sample.`, `Іріктемеде табылған ${n(summary.comic_ambiguity_count)} жазбаның ${n(issues.length)}-і көрсетілген.`)
     : "";
   const hint = !canEdit && issues.some((item) => item.book_id)
-    ? tr("Сохраните настройки источника перед правкой выпуска.", "Save the source settings before editing an issue.")
-    : tr("После индексации сведения можно уточнить в карточке выпуска.", "After indexing, you can edit the issue details.");
+    ? tr("Сохраните настройки источника перед правкой выпуска.", "Save the source settings before editing an issue.", "Шығарылымды өңдемес бұрын дереккөз баптауларын сақтаңыз.")
+    : tr("После индексации сведения можно уточнить в карточке выпуска.", "After indexing, you can edit the issue details.", "Индекстеуден кейін мәліметтерді шығарылым карточкасында нақтылауға болады.");
   box.innerHTML = `<h3>${esc(heading)}</h3><small>${esc([hint, coverage].filter(Boolean).join(" "))}</small><ul class="stack">${issues.map((item) => {
     const location = [item.archive, item.file].filter(Boolean).join(" → ");
     const volumes = (item.volumes || []).join(" / ");
     const reason = {
-      volume_conflict: tr(`Разные номера тома (${volumes})`, `Conflicting volume numbers (${volumes})`),
-      issue_range: tr("Диапазон выпусков", "Issue range"),
-      multiple_issues: tr("Несколько номеров выпуска", "Multiple issue numbers"),
+      volume_conflict: tr(`Разные номера тома (${volumes})`, `Conflicting volume numbers (${volumes})`, `Том нөмірлері әртүрлі (${volumes})`),
+      issue_range: tr("Диапазон выпусков", "Issue range", "Шығарылымдар ауқымы"),
+      multiple_issues: tr("Несколько номеров выпуска", "Multiple issue numbers", "Бірнеше шығарылым нөмірі"),
     }[item.reason];
-    const edit = canEdit && item.book_id ? btn("edit-book-metadata", tr("Уточнить сведения", "Edit details"), "edit", "small outline", `data-id="${esc(item.book_id)}" data-source-preview`) : "";
-    return `<li><div>${esc(location)}</div><small>${esc(reason || "")}</small><div class="row wrap">${edit}<button type="button" class="btn ghost small" data-skip-comic>${esc(tr("Пропустить", "Skip"))}</button></div></li>`;
+    const edit = canEdit && item.book_id ? btn("edit-book-metadata", tr("Уточнить сведения", "Edit details", "Мәліметтерді нақтылау"), "edit", "small outline", `data-id="${esc(item.book_id)}" data-source-preview`) : "";
+    return `<li><div>${esc(location)}</div><small>${esc(reason || "")}</small><div class="row wrap">${edit}<button type="button" class="btn ghost small" data-skip-comic>${esc(tr("Пропустить", "Skip", "Өткізіп жіберу"))}</button></div></li>`;
   }).join("")}</ul>`;
   box.addEventListener("click", (event) => {
     if (!event.target.closest("[data-skip-comic]")) return;
@@ -4768,35 +4768,35 @@ async function collectionForm(c = {}) {
     status: ["unread", "reading", "planned", "finished"].map((status) => [status, stateLabel(status)]),
     source_id: S.sources.map((source) => [source.id, source.name]),
     collection_id: S.collections.map((shelf) => [shelf.id, shelf.name]),
-    availability: [["present", tr("Файл доступен", "Available")], ["missing", tr("Файл отсутствует", "Missing")], ["unknown", tr("Не проверено", "Unverified")], ["offline", tr("Источник отключён", "Source offline")]],
+    availability: [["present", tr("Файл доступен", "Available", "Файл қолжетімді")], ["missing", tr("Файл отсутствует", "Missing", "Файл жоқ")], ["unknown", tr("Не проверено", "Unverified", "Тексерілмеген")], ["offline", tr("Источник отключён", "Source offline", "Дереккөз ажыратылған")]],
   };
   const retainedLabels = {
-    q: tr("Поиск", "Search", "Іздеу"), language: tr("Язык", "Language", "Тіл"), genre: tr("Жанр", "Genre"),
-    format: tr("Формат", "Format", "Пішім"), status: tr("Статус", "Status"), source_id: tr("Источник", "Source", "Дереккөз"),
-    collection_id: tr("Полка", "Shelf", "Сөре"), availability: tr("Доступность", "Availability"),
-    author: tr("Автор", "Author"), series: tr("Серия", "Series"), series_author: tr("Автор серии", "Series author", "Серия авторы"),
+    q: tr("Поиск", "Search", "Іздеу"), language: tr("Язык", "Language", "Тіл"), genre: tr("Жанр", "Genre", "Жанр"),
+    format: tr("Формат", "Format", "Пішім"), status: tr("Статус", "Status", "Күйі"), source_id: tr("Источник", "Source", "Дереккөз"),
+    collection_id: tr("Полка", "Shelf", "Сөре"), availability: tr("Доступность", "Availability", "Қолжетімділігі"),
+    author: tr("Автор", "Author", "Автор"), series: tr("Серия", "Series", "Серия"), series_author: tr("Автор серии", "Series author", "Серия авторы"),
     series_language: tr("Язык серии", "Series language", "Серия тілі"), favorite: tr("Избранное", "Favorite", "Таңдаулылар"),
-    include_deleted: tr("Включая исключённые в INPX", "Include excluded books"), index_deleted: tr("Исключена в INPX", "Excluded in INPX"),
+    include_deleted: tr("Включая исключённые в INPX", "Include excluded books", "INPX тізімінен алынып тасталған кітаптарды қосу"), index_deleted: tr("Исключена в INPX", "Excluded in INPX", "INPX тізімінен алынып тасталған"),
   };
-  const labelValue = (key, value) => key === "genre" ? `«${genreLabel(value)}»` : `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes") : value === "false" ? tr("Нет", "No") : value || tr("Не указан", "Unspecified"))}»`;
-  const sorts = [["added", tr("Недавно добавленные", "Recently added", "Жақында қосылғандар")], ["title", tr("По названию", "Title", "Атауы бойынша")], ["author", tr("По автору", "Author", "Авторы бойынша")], ["progress", tr("По прогрессу", "Reading progress", "Оқу барысы бойынша")], ["series", tr("Порядок серии", "Series order", "Сериядағы рет")], ["recent", tr("По недавнему чтению", "Recently read")]];
+  const labelValue = (key, value) => key === "genre" ? `«${genreLabel(value)}»` : `«${choices[key]?.find(([id]) => id === value)?.[1] ?? (value === "true" ? tr("Да", "Yes", "Иә") : value === "false" ? tr("Нет", "No", "Жоқ") : value || tr("Не указан", "Unspecified", "Көрсетілмеген"))}»`;
+  const sorts = [["added", tr("Недавно добавленные", "Recently added", "Жақында қосылғандар")], ["title", tr("По названию", "Title", "Атауы бойынша")], ["author", tr("По автору", "Author", "Авторы бойынша")], ["progress", tr("По прогрессу", "Reading progress", "Оқу барысы бойынша")], ["series", tr("Порядок серии", "Series order", "Сериядағы рет")], ["recent", tr("По недавнему чтению", "Recently read", "Соңғы оқылғандар")]];
   let readRules;
   const buildQuery = (data) => queryString({ ...retained, sort: data.get("sort"), rules: data.has("use-rules") ? readRules() : undefined }, false);
-  showModal(c.id ? tr("Изменить коллекцию", "Edit collection") : tr("Новая коллекция", "New collection"), null,
+  showModal(c.id ? tr("Изменить коллекцию", "Edit collection", "Жинақты өзгерту") : tr("Новая коллекция", "New collection", "Жаңа жинақ"), null,
     `<div class="stack">
-      ${field(tr("Название", "Name"), input("name", c.name || "", "text", 'required maxlength="120"'))}
-      ${field(tr("Описание", "Description"), `<textarea name="description" rows="2">${esc(c.description || "")}</textarea>`)}
-      <fieldset class="collection-types"><legend>${esc(tr("Тип коллекции", "Collection type"))}</legend>
+      ${field(tr("Название", "Name", "Атауы"), input("name", c.name || "", "text", 'required maxlength="120"'))}
+      ${field(tr("Описание", "Description", "Сипаттамасы"), `<textarea name="description" rows="2">${esc(c.description || "")}</textarea>`)}
+      <fieldset class="collection-types"><legend>${esc(tr("Тип коллекции", "Collection type", "Жинақ түрі"))}</legend>
         <label class="check"><input type="radio" name="type" value="manual" ${c.query ? "" : "checked"}><span>${esc(tr("Обычная полка", "Regular shelf", "Кәдімгі сөре"))}</span></label>
-        <label class="check"><input type="radio" name="type" value="smart" ${c.query ? "checked" : ""}><span>${esc(tr("Умная коллекция", "Smart collection"))}</span></label>
+        <label class="check"><input type="radio" name="type" value="smart" ${c.query ? "checked" : ""}><span>${esc(tr("Умная коллекция", "Smart collection", "Ақылды жинақ"))}</span></label>
       </fieldset>
       <section id="collection-conditions" class="stack" ${c.query ? "" : "hidden"}>
-        <p class="muted">${esc(tr("Например, условие «Формат равен EPUB» автоматически добавляет книги этого формата.", "For example, the rule ‘Format equals EPUB’ automatically includes books in that format."))}</p>
+        <p class="muted">${esc(tr("Например, условие «Формат равен EPUB» автоматически добавляет книги этого формата.", "For example, the rule ‘Format equals EPUB’ automatically includes books in that format.", "Мысалы, «Пішімі EPUB-қа тең» шарты осы пішімдегі кітаптарды автоматты түрде қосады."))}</p>
         <div class="row wrap" id="collection-retained"></div>
-        <label class="check"><input type="checkbox" name="use-rules" id="collection-use-rules" ${rules || !c.query ? "checked" : ""}><span>${esc(tr("Подбирать по условиям", "Match by rules"))}</span></label>
+        <label class="check"><input type="checkbox" name="use-rules" id="collection-use-rules" ${rules || !c.query ? "checked" : ""}><span>${esc(tr("Подбирать по условиям", "Match by rules", "Шарттар бойынша таңдау"))}</span></label>
         <div id="collection-rules"></div>
         ${field(tr("Сортировка", "Sort", "Сұрыптау"), `<select name="sort">${sorts.map(([id, label]) => option(id, label, sort || "added")).join("")}</select>`)}
-        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(androidClient ? tr("Предпросмотр на устройстве", "Preview on device") : tr("Предпросмотр выдачи", "Preview results"))}</button><span id="collection-result" role="status"></span></div>
+        <div class="row wrap catalog-rule-preview"><button id="collection-preview" class="btn outline" type="button">${esc(androidClient ? tr("Предпросмотр на устройстве", "Preview on device", "Құрылғыда алдын ала қарау") : tr("Предпросмотр выдачи", "Preview results", "Нәтижелерді алдын ала қарау"))}</button><span id="collection-result" role="status"></span></div>
       </section>
     </div>`, async (data) => {
       const auth = collectionsAccount();
@@ -4811,9 +4811,9 @@ async function collectionForm(c = {}) {
         .sort((first, second) => first.name.localeCompare(second.name));
       updateCollectionsView();
       void refreshCollections();
-      const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device") : tr("Коллекция сохранена", "Collection saved");
+      const message = androidClient && saved.sync_pending ? tr("Сохранено на устройстве", "Saved on this device", "Құрылғыда сақталды") : tr("Коллекция сохранена", "Collection saved", "Жинақ сақталды");
       toast(message, "success", () => openSavedCollection(S.collections.find((collection) => collection.id === saved.id) || saved),
-        tr("Открыть коллекцию", "Open collection"));
+        tr("Открыть коллекцию", "Open collection", "Жинақты ашу"));
     }, undefined, { wide: true, className: "catalog-filter-modal", onCancel: () => controllers.get("collection-preview")?.abort() });
   const form = document.getElementById("modal-form");
   const editor = document.getElementById("collection-rules");
@@ -4824,7 +4824,7 @@ async function collectionForm(c = {}) {
   const draw = () => {
     conditions.hidden = form.elements.type.value !== "smart";
     editor.hidden = !enableRules.checked;
-    retainedFilters.innerHTML = Object.entries(retained).map(([key, values]) => `<button class="chip" data-shelf-filter="${esc(key)}" type="button">${esc(`${retainedLabels[key] || tr("Сохранённый фильтр", "Saved filter")} ${[values].flat().map((value) => labelValue(key, value)).join(", ")}`)}${icon("close")}</button>`).join("");
+    retainedFilters.innerHTML = Object.entries(retained).map(([key, values]) => `<button class="chip" data-shelf-filter="${esc(key)}" type="button">${esc(`${retainedLabels[key] || tr("Сохранённый фильтр", "Saved filter", "Сақталған сүзгі")} ${[values].flat().map((value) => labelValue(key, value)).join(", ")}`)}${icon("close")}</button>`).join("");
   };
   retainedFilters.addEventListener("click", (event) => {
     const button = event.target.closest("[data-shelf-filter]");
@@ -4853,23 +4853,23 @@ function openSavedCollection(collection) {
   return openCatalogScope({ language: [], include_deleted: false, availability: "", ...filters });
 }
 function collectionSyncMessage(collection) {
-  if (collection.sync_conflict) return tr("Не удалось синхронизировать коллекцию", "Could not sync the collection");
-  if (collection.sync_pending && S.android?.connected) return tr("Ожидает синхронизации", "Waiting to sync");
+  if (collection.sync_conflict) return tr("Не удалось синхронизировать коллекцию", "Could not sync the collection", "Жинақты синхрондау мүмкін болмады");
+  if (collection.sync_pending && S.android?.connected) return tr("Ожидает синхронизации", "Waiting to sync", "Синхрондауды күтуде");
   return "";
 }
 function collectionsListHTML() {
-  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections."), btn("new-collection", tr("Создать первую полку", "Create your first shelf", "Алғашқы сөрені жасау"), "plus", "primary"));
+  if (!S.collections.length) return noData("collections", tr("Место для ваших подборок", "Make room for your collections", "Жинақтарыңызға орын ашыңыз"), tr("Собирайте любимые книги на полках или сохраняйте поисковые условия в умные подборки.", "Gather favorites on shelves or save search filters as smart collections.", "Сүйікті кітаптарыңызды сөрелерге жинаңыз немесе іздеу сүзгілерін ақылды жинақ ретінде сақтаңыз."), btn("new-collection", tr("Создать первую полку", "Create your first shelf", "Алғашқы сөрені жасау"), "plus", "primary"));
   return `<div class="cards">${S.collections.map((c) => {
     const deleting = deletingCollections.has(collectionDeleteKey(c.id));
     const attrs = `data-id="${esc(c.id)}" ${deleting ? 'aria-disabled="true"' : ""}`;
-    const status = deleting ? tr("Удаляем…", "Deleting…") : c.query ? tr("Умная подборка", "Smart collection") : tr("Полка", "Shelf", "Сөре");
+    const status = deleting ? tr("Удаляем…", "Deleting…", "Жойылуда…") : c.query ? tr("Умная подборка", "Smart collection", "Ақылды жинақ") : tr("Полка", "Shelf", "Сөре");
     const sync = collectionSyncMessage(c);
-    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions", "Жинақ әрекеттері"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${esc(bookCountLabel(c.count))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin") : tr("Закрепить", "Pin"), "", "small ghost", attrs)}</div></article>`;
+    return `<article class="collection-card" data-collection-id="${esc(c.id)}">${ib("collection-menu", tr("Действия с коллекцией", "Collection actions", "Жинақ әрекеттері"), "more", "", attrs)}<div class="collection-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><button class="collection-open" data-action="open-collection" ${attrs}>${esc(c.name)}</button><p>${esc(c.description || tr("Ваша личная книжная полка", "Your personal bookshelf", "Жеке кітап сөреңіз"))}</p>${sync ? `<small class="muted">${esc(sync)}</small>` : ""}<div class="row between">${c.query ? "" : `<small>${esc(bookCountLabel(c.count))}</small>`}<span class="pill ${c.query ? "blue" : ""}" ${deleting ? 'role="status"' : ""}>${esc(status)}</span>${btn("toggle-home-shelf", (S.config.library.pinned_shelves || []).includes(c.id) ? tr("Открепить", "Unpin", "Бекітуден шығару") : tr("Закрепить", "Pin", "Бекіту"), "", "small ghost", attrs)}</div></article>`;
   }).join("")}</div>`;
 }
 
 function collectionsHTML() {
-  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening."), btn("new-collection", tr("Создать коллекцию", "New collection", "Жинақ жасау"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(tr("Книги, собранные вами", "Books brought together by you", "Өзіңіз жинаған кітаптар"), tr("Для работы, нового увлечения или тихого вечера.", "For work, a new interest, or a quiet evening.", "Жұмысқа, жаңа әуестікке немесе тыныш кешке арналған."), btn("new-collection", tr("Создать коллекцию", "New collection", "Жинақ жасау"), "plus", "primary"))}<div id="collections-list">${collectionsListHTML()}</div></div></section>`;
 }
 
 const studyNotesPath = (shelf, note = "") => "/collections/" + encodeURIComponent(shelf) +
