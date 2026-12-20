@@ -6595,8 +6595,8 @@ test("browser-mobile-text-swipe Свайп перелистывает корот
 });
 
 for (const [locale, labels] of [
-  ["ru-RU", {"inspector": "Сведения о книге", "save": "Сохранить офлайн", "download": "Скачивание аудиокниги", "close": "Закрыть", "cancel": "Отменить скачивание", "cancelled": "Скачивание отменено", "retry": "Повторить", "saved": "Сохранено на устройстве"}],
-  ["kk-KZ", {"inspector": "Кітап туралы мәліметтер", "save": "Офлайнға сақтау", "download": "Аудиокітапты жүктеп алу", "close": "Жабу", "cancel": "Жүктеп алудан бас тарту", "cancelled": "Жүктеп алу тоқтатылды", "retry": "Қайталау", "saved": "Құрылғыда сақталды"}]
+  ["ru-RU", {"inspector": "Сведения о книге", "save": "Сохранить офлайн", "download": "Скачивание аудиокниги", "close": "Закрыть", "cancel": "Отменить скачивание", "cancelled": "Скачивание отменено", "retry": "Повторить", "saved": "Сохранено на устройстве", "failure": "Не удалось сохранить аудиокнигу за отведённое время"}],
+  ["kk-KZ", {"inspector": "Кітап туралы мәліметтер", "save": "Офлайнға сақтау", "download": "Аудиокітапты жүктеп алу", "close": "Жабу", "cancel": "Жүктеп алудан бас тарту", "cancelled": "Жүктеп алу тоқтатылды", "retry": "Қайталау", "saved": "Құрылғыда сақталды", "failure": "Аудиокітапты сақтау уақыты аяқталды. Қайта көріңіз"}]
 ]) test(`browser-android-audiobook-download ${locale} Сохранение аудиокниги показывает ход, отмену и повтор`, { timeout: 25000 }, async (t) => {
   const { page } = await openLibrary(t, { locale, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
@@ -6621,7 +6621,7 @@ for (const [locale, labels] of [
     if (pathname === `/android/audiobook-download/${book.id}`) {
       switch (route.request().method()) {
         case "POST":
-          if (!download || download.state === "cancelled") {
+          if (!download || ["cancelled", "failed"].includes(download.state)) {
             starts++;
             download = { book_id: book.id, state: "downloading", bytes: 16 * megabyte, total: book.size };
           }
@@ -6658,10 +6658,14 @@ for (const [locale, labels] of [
   assert.equal(cancels, 1);
   await dialog.getByRole("button", { name: labels.retry, exact: true }).tap();
   await bar.waitFor();
+  Object.assign(download, { state: "failed", code: "audio_download_failed", error: "Не удалось сохранить аудиокнигу за отведённое время" });
+  await dialog.getByText(labels.failure, { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: labels.retry, exact: true }).tap();
+  await bar.waitFor();
   download.state = "ready";
   await dialog.getByText(labels.saved, { exact: true }).waitFor();
   await inspector.getByText(labels.saved, { exact: true }).waitFor();
-  assert.equal(starts, 2);
+  assert.equal(starts, 3);
 });
 
 test("browser-mobile-apk Офлайн-старт и импорт ведут к библиотеке, сервер открывается из настроек", { timeout: 30000 }, async (t) => {
@@ -10164,6 +10168,60 @@ test("browser-narration-offline Android сохраняет озвучку гла
   assert.equal(await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).count(), 0);
   assert.deepEqual(actions.map((action) => action.action), ["prepare", "cancel_prepare", "prepare", "start", "stop"]);
   assert.equal(offlineRequests, 0);
+});
+
+test("browser-narration-localized-recovery Android translates cached narration and model failures", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const title = "Дыбыстау сынағы";
+  const imported = await page.request.post(backend + "/api/v1/imports/books", {
+    headers: { "X-LibreShelf-Client": "web" },
+    multipart: { files: { name: "narration-recovery.fb2", mimeType: "application/xml", buffer: Buffer.from(fb2Book(title, [["Первый фрагмент для чтения."]])) } },
+  });
+  assert.ok(imported.ok());
+  await page.locator("#catalog-search").fill(title);
+  const card = page.locator(".book-card").filter({ hasText: title });
+  await card.waitFor();
+  const id = await card.getAttribute("data-book");
+  const fast = { id: "shtorm-fast-q8:default", model: "Shtorm Fast Q8", label: "Диктор", language: "ru", on_device: true };
+  let playback;
+  await page.route(`${android}/**`, async (route) => {
+    const request = route.request(), { pathname, search } = new URL(request.url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: false, connected: false, downloaded: 1 } });
+    if (pathname === "/android/narration-model") return route.fulfill({ json: { models: [
+      { voice: "shtorm-slow-q8:default", label: "Shtorm Slow Q8", state: "error", code: "model_install_failed", error: "Не удалось установить модель. Источник модели вернул HTTP 503", bytes: 0, total: 238892632 },
+      { voice: fast.id, label: fast.model, state: "ready", bytes: 238892632, total: 238892632 },
+    ] } });
+    if (pathname === "/android/narration") {
+      if (request.method() === "POST") {
+        const command = request.postDataJSON();
+        assert.equal(command.voice, fast.id);
+        assert.equal(command.voice_info.label, "Диктор");
+        playback = { active: false, wanted: false, code: "narration_failed", error: "не удалось загрузить словарь ударений офлайн-голоса" };
+      }
+      return route.fulfill({ json: { available: true, can_prepare: false, voices: [fast],
+        preparation: { chapter: 0, voice: fast.id, state: "error", code: "narration_failed", error: "время подготовки главы истекло" }, ...playback } });
+    }
+    const headers = request.headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(`${android}/?book=${id}`);
+  await readText(page);
+  const bell = page.getByRole("button", { name: "Фондық тапсырмалар", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Фондық тапсырмалар", exact: true });
+  await bell.tap();
+  await dialog.getByText("Тарауды дайындау уақыты аяқталды. Қайта көріңіз", { exact: true }).waitFor();
+  await dialog.getByText("Модельді орнату мүмкін болмады. Модель көзі HTTP 503 жауабын қайтарды", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Дайын", exact: true }).tap();
+  await page.getByLabel("Оқу құралдары", { exact: true }).tap();
+  await page.getByLabel("Дыбыстау параметрлері", { exact: true }).tap();
+  assert.deepEqual(await page.getByLabel("Модель және дауыс").locator("option").allTextContents(), ["Shtorm Fast Q8 · Баяндаушы · құрылғыда"]);
+  await page.getByLabel("Оқу құралдары", { exact: true }).tap();
+  await page.getByRole("button", { name: "Тыңдау", exact: true }).tap();
+  const status = page.locator("#narration-status").filter({ hasText: /^Офлайн дауыстың екпін сөздігін жүктеу мүмкін болмады$/ });
+  await status.waitFor({ state: "attached" });
+  assert.equal(await status.textContent(), "Офлайн дауыстың екпін сөздігін жүктеу мүмкін болмады");
 });
 
 test("browser-narration-local-model Голос можно загрузить и запустить без подключения к библиотеке", { timeout: 30000 }, async (t) => {

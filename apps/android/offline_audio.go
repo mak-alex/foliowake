@@ -24,6 +24,7 @@ type offlineAudioStatus struct {
 	Bytes  int64  `json:"bytes"`
 	Total  int64  `json:"total"`
 	Error  string `json:"error,omitempty"`
+	Code   string `json:"code,omitempty"`
 }
 
 type offlineAudioJob struct {
@@ -121,9 +122,9 @@ func (s *readerSession) runAudioDownload(ctx context.Context, job *offlineAudioJ
 	case errors.Is(cause, context.Canceled):
 		job.State = "cancelled"
 	case errors.Is(cause, context.DeadlineExceeded):
-		job.State, job.Error = "failed", "Не удалось сохранить аудиокнигу за отведённое время"
+		job.State, job.Error, job.Code = "failed", "Не удалось сохранить аудиокнигу за отведённое время", "audio_download_failed"
 	default:
-		job.State, job.Error = "failed", err.Error()
+		job.State, job.Error, job.Code = "failed", err.Error(), "audio_download_failed"
 	}
 }
 

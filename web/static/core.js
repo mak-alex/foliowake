@@ -72,6 +72,7 @@ const apiErrorLabels = {
   study_quote_unavailable: ["Quote unavailable", "Дәйексөз қолжетімсіз"],
   study_unavailable: ["Study notes unavailable", "Конспектілер қолжетімсіз"],
   audio_download_busy: ["An audiobook download is in progress", "Аудиокітап жүктеліп жатыр"],
+  audio_download_failed: ["Audiobook download failed", "Аудиокітапты жүктеу сәтсіз аяқталды"],
   invalid_audio: ["Invalid audio response", "Аудио жауабы жарамсыз"],
   narration_format: ["Narration unavailable for this format", "Бұл пішімде дыбыстау қолжетімсіз"],
   narration_unavailable: ["Narration unavailable", "Дыбыстау қолжетімсіз"],
@@ -81,6 +82,7 @@ const apiErrorLabels = {
   model_forbidden: ["Voice model access denied", "Дауыс моделіне қолжетімділік жоқ"],
   model_invalid: ["Invalid voice model", "Дауыс моделі жарамсыз"],
   model_unavailable: ["Voice model unavailable", "Дауыс моделі қолжетімсіз"],
+  model_install_failed: ["Could not install the model", "Модельді орнату мүмкін болмады"],
   ocr_book_changed: ["PDF version changed", "PDF нұсқасы өзгерді"],
   ocr_unavailable: ["OCR unavailable", "Мәтінді тану қолжетімсіз"],
   pdf_text: ["PDF text unavailable", "PDF мәтіні қолжетімсіз"],
@@ -169,6 +171,62 @@ const apiErrorDetails = {
   "для озвучки подключитесь к домашнему серверу": ["Connect to your home server for narration", "Дыбыстау үшін үй серверіне қосылыңыз"],
   "озвучка доступна для текстовых книг": ["Narration is available for text books", "Дыбыстау мәтіні бар кітаптарға қолжетімді"],
   "для фоновой озвучки нужна текстовая книга, сохранённая на устройстве": ["Background narration needs a text book saved on this device", "Фондық дыбыстау үшін құрылғыда сақталған мәтіні бар кітап қажет"],
+  "подготовка озвучки требует сохранённой текстовой книги и подключения к домашнему серверу": ["Saving narration requires a saved text book and a home server connection", "Дыбыстауды сақтау үшін мәтіні бар сақталған кітап пен үй серверіне қосылым қажет"],
+  "недопустимые глава или голос озвучки": ["Invalid narration chapter or voice", "Дыбыстау тарауы немесе дауысы жарамсыз"],
+  "сначала завершите или отмените текущую подготовку озвучки": ["Finish or cancel the current narration preparation first", "Алдымен ағымдағы дыбыстауды дайындауды аяқтаңыз немесе тоқтатыңыз"],
+  "время подготовки главы истекло": ["Chapter preparation timed out. Try again", "Тарауды дайындау уақыты аяқталды. Қайта көріңіз"],
+  "глава слишком длинная для подготовки целиком": ["The chapter is too long to prepare in full", "Тарау толығымен дайындауға тым ұзын"],
+  "в этой главе нет текста для озвучки": ["There is no text to narrate in this chapter", "Бұл тарауда дыбысталатын мәтін жоқ"],
+  "в кеше недостаточно места для всей главы": ["There is not enough cache space for the whole chapter", "Бүкіл тарауға кэште орын жеткіліксіз"],
+  "позиция озвучки недоступна в этой редакции книги": ["The narration position is unavailable in this edition", "Кітаптың бұл басылымында дыбыстау орны қолжетімсіз"],
+  "недопустимая скорость воспроизведения": ["Invalid playback speed", "Ойнату жылдамдығы жарамсыз"],
+  "неизвестная команда плеера": ["Unknown playback command", "Ойнатқыш пәрмені белгісіз"],
+  "не удалось выделить место для плеера": ["Could not reserve space for playback", "Ойнатуға орын бөлу мүмкін болмады"],
+  "место чтения изменилось; откройте книгу повторно": ["The reading position changed. Reopen the book", "Оқу орны өзгерді. Кітапты қайта ашыңыз"],
+  "не удалось сохранить позицию озвучивания": ["Could not save the narration position", "Дыбыстау орнын сақтау мүмкін болмады"],
+  "этот фрагмент озвучки не сохранён на устройстве; подготовьте главу при подключении к серверу": ["This narration clip is not saved on the device. Prepare the chapter while connected to the server", "Бұл дыбыстау үзіндісі құрылғыда сақталмаған. Серверге қосылғанда тарауды дайындаңыз"],
+  "сервер не вернул фрагмент opus для сохранения": ["The server did not return an Opus clip to save", "Сервер сақтауға арналған Opus үзіндісін қайтармады"],
+  "домашний сервер не смог продолжить озвучивание": ["The home server could not continue narration", "Үй сервері дыбыстауды жалғастыра алмады"],
+  "сервер вернул wav; для подготовки главы нужен кодировщик opus на сервере": ["The server returned WAV. Chapter preparation requires an Opus encoder on the server", "Сервер WAV қайтарды. Тарауды дайындау үшін серверде Opus кодтағышы қажет"],
+  "сервер озвучки вернул неизвестный формат аудио": ["The narration server returned an unknown audio format", "Дыбыстау сервері белгісіз аудио пішімін қайтарды"],
+  "не удалось полностью получить фрагмент озвучки": ["Could not receive the full narration clip", "Дыбыстау үзіндісін толық алу мүмкін болмады"],
+  "сервер вернул фрагмент ogg без звука opus": ["The server returned an Ogg clip without Opus audio", "Сервер Opus аудиосы жоқ Ogg үзіндісін қайтарды"],
+  "настройки произношения сервера отличаются от устройства": ["The server pronunciation settings differ from the device", "Сервердің айтылым баптаулары құрылғыдан өзгеше"],
+  "не удалось сохранить фрагмент озвучки на устройстве": ["Could not save the narration clip on the device", "Дыбыстау үзіндісін құрылғыда сақтау мүмкін болмады"],
+  "не удалось сохранить фрагмент для воспроизведения": ["Could not save the clip for playback", "Ойнатуға арналған үзіндіні сақтау мүмкін болмады"],
+  "модель озвучивания не установлена на сервере libreshelf": ["The narration model is not installed on the Foliowake server", "Дыбыстау моделі Foliowake серверінде орнатылмаған"],
+  "неизвестный голос озвучивания": ["Unknown narration voice", "Дыбыстау дауысы белгісіз"],
+  "озвучивание занято; повторите через несколько секунд": ["Narration is busy. Try again in a few seconds", "Дыбыстау бос емес. Бірнеше секундтан кейін қайта көріңіз"],
+  "локальная модель не смогла озвучить фрагмент": ["The local model could not narrate the clip", "Жергілікті модель үзіндіні дыбыстай алмады"],
+  "не удалось загрузить словарь ударений офлайн-голоса": ["Could not load the offline voice stress dictionary", "Офлайн дауыстың екпін сөздігін жүктеу мүмкін болмады"],
+  "не указаны модель и фрагмент озвучивания": ["The model or narration clip is missing", "Модель немесе дыбыстау үзіндісі көрсетілмеген"],
+  "некорректный фрагмент для локального озвучивания": ["Invalid clip for local narration", "Жергілікті дыбыстау үзіндісі жарамсыз"],
+  "некорректный объём звука phonon": ["Invalid Phonon audio size", "Phonon аудио көлемі жарамсыз"],
+  "не удалось сохранить аудиокнигу за отведённое время": ["Saving the audiobook timed out. Try again", "Аудиокітапты сақтау уақыты аяқталды. Қайта көріңіз"],
+  "аудиокнига ещё не сохранена на устройстве": ["The audiobook is not saved on this device yet", "Аудиокітап осы құрылғыда әлі сақталмаған"],
+  "некорректный идентификатор книги": ["Invalid book identifier", "Кітап идентификаторы жарамсыз"],
+  "сервер не предоставил файл книги": ["The server did not provide the book file", "Сервер кітап файлын бермеді"],
+  "офлайн можно сохранить только аудиокнигу": ["Only audiobooks can be saved with this action", "Бұл әрекетпен тек аудиокітапты сақтауға болады"],
+  "файл пока недоступен на устройстве": ["The file is not available on this device yet", "Файл құрылғыда әлі қолжетімсіз"],
+  "недостаточно места в локальной библиотеке": ["Not enough space in the local library", "Жергілікті кітапханада орын жеткіліксіз"],
+  "сервер не предоставил файл книги или превышен лимит размера": ["The server did not provide the book file, or its size exceeds the limit", "Сервер кітап файлын бермеді немесе файл өлшемі шектен асып кетті"],
+  "размер файла изменился на сервере": ["The file size changed on the server", "Серверде файл өлшемі өзгерді"],
+  "сервер не сообщил размер аудиокниги": ["The server did not report the audiobook size", "Сервер аудиокітап көлемін хабарламады"],
+  "размер файла не совпал с сообщённым сервером": ["The file size did not match the size reported by the server", "Файл өлшемі сервер хабарлаған көлемге сәйкес келмеді"],
+  "на устройстве уже загружается другая модель": ["Another model is already downloading on this device", "Бұл құрылғыда басқа модель жүктеліп жатыр"],
+  "хранилище моделей недоступно": ["Model storage is unavailable", "Модельдер қоймасы қолжетімсіз"],
+  "загрузка модели доступна из приложения": ["Download the model from the app", "Модельді қолданбадан жүктеп алыңыз"],
+  "выберите доступную модель shtorm": ["Choose an available Shtorm model", "Қолжетімді Shtorm моделін таңдаңыз"],
+  "некорректный адрес файла модели": ["Invalid model file address", "Модель файлының мекенжайы жарамсыз"],
+  "проверьте подключение к интернету и повторите загрузку": ["Check your internet connection and retry the download", "Интернет байланысын тексеріп, жүктеуді қайта көріңіз"],
+  "размер файла модели не совпал": ["The model file size did not match", "Модель файлының көлемі сәйкес келмеді"],
+  "проверьте свободное место на устройстве": ["Check the free space on the device", "Құрылғыдағы бос орынды тексеріңіз"],
+  "не удалось обновить временный файл модели": ["Could not update the temporary model file", "Модельдің уақытша файлын жаңарту мүмкін болмады"],
+  "не удалось создать файл модели": ["Could not create the model file", "Модель файлын жасау мүмкін болмады"],
+  "загрузка прервалась. проверьте интернет и свободное место на устройстве": ["The download was interrupted. Check the internet connection and device free space", "Жүктеу тоқтады. Интернет байланысын және құрылғыдағы бос орынды тексеріңіз"],
+  "контрольная сумма или размер файла модели не совпали": ["The model file checksum or size did not match", "Модель файлының бақылау сомасы немесе өлшемі сәйкес келмеді"],
+  "не удалось сохранить модель на устройстве": ["Could not save the model on the device", "Модельді құрылғыда сақтау мүмкін болмады"],
+  "не удалось сохранить проверенный файл модели": ["Could not save the verified model file", "Тексерілген модель файлын сақтау мүмкін болмады"],
   "после этой позиции нет текста для озвучки": ["There is no more text to narrate after this position", "Осы орыннан кейін дыбысталатын мәтін жоқ"],
   "распознавание pdf выполняется на подключённом сервере": ["PDF recognition runs on the connected server", "PDF мәтінін тану қосылған серверде орындалады"],
   "deadline: истекло время обработки pdf": ["PDF processing timed out. Try again", "PDF өңдеу уақыты аяқталды. Қайта көріңіз"],
@@ -229,15 +287,38 @@ const apiErrorDetails = {
   "не удалось передать книгу. проверьте локальную сеть и свободное место на устройстве.": ["Could not transfer the book. Check the local network and free space on the device.", "Кітапты тасымалдау мүмкін болмады. Жергілікті желі мен құрылғыдағы бос орынды тексеріңіз."],
 };
 
+const apiErrorWrappers = [
+  ["не удалось установить модель. ", "Could not install the model. ", "Модельді орнату мүмкін болмады. "],
+  ["не удалось проверить сохранённую аудиокнигу: ", "Could not verify the saved audiobook: ", "Сақталған аудиокітапты тексеру мүмкін болмады: "],
+  ["не удалось загрузить локальную модель phonon (", "Could not load the local Phonon model (", "Жергілікті Phonon моделін жүктеу мүмкін болмады ("],
+  ["голос «диктор» недоступен в комплекте модели (", "The Narrator voice is unavailable in the model package (", "Модель жинағында Баяндаушы дауысы қолжетімсіз ("],
+  ["ошибка локального синтеза phonon (", "Local Phonon synthesis failed (", "Жергілікті Phonon синтезі сәтсіз аяқталды ("],
+];
+
+function knownAPIErrorDetail(detail, tr) {
+  const normalized = detail.toLowerCase();
+  const catalogStatus = /^каталог вернул HTTP ([1-5]\d{2})$/.exec(detail);
+  if (catalogStatus) return tr(detail, `The catalog returned HTTP ${catalogStatus[1]}`, `Каталог HTTP ${catalogStatus[1]} жауабын қайтарды`);
+  const modelStatus = /^источник модели вернул http ([1-5]\d{2})$/.exec(normalized);
+  if (modelStatus) return tr(detail, `The model source returned HTTP ${modelStatus[1]}`, `Модель көзі HTTP ${modelStatus[1]} жауабын қайтарды`);
+  const exact = Object.prototype.hasOwnProperty.call(apiErrorDetails, normalized) && apiErrorDetails[normalized];
+  return exact ? tr(detail, ...exact) : "";
+}
+
 export function localizeAPIError(value, tr) {
   const detail = String(value?.error || "");
   if (typeof value?.error_en === "string" && value.error_en && typeof value?.error_kk === "string" && value.error_kk)
     return tr(detail, value.error_en, value.error_kk);
+  const known = knownAPIErrorDetail(detail, tr);
+  if (known) return known;
+  const wrapper = apiErrorWrappers.find(([prefix]) => detail.toLowerCase().startsWith(prefix));
+  if (wrapper) {
+    const [prefix, en, kk] = wrapper;
+    const cause = detail.slice(prefix.length);
+    const translated = knownAPIErrorDetail(cause, tr) || cause;
+    return tr(detail, en + translated, kk + translated);
+  }
   const normalized = detail.toLowerCase();
-  const catalogStatus = /^каталог вернул HTTP ([1-5]\d{2})$/.exec(detail);
-  if (catalogStatus) return tr(detail, `The catalog returned HTTP ${catalogStatus[1]}`, `Каталог HTTP ${catalogStatus[1]} жауабын қайтарды`);
-  const exact = Object.prototype.hasOwnProperty.call(apiErrorDetails, normalized) && apiErrorDetails[normalized];
-  if (exact) return tr(detail, ...exact);
   if (value?.code === "mobile_server") {
     const separator = detail.indexOf(": ");
     if (separator >= 0) {

@@ -94,7 +94,7 @@ func TestLocalShtormDownloadPublishesVerifiedFilesAndReusesThem(t *testing.T) {
 		t.Fatalf("Непроверенный файл появился до завершения загрузки: %+v", status)
 	}
 	unblock()
-	if status := waitState("error"); status.Bytes != shared.size || model.installed() || status.Error == "" {
+	if status := waitState("error"); status.Bytes != shared.size || model.installed() || status.Code != "model_install_failed" || status.Error != "Не удалось установить модель. Контрольная сумма или размер файла модели не совпали" {
 		t.Fatalf("Принят файл с неправильной контрольной суммой: %+v", status)
 	}
 	if _, err := os.Stat(model.path + ".pending"); !os.IsNotExist(err) {

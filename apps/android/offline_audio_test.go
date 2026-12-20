@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -180,4 +181,15 @@ func TestOfflineAudiobookDownloadAndRestore(t *testing.T) {
 	pair.device = true
 	s = start(pair)
 	request(http.MethodPost, "/books/"+albumID+"/open?device=true", "", "", 404)
+}
+
+func TestOfflineAudioRecoveryPreservesRawError(t *testing.T) {
+	s := &readerSession{local: &localLibrary{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job := &offlineAudioJob{offlineAudioStatus: offlineAudioStatus{BookID: "invalid", State: "downloading"}, cancel: cancel, done: make(chan struct{})}
+	s.runAudioDownload(ctx, job)
+	if got := job.offlineAudioStatus; got.State != "failed" || got.Code != "audio_download_failed" || got.Error != "некорректный идентификатор книги" {
+		t.Fatalf("скачивание: %+v", got)
+	}
 }

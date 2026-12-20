@@ -2355,14 +2355,15 @@ function showAudiobookDownload(book) {
       const download = await result.json().catch(() => null);
       if (!live()) return;
       const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook", "Аудиокітапты жүктеу мүмкін болмады");
-      if (!result.ok || method === "POST" && !download) throw new Error(download?.error || errorMessage);
+      if (!result.ok) throw apiResponseError(result, download?.error ? download : { error: errorMessage }, tr);
+      if (method === "POST" && !download) throw new Error(errorMessage);
       const state = download?.state;
       const active = state === "downloading" || state === "cancelling";
       const message = ({
         downloading: tr("Скачиваем на устройство…", "Saving to this device…", "Құрылғыға жүктеліп жатыр…"),
         cancelling: tr("Отменяем скачивание…", "Cancelling the download…", "Жүктеп алу тоқтатылып жатыр…"),
         ready: tr("Сохранено на устройстве", "Saved on this device", "Құрылғыда сақталды"),
-        failed: download?.error || errorMessage,
+        failed: download?.error ? localizeAPIError(download, tr) : errorMessage,
       })[state] || tr("Скачивание отменено", "Download cancelled", "Жүктеп алу тоқтатылды");
       if (status.textContent !== message) status.textContent = message;
       bar.hidden = size.hidden = !active || !(download?.total > 0);
@@ -6837,7 +6838,7 @@ function narrationStatus(r) {
   if (player?.finished) return { text: r.spokenPhrase ? tr("Конец книги", "End of the book", "Кітаптың соңы") : tr("Дальше нет текста для озвучки", "No more text to narrate", "Дыбысталатын мәтін қалмады") };
   if (player) return { text: player.wanted ? (player.onDevice ? tr("Озвучка на устройстве", "Narrating on this device", "Құрылғыда дыбыстау") : tr("Идёт озвучка", "Narration is playing", "Мәтін дыбысталып жатыр")) : tr("Озвучка на паузе", "Narration is paused", "Дыбыстау кідіртілді") };
   if (r?.narrationPreparationError || preparation?.state === "error")
-    return { text: r.narrationPreparationError || preparation.error || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.", "Тараудың дыбысталуын сақтау мүмкін болмады.") };
+    return { text: r.narrationPreparationError || localizeAPIError(preparation, tr) || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.", "Тараудың дыбысталуын сақтау мүмкін болмады.") };
   if (androidClient && !narrationOnline()) {
     const cache = chapterNarrationCache(r);
     if (r.narrationCacheRequest) return { busy: true, text: tr("Проверяем сохранённую озвучку…", "Checking saved narration…", "Сақталған дыбыстау тексеріліп жатыр…") };
@@ -7018,7 +7019,11 @@ function selectedNarrationVoice(r) {
 
 function narrationVoiceOptions(r, voices) {
   const selected = selectedNarrationVoice(r)?.id;
-  return voices.map((voice) => option(voice.id, [voice.model, voice.label || voice.id, voice.on_device ? tr("на устройстве", "on device", "құрылғыда") : ""].filter(Boolean).join(" · "), selected)).join("");
+  return voices.map((voice) => {
+    const label = voice.on_device && /^shtorm-(?:slow|fast)-q8:default$/.test(voice.id) && voice.label === "Диктор"
+      ? tr("Диктор", "Narrator", "Баяндаушы") : voice.label || voice.id;
+    return option(voice.id, [voice.model, label, voice.on_device ? tr("на устройстве", "on device", "құрылғыда") : ""].filter(Boolean).join(" · "), selected);
+  }).join("");
 }
 function narrationEntry(r) {
   if (!r.narration && !supportsNarration(r)) return { play: "", options: "" };

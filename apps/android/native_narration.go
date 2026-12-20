@@ -40,6 +40,7 @@ type nativeNarrationState struct {
 	OnDevice     bool                    `json:"on_device,omitempty"`
 	Finished     bool                    `json:"finished"`
 	Error        string                  `json:"error,omitempty"`
+	Code         string                  `json:"code,omitempty"`
 	Position     *book.Position          `json:"position,omitempty"`
 	Phrase       string                  `json:"phrase,omitempty"`
 	ChapterTitle string                  `json:"chapter_title,omitempty"`
@@ -258,7 +259,11 @@ func (p *nativePlayback) snapshot() nativeNarrationState {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.state
+	state := p.state
+	if state.Error != "" {
+		state.Code = "narration_failed"
+	}
+	return state
 }
 
 func (p *nativePlayback) call(action string, args map[string]any) error {

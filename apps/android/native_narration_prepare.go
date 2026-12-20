@@ -20,6 +20,7 @@ type nativePreparationState struct {
 	Completed int    `json:"completed"`
 	Total     int    `json:"total"`
 	Error     string `json:"error,omitempty"`
+	Code      string `json:"code,omitempty"`
 }
 
 type nativePreparation struct {
@@ -103,7 +104,11 @@ func (s *readerSession) prepareNativeChapter(req nativeNarrationRequest) error {
 func (p *nativePreparation) snapshot() nativePreparationState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.state
+	state := p.state
+	if state.Error != "" {
+		state.Code = "narration_failed"
+	}
+	return state
 }
 
 func (p *nativePreparation) run(ctx context.Context, s *readerSession, doc *book.Document, chapter int, voice nativeNarrationVoice) {
