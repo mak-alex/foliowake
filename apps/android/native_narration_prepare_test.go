@@ -155,3 +155,11 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 		t.Fatalf("нельзя распознать отсутствие голоса сервера: %v", err)
 	}
 }
+
+func TestNativePreparationRecoveryPreservesRawError(t *testing.T) {
+	const raw = "время подготовки главы истекло"
+	job := &nativePreparation{state: nativePreparationState{State: "error", Error: raw}}
+	if got := job.snapshot(); got.Code != "narration_failed" || got.Error != raw || got.State != "error" {
+		t.Fatalf("подготовка: %+v", got)
+	}
+}

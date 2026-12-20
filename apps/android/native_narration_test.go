@@ -280,7 +280,7 @@ func TestNativeNarrationDrainsCachedClipBeforeReportingMissingAudio(t *testing.T
 		t.Fatal("подтверждение Media3 не завершило сеанс")
 	}
 	state := p.snapshot()
-	if state.Active || state.Finished || state.Error != errOfflineNarrationMissing.Error() ||
+	if state.Active || state.Finished || state.Code != "narration_failed" || state.Error != errOfflineNarrationMissing.Error() ||
 		state.Position == nil || *state.Position != first.position {
 		t.Fatalf("конец кеша выдан за конец книги или потерян якорь: %+v", state)
 	}

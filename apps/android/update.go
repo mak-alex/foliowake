@@ -56,6 +56,7 @@ type androidUpdateProgress struct {
 	Total    int64  `json:"total"`
 	Attempt  int64  `json:"attempt"`
 	Error    string `json:"error"`
+	Code     string `json:"code,omitempty"`
 }
 
 func (s *readerSession) currentUpdateProgress() androidUpdateProgress {
@@ -200,7 +201,7 @@ func (s *readerSession) runUpdate(file, version string, progress androidUpdatePr
 		}
 	}
 	if err != nil {
-		progress.Stage, progress.Error = "error", err.Error()
+		progress.Stage, progress.Error, progress.Code = "error", err.Error(), "update_unavailable"
 	} else {
 		progress.Stage = "handed_off"
 	}

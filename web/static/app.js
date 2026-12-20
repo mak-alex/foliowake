@@ -1342,7 +1342,7 @@ function paintAndroidInstall(state) {
   const status = state.attempt === null ? (state.progressUnavailable
     ? tr("Не удалось проверить состояние установки. Повторяем…", "Could not check installation status. Retrying…", "Орнату күйін тексеру мүмкін болмады. Қайталап жатырмыз…")
     : tr("Проверяем состояние установки…", "Checking installation status…", "Орнату күйі тексеріліп жатыр…"))
-    : error ? state.report.error || tr("Не удалось установить обновление.", "Could not install the update.", "Жаңартуды орнату мүмкін болмады.")
+    : error ? state.report.error && localizeAPIError(state.report, tr) || tr("Не удалось установить обновление.", "Could not install the update.", "Жаңартуды орнату мүмкін болмады.")
       : complete ? tr("APK передан Android. Подтвердите установку в системном окне.", "The APK was handed to Android. Confirm installation in the system prompt.", "APK Android жүйесіне берілді. Жүйелік терезеде орнатуды растаңыз.")
         : state.active ? tr(...androidInstallStages[stage]) : "";
   const section = dialog.querySelector(".android-update-progress");
@@ -2355,14 +2355,15 @@ function showAudiobookDownload(book) {
       const download = await result.json().catch(() => null);
       if (!live()) return;
       const errorMessage = tr("Не удалось загрузить аудиокнигу", "Could not download the audiobook", "Аудиокітапты жүктеу мүмкін болмады");
-      if (!result.ok || method === "POST" && !download) throw new Error(download?.error || errorMessage);
+      if (!result.ok) throw apiResponseError(result, download?.error ? download : { error: errorMessage }, tr);
+      if (method === "POST" && !download) throw new Error(errorMessage);
       const state = download?.state;
       const active = state === "downloading" || state === "cancelling";
       const message = ({
         downloading: tr("Скачиваем на устройство…", "Saving to this device…", "Құрылғыға жүктеліп жатыр…"),
         cancelling: tr("Отменяем скачивание…", "Cancelling the download…", "Жүктеп алу тоқтатылып жатыр…"),
         ready: tr("Сохранено на устройстве", "Saved on this device", "Құрылғыда сақталды"),
-        failed: download?.error || errorMessage,
+        failed: download?.error ? localizeAPIError(download, tr) : errorMessage,
       })[state] || tr("Скачивание отменено", "Download cancelled", "Жүктеп алу тоқтатылды");
       if (status.textContent !== message) status.textContent = message;
       bar.hidden = size.hidden = !active || !(download?.total > 0);
@@ -6837,7 +6838,7 @@ function narrationStatus(r) {
   if (player?.finished) return { text: r.spokenPhrase ? tr("Конец книги", "End of the book", "Кітаптың соңы") : tr("Дальше нет текста для озвучки", "No more text to narrate", "Дыбысталатын мәтін қалмады") };
   if (player) return { text: player.wanted ? (player.onDevice ? tr("Озвучка на устройстве", "Narrating on this device", "Құрылғыда дыбыстау") : tr("Идёт озвучка", "Narration is playing", "Мәтін дыбысталып жатыр")) : tr("Озвучка на паузе", "Narration is paused", "Дыбыстау кідіртілді") };
   if (r?.narrationPreparationError || preparation?.state === "error")
-    return { text: r.narrationPreparationError || preparation.error || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.", "Тараудың дыбысталуын сақтау мүмкін болмады.") };
+    return { text: r.narrationPreparationError || localizeAPIError(preparation, tr) || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.", "Тараудың дыбысталуын сақтау мүмкін болмады.") };
   if (androidClient && !narrationOnline()) {
     const cache = chapterNarrationCache(r);
     if (r.narrationCacheRequest) return { busy: true, text: tr("Проверяем сохранённую озвучку…", "Checking saved narration…", "Сақталған дыбыстау тексеріліп жатыр…") };
@@ -7018,7 +7019,11 @@ function selectedNarrationVoice(r) {
 
 function narrationVoiceOptions(r, voices) {
   const selected = selectedNarrationVoice(r)?.id;
-  return voices.map((voice) => option(voice.id, [voice.model, voice.label || voice.id, voice.on_device ? tr("на устройстве", "on device", "құрылғыда") : ""].filter(Boolean).join(" · "), selected)).join("");
+  return voices.map((voice) => {
+    const label = voice.on_device && /^shtorm-(?:slow|fast)-q8:default$/.test(voice.id) && voice.label === "Диктор"
+      ? tr("Диктор", "Narrator", "Баяндаушы") : voice.label || voice.id;
+    return option(voice.id, [voice.model, label, voice.on_device ? tr("на устройстве", "on device", "құрылғыда") : ""].filter(Boolean).join(" · "), selected);
+  }).join("");
 }
 function narrationEntry(r) {
   if (!r.narration && !supportsNarration(r)) return { play: "", options: "" };
@@ -7522,10 +7527,10 @@ function readerHTML() {
   const ocr = canRequestReaderOCR(r) && r.ocr?.languages.length
     ? btn("reader-ocr", tr("Распознать скан", "Recognize scanned pages", "Скандағы мәтінді тану"), "file", "small ghost", 'aria-controls="reader-aside"')
     : "";
-  const chapterTitle =
-    r.chapterData?.title ||
-    session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title ||
-    "";
+  const syntheticPage = r.book.format === "pdf" && /^page-([1-9]\d*)$/.exec(r.chapterData?.id || "");
+  const chapterTitle = syntheticPage && r.chapterData.title === `Страница ${syntheticPage[1]}`
+    ? `${tr("Страница", "Page", "Бет")} ${syntheticPage[1]}`
+    : r.chapterData?.title || session.toc?.find((x) => !x.group && x.chapter === r.chapter)?.title || "";
   const review = r.annotationReview
     ? `<div class="reader-anchor-review info-box"><span role="status"><strong>${esc(tr("Нужно проверить место", "Location needs review", "Мәтіндегі орынды тексеру қажет"))}</strong>${r.annotationReview.title ? ` · ${esc(r.annotationReview.title)}` : ""}</span>${btn("reattach-annotation", tr("Привязать к текущему месту", "Attach here", "Осы орынға байланыстыру"), "bookmark", "small outline")}${ib("dismiss-annotation-review", tr("Закрыть подсказку о привязке", "Dismiss location reminder", "Орын туралы ескертуді жабу"), "close")}</div>`
     : "";

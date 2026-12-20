@@ -71,6 +71,7 @@ type localShtormModelStatus struct {
 	Bytes int64  `json:"bytes"`
 	Total int64  `json:"total"`
 	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
 }
 
 type localShtormDownload struct {
@@ -193,7 +194,7 @@ func (downloads *localShtormDownloads) status(model string, assets []localShtorm
 	case installed == total:
 		result.State = "ready"
 	case downloads.failures[model] != "":
-		result.State, result.Error = "error", downloads.failures[model]
+		result.State, result.Error, result.Code = "error", downloads.failures[model], "model_install_failed"
 	}
 	return result
 }

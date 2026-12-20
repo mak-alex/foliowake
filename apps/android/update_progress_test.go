@@ -98,16 +98,16 @@ func TestUpdateProgressReportsStreamAndInstallerFailure(t *testing.T) {
 	if got := <-installing; got.Stage != "installing" || got.Received != build.Size {
 		t.Fatalf("Установщик вызван до проверки полного файла: %+v", got)
 	}
-	if got := read(); got.Stage != "error" || got.Error != "требуется разрешение Android" || got.Received != build.Size {
+	if got := read(); got.Stage != "error" || got.Code != "update_unavailable" || got.Error != "требуется разрешение Android" || got.Received != build.Size {
 		t.Fatalf("Пользователь не получил ошибку установщика: %+v", got)
 	}
 	retry := s.beginUpdate()
-	if retry.Stage != "checking" || retry.Attempt != 2 || retry.Received != 0 || retry.Error != "" {
+	if retry.Stage != "checking" || retry.Attempt != 2 || retry.Received != 0 || retry.Error != "" || retry.Code != "" {
 		t.Fatalf("Повторная попытка не начала загрузку заново: %+v", retry)
 	}
 	release <- struct{}{}
 	s.publishUpdate(s.runUpdate(destination, build.Version, retry, func(context.Context) (int64, error) { return 299, nil }, func(context.Context, string) error { return nil }))
-	if got := read(); got.Stage != "handed_off" || got.Attempt != 2 || got.Received != build.Size || got.Error != "" {
+	if got := read(); got.Stage != "handed_off" || got.Attempt != 2 || got.Received != build.Size || got.Error != "" || got.Code != "" {
 		t.Fatalf("Не отражена передача установщику Android: %+v", got)
 	}
 }

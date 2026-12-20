@@ -187,6 +187,24 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   const pdfBusy = { code: "pdf_busy", error: raw };
   assert.equal(localizeAPIError(pdfBusy, en), `PDF queue is busy · ${raw}`);
   assert.equal(localizeAPIError({ code: "pdf_text", error: "PDF: Текстовый слой требует Android 15" }, kk), "Мәтін қабаты Android 15 немесе одан жаңа нұсқаны қажет етеді");
+  const permission = { code: "update_unavailable", error: "Permission: Разрешите установку для LibreShelf, затем снова выберите обновление" };
+  assert.equal(localizeAPIError(permission, en), "Allow Foliowake to install apps, then choose the update again");
+  assert.equal(localizeAPIError(permission, kk), "Foliowake қолданбасына орнатуға рұқсат беріп, жаңартуды қайта таңдаңыз");
+  assert.equal(localizeAPIError(permission, ru), permission.error);
+  assert.equal(apiResponseError({ status: 503 }, permission, kk).detail, permission.error);
+  assert.equal(localizeAPIError({ code: "update_unavailable", error: raw }, en), `Update unavailable · ${raw}`);
+  const modelHTTP = { code: "model_install_failed", error: "Не удалось установить модель. Источник модели вернул HTTP 503" };
+  assert.equal(localizeAPIError(modelHTTP, en), "Could not install the model. The model source returned HTTP 503");
+  assert.equal(localizeAPIError(modelHTTP, kk), "Модельді орнату мүмкін болмады. Модель көзі HTTP 503 жауабын қайтарды");
+  assert.equal(localizeAPIError(modelHTTP, ru), modelHTTP.error);
+  const modelUnknown = { ...modelHTTP, error: "Не удалось установить модель. native detail" };
+  assert.equal(localizeAPIError(modelUnknown, kk), "Модельді орнату мүмкін болмады. native detail");
+  const pcm = { code: "narration_failed", error: "ошибка локального синтеза Phonon (native code 5)" };
+  assert.equal(localizeAPIError(pcm, en), "Local Phonon synthesis failed (native code 5)");
+  const audioTimeout = { code: "audio_download_failed", error: "Не удалось сохранить аудиокнигу за отведённое время" };
+  assert.equal(localizeAPIError(audioTimeout, kk), "Аудиокітапты сақтау уақыты аяқталды. Қайта көріңіз");
+  const prep = { code: "narration_failed", error: "в кеше недостаточно места для всей главы" };
+  assert.equal(localizeAPIError(prep, en), "There is not enough cache space for the whole chapter");
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });
 
