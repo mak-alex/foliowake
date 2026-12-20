@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import urllib.request
 import venv
@@ -130,15 +131,35 @@ def installation_lock(assets):
         yield
 
 
+def runtime_requirements(python_version, platform):
+    if python_version < (3, 10):
+        numpy_version = "2.0.2"
+    elif python_version >= (3, 14):
+        numpy_version = "2.5.5"
+    elif platform == "win-arm64" and python_version >= (3, 11):
+        numpy_version = "2.3.5"
+    else:
+        # Эта версия сохраняет поддержку glibc 2.17 на NAS.
+        numpy_version = "2.2.6"
+    return {"ptts": "0.8.4", "num2words": "0.5.14", "numpy": numpy_version, "docopt": "0.6.2"}
+
+
 def install_runtime(assets):
     relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
-    versions = "import ptts, num2words; from importlib.metadata import version; assert version('ptts') == '0.8.4' and version('num2words') == '0.5.14'"
+    python_version = sys.version_info[:2]
+    requirements = runtime_requirements(python_version, sysconfig.get_platform())
+    versions = ("import ptts, num2words, numpy; from importlib.metadata import version; "
+                f"assert all(version(name) == expected for name, expected in {requirements!r}.items())")
     runtime = "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"
     symlinks = os.name != "nt"
     directories = ["shtorm-runtime", runtime]
-    # Keep relocated Python packages linked to their original shared libraries.
     if symlinks:
         directories.append(runtime + "-links")
+    # Отдельная среда не меняет уже опубликованные манифесты голосов.
+    pinned = f"{runtime}-numpy-{requirements['numpy']}-docopt-0.6.2-py{python_version[0]}.{python_version[1]}"
+    pinned += "-links" if symlinks else ""
+    directories.append(pinned)
+    directories.extend(path.name for path in sorted(assets.glob(pinned + "-*")))
     for directory in directories:
         python = assets / directory / relative
         if not python.is_file():
@@ -148,12 +169,19 @@ def install_runtime(assets):
                 return python
         except OSError:
             continue
-    path = assets / directories[-1]
+    path = assets / pinned
+    if path.exists() or path.is_symlink():
+        # Не переустанавливать зависимости среды, на которую может ссылаться голос.
+        path = Path(tempfile.mkdtemp(prefix=pinned + "-", dir=assets))
     python = path / relative
-    venv.EnvBuilder(symlinks=symlinks, with_pip=False).create(path)
-    subprocess.run([python, "-Im", "ensurepip", "--upgrade", "--default-pip"], check=True, stdout=sys.stderr)
-    subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
-                    "ptts==0.8.4", "num2words==0.5.14"], check=True, stdout=sys.stderr)
+    try:
+        venv.EnvBuilder(symlinks=symlinks, with_pip=False).create(path)
+        subprocess.run([python, "-Im", "ensurepip", "--upgrade", "--default-pip"], check=True, stdout=sys.stderr)
+        subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
+                        *(f"{name}=={version}" for name, version in requirements.items())], check=True, stdout=sys.stderr)
+    except Exception:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
     return python
 
 
