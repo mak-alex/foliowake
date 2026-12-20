@@ -69,3 +69,19 @@ func TestLocalizedTerminalValidation(t *testing.T) {
 		t.Fatalf("original changed: %v", err)
 	}
 }
+
+func TestSettingsValidationUsesCurrentLanguageAndKeepsDraft(t *testing.T) {
+	for i, language := range []string{"ru", "en", "kk"} {
+		t.Run(language, func(t *testing.T) {
+			m := newModel(nil, nil, t.Context(), func() {})
+			m.cfg.Appearance.Language = language
+			m.settings.Reader.FontSize = 100
+			m.settingsDirty = true
+			m.saveSettings()
+			want := [3]string{"размер шрифта: 12–48", "Font size: 12–48", "Қаріп өлшемі: 12–48"}[i]
+			if m.status != want || !m.statusError || !m.settingsDirty || m.settings.Reader.FontSize != 100 || len(m.tasks) != 0 {
+				t.Fatalf("unexpected validation result or draft changed: %q", m.status)
+			}
+		})
+	}
+}

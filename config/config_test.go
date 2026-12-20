@@ -3,6 +3,7 @@ package config_test
 import (
 	"encoding/json"
 	"errors"
+	"libreshelf/book"
 	"libreshelf/config"
 	"libreshelf/source"
 	"os"
@@ -13,6 +14,36 @@ import (
 	"sync"
 	"testing"
 )
+
+func TestValidationDiagnosticsKeepRussianDefaultAndTranslateConstraints(t *testing.T) {
+	c := config.Default()
+	c.Version = 99
+	c.Appearance.Theme = "invalid"
+	c.Reader.FontSize = 100
+	c.Reader.Pronunciations = []book.Pronunciation{{Word: "invalid", Spoken: "different"}}
+	nested := book.ValidatePronunciations(c.Reader.Pronunciations)
+	if nested == nil {
+		t.Fatal("invalid pronunciation was accepted")
+	}
+	err := c.Validate()
+	var diagnostic *config.ValidationError
+	if !errors.As(err, &diagnostic) {
+		t.Fatalf("missing validation diagnostic: %v", err)
+	}
+	expected := map[string]string{
+		"ru": nested.Error() + "; неподдерживаемая версия конфигурации; неподдерживаемая тема интерфейса; размер шрифта: 12–48",
+		"en": nested.Error() + "; Unsupported configuration version; Unsupported interface theme; Font size: 12–48",
+		"kk": nested.Error() + "; Конфигурация нұсқасына қолдау көрсетілмейді; Интерфейс тақырыбына қолдау көрсетілмейді; Қаріп өлшемі: 12–48",
+	}
+	for language, want := range expected {
+		if got := diagnostic.Text(language); got != want {
+			t.Fatalf("%s: %q, want %q", language, got, want)
+		}
+	}
+	if err.Error() != expected["ru"] || diagnostic.Text("system") != expected["ru"] {
+		t.Fatal("legacy Russian error changed")
+	}
+}
 
 func TestGenreLabelsRespectCustomNamesAndLegacySettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")

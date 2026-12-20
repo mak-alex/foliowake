@@ -160,114 +160,118 @@ func Default() Config {
 
 // Validate проверяет ограничения до сохранения конфигурации.
 func (c Config) Validate() error {
-	var errs []string
-	if err := book.ValidatePronunciations(c.Reader.Pronunciations); err != nil {
-		errs = append(errs, err.Error())
+	var errs [][3]string
+	rawDiagnostic := func(err error) {
+		text := err.Error()
+		errs = append(errs, [3]string{text, text, text})
 	}
-	check := func(ok bool, msg string) {
+	if err := book.ValidatePronunciations(c.Reader.Pronunciations); err != nil {
+		rawDiagnostic(err)
+	}
+	check := func(ok bool, ru, en, kk string) {
 		if !ok {
-			errs = append(errs, msg)
+			errs = append(errs, [3]string{ru, en, kk})
 		}
 	}
-	check(c.Version == 1, "неподдерживаемая версия конфигурации")
-	check(slices.Contains([]string{"graphite", "light", "sepia", "gruvbox", "monochrome", "eink"}, c.Appearance.Theme), "неподдерживаемая тема интерфейса")
-	check(slices.Contains([]string{"blue", "amber", "green"}, c.Appearance.Accent), "неподдерживаемый цвет акцента")
-	check(slices.Contains([]string{"comfortable", "compact"}, c.Appearance.Density), "неподдерживаемая плотность интерфейса")
-	check(slices.Contains([]string{"grid", "list"}, c.Library.View), "представление библиотеки: grid или list")
-	check(slices.Contains([]string{"", "library", "home", "continue"}, c.Library.StartScreen), "стартовый экран: library, home или continue")
-	check(len(c.Library.HomeSections) <= 3, "главная содержит до трёх разных разделов")
+	check(c.Version == 1, "неподдерживаемая версия конфигурации", "Unsupported configuration version", "Конфигурация нұсқасына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"graphite", "light", "sepia", "gruvbox", "monochrome", "eink"}, c.Appearance.Theme), "неподдерживаемая тема интерфейса", "Unsupported interface theme", "Интерфейс тақырыбына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"blue", "amber", "green"}, c.Appearance.Accent), "неподдерживаемый цвет акцента", "Unsupported accent color", "Акцент түсіне қолдау көрсетілмейді")
+	check(slices.Contains([]string{"comfortable", "compact"}, c.Appearance.Density), "неподдерживаемая плотность интерфейса", "Unsupported interface density", "Интерфейс тығыздығына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"grid", "list"}, c.Library.View), "представление библиотеки: grid или list", "Library layout: grid or list", "Кітапхана көрінісі: grid немесе list")
+	check(slices.Contains([]string{"", "library", "home", "continue"}, c.Library.StartScreen), "стартовый экран: library, home или continue", "Start screen: library, home or continue", "Бастапқы экран: library, home немесе continue")
+	check(len(c.Library.HomeSections) <= 3, "главная содержит до трёх разных разделов", "Home can contain up to three different sections", "Басты бетте үш түрлі бөлімге дейін болуы мүмкін")
 	for _, section := range c.Library.HomeSections {
-		check(slices.Contains([]string{"reading", "recent", "collections"}, section), "неизвестный раздел главной")
+		check(slices.Contains([]string{"reading", "recent", "collections"}, section), "неизвестный раздел главной", "Unknown home section", "Басты беттің белгісіз бөлімі")
 	}
-	check(len(c.Library.HiddenDiscovery) <= 4, "не более четырёх скрытых подборок")
+	check(len(c.Library.HiddenDiscovery) <= 4, "не более четырёх скрытых подборок", "No more than four hidden discovery lists", "Төрттен артық топтаманы жасыруға болмайды")
 	for _, section := range c.Library.HiddenDiscovery {
-		check(slices.Contains([]string{"opds", "genres", "series", "next"}, section), "неизвестная подборка библиотеки")
+		check(slices.Contains([]string{"opds", "genres", "series", "next"}, section), "неизвестная подборка библиотеки", "Unknown library discovery list", "Кітапхананың белгісіз топтамасы")
 	}
-	check(len(c.Library.PinnedShelves) <= 100, "на главной допускается до 100 закреплённых коллекций")
+	check(len(c.Library.PinnedShelves) <= 100, "на главной допускается до 100 закреплённых коллекций", "Home can contain up to 100 pinned collections", "Басты бетте 100-ге дейін бекітілген жинақ болуы мүмкін")
 	for _, id := range c.Library.PinnedShelves {
-		check(len(id) > 0 && len(id) <= 128, "недопустимый идентификатор закреплённой коллекции")
+		check(len(id) > 0 && len(id) <= 128, "недопустимый идентификатор закреплённой коллекции", "Invalid pinned collection ID", "Бекітілген жинақтың идентификаторы жарамсыз")
 	}
-	check(validColumns(c.Library.TableColumns), "недопустимый состав, порядок или ширина столбцов")
-	check(len(c.Library.Views) <= 32, "можно сохранить до 32 представлений")
+	check(validColumns(c.Library.TableColumns), "недопустимый состав, порядок или ширина столбцов", "Invalid column selection, order or width", "Бағандардың құрамы, реті немесе ені жарамсыз")
+	check(len(c.Library.Views) <= 32, "можно сохранить до 32 представлений", "Up to 32 views can be saved", "32 көрініске дейін сақтауға болады")
 	for name, view := range c.Library.Views {
-		check(strings.TrimSpace(name) == name && name != "" && len([]rune(name)) <= 64, "имя представления содержит от 1 до 64 символов")
-		check(slices.Contains([]string{"grid", "list"}, view.Layout) && slices.Contains([]string{"comfortable", "compact"}, view.Density), "недопустимый вид или плотность представления")
-		check(slices.Contains([]string{"added", "title", "author", "progress", "recent", "series"}, view.Sort) && validColumns(view.Columns), "недопустимая сортировка или столбцы представления")
+		check(strings.TrimSpace(name) == name && name != "" && len([]rune(name)) <= 64, "имя представления содержит от 1 до 64 символов", "View name must contain 1–64 characters", "Көрініс атауында 1–64 таңба болуы тиіс")
+		check(slices.Contains([]string{"grid", "list"}, view.Layout) && slices.Contains([]string{"comfortable", "compact"}, view.Density), "недопустимый вид или плотность представления", "Invalid view layout or density", "Көрініс түрі немесе тығыздығы жарамсыз")
+		check(slices.Contains([]string{"added", "title", "author", "progress", "recent", "series"}, view.Sort) && validColumns(view.Columns), "недопустимая сортировка или столбцы представления", "Invalid view sort or columns", "Көріністі сұрыптау немесе бағандары жарамсыз")
 	}
-	check(slices.Contains([]string{"system", "dark", "paper", "sepia"}, c.Reader.Theme), "неподдерживаемая тема чтения")
-	check(slices.Contains([]string{"left", "center", "right", "justify"}, c.Reader.Alignment), "неподдерживаемое выравнивание текста")
-	check(slices.Contains([]string{"scroll", "pages"}, c.Reader.Flow), "режим чтения: scroll или pages")
-	check(slices.Contains([]string{"", "ltr", "rtl", "webtoon"}, c.Reader.ComicMode), "неподдерживаемый режим комиксов")
-	check(slices.Contains([]string{"auto", "utf-8", "windows-1251", "utf-16le", "utf-16be"}, c.Reader.TextEncoding), "неподдерживаемая кодировка TXT")
-	check(c.Appearance.UIScale >= 0.75 && c.Appearance.UIScale <= 2, "масштаб интерфейса должен находиться между 0.75 и 2")
-	check(slices.Contains([]string{"system", "en", "ru", "kk"}, c.Appearance.Language), "язык интерфейса: system, en, ru или kk")
-	check(c.Library.PageSize >= 12 && c.Library.PageSize <= 200, "размер страницы: 12–200")
-	check(c.Reader.FontSize >= 12 && c.Reader.FontSize <= 48, "размер шрифта: 12–48")
-	check(c.Reader.LineHeight >= 1 && c.Reader.LineHeight <= 2.5, "межстрочный интервал: 1–2.5")
-	check(c.Reader.WordSpacing >= -20 && c.Reader.WordSpacing <= 40, "интервал между словами: от −20 до +40 %")
-	check(c.Reader.WordStretch >= -25 && c.Reader.WordStretch <= 25, "растяжка слов: от −25 до +25 %")
-	check(slices.Contains([]float64{-1, -.5, 0, .5, 1, 1.5, 3}, c.Reader.FontWeight), "неподдерживаемая насыщенность шрифта")
-	check(slices.Contains([]string{"", "auto", "optimizeLegibility", "geometricPrecision"}, c.Reader.FontRendering), "неподдерживаемая настройка отрисовки шрифта")
-	check(slices.Contains([]string{"", "auto", "normal", "none"}, c.Reader.Kerning), "неподдерживаемая настройка кернинга")
-	check(c.Reader.Width >= 320 && c.Reader.Width <= 1600, "ширина чтения: 320–1600")
-	check(c.Reader.PDFDPI >= 72 && c.Reader.PDFDPI <= 240, "разрешение PDF: 72–240 dpi")
-	check(c.Indexing.Workers >= 1 && c.Indexing.Workers <= 8, "число фоновых исполнителей: 1–8")
-	check(c.Indexing.BatchSize >= 32 && c.Indexing.BatchSize <= 4096, "размер транзакции: 32–4096")
-	check(c.Indexing.WatchIntervalSeconds == 0 || c.Indexing.WatchIntervalSeconds >= 10 && c.Indexing.WatchIntervalSeconds <= 86400, "интервал обновления: 0 или 10–86400 секунд")
-	check(c.Storage.CoverCacheMB >= 16 && c.Storage.CoverCacheMB <= 32768, "кэш обложек: 16–32768 МБ")
-	check(c.Storage.CacheMB >= 32 && c.Storage.CacheMB <= 32768, "кэш: 32–32768 МБ")
-	check(c.Storage.CacheMB >= c.Storage.MaxBookMB, "кэш должен вмещать хотя бы один максимальный файл")
-	check(c.Storage.MaxBookMB >= 1 && c.Storage.MaxBookMB <= 2048, "максимальный файл: 1–2048 МБ")
-	check(c.Storage.MaxResourceMB >= 1 && c.Storage.MaxResourceMB <= 128, "максимальный ресурс: 1–128 МБ")
-	check(c.Storage.MaxTotalResourceMB >= 1 && c.Storage.MaxTotalResourceMB <= 1024, "суммарные ресурсы: 1–1024 МБ")
-	check(c.Storage.MaxArchiveEntries >= 100 && c.Storage.MaxArchiveEntries <= 1000000, "число записей архива: 100–1000000")
-	check(c.Storage.MaxChapters >= 1 && c.Storage.MaxChapters <= 100000, "число глав: 1–100000")
-	check(c.Storage.MaxPDFPages >= 1 && c.Storage.MaxPDFPages <= 100000, "число страниц PDF: 1–100000")
-	check(c.Storage.MaxOpenArchives >= 1 && c.Storage.MaxOpenArchives <= 64, "открытые архивы: 1–64")
-	check(c.Storage.MaxOpenDocuments >= 1 && c.Storage.MaxOpenDocuments <= 12, "число открытых документов: 1–12")
-	check(c.Network.TimeoutSeconds >= 1 && c.Network.TimeoutSeconds <= 300, "сетевой тайм-аут: 1–300 секунд")
-	check(c.Network.MaxDownloadMB >= 1 && c.Network.MaxDownloadMB <= 2048, "размер загрузки: 1–2048 МБ")
-	check(c.Network.MetadataIntervalMS >= 500 && c.Network.MetadataIntervalMS <= 60000, "интервал метаданных: 500–60000 мс")
+	check(slices.Contains([]string{"system", "dark", "paper", "sepia"}, c.Reader.Theme), "неподдерживаемая тема чтения", "Unsupported reader theme", "Оқу тақырыбына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"left", "center", "right", "justify"}, c.Reader.Alignment), "неподдерживаемое выравнивание текста", "Unsupported text alignment", "Мәтінді туралау түріне қолдау көрсетілмейді")
+	check(slices.Contains([]string{"scroll", "pages"}, c.Reader.Flow), "режим чтения: scroll или pages", "Reading mode: scroll or pages", "Оқу режимі: scroll немесе pages")
+	check(slices.Contains([]string{"", "ltr", "rtl", "webtoon"}, c.Reader.ComicMode), "неподдерживаемый режим комиксов", "Unsupported comic mode", "Комикс режиміне қолдау көрсетілмейді")
+	check(slices.Contains([]string{"auto", "utf-8", "windows-1251", "utf-16le", "utf-16be"}, c.Reader.TextEncoding), "неподдерживаемая кодировка TXT", "Unsupported TXT encoding", "TXT кодтамасына қолдау көрсетілмейді")
+	check(c.Appearance.UIScale >= 0.75 && c.Appearance.UIScale <= 2, "масштаб интерфейса должен находиться между 0.75 и 2", "Interface scale must be between 0.75 and 2", "Интерфейс масштабы 0.75 пен 2 аралығында болуы тиіс")
+	check(slices.Contains([]string{"system", "en", "ru", "kk"}, c.Appearance.Language), "язык интерфейса: system, en, ru или kk", "Interface language: system, en, ru or kk", "Интерфейс тілі: system, en, ru немесе kk")
+	check(c.Library.PageSize >= 12 && c.Library.PageSize <= 200, "размер страницы: 12–200", "Page size: 12–200", "Бет өлшемі: 12–200")
+	check(c.Reader.FontSize >= 12 && c.Reader.FontSize <= 48, "размер шрифта: 12–48", "Font size: 12–48", "Қаріп өлшемі: 12–48")
+	check(c.Reader.LineHeight >= 1 && c.Reader.LineHeight <= 2.5, "межстрочный интервал: 1–2.5", "Line spacing: 1–2.5", "Жол аралығы: 1–2.5")
+	check(c.Reader.WordSpacing >= -20 && c.Reader.WordSpacing <= 40, "интервал между словами: от −20 до +40 %", "Word spacing: −20 to +40%", "Сөз аралығы: −20-дан +40 %-ға дейін")
+	check(c.Reader.WordStretch >= -25 && c.Reader.WordStretch <= 25, "растяжка слов: от −25 до +25 %", "Word stretch: −25 to +25%", "Сөздерді созу: −25-тен +25 %-ға дейін")
+	check(slices.Contains([]float64{-1, -.5, 0, .5, 1, 1.5, 3}, c.Reader.FontWeight), "неподдерживаемая насыщенность шрифта", "Unsupported font weight", "Қаріп қалыңдығына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"", "auto", "optimizeLegibility", "geometricPrecision"}, c.Reader.FontRendering), "неподдерживаемая настройка отрисовки шрифта", "Unsupported font rendering setting", "Қаріпті бейнелеу баптауына қолдау көрсетілмейді")
+	check(slices.Contains([]string{"", "auto", "normal", "none"}, c.Reader.Kerning), "неподдерживаемая настройка кернинга", "Unsupported kerning setting", "Кернинг баптауына қолдау көрсетілмейді")
+	check(c.Reader.Width >= 320 && c.Reader.Width <= 1600, "ширина чтения: 320–1600", "Reading width: 320–1600", "Оқу аймағының ені: 320–1600")
+	check(c.Reader.PDFDPI >= 72 && c.Reader.PDFDPI <= 240, "разрешение PDF: 72–240 dpi", "PDF resolution: 72–240 dpi", "PDF ажыратымдылығы: 72–240 dpi")
+	check(c.Indexing.Workers >= 1 && c.Indexing.Workers <= 8, "число фоновых исполнителей: 1–8", "Background workers: 1–8", "Фондық орындаушылар саны: 1–8")
+	check(c.Indexing.BatchSize >= 32 && c.Indexing.BatchSize <= 4096, "размер транзакции: 32–4096", "Transaction size: 32–4096", "Транзакция өлшемі: 32–4096")
+	check(c.Indexing.WatchIntervalSeconds == 0 || c.Indexing.WatchIntervalSeconds >= 10 && c.Indexing.WatchIntervalSeconds <= 86400, "интервал обновления: 0 или 10–86400 секунд", "Update interval: 0 or 10–86400 seconds", "Жаңарту аралығы: 0 немесе 10–86400 секунд")
+	check(c.Storage.CoverCacheMB >= 16 && c.Storage.CoverCacheMB <= 32768, "кэш обложек: 16–32768 МБ", "Cover cache: 16–32768 MB", "Мұқабалар кэші: 16–32768 МБ")
+	check(c.Storage.CacheMB >= 32 && c.Storage.CacheMB <= 32768, "кэш: 32–32768 МБ", "Cache: 32–32768 MB", "Кэш: 32–32768 МБ")
+	check(c.Storage.CacheMB >= c.Storage.MaxBookMB, "кэш должен вмещать хотя бы один максимальный файл", "The cache must hold at least one maximum-size file", "Кэш ең үлкен рұқсат етілген файлдың кемінде біреуін сыйдыруы тиіс")
+	check(c.Storage.MaxBookMB >= 1 && c.Storage.MaxBookMB <= 2048, "максимальный файл: 1–2048 МБ", "Maximum file size: 1–2048 MB", "Файлдың ең үлкен өлшемі: 1–2048 МБ")
+	check(c.Storage.MaxResourceMB >= 1 && c.Storage.MaxResourceMB <= 128, "максимальный ресурс: 1–128 МБ", "Maximum resource size: 1–128 MB", "Ресурстың ең үлкен өлшемі: 1–128 МБ")
+	check(c.Storage.MaxTotalResourceMB >= 1 && c.Storage.MaxTotalResourceMB <= 1024, "суммарные ресурсы: 1–1024 МБ", "Total resource size: 1–1024 MB", "Ресурстардың жалпы өлшемі: 1–1024 МБ")
+	check(c.Storage.MaxArchiveEntries >= 100 && c.Storage.MaxArchiveEntries <= 1000000, "число записей архива: 100–1000000", "Archive entries: 100–1000000", "Архив жазбаларының саны: 100–1000000")
+	check(c.Storage.MaxChapters >= 1 && c.Storage.MaxChapters <= 100000, "число глав: 1–100000", "Number of chapters: 1–100000", "Тараулар саны: 1–100000")
+	check(c.Storage.MaxPDFPages >= 1 && c.Storage.MaxPDFPages <= 100000, "число страниц PDF: 1–100000", "PDF page count: 1–100000", "PDF беттерінің саны: 1–100000")
+	check(c.Storage.MaxOpenArchives >= 1 && c.Storage.MaxOpenArchives <= 64, "открытые архивы: 1–64", "Open archives: 1–64", "Ашық архивтер саны: 1–64")
+	check(c.Storage.MaxOpenDocuments >= 1 && c.Storage.MaxOpenDocuments <= 12, "число открытых документов: 1–12", "Open documents: 1–12", "Ашық құжаттар саны: 1–12")
+	check(c.Network.TimeoutSeconds >= 1 && c.Network.TimeoutSeconds <= 300, "сетевой тайм-аут: 1–300 секунд", "Network timeout: 1–300 seconds", "Желі күту уақыты: 1–300 секунд")
+	check(c.Network.MaxDownloadMB >= 1 && c.Network.MaxDownloadMB <= 2048, "размер загрузки: 1–2048 МБ", "Download size: 1–2048 MB", "Жүктеу өлшемі: 1–2048 МБ")
+	check(c.Network.MetadataIntervalMS >= 500 && c.Network.MetadataIntervalMS <= 60000, "интервал метаданных: 500–60000 мс", "Metadata interval: 500–60000 ms", "Метадеректер аралығы: 500–60000 мс")
 	for _, endpoint := range []string{c.Network.MetadataEndpoint, c.Network.CoverEndpoint} {
 		if endpoint != "" {
 			_, err := source.ValidateHTTPURL(endpoint)
-			check(err == nil, "сервер метаданных и обложек должен иметь корректный HTTP(S) URL")
+			check(err == nil, "сервер метаданных и обложек должен иметь корректный HTTP(S) URL", "The metadata and cover server must have a valid HTTP(S) URL", "Метадеректер мен мұқабалар серверінің жарамды HTTP(S) URL мекенжайы болуы тиіс")
 		}
 	}
-	check(c.PDF.TimeoutSeconds >= 1 && c.PDF.TimeoutSeconds <= 300, "тайм-аут PDF: 1–300 секунд")
-	check(strings.TrimSpace(c.Server.Address) != "", "адрес сервера не может быть пустым")
-	check(!c.Server.AllowRemote || len(c.Server.Token) >= 24, "удалённый сервер требует токен не короче 24 символов")
+	check(c.PDF.TimeoutSeconds >= 1 && c.PDF.TimeoutSeconds <= 300, "тайм-аут PDF: 1–300 секунд", "PDF timeout: 1–300 seconds", "PDF күту уақыты: 1–300 секунд")
+	check(strings.TrimSpace(c.Server.Address) != "", "адрес сервера не может быть пустым", "Server address cannot be empty", "Сервер мекенжайы бос болмауы тиіс")
+	check(!c.Server.AllowRemote || len(c.Server.Token) >= 24, "удалённый сервер требует токен не короче 24 символов", "A remote server requires a token of at least 24 characters", "Қашықтағы серверге кемінде 24 таңбалық токен қажет")
 	ids := map[string]bool{}
 	aliasSources := map[string]int{}
 	for _, s := range c.Sources {
-		check(validID(s.ID), "идентификатор источника: 1–128 букв ASCII, цифр, дефисов или подчёркиваний")
-		check(!ids[s.ID], "идентификаторы источников должны различаться")
+		check(validID(s.ID), "идентификатор источника: 1–128 букв ASCII, цифр, дефисов или подчёркиваний", "Source ID: 1–128 ASCII letters, digits, hyphens or underscores", "Дереккөз идентификаторы: 1–128 ASCII әріптері, цифрлар, дефистер немесе астыңғы сызықтар")
+		check(!ids[s.ID], "идентификаторы источников должны различаться", "Source IDs must be unique", "Дереккөз идентификаторлары бірегей болуы тиіс")
 		ids[s.ID] = true
-		check(s.Kind != "", "источник должен иметь тип")
-		check(!s.MaintainINPX || s.Kind == "files" && strings.TrimSpace(s.Path) != "", "для обновляемого INPX нужна локальная папка")
+		check(s.Kind != "", "источник должен иметь тип", "A source must have a type", "Дереккөздің түрі болуы тиіс")
+		check(!s.MaintainINPX || s.Kind == "files" && strings.TrimSpace(s.Path) != "", "для обновляемого INPX нужна локальная папка", "A maintained INPX requires a local folder", "Жаңартылып отыратын INPX үшін жергілікті бума қажет")
 		if len(s.INPXFolders) != 0 {
-			check(s.Kind == "files" && strings.TrimSpace(s.Path) != "", "подпапки INPX доступны для локального источника")
+			check(s.Kind == "files" && strings.TrimSpace(s.Path) != "", "подпапки INPX доступны для локального источника", "INPX subfolders require a local source", "INPX ішкі бумалары жергілікті дереккөз үшін қолжетімді")
 			if err := source.ValidateINPXFolders(s.INPXFolders); err != nil {
-				errs = append(errs, err.Error())
+				rawDiagnostic(err)
 			}
 		}
-		check(s.MaxPages >= 0 && s.MaxPages <= 1000, "число страниц OPDS: 0–1000")
+		check(s.MaxPages >= 0 && s.MaxPages <= 1000, "число страниц OPDS: 0–1000", "OPDS page count: 0–1000", "OPDS беттерінің саны: 0–1000")
 		if len(s.ComicSeriesAliases) > 0 {
-			check(s.Kind == "files", "варианты названий комиксов доступны для файловых источников")
+			check(s.Kind == "files", "варианты названий комиксов доступны для файловых источников", "Comic series aliases are available for file sources", "Комикс сериялары атауының нұсқалары файлдық дереккөздер үшін қолжетімді")
 			if err := book.ValidateComicSeriesAliases(s.ComicSeriesAliases); err != nil {
-				errs = append(errs, err.Error())
+				rawDiagnostic(err)
 			} else {
 				for _, rule := range s.ComicSeriesAliases {
 					key := book.ComicSeriesNameKey(rule.Variant)
 					aliasSources[key]++
 					// Один из 500 членов UNION занимает обычный поиск.
-					check(aliasSources[key] <= 499, "один вариант названия допускается в 499 источниках")
+					check(aliasSources[key] <= 499, "один вариант названия допускается в 499 источниках", "One name variant is allowed in up to 499 sources", "Бір атау нұсқасын 499 дереккөзге дейін қолдануға болады")
 				}
 			}
 		}
 	}
 	if len(errs) > 0 {
-		return errors.New(strings.Join(errs, "; "))
+		return &ValidationError{messages: errs}
 	}
 	return nil
 }
