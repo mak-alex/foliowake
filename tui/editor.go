@@ -397,7 +397,7 @@ func (m *model) dialogKey(event *tcell.EventKey) {
 		if event.Key() == tcell.KeyCtrlS || event.Key() == tcell.KeyF10 {
 			if d.onText != nil {
 				if e := d.onText(string(d.editor.runes)); e != nil {
-					d.err = e.Error()
+					d.err = m.errorText(e)
 				}
 			}
 			return
@@ -407,7 +407,7 @@ func (m *model) dialogKey(event *tcell.EventKey) {
 		if event.Key() == tcell.KeyCtrlP && d.onPreview != nil {
 			d.err = ""
 			if e := d.onPreview(); e != nil {
-				d.err = e.Error()
+				d.err = m.errorText(e)
 			}
 			return
 		}
@@ -417,7 +417,7 @@ func (m *model) dialogKey(event *tcell.EventKey) {
 				values[f.key] = string(f.value.runes)
 			}
 			if e := d.onForm(values); e != nil {
-				d.err = e.Error()
+				d.err = m.errorText(e)
 			}
 			return
 		}

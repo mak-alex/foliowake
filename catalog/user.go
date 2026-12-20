@@ -29,10 +29,16 @@ func ensureAnnotationFields(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// Annotation tag validation errors are returned before applying changes.
+var (
+	ErrAnnotationTagLimit   = errors.New("у записи допускается до 16 тегов")
+	ErrInvalidAnnotationTag = errors.New("тег должен содержать до 48 символов без запятых и управляющих символов")
+)
+
 // NormalizeAnnotationTags сохраняет написание первого вхождения каждого тега.
 func NormalizeAnnotationTags(input []string) ([]string, error) {
 	if len(input) > 16 {
-		return nil, errors.New("у записи допускается до 16 тегов")
+		return nil, ErrAnnotationTagLimit
 	}
 	tags := make([]string, 0, len(input))
 	seen := map[string]bool{}
@@ -42,7 +48,7 @@ func NormalizeAnnotationTags(input []string) ([]string, error) {
 			continue
 		}
 		if len([]rune(tag)) > 48 || strings.ContainsRune(tag, ',') || strings.ContainsFunc(tag, unicode.IsControl) {
-			return nil, errors.New("тег должен содержать до 48 символов без запятых и управляющих символов")
+			return nil, ErrInvalidAnnotationTag
 		}
 		key := strings.ToLower(tag)
 		if !seen[key] {

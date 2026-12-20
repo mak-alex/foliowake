@@ -13,6 +13,14 @@ import (
 	"unicode"
 )
 
+var (
+	errExportNotRegular = errors.New("назначение должно быть обычным файлом; ссылки и каталоги не заменяются")
+	errExportOriginal   = errors.New("файл назначения совпадает с оригиналом книги или архивом")
+	errExportPrepared   = errors.New("файл назначения совпадает с подготовленным документом")
+	errExportChanged    = errors.New("назначение изменилось во время экспорта; повторите действие")
+	errExportMissing    = errors.New("файл назначения исчез после подтверждения; повторите экспорт")
+)
+
 type exportExists struct {
 	path string
 	info os.FileInfo
@@ -94,7 +102,7 @@ func exportTarget(path string, expected os.FileInfo) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("назначение должно быть обычным файлом; ссылки и каталоги не заменяются")
+		return nil, errExportNotRegular
 	}
 	if !sameExportVersion(expected, info) {
 		return nil, &exportExists{path: path, info: info}
@@ -122,7 +130,7 @@ func exportOriginal(ctx context.Context, app *service.App, id, destination strin
 				continue
 			}
 			if input, err := os.Stat(original); err == nil && os.SameFile(input, target) {
-				return 0, errors.New("файл назначения совпадает с оригиналом книги или архивом")
+				return 0, errExportOriginal
 			}
 		}
 	}
@@ -143,7 +151,7 @@ func exportOriginal(ctx context.Context, app *service.App, id, destination strin
 	if inputInfo, err := input.Stat(); err != nil {
 		return 0, err
 	} else if target != nil && os.SameFile(inputInfo, target) {
-		return 0, errors.New("файл назначения совпадает с подготовленным документом")
+		return 0, errExportPrepared
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -157,7 +165,7 @@ func exportOriginal(ctx context.Context, app *service.App, id, destination strin
 		if errors.Is(err, os.ErrExist) {
 			_, checkErr := exportTarget(path, nil)
 			if checkErr == nil {
-				checkErr = errors.New("назначение изменилось во время экспорта; повторите действие")
+				checkErr = errExportChanged
 			}
 			return 0, checkErr
 		}
@@ -198,7 +206,7 @@ func exportOriginal(ctx context.Context, app *service.App, id, destination strin
 			return count, err
 		}
 		if current == nil {
-			return count, errors.New("файл назначения исчез после подтверждения; повторите экспорт")
+			return count, errExportMissing
 		}
 		if err := os.Rename(name, path); err != nil {
 			return count, err

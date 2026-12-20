@@ -144,9 +144,10 @@ func (m *model) toast(text string, bad bool) {
 }
 func (m *model) failure(err error) {
 	if err != nil && !errors.Is(err, context.Canceled) {
-		m.toast(err.Error(), true)
+		text := m.errorText(err)
+		m.toast(text, true)
 		if m.dialog != nil {
-			m.dialog.err = err.Error()
+			m.dialog.err = text
 		}
 	}
 }
