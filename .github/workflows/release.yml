@@ -1,15 +1,17 @@
-name: Android full signed smoke diagnostic
+name: Android address input diagnostic
 on: workflow_dispatch
 permissions:
   contents: read
   actions: read
 jobs:
-  offline-smoke:
-    name: Install signed APK and read offline
+  address-input:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      RELEASE_VERSION: 0.3.8
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        resolution: [native]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -17,17 +19,17 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: foliowake-android
-          run-id: 50635131478
+          path: ${{ runner.temp }}/foliowake-probe-apk
+          run-id: 50640796053
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/foliowake-android-release
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: matrix.resolution == 'replacement'
         with:
-          go-version-file: go.mod
-      - name: Build local server for the reconnect scenario
-        env:
-          GOWORK: 'off'
-        run: go build -trimpath -o "$RUNNER_TEMP/foliowake-reconnect-server" ./cmd/libreshelf
-      - name: Install emulator and verify candidate
+          name: foliowake-android
+          path: ${{ runner.temp }}/foliowake-probe-baseline
+          run-id: 50621780779
+          github-token: ${{ github.token }}
+      - name: Install Android tools and verify APK
         shell: bash
         run: |
           test -c /dev/kvm
@@ -39,43 +41,50 @@ jobs:
           (set +o pipefail; yes | "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
           "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'build-tools;35.0.0' "$image"
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
-            "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
-      - name: Import, read offline, and restore position
+          apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
+          test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+          if [[ -d "$RUNNER_TEMP/foliowake-probe-baseline" ]]; then
+            baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
+            test "${#baseline[@]}" -eq 1
+            printf '%s  %s\n' c3679bbdb8752a7535669a6fe7a39fa119cec89d2f37db3844913ec22cddf80a "${baseline[0]}" | sha256sum -c
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${baseline[0]}"
+          fi
+      - name: Verify native address input on fresh emulator
+        env:
+          PROBE_RESOLUTION: ${{ matrix.resolution }}
         shell: bash
         run: |
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/foliowake-android-avd"
-          artifacts="$RUNNER_TEMP/foliowake-android-smoke"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/foliowake-address-avd"
+          artifacts="$RUNNER_TEMP/foliowake-address-probe"
           mkdir -p "$ANDROID_AVD_HOME" "$artifacts"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           adb="$ANDROID_HOME/platform-tools/adb"
           serial=emulator-5554
-          printf 'no\n' | "$tools/avdmanager" create avd --name foliowake-smoke \
-            --package 'system-images;android-36;google_apis;x86_64' --device pixel_7
-          "$ANDROID_HOME/emulator/emulator" -avd foliowake-smoke -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu software -accel on > "$artifacts/emulator.log" 2>&1 &
+          printf 'no\n' | "$tools/avdmanager" create avd --name foliowake-address --package 'system-images;android-36;google_apis;x86_64' --device pixel_7
+          "$ANDROID_HOME/emulator/emulator" -avd foliowake-address -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -accel on > "$artifacts/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true' EXIT
-          host="$(ip -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)"
-          test -n "$host"
-          "$RUNNER_TEMP/foliowake-reconnect-server" serve-mobile --data "$RUNNER_TEMP/foliowake-reconnect-profile" \
-            --addr "$host:17410" > "$artifacts/reconnect-server.log" 2>&1 &
-          server_pid=$!
-          trap 'kill "$emulator_pid" "$server_pid" 2>/dev/null || true; wait "$emulator_pid" "$server_pid" 2>/dev/null || true' EXIT
-          timeout 45 bash -c 'until (echo >/dev/tcp/"$1"/17411) 2>/dev/null; do sleep 1; done' _ "$host"
           timeout 240 "$adb" -s "$serial" wait-for-device
           timeout 240 bash -c 'until [[ $("$1" -s "$2" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' _ "$adb" "$serial"
           "$adb" -s "$serial" shell wm dismiss-keyguard
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             "$adb" -s "$serial" shell settings put global "$setting" 0
           done
-          python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" \
-            --artifacts "$artifacts" --nearby-intent --reconnect-server "https://$host:17411" \
-            --reconnect-profile "$RUNNER_TEMP/foliowake-reconnect-profile" \
-            "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
+          if [[ "$PROBE_RESOLUTION" == compact ]]; then
+            "$adb" -s "$serial" shell wm size 720x1600
+            "$adb" -s "$serial" shell wm density 280
+          fi
+          apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
+          if [[ "$PROBE_RESOLUTION" == replacement ]]; then
+            baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
+            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --replacement-from "${baseline[0]}" "${apks[0]}"
+          else
+            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --address-input-only --address-lifecycle "${apks[0]}"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: foliowake-android-smoke-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/foliowake-android-smoke/
+          name: foliowake-address-probe-${{ matrix.resolution }}
+          path: ${{ runner.temp }}/foliowake-address-probe/
           if-no-files-found: ignore

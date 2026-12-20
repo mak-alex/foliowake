@@ -168,8 +168,7 @@ def run_smoke(args, report):
         return (sum(b"wm_destroy_activity" in line or b"wm_on_destroy_called" in line for line in relevant),
                 sum(b"wm_create_activity" in line or b"wm_on_create_called" in line for line in relevant))
 
-    def check_native_address_input():
-        # Use Android keyboard events and the real EditText clipboard, without setting app state through adb.
+    def open_native_address():
         tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
         tap("Settings", "Настройки", class_name="android.widget.Button")
         tap("Appearance", "Внешний вид", class_name="android.view.View")
@@ -179,6 +178,12 @@ def run_smoke(args, report):
         placeholder = "192.168.1.12:7410"
         tap(placeholder, part=True, class_name="android.widget.Button")
         find(placeholder, class_name="android.widget.EditText")
+        time.sleep(1)  # Let the real IME finish attaching to the new EditText.
+        return placeholder
+
+    def check_native_address_input():
+        # Use Android keyboard events and the real EditText clipboard, without setting app state through adb.
+        placeholder = open_native_address()
         address = "https://192.168.2.123:7411"
         report["address_input_progress"] = 0
         for index, char in enumerate(address):
@@ -227,33 +232,42 @@ def run_smoke(args, report):
         find("private IPv4", "частный IPv4", part=True)
         find("https://8.8.8.8", part=True, class_name="android.widget.Button")
         report["address_explicit_submit"] = True
-        if args.address_lifecycle:
-            tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
-            find("https://8.8.8.8", class_name="android.widget.EditText")
-            adb("shell", "input", "text", "wrong")
-            find("https://8.8.8.8wrong", class_name="android.widget.EditText")
-            original_pid = adb("shell", "pidof", PACKAGE).strip()
-            destroyed, created = activity_events()
-            activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
-                           "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
-            assert activity.startswith(PACKAGE + "/"), activity
-            # Android finishes the old Activity and creates a new task root without force-stopping the app.
-            adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
-                "--activity-clear-task", "--activity-new-task", "-n", activity)
-            for _ in range(45):
-                next_destroyed, next_created = activity_events()
-                if next_destroyed > destroyed and next_created > created:
-                    break
-                time.sleep(.5)
-            else:
-                raise AssertionError("Android did not destroy and recreate the Activity")
-            find("https://8.8.8.8", part=True, class_name="android.widget.Button")
-            assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
-            tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
-            find("https://8.8.8.8", class_name="android.widget.EditText")
-            tap("Cancel", "Отмена", class_name="android.widget.Button")
-            report["address_activity_recreated"] = True
-        find("https://8.8.8.8", part=True, class_name="android.widget.Button")
+        return_from_native_setup("https://8.8.8.8")
+        assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
+        report["address_input"] = True
+
+    def check_native_address_lifecycle():
+        placeholder = open_native_address()
+        adb("shell", "input", "text", "draft")
+        find(class_name="android.widget.EditText")
+        root = ET.parse(args.artifacts / "last-window.xml")
+        draft = next(node.get("text", "") for node in root.iter("node") if node.get("class") == "android.widget.EditText")
+        assert draft and draft != placeholder, "The lifecycle test requires an uncommitted native draft"
+        original_pid = adb("shell", "pidof", PACKAGE).strip()
+        destroyed, created = activity_events()
+        activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+                       "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
+        assert activity.startswith(PACKAGE + "/"), activity
+        # Android finishes the old Activity and creates a new task root without force-stopping the app.
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+            "-f", "0x10008000", "-n", activity)
+        for _ in range(45):
+            next_destroyed, next_created = activity_events()
+            if next_destroyed > destroyed and next_created > created:
+                break
+            time.sleep(.5)
+        else:
+            raise AssertionError("Android did not destroy and recreate the Activity")
+        find(placeholder, part=True, class_name="android.widget.Button")
+        assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
+        tap(placeholder, part=True, class_name="android.widget.Button")
+        find(placeholder, class_name="android.widget.EditText")
+        tap("Cancel", "Отмена", class_name="android.widget.Button")
+        report["address_activity_recreated"] = True
+        return_from_native_setup(placeholder)
+
+    def return_from_native_setup(address):
+        find(address, part=True, class_name="android.widget.Button")
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
         find("Connect a server", "Подключить сервер")
         for attempt in range(4):
@@ -264,8 +278,6 @@ def run_smoke(args, report):
             except AssertionError:
                 if attempt == 3:
                     raise
-        assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
-        report["address_input"] = True
 
     def check_nearby_intent():
         # Приглашение синтетическое; сетевое соединение не запускается.
@@ -601,8 +613,11 @@ def run_smoke(args, report):
             check_replacement(manifest)
             return
         launch()
-        report["stage"] = "address_input"
-        check_native_address_input()
+        report["stage"] = "address_lifecycle" if args.address_lifecycle else "address_input"
+        if args.address_lifecycle:
+            check_native_address_lifecycle()
+        else:
+            check_native_address_input()
         if args.address_input_only:
             return
         if args.nearby_intent:
