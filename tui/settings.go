@@ -257,7 +257,7 @@ func (m *model) editSetting(f config.Field) {
 		var data []byte
 		if f.Type == "number" {
 			if _, e := strconv.ParseFloat(v["value"], 64); e != nil {
-				return errors.New("ожидается числовое значение")
+				return errors.New(m.tr("ожидается числовое значение", "a numeric value is required", "сандық мәнді енгізу керек"))
 			}
 			data = []byte(v["value"])
 		} else {

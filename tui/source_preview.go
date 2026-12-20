@@ -35,7 +35,7 @@ func (m *model) rebindSourceForm(current source.Definition) {
 	m.openForm("Перепривязка источника", fields, func(values map[string]string) error {
 		path, archive := values["path"], values["archive_root"]
 		if strings.TrimSpace(path) == "" && strings.TrimSpace(archive) == "" {
-			return errors.New("укажите новый путь источника или архивов")
+			return errors.New(m.tr("укажите новый путь источника или архивов", "enter the new source or archive path", "дереккөздің немесе архивтердің жаңа жолын көрсетіңіз"))
 		}
 		m.previewSourceChange(source.Definition{ID: current.ID, Path: path, ArchiveRoot: archive}, m.dialog, current.Path)
 		return nil

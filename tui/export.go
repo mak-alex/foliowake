@@ -52,7 +52,7 @@ func (m *model) exportBookForm(id string, record catalog.Record) {
 	m.openForm("Экспорт исходной книги", []field{textField("path", "Файл назначения", destination, "Сохраняются исходные байты книги; формат не преобразуется")}, func(values map[string]string) error {
 		path := strings.TrimSpace(values["path"])
 		if path == "" {
-			return errors.New("укажите файл назначения")
+			return errors.New(m.tr("укажите файл назначения", "enter the destination file", "мақсатты файлды көрсетіңіз"))
 		}
 		m.startBookExport(id, path, nil, m.dialog)
 		return nil

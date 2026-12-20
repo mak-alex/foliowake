@@ -205,7 +205,7 @@ func (m *model) highlightForm() {
 	m.openForm("Выделение текущего блока", fields, func(values map[string]string) error {
 		color := values["color"]
 		if !contains([]string{"blue", "yellow", "green", "pink"}, color) {
-			return errors.New("выберите blue, yellow, green или pink")
+			return errors.New(m.tr("выберите blue, yellow, green или pink", "choose blue, yellow, green or pink", "blue, yellow, green немесе pink таңдаңыз"))
 		}
 		annotation := catalog.Annotation{Kind: "highlight", Title: values["title"], Text: values["note"], Color: color, Position: position}
 		dlg := m.dialog
