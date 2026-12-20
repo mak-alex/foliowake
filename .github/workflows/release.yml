@@ -20,7 +20,7 @@ jobs:
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-probe-apk
-          run-id: 50644913001
+          run-id: 50621780779
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: matrix.resolution == 'replacement'
@@ -44,6 +44,7 @@ jobs:
           apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
           test "${#apks[@]}" -eq 1
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+          printf '%s  %s\n' c3679bbdb8752a7535669a6fe7a39fa119cec89d2f37db3844913ec22cddf80a "${apks[0]}" | sha256sum -c
           if [[ -d "$RUNNER_TEMP/foliowake-probe-baseline" ]]; then
             baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
             test "${#baseline[@]}" -eq 1
@@ -80,7 +81,7 @@ jobs:
             baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
             python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --replacement-from "${baseline[0]}" "${apks[0]}"
           else
-            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --address-input-only --address-lifecycle "${apks[0]}"
+            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --native-surface-baseline "${apks[0]}"
           fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
