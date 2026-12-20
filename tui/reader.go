@@ -440,7 +440,7 @@ func (m *model) searchBook() {
 		if len(m.hits) > 0 {
 			h := m.hits[0]
 			m.jump(h.Chapter, h.Block, h.Offset)
-			m.toast(fmt.Sprintf(m.tr("Найдено %d совпадений · f/F следующее/предыдущее", "Matches found: %d · f/F next/previous", "Табылған сәйкестік: %d · f/F келесі/алдыңғы"), r.total), false)
+			m.toast(m.formatNumbers(m.tr("Найдено %d совпадений · f/F следующее/предыдущее", "Matches found: %d · f/F next/previous", "Табылған сәйкестік: %d · f/F келесі/алдыңғы"), r.total), false)
 		} else if query != "" {
 			m.toast(m.tr("В тексте книги совпадений нет", "No matches in the book", "Кітап мәтінінде сәйкестік жоқ"), false)
 		}

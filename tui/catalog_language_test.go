@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"libreshelf/catalog"
@@ -114,6 +115,14 @@ func TestCatalogDialogsUseInterfaceLanguage(t *testing.T) {
 			m = newTestModel()
 			m.showMetadataHistory(id, 0)
 			complete(m)
+			revisions, err := app.Catalog.MetadataHistory(t.Context(), id, 1, 0)
+			if err != nil || len(revisions.Items) != 1 {
+				t.Fatalf("metadata history: %v", err)
+			}
+			wantDate := time.UnixMilli(revisions.Items[0].CreatedAt).Format([3]string{"02.01.2006 15:04", "Jan 2, 2006 15:04", "02.01.2006 15:04"}[i])
+			if !strings.HasPrefix(m.dialog.choices[0].label, wantDate+" · ") {
+				t.Fatalf("date formatting %q, want %q", m.dialog.choices[0].label, wantDate)
+			}
 			if want := [3]string{"История метаданных", "Metadata history", "Метадеректер тарихы"}[i]; m.dialog.title != want || !strings.Contains(m.dialog.choices[0].detail, [3]string{"Название: ", "Title: ", "Атауы: "}[i]+"Тестовая книга → Қазақша кітап") {
 				t.Fatalf("history labels or original values incorrect: %+v", m.dialog)
 			}

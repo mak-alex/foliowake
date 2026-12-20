@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"libreshelf/catalog"
 	"libreshelf/service"
@@ -72,7 +71,7 @@ func (m *model) startBookExport(id, path string, expected os.FileInfo, form *dia
 		var exists *exportExists
 		if errors.As(err, &exists) {
 			m.dialog = form
-			m.confirm(m.tr("Заменить существующий файл?", "Replace the existing file?", "Бар файлды ауыстыру керек пе?"), fmt.Sprintf(m.tr("%s\nРазмер: %d байт. Этот файл будет заменён исходными байтами выбранной книги.", "%s\nSize: %d bytes. This file will be replaced with the original bytes of the selected book.", "%s\nӨлшемі: %d байт. Бұл файл таңдалған кітаптың түпнұсқа байттарымен ауыстырылады."), exists.path, exists.info.Size()), func() {
+			m.confirm(m.tr("Заменить существующий файл?", "Replace the existing file?", "Бар файлды ауыстыру керек пе?"), m.formatNumbers(m.tr("%s\nРазмер: %d байт. Этот файл будет заменён исходными байтами выбранной книги.", "%s\nSize: %d bytes. This file will be replaced with the original bytes of the selected book.", "%s\nӨлшемі: %d байт. Бұл файл таңдалған кітаптың түпнұсқа байттарымен ауыстырылады."), exists.path, exists.info.Size()), func() {
 				m.dialog = form
 				m.startBookExport(id, exists.path, exists.info, form)
 			})
@@ -85,7 +84,7 @@ func (m *model) startBookExport(id, path string, expected os.FileInfo, form *dia
 		if m.dialog == form {
 			m.dialog = nil
 		}
-		m.toast(fmt.Sprintf(m.tr("Книга экспортирована: %d байт · %s", "Book exported: %d bytes · %s", "Кітап экспортталды: %d байт · %s"), value.(int64), path), false)
+		m.toast(m.formatNumbers(m.tr("Книга экспортирована: %d байт · %s", "Book exported: %d bytes · %s", "Кітап экспортталды: %d байт · %s"), value.(int64), path), false)
 	})
 }
 

@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"libreshelf/service"
 	"libreshelf/source"
 	"strings"
@@ -111,15 +110,15 @@ func (m *model) sourcePreviewDetails(p service.SourcePreview, oldPath string) st
 		if oldPath != "" {
 			lines = append(lines, m.tr("Прежний путь: ", "Previous path: ", "Бұрынғы жол: ")+oldPath)
 		}
-		lines = append(lines, m.tr("Путь: ", "Path: ", "Жол: ")+p.Definition.Path, fmt.Sprintf(m.tr("Записей в выборке: %d", "Sampled records: %d", "Іріктемедегі жазбалар: %d"), p.Sampled))
+		lines = append(lines, m.tr("Путь: ", "Path: ", "Жол: ")+p.Definition.Path, m.formatNumbers(m.tr("Записей в выборке: %d", "Sampled records: %d", "Іріктемедегі жазбалар: %d"), p.Sampled))
 		if p.Definition.ArchiveRoot != "" {
 			lines = append(lines, m.tr("Папка ZIP: ", "ZIP folder: ", "ZIP қалтасы: ")+p.Definition.ArchiveRoot)
 		}
 		if p.Type == "inpx" || p.ArchivesPresent+p.ArchivesMissing > 0 {
-			lines = append(lines, fmt.Sprintf(m.tr("Архивов найдено: %d · недоступно: %d", "Archives found: %d · unavailable: %d", "Табылған архивтер: %d · қолжетімсіз: %d"), p.ArchivesPresent, p.ArchivesMissing))
+			lines = append(lines, m.formatNumbers(m.tr("Архивов найдено: %d · недоступно: %d", "Archives found: %d · unavailable: %d", "Табылған архивтер: %d · қолжетімсіз: %d"), p.ArchivesPresent, p.ArchivesMissing))
 		}
 		if oldPath != "" {
-			lines = append(lines, fmt.Sprintf(m.tr("Проверено: %d · Совпало: %d · Конфликты: %d", "Checked: %d · Matched: %d · Conflicts: %d", "Тексерілгені: %d · Сәйкес: %d · Қақтығыстар: %d"), p.Checked, p.Matched, p.Conflicts))
+			lines = append(lines, m.formatNumbers(m.tr("Проверено: %d · Совпало: %d · Конфликты: %d", "Checked: %d · Matched: %d · Conflicts: %d", "Тексерілгені: %d · Сәйкес: %d · Қақтығыстар: %d"), p.Checked, p.Matched, p.Conflicts))
 		}
 		if p.Limited {
 			lines = append(lines, m.tr("Показана ограниченная выборка.", "A limited sample is shown.", "Шектеулі іріктеме көрсетілді."))

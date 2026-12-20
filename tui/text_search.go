@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"libreshelf/catalog"
 	"libreshelf/service"
 	"strings"
@@ -70,12 +69,12 @@ func (m *model) findIndexedText(query string, offset int) {
 			items = append(items, choice{label: m.tr("Следующая страница", "Next page", "Келесі бет"), action: func() { m.findIndexedText(query, offset+result.page.Limit) }})
 		}
 		items = append(items, choice{label: m.tr("Изменить запрос", "Edit query", "Сұрауды өзгерту"), action: func() { m.openTextSearch(query) }})
-		m.choices(m.tr("Результаты поиска по текстам", "Text search results", "Мәтіндік іздеу нәтижелері"), fmt.Sprintf(m.tr("Совпадений: %d · %s", "Matches: %d · %s", "Сәйкестіктер: %d · %s"), result.page.Total, m.textCoverageLabel(result.coverage)), items)
+		m.choices(m.tr("Результаты поиска по текстам", "Text search results", "Мәтіндік іздеу нәтижелері"), m.formatNumbers(m.tr("Совпадений: %d · %s", "Matches: %d · %s", "Сәйкестіктер: %d · %s"), result.page.Total, m.textCoverageLabel(result.coverage)), items)
 	})
 }
 
 func (m *model) textCoverageLabel(coverage catalog.TextCoverage) string {
-	return fmt.Sprintf(m.tr("В индексе: %d/%d · Без текста: %d · Не обработано: %d", "Indexed: %d/%d · No text: %d · Pending: %d", "Индексте: %d/%d · Мәтінсіз: %d · Өңделмеген: %d"), coverage.Indexed, coverage.Eligible, coverage.NoText, coverage.Unindexed)
+	return m.formatNumbers(m.tr("В индексе: %d/%d · Без текста: %d · Не обработано: %d", "Indexed: %d/%d · No text: %d · Pending: %d", "Индексте: %d/%d · Мәтінсіз: %d · Өңделмеген: %d"), coverage.Indexed, coverage.Eligible, coverage.NoText, coverage.Unindexed)
 }
 
 func (m *model) selectTextIndexSource() {

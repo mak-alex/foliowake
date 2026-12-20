@@ -115,6 +115,25 @@ class TUITests(unittest.TestCase):
                     terminal.send(b"y")
                     self.assertEqual(terminal.finish(), 0)
 
+    def test_terminal_book_count_plural_uses_interface_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            books = root / "books"
+            books.mkdir()
+            profile = root / "data"
+            for i in range(21):
+                (books / f"LocaleBook{i:02}.txt").write_text(f"Unique passage number {i}.\n", encoding="utf-8")
+            self.cli("import", profile, "--path", str(books), "--id", "locale")
+            for locale, expected in (
+                ("ru_RU.UTF-8", "21 книга"),
+                ("en_US.UTF-8", "21 books"),
+                ("kk_KZ.UTF-8", "21 кітап"),
+            ):
+                with self.subTest(locale=locale), Terminal(BINARY, profile, locale=locale) as terminal:
+                    terminal.wait_for(expected)
+                    terminal.send(b"\x11")
+                    self.assertEqual(terminal.finish(), 0)
+
     def test_cli_settings_validation_uses_terminal_language(self):
         for locale, expected in (
             ("ru_RU.UTF-8", "размер шрифта: 12–48"),

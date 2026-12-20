@@ -70,7 +70,7 @@ func (m *model) updateDialog(offer updateOffer) *dialog {
 		return &dialog{kind: "help", title: tr("Обновлений нет", "No updates available", "Жаңарту жоқ"), help: summary}
 	}
 	if pkg := result.Package; pkg != nil {
-		summary += fmt.Sprintf(tr("\nПереносимый архив: %s (%d байт)", "\nPortable archive: %s (%d bytes)", "\nТасымалды мұрағат: %s (%d байт)"), pkg.Name, pkg.Size)
+		summary += m.formatNumbers(tr("\nПереносимый архив: %s (%d байт)", "\nPortable archive: %s (%d bytes)", "\nТасымалды мұрағат: %s (%d байт)"), pkg.Name, pkg.Size)
 	} else {
 		summary += tr("\nВ выпуске нет совместимого переносимого архива для этой системы.", "\nThis release has no compatible portable archive for your system.", "\nБұл шығарылымда жүйеңізге үйлесімді тасымалды мұрағат жоқ.")
 	}

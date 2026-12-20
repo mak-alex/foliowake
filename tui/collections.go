@@ -93,7 +93,7 @@ func (m *model) previewCollection(form *dialog, draft *input) error {
 			m.failure(err)
 			return
 		}
-		m.toast(fmt.Sprintf(m.tr("Предпросмотр · совпадений: %d", "Preview · matches: %d", "Алдын ала қарау · сәйкестіктер: %d"), value.(int64)), false)
+		m.toast(m.formatNumbers(m.tr("Предпросмотр · совпадений: %d", "Preview · matches: %d", "Алдын ала қарау · сәйкестіктер: %d"), value.(int64)), false)
 	})
 	return nil
 }

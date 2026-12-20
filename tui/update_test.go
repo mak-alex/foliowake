@@ -23,15 +23,15 @@ func TestSimulationReleaseCheckRetryAndConfirmedHandoff(t *testing.T) {
 		labels   updateLabels
 	}{
 		{"ru", updateLabels{
-			"Проверить обновления Foliowake", "Повторить проверку", "Обновление Foliowake", "12345 байт",
+			"Проверить обновления Foliowake", "Повторить проверку", "Обновление Foliowake", "12 345 байт",
 			"Завершить работу и обновить Foliowake?", "Подтвердить",
 		}},
 		{"en", updateLabels{
-			"Check for Foliowake updates", "Retry check", "Foliowake update", "12345 bytes",
+			"Check for Foliowake updates", "Retry check", "Foliowake update", "12,345 bytes",
 			"Quit and update Foliowake?", "Confirm",
 		}},
 		{"kk", updateLabels{
-			"Foliowake жаңартуларын тексеру", "Қайта тексеру", "Foliowake жаңартуы", "12345 байт",
+			"Foliowake жаңартуларын тексеру", "Қайта тексеру", "Foliowake жаңартуы", "12 345 байт",
 			"Foliowake қолданбасын жауып, жаңарту керек пе?", "Растау",
 		}},
 	} {

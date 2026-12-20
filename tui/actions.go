@@ -1139,7 +1139,7 @@ func (m *model) exportNotesForm() {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast(fmt.Sprintf(m.tr("Экспортировано %d записей: %s", "Exported %d entries: %s", "%d жазба экспортталды: %s"), v.(int), filename), false)
+			m.toast(m.formatNumbers(m.tr("Экспортировано %d записей: %s", "Exported %d entries: %s", "%d жазба экспортталды: %s"), v.(int), filename), false)
 		})
 		return nil
 	})
@@ -1155,7 +1155,7 @@ func (m *model) remoteMetadata(record catalog.Record) {
 		var items []choice
 		for _, c := range candidates {
 			candidate := c
-			items = append(items, choice{label: fmt.Sprintf("%s · %s · %.2f", c.Metadata.Title, c.Provider, c.Confidence), detail: strings.Join(c.Metadata.Authors, ", ") + "\n" + c.SourceURL + "\n" + strings.Join(c.Reasons, "; ") + "\n" + c.Metadata.Description, action: func() {
+			items = append(items, choice{label: m.formatNumbers("%s · %s · %.2f", c.Metadata.Title, c.Provider, c.Confidence), detail: strings.Join(c.Metadata.Authors, ", ") + "\n" + c.SourceURL + "\n" + strings.Join(c.Reasons, "; ") + "\n" + c.Metadata.Description, action: func() {
 				m.openForm(m.tr("Применить внешние сведения", "Apply external metadata", "Сыртқы метадеректерді қолдану"), []field{textField("fields", m.tr("Поля", "Fields", "Өрістер"), "description,cover", "title,authors,language,genres,series,description,cover")}, func(v map[string]string) error {
 					fields := comma(v["fields"])
 					dlg := m.dialog

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"libreshelf/catalog"
 	"strings"
 )
@@ -43,7 +42,7 @@ func (m *model) browseBibliography(series bool, filter string, offset int) {
 		if int64(offset+page.Limit) < page.Total {
 			items = append(items, choice{label: m.tr("Следующая страница", "Next page", "Келесі бет"), action: func() { m.browseBibliography(series, filter, offset+page.Limit) }})
 		}
-		m.choices(title, fmt.Sprintf(m.tr("Совпадений: %d · Enter — показать книги", "Matches: %d · Enter shows the books", "Сәйкестіктер: %d · Enter кітаптарды көрсетеді"), page.Total), items)
+		m.choices(title, m.formatNumbers(m.tr("Совпадений: %d · Enter — показать книги", "Matches: %d · Enter shows the books", "Сәйкестіктер: %d · Enter кітаптарды көрсетеді"), page.Total), items)
 	})
 }
 
@@ -52,7 +51,7 @@ func (m *model) bibliographyEntries(ctx context.Context, query catalog.Query, se
 		page, err := m.app.Catalog.Authors(ctx, query)
 		items := make([]choice, 0, len(page.Items))
 		for _, author := range page.Items {
-			items = append(items, choice{label: fmt.Sprintf("%s · %d", author.Name, author.Count), action: func() {
+			items = append(items, choice{label: m.formatNumbers("%s · %d", author.Name, author.Count), action: func() {
 				m.query.Author = author.Name
 				m.showBibliographyBooks()
 			}})
@@ -67,7 +66,7 @@ func (m *model) bibliographyEntries(ctx context.Context, query catalog.Query, se
 		if label == "" {
 			label = unknownAuthor
 		}
-		items = append(items, choice{label: fmt.Sprintf("%s · %s · %s · %d", entry.Name, label, entry.Language, entry.Count), action: func() {
+		items = append(items, choice{label: m.formatNumbers("%s · %s · %s · %d", entry.Name, label, entry.Language, entry.Count), action: func() {
 			m.query.Series, m.query.SeriesAuthor, m.query.SeriesLanguage = entry.Name, &author, entry.Language
 			m.query.Sort = "series"
 			m.showBibliographyBooks()

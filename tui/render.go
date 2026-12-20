@@ -271,7 +271,7 @@ func (m *model) render() {
 	switch m.view {
 	case libraryView:
 		count := m.page.Total
-		title += fmt.Sprintf("  ·  %d %s", count, m.bookCountUnit(count))
+		title += m.formatNumbers("  ·  %d %s", count, m.bookCountUnit(count))
 		if m.query.Author != "" {
 			title += m.tr("  ·  Автор: ", "  ·  Author: ", "  ·  Автор: ") + m.query.Author
 		}
@@ -279,17 +279,17 @@ func (m *model) render() {
 			title += m.tr("  ·  Серия: ", "  ·  Series: ", "  ·  Серия: ") + m.query.Series
 		}
 		if len(m.marked) > 0 {
-			title += fmt.Sprintf(m.tr("  ·  Выбрано: %d", "  ·  Selected: %d", "  ·  Таңдалды: %d"), len(m.marked))
+			title += m.formatNumbers(m.tr("  ·  Выбрано: %d", "  ·  Selected: %d", "  ·  Таңдалды: %d"), len(m.marked))
 		}
 		if m.query.Offset > 0 {
-			title += fmt.Sprintf(m.tr("  ·  с %d", "  ·  from %d", "  ·  %d-ден бастап"), m.query.Offset+1)
+			title += m.formatNumbers(m.tr("  ·  с %d", "  ·  from %d", "  ·  %d-ден бастап"), m.query.Offset+1)
 		}
 	case readerView:
 		if m.document != nil {
 			title += "  ·  " + m.session.Metadata.Title
 		}
 	case notesView:
-		title += fmt.Sprintf("  ·  %d", len(m.notes))
+		title += m.formatNumbers("  ·  %d", len(m.notes))
 		if m.noteTag != "" {
 			title += m.tr("  ·  Тег: ", "  ·  Tag: ", "  ·  Тег: ") + m.noteTag
 		}
@@ -347,7 +347,7 @@ func (m *model) renderSearch() {
 	case collectionsView:
 		label = m.tr("n создать · e изменить · Enter открыть · d удалить", "n create · e edit · Enter open · d delete", "n жасау · e өңдеу · Enter ашу · d жою")
 		if len(m.addBooksToCollection) > 0 {
-			label = fmt.Sprintf(m.tr("Выберите полку · книг: %d · Enter добавить · c отменить", "Choose a shelf · %d books · Enter add · c cancel", "Сөрені таңдаңыз · кітап: %d · Enter қосу · c бас тарту"), len(m.addBooksToCollection))
+			label = m.formatNumbers(m.tr("Выберите полку · книг: %d · Enter добавить · c отменить", "Choose a shelf · %d books · Enter add · c cancel", "Сөрені таңдаңыз · кітап: %d · Enter қосу · c бас тарту"), len(m.addBooksToCollection))
 		}
 	case sourcesView:
 		label = m.tr("n источник · e изменить · s индексация · Enter открыть OPDS", "n source · e edit · s index · Enter open OPDS", "n дереккөз · e өңдеу · s индекстеу · Enter OPDS ашу")
@@ -391,7 +391,7 @@ func (m *model) renderLibrary() {
 			if i >= 4 || y+1+i >= nav.y+nav.h-1 {
 				break
 			}
-			m.put(nav.x+1, y+1+i, nav.w-2, truncate(fmt.Sprintf("%s %d", f.Value, f.Count), nav.w-2), p.base)
+			m.put(nav.x+1, y+1+i, nav.w-2, truncate(m.formatNumbers("%s %d", f.Value, f.Count), nav.w-2), p.base)
 		}
 	}
 	rows := (main.h - 3) / m.rowStride()
@@ -432,7 +432,7 @@ func (m *model) renderLibrary() {
 		if m.rowStride() == 2 {
 			secondary := strings.Join(record.Metadata.Authors, ", ") + " · " + m.statusName(record.State.Status)
 			if record.State.Position.Fraction > 0 {
-				secondary += fmt.Sprintf(" · %.0f%%", record.State.Position.Fraction*100)
+				secondary += m.formatNumbers(" · %.0f%%", record.State.Position.Fraction*100)
 			}
 			if record.Availability == "missing" {
 				secondary += m.tr(" · нет файла", " · missing file", " · файл жоқ")
@@ -462,8 +462,8 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	for i, value := range record.Metadata.Genres {
 		genres[i] = m.genreLabel(value, "")
 	}
-	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, m.availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
-	lines = append(lines, fmt.Sprintf(m.tr("Личная оценка: %d / 5 · v изменить", "Personal rating: %d / 5 · v edit", "Жеке баға: %d / 5 · v өңдеу"), record.State.Rating))
+	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, m.availabilityName(record.Availability), m.statusName(record.State.Status) + m.formatNumbers(" · %.1f%%", record.State.Position.Fraction*100)}
+	lines = append(lines, m.formatNumbers(m.tr("Личная оценка: %d / 5 · v изменить", "Personal rating: %d / 5 · v edit", "Жеке баға: %d / 5 · v өңдеу"), record.State.Rating))
 	if record.IndexDeleted {
 		lines = append(lines, m.tr("Помечена удалённой в INPX", "Marked deleted in INPX", "INPX ішінде жойылған деп белгіленді"))
 	}
@@ -530,7 +530,7 @@ func (m *model) renderReader() {
 			m.put(right.x+2, right.y+2+i-start, right.w-4, truncate(icon+a.Title, right.w-4), style)
 		}
 	}
-	title := fmt.Sprintf(m.tr("Раздел %d / %d", "Section %d / %d", "Бөлім %d / %d"), m.chapter+1, len(m.document.Chapters))
+	title := m.formatNumbers(m.tr("Раздел %d / %d", "Section %d / %d", "Бөлім %d / %d"), m.chapter+1, len(m.document.Chapters))
 	if m.chapter >= 0 && m.chapter < len(m.document.Chapters) {
 		title = m.document.Chapters[m.chapter].Title
 	}
@@ -584,7 +584,7 @@ func (m *model) renderReader() {
 		}
 	}
 	pos := m.position()
-	position := fmt.Sprintf(m.tr("Глава %d/%d · блок %d · %.1f%%", "Chapter %d/%d · block %d · %.1f%%", "Тарау %d/%d · блок %d · %.1f%%"), m.chapter+1, len(m.document.Chapters), pos.Block+1, pos.Fraction*100)
+	position := m.formatNumbers(m.tr("Глава %d/%d · блок %d · %.1f%%", "Chapter %d/%d · block %d · %.1f%%", "Тарау %d/%d · блок %d · %.1f%%"), m.chapter+1, len(m.document.Chapters), pos.Block+1, pos.Fraction*100)
 	keys := m.tr("t оглавление · b закладка · n заметка · h выделить блок", "t contents · b bookmark · n note · h highlight block", "t мазмұны · b бетбелгі · n жазба · h блокты белгілеу")
 	m.put(2, h-3, w-4, position+"  |  "+keys, p.accent)
 }
@@ -633,7 +633,7 @@ func (m *model) renderNotes() {
 			if len(a.Tags) > 0 {
 				details += "\n\n" + m.tr("Теги: ", "Tags: ", "Тегтер: ") + strings.Join(a.Tags, ", ")
 			}
-			position := fmt.Sprintf(m.tr("Глава %d · блок %d · %.1f%%", "Chapter %d · block %d · %.1f%%", "Тарау %d · блок %d · %.1f%%"), a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
+			position := m.formatNumbers(m.tr("Глава %d · блок %d · %.1f%%", "Chapter %d · block %d · %.1f%%", "Тарау %d · блок %d · %.1f%%"), a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
 			m.paragraph(rect{right.x + 2, 7, right.w - 4, right.h - 3}, details+"\n\n"+position, p.base, 0)
 		}
 	}
@@ -652,7 +652,7 @@ func (m *model) renderCollections() {
 			style = p.selected
 			m.fill(rect{r.x + 1, 7 + (i-start)*2, r.w - 2, 2}, style)
 		}
-		kind := fmt.Sprintf("%d %s", c.Count, m.bookCountUnit(c.Count))
+		kind := m.formatNumbers("%d %s", c.Count, m.bookCountUnit(c.Count))
 		if c.Query != "" {
 			kind = m.tr("умная подборка", "smart selection", "ақылды топтама")
 		}
@@ -745,9 +745,9 @@ func (m *model) renderJobs() {
 			style = p.selected
 			m.fill(rect{r.x + 1, 7 + (i-start)*3, r.w - 2, 3}, style)
 		}
-		progress := fmt.Sprintf(m.tr("%d обработано", "%d processed", "%d өңделді"), j.Processed)
+		progress := m.formatNumbers(m.tr("%d обработано", "%d processed", "%d өңделді"), j.Processed)
 		if j.Total > 0 {
-			progress = fmt.Sprintf("%d / %d · %.1f%%", j.Processed, j.Total, float64(j.Processed)*100/float64(j.Total))
+			progress = m.formatNumbers("%d / %d · %.1f%%", j.Processed, j.Total, float64(j.Processed)*100/float64(j.Total))
 		}
 		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(m.jobTitle(j)+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
 		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(m.jobPhase(j.Phase)+" · "+progress, r.w-4), style)
