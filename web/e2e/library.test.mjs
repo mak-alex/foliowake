@@ -1639,7 +1639,7 @@ test("browser-source-jobs-locale Источники, индексация и и�
   assert.ok(source.ok(), await source.text());
 
   await page.goto(`${origin}/#sources`);
-  await page.getByRole("button", { name: "Дереккөз қосу", exact: true }).waitFor();
+  await page.locator(".page-head").getByRole("button", { name: "Дереккөз қосу", exact: true }).waitFor();
   const card = page.locator(".source-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await card.getByText("Кітаптар бумасы", { exact: true }).waitFor();
   await card.getByRole("button", { name: "Жаңарту", exact: true }).click();
