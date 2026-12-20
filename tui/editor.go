@@ -194,8 +194,8 @@ type field struct {
 func textField(key, label, value, help string) field {
 	return field{key: key, label: label, value: newInput(value), help: help}
 }
-func choiceField(key, label, value string, options ...string) field {
-	f := textField(key, label, value, "←/→ или пробел меняют значение")
+func (m *model) choiceField(key, label, value string, options ...string) field {
+	f := textField(key, label, value, m.tr("←/→ или пробел меняют значение", "←/→ or Space changes the value", "←/→ немесе бос орын мәнді өзгертеді"))
 	f.options = options
 	return f
 }

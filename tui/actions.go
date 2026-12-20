@@ -755,7 +755,7 @@ func (m *model) filterForm() {
 	if m.allLanguages {
 		languages = "*"
 	}
-	fields := []field{textField("q", "Поиск", m.query.Q, "Название, автор, серия, аннотация"), textField("languages", "Языки", languages, "Коды через запятую; * — все; пусто — предпочтения"), textField("formats", "Форматы", strings.Join(m.query.Formats, ","), "fb2,epub,pdf,txt"), textField("genres", "Жанры", strings.Join(m.query.Genres, ","), "Исходные коды жанров через запятую"), choiceField("status", "Статус", m.query.Status, "", "unread", "reading", "planned", "finished"), choiceField("favorite", "Избранное", favorite, "", "true", "false"), choiceField("availability", "Доступность", m.query.Availability, "", "present", "missing", "offline", "unknown", "remote", "error"), choiceField("deleted", "Показывать удалённые INPX", strconv.FormatBool(m.query.IncludeDeleted), "false", "true"), choiceField("index_deleted", "Пометка удаления INPX", indexDeleted, "", "true", "false"), textField("source", "Источник", m.query.SourceID, "ID источника; пусто — все"), textField("collection", "Коллекция", m.query.CollectionID, "ID полки; пусто — все"), choiceField("sort", "Сортировка", m.query.Sort, "title", "author", "recent", "progress", "added", "series")}
+	fields := []field{textField("q", "Поиск", m.query.Q, "Название, автор, серия, аннотация"), textField("languages", "Языки", languages, "Коды через запятую; * — все; пусто — предпочтения"), textField("formats", "Форматы", strings.Join(m.query.Formats, ","), "fb2,epub,pdf,txt"), textField("genres", "Жанры", strings.Join(m.query.Genres, ","), "Исходные коды жанров через запятую"), m.choiceField("status", "Статус", m.query.Status, "", "unread", "reading", "planned", "finished"), m.choiceField("favorite", "Избранное", favorite, "", "true", "false"), m.choiceField("availability", "Доступность", m.query.Availability, "", "present", "missing", "offline", "unknown", "remote", "error"), m.choiceField("deleted", "Показывать удалённые INPX", strconv.FormatBool(m.query.IncludeDeleted), "false", "true"), m.choiceField("index_deleted", "Пометка удаления INPX", indexDeleted, "", "true", "false"), textField("source", "Источник", m.query.SourceID, "ID источника; пусто — все"), textField("collection", "Коллекция", m.query.CollectionID, "ID полки; пусто — все"), m.choiceField("sort", "Сортировка", m.query.Sort, "title", "author", "recent", "progress", "added", "series")}
 	fields = append(fields, textField("author", "Точное имя автора", m.query.Author, "Пусто — все авторы"), textField("series", "Точное название серии", m.query.Series, "Пусто — все серии"))
 	m.openForm("Комбинированные фильтры", fields, func(values map[string]string) error {
 		q := catalog.Query{Q: values["q"], Languages: comma(values["languages"]), Formats: comma(values["formats"]), Genres: comma(values["genres"]), Status: values["status"], Availability: values["availability"], IncludeDeleted: values["deleted"] == "true", SourceID: values["source"], CollectionID: values["collection"], Sort: values["sort"], Limit: m.cfg.Library.PageSize}
@@ -792,9 +792,20 @@ func (m *model) filterForm() {
 }
 func (m *model) metadataForm(record catalog.Record) {
 	meta := record.Metadata
-	fields := []field{textField("title", "Название", meta.Title, "Название произведения"), textField("authors", "Авторы", strings.Join(meta.Authors, ","), "Имена через запятую"), textField("language", "Язык", meta.Language, "Код языка, например ru или en"), textField("genres", "Жанры", strings.Join(meta.Genres, ","), "Исходные коды через запятую"), textField("series", "Серия", meta.Series, "Название цикла"), textField("number", "Номер в серии", strconv.FormatFloat(meta.SeriesIndex, 'f', -1, 64), "Допускается дробный номер"), textField("description", "Аннотация", meta.Description, "Enter открывает многострочный редактор"), textField("publisher", "Издатель", meta.Publisher, ""), textField("year", "Год", meta.Year, ""), textField("isbn", "ISBN", meta.ISBN, "")}
+	fields := []field{
+		textField("title", m.tr("Название", "Title", "Атауы"), meta.Title, m.tr("Название произведения", "Title of the work", "Шығарма атауы")),
+		textField("authors", m.tr("Авторы", "Authors", "Авторлар"), strings.Join(meta.Authors, ","), m.tr("Имена через запятую", "Names separated by commas", "Атауларды үтірмен бөліңіз")),
+		textField("language", m.tr("Язык", "Language", "Тіл"), meta.Language, m.tr("Код языка, например ru или en", "Language code, e.g. ru or en", "Тіл коды, мысалы ru немесе en")),
+		textField("genres", m.tr("Жанры", "Genres", "Жанрлар"), strings.Join(meta.Genres, ","), m.tr("Исходные коды через запятую", "Original codes separated by commas", "Бастапқы кодтарды үтірмен бөліңіз")),
+		textField("series", m.tr("Серия", "Series", "Серия"), meta.Series, m.tr("Название цикла", "Series title", "Серия атауы")),
+		textField("number", m.tr("Номер в серии", "Series number", "Сериядағы нөмір"), strconv.FormatFloat(meta.SeriesIndex, 'f', -1, 64), m.tr("Допускается дробный номер", "Fractional numbers are allowed", "Бөлшек нөмірлерге рұқсат етіледі")),
+		textField("description", m.tr("Аннотация", "Description", "Сипаттама"), meta.Description, m.tr("Enter открывает многострочный редактор", "Enter opens the multiline editor", "Enter көпжолды редакторды ашады")),
+		textField("publisher", m.tr("Издатель", "Publisher", "Баспагер"), meta.Publisher, ""),
+		textField("year", m.tr("Год", "Year", "Жыл"), meta.Year, ""),
+		textField("isbn", "ISBN", meta.ISBN, ""),
+	}
 	fields[6].multiline = true
-	m.openForm("Метаданные · ручная правка", fields, func(v map[string]string) error {
+	m.openForm(m.tr("Метаданные · ручная правка", "Metadata · edit manually", "Метадеректер · қолмен өңдеу"), fields, func(v map[string]string) error {
 		if strings.TrimSpace(v["title"]) == "" {
 			return errors.New("название не может быть пустым")
 		}
@@ -823,12 +834,13 @@ func (m *model) metadataForm(record catalog.Record) {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast("Ручные сведения сохранены", false)
+			m.toast(m.tr("Ручные сведения сохранены", "Manual metadata saved", "Қолмен енгізілген метадеректер сақталды"), false)
 			m.refreshLibrary()
 		})
 		return nil
 	})
 }
+
 func (m *model) collectionForm(existing *catalog.Collection) {
 	value := catalog.Collection{}
 	if existing != nil {
@@ -870,18 +882,29 @@ func (m *model) sourceForm(existing *source.Definition) {
 	if existing != nil {
 		value = *existing
 	}
-	kind := choiceField("kind", "Тип", value.Kind, "auto", "files", "inpx", "opds")
-	path := textField("path", "Локальный путь", value.Path, "Папка, ZIP или INPX")
-	archive := textField("archive_root", "Папка ZIP", value.ArchiveRoot, "Для INPX; пусто — рядом с INPX")
+	kind := m.choiceField("kind", m.tr("Тип", "Type", "Түрі"), value.Kind, "auto", "files", "inpx", "opds")
+	path := textField("path", m.tr("Локальный путь", "Local path", "Жергілікті жол"), value.Path, m.tr("Папка, ZIP или INPX", "Folder, ZIP or INPX", "Қалта, ZIP немесе INPX"))
+	archive := textField("archive_root", m.tr("Папка ZIP", "ZIP folder", "ZIP қалтасы"), value.ArchiveRoot, m.tr("Для INPX; пусто — рядом с INPX", "For INPX; leave blank to use the INPX directory", "INPX үшін; бос қалса, INPX қалтасы пайдаланылады"))
 	if existing != nil {
 		kind.readonly = true
 		if value.Kind != "opds" {
 			path.readonly, archive.readonly = true, true
-			path.help, archive.help = "P в разделе источников — перепривязка", "P в разделе источников — перепривязка"
+			path.help, archive.help = m.tr("P в разделе источников — перепривязка", "Press P in Sources to relink", "Дереккөздерде қайта байланыстыру үшін P пернесін басыңыз"), m.tr("P в разделе источников — перепривязка", "Press P in Sources to relink", "Дереккөздерде қайта байланыстыру үшін P пернесін басыңыз")
 		}
 	}
-	fields := []field{kind, textField("name", "Название", value.Name, "Понятное имя источника"), path, archive, textField("url", "URL OPDS", value.URL, "Только для сетевого источника"), choiceField("enabled", "Включён", strconv.FormatBool(value.Enabled), "true", "false"), choiceField("recursive", "Подкаталоги", strconv.FormatBool(value.Recursive), "true", "false"), choiceField("deleted", "Удалённые INPX", strconv.FormatBool(value.IncludeDeleted), "false", "true"), textField("pages", "Предел OPDS-страниц", strconv.Itoa(value.MaxPages), "0 — предел по умолчанию; до 1000"), textField("extensions", "Форматы", strings.Join(value.Extensions, ","), "Пусто — все поддерживаемые; fb2,epub,pdf,txt")}
-	m.openForm("Источник коллекции", fields, func(v map[string]string) error {
+	fields := []field{
+		kind,
+		textField("name", m.tr("Название", "Name", "Атауы"), value.Name, m.tr("Понятное имя источника", "A descriptive source name", "Дереккөздің түсінікті атауы")),
+		path,
+		archive,
+		textField("url", m.tr("URL OPDS", "OPDS URL", "OPDS URL"), value.URL, m.tr("Только для сетевого источника", "Network sources only", "Тек желілік дереккөз үшін")),
+		m.choiceField("enabled", m.tr("Включён", "Enabled", "Қосылған"), strconv.FormatBool(value.Enabled), "true", "false"),
+		m.choiceField("recursive", m.tr("Подкаталоги", "Subdirectories", "Ішкі қалталар"), strconv.FormatBool(value.Recursive), "true", "false"),
+		m.choiceField("deleted", m.tr("Удалённые INPX", "Deleted INPX entries", "Жойылған INPX жазбалары"), strconv.FormatBool(value.IncludeDeleted), "false", "true"),
+		textField("pages", m.tr("Предел OPDS-страниц", "OPDS page limit", "OPDS беттерінің шегі"), strconv.Itoa(value.MaxPages), m.tr("0 — предел по умолчанию; до 1000", "0 uses the default limit; maximum 1000", "0 — әдепкі шек; ең көбі 1000")),
+		textField("extensions", m.tr("Форматы", "Formats", "Пішімдер"), strings.Join(value.Extensions, ","), m.tr("Пусто — все поддерживаемые; fb2,epub,pdf,txt", "Leave blank for all supported formats; fb2,epub,pdf,txt", "Бос қалса, барлық қолдау көрсетілетін пішімдер; fb2,epub,pdf,txt")),
+	}
+	m.openForm(m.tr("Источник коллекции", "Collection source", "Жинақ дереккөзі"), fields, func(v map[string]string) error {
 		pages, e := strconv.Atoi(v["pages"])
 		if e != nil {
 			return e
@@ -910,13 +933,14 @@ func (m *model) sourceForm(existing *source.Definition) {
 		return nil
 	})
 }
+
 func (m *model) scanSource(id string) {
 	m.mutate(func(context.Context) (any, error) { return m.app.ScanSource(id) }, func(m *model, _ any, e error) {
 		if e != nil {
 			m.failure(e)
 			return
 		}
-		m.toast("Индексация поставлена в очередь · F7 задачи", false)
+		m.toast(m.tr("Индексация поставлена в очередь · F7 задачи", "Indexing queued · F7 Tasks", "Индекстеу кезекке қойылды · F7 Тапсырмалар"), false)
 		m.refreshJobs()
 		m.refreshSources()
 	})
@@ -939,7 +963,7 @@ func (m *model) browse(sourceID, address string, history bool) {
 		m.feedSource = sourceID
 		m.view = sourcesView
 		m.selection[sourcesView] = 0
-		m.toast("OPDS: Enter раздел · a добавить книгу", false)
+		m.toast(m.tr("OPDS: Enter раздел · a добавить книгу", "OPDS: Enter opens section · a adds a book", "OPDS: Enter бөлімді ашады · a кітапты қосады"), false)
 	})
 }
 func (m *model) feedBack() {
@@ -983,7 +1007,7 @@ func (m *model) acquireSelected() {
 	entry := m.feed.Entries[index]
 	sourceID := m.feedSource
 	if entry.Location.URL == "" {
-		m.toast("В записи нет поддерживаемого файла книги", true)
+		m.toast(m.tr("В записи нет поддерживаемого файла книги", "This entry has no supported book file", "Бұл жазбада қолдау көрсетілетін кітап файлы жоқ"), true)
 		return
 	}
 	m.mutate(func(ctx context.Context) (any, error) { return m.app.Acquire(ctx, sourceID, entry) }, func(m *model, value any, e error) {
@@ -999,7 +1023,7 @@ func (m *model) searchOPDS() {
 		return
 	}
 	sourceID := m.feedSource
-	m.openForm("Поиск в OPDS", []field{textField("q", "Запрос", "", "Поиск используется только по явному запросу")}, func(v map[string]string) error {
+	m.openForm(m.tr("Поиск в OPDS", "Search OPDS", "OPDS бойынша іздеу"), []field{textField("q", m.tr("Запрос", "Query", "Сұрау"), "", m.tr("Поиск используется только по явному запросу", "Search is performed only on explicit request", "Іздеу тек нақты сұрау бойынша орындалады"))}, func(v map[string]string) error {
 		query := strings.TrimSpace(v["q"])
 		if query == "" {
 			return errors.New("введите запрос")
@@ -1021,15 +1045,18 @@ func (m *model) searchOPDS() {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast("Результаты OPDS загружены", false)
+			m.toast(m.tr("Результаты OPDS загружены", "OPDS results loaded", "OPDS нәтижелері жүктелді"), false)
 		})
 		return nil
 	})
 }
 func (m *model) exportNotesForm() {
 	defaultPath := filepath.Join(m.app.DataDir, "exports", "notes-"+time.Now().Format("20060102-150405")+".md")
-	fields := []field{textField("path", "Файл", defaultPath, ".md — Markdown; .json — данные с позициями"), choiceField("scope", "Область", "all", "all", "current")}
-	m.openForm("Экспорт заметок и закладок", fields, func(v map[string]string) error {
+	fields := []field{
+		textField("path", m.tr("Файл", "File", "Файл"), defaultPath, m.tr(".md — Markdown; .json — данные с позициями", ".md — Markdown; .json — data with positions", ".md — Markdown; .json — оқу орны бар деректер")),
+		m.choiceField("scope", m.tr("Область", "Scope", "Ауқым"), "all", "all", "current"),
+	}
+	m.openForm(m.tr("Экспорт заметок и закладок", "Export notes and bookmarks", "Жазбалар мен бетбелгілерді экспорттау"), fields, func(v map[string]string) error {
 		filename := strings.TrimSpace(v["path"])
 		if filename == "" {
 			return errors.New("укажите имя файла")
@@ -1042,6 +1069,9 @@ func (m *model) exportNotesForm() {
 			}
 		}
 		dlg := m.dialog
+		heading := m.tr("# LibreShelf — заметки\n\n", "# LibreShelf — notes\n\n", "# LibreShelf — жазбалар\n\n")
+		position := m.tr("Глава %d, блок %d, позиция %.1f%%.\n\n", "Chapter %d, block %d, position %.1f%%.\n\n", "%d-тарау, %d-блок, оқу орны %.1f%%.\n\n")
+		tags := m.tr("Теги: %s\n\n", "Tags: %s\n\n", "Тегтер: %s\n\n")
 		m.mutate(func(ctx context.Context) (any, error) {
 			annotations, e := m.app.Catalog.Annotations(ctx, bookID, "", "")
 			if e != nil {
@@ -1052,11 +1082,12 @@ func (m *model) exportNotesForm() {
 				data, e = json.MarshalIndent(annotations, "", "  ")
 			} else {
 				var b strings.Builder
-				b.WriteString("# LibreShelf — заметки\n\n")
+				b.WriteString(heading)
 				for _, a := range annotations {
-					fmt.Fprintf(&b, "## %s — %s\n\n%s\n\n%s\n\nГлава %d, блок %d, позиция %.1f%%.\n\n", a.BookTitle, a.Title, a.Position.Quote, a.Text, a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
+					fmt.Fprintf(&b, "## %s — %s\n\n%s\n\n%s\n\n", a.BookTitle, a.Title, a.Position.Quote, a.Text)
+					fmt.Fprintf(&b, position, a.Position.Chapter+1, a.Position.Block+1, a.Position.Fraction*100)
 					if len(a.Tags) > 0 {
-						fmt.Fprintf(&b, "Теги: %s\n\n", strings.Join(a.Tags, ", "))
+						fmt.Fprintf(&b, tags, strings.Join(a.Tags, ", "))
 					}
 				}
 				data = []byte(b.String())
@@ -1095,11 +1126,12 @@ func (m *model) exportNotesForm() {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast(fmt.Sprintf("Экспортировано %d записей: %s", v.(int), filename), false)
+			m.toast(fmt.Sprintf(m.tr("Экспортировано %d записей: %s", "Exported %d entries: %s", "%d жазба экспортталды: %s"), v.(int), filename), false)
 		})
 		return nil
 	})
 }
+
 func (m *model) remoteMetadata(record catalog.Record) {
 	m.enqueue("metadata-candidates", func(ctx context.Context) (any, error) { return m.app.MetadataCandidates(ctx, record.ID) }, func(m *model, v any, e error) {
 		if e != nil {
@@ -1111,7 +1143,7 @@ func (m *model) remoteMetadata(record catalog.Record) {
 		for _, c := range candidates {
 			candidate := c
 			items = append(items, choice{label: fmt.Sprintf("%s · %s · %.2f", c.Metadata.Title, c.Provider, c.Confidence), detail: strings.Join(c.Metadata.Authors, ", ") + "\n" + c.SourceURL + "\n" + strings.Join(c.Reasons, "; ") + "\n" + c.Metadata.Description, action: func() {
-				m.openForm("Применить внешние сведения", []field{textField("fields", "Поля", "description,cover", "title,authors,language,genres,series,description,cover")}, func(v map[string]string) error {
+				m.openForm(m.tr("Применить внешние сведения", "Apply external metadata", "Сыртқы метадеректерді қолдану"), []field{textField("fields", m.tr("Поля", "Fields", "Өрістер"), "description,cover", "title,authors,language,genres,series,description,cover")}, func(v map[string]string) error {
 					fields := comma(v["fields"])
 					dlg := m.dialog
 					m.mutate(func(ctx context.Context) (any, error) {
@@ -1124,13 +1156,13 @@ func (m *model) remoteMetadata(record catalog.Record) {
 						if m.dialog == dlg {
 							m.dialog = nil
 						}
-						m.toast("Выбранные сведения применены", false)
+						m.toast(m.tr("Выбранные сведения применены", "Selected metadata applied", "Таңдалған метадеректер қолданылды"), false)
 						m.refreshLibrary()
 					})
 					return nil
 				})
 			}})
 		}
-		m.choices("Предложения метаданных", "Источник и основания доступны перед применением; оценка не является вероятностью", items)
+		m.choices(m.tr("Предложения метаданных", "Metadata suggestions", "Метадеректер ұсыныстары"), m.tr("Источник и основания доступны перед применением; оценка не является вероятностью", "Source and reasons are available before applying; the score is not a probability", "Қолданар алдында дереккөзді және негіздерін көруге болады; баға ықтималдықты білдірмейді"), items)
 	})
 }

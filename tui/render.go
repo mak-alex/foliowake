@@ -676,7 +676,7 @@ func (m *model) renderSources() {
 	w, h := m.screen.Size()
 	p := m.colors()
 	r := rect{1, 5, w - 2, h - 8}
-	title := "Подключённые источники"
+	title := m.tr("Подключённые источники", "Connected sources", "Қосылған дереккөздер")
 	if m.feed != nil {
 		title = "OPDS · " + m.feed.Title
 	}
@@ -690,19 +690,19 @@ func (m *model) renderSources() {
 			if i < len(m.feed.Entries) {
 				entry := m.feed.Entries[i]
 				heading = entry.Metadata.Title
-				detail = "Нет доступного формата"
+				detail = m.tr("Нет доступного формата", "No available format", "Қолжетімді пішім жоқ")
 				if entry.Format != "" {
 					heading += " · " + strings.ToUpper(entry.Format)
-					detail = strings.Join(entry.Metadata.Authors, ", ") + " · a добавить"
+					detail = strings.Join(entry.Metadata.Authors, ", ") + m.tr(" · a добавить", " · a add", " · a қосу")
 				}
 			} else {
 				link := m.feed.Links[i-len(m.feed.Entries)]
 				label := link.Title
 				if label == "" {
-					label = map[string]string{"search": "Поиск", "start": "Начало каталога", "next": "Следующая страница", "previous": "Предыдущая страница", "prev": "Предыдущая страница", "up": "На уровень выше"}[link.Rel]
+					label = map[string]string{"search": m.tr("Поиск", "Search", "Іздеу"), "start": m.tr("Начало каталога", "Catalog home", "Каталогтың басы"), "next": m.tr("Следующая страница", "Next page", "Келесі бет"), "previous": m.tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "prev": m.tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), "up": m.tr("На уровень выше", "Up one level", "Бір деңгей жоғары")}[link.Rel]
 				}
 				if label == "" {
-					label = "Открыть раздел"
+					label = m.tr("Открыть раздел", "Open section", "Бөлімді ашу")
 				}
 				heading = "› " + label
 				detail = link.Description
@@ -711,13 +711,22 @@ func (m *model) renderSources() {
 			s := m.sources[i]
 			heading = s.Name + " · " + s.Kind
 			if !s.Enabled {
-				heading += " · выключен"
+				heading += m.tr(" · выключен", " · disabled", " · өшірілген")
 			}
 			detail = s.Path
 			if s.Kind == "opds" {
 				detail = s.URL
 			}
-			detail += " · " + m.health[s.ID]
+			health := map[string]string{
+				"online":   m.tr("доступен", "online", "қолжетімді"),
+				"offline":  m.tr("недоступен", "offline", "қолжетімсіз"),
+				"scanning": m.tr("индексация", "scanning", "индекстеу"),
+				"unknown":  m.tr("не проверен", "not checked", "тексерілмеген"),
+			}[m.health[s.ID]]
+			if health == "" {
+				health = m.health[s.ID]
+			}
+			detail += " · " + health
 		}
 		style := p.base
 		if i == m.selection[sourcesView] {
@@ -728,7 +737,7 @@ func (m *model) renderSources() {
 		m.put(r.x+2, 8+(i-start)*2, r.w-4, truncate(detail, r.w-4), style.Dim(true))
 	}
 	if count == 0 {
-		m.paragraph(rect{4, 8, w - 8, h - 13}, "n — подключить папку, ZIP, INPX или OPDS.\nЛокальная библиотека работает без сети.\nДля INPX задаются путь индекса и папка ZIP; отметка удаления независима от наличия файла.", p.muted, 0)
+		m.paragraph(rect{4, 8, w - 8, h - 13}, m.tr("n — подключить папку, ZIP, INPX или OPDS.\nЛокальная библиотека работает без сети.\nДля INPX задаются путь индекса и папка ZIP; отметка удаления независима от наличия файла.", "n — connect a folder, ZIP, INPX or OPDS.\nThe local library works without a connection.\nFor INPX, specify the index path and ZIP folder; the deletion flag is independent of file availability.", "n — қалта, ZIP, INPX немесе OPDS қосу.\nЖергілікті кітапхана желісіз жұмыс істейді.\nINPX үшін индекс жолы мен ZIP қалтасы көрсетіледі; жою белгісі файлдың қолжетімділігіне тәуелді емес."), p.muted, 0)
 	}
 }
 func (m *model) renderJobs() {
@@ -947,7 +956,7 @@ func (m *model) renderDialog() {
 			}
 			label := f.label
 			if f.multiline {
-				label += " · Enter разворачивает"
+				label += m.tr(" · Enter разворачивает", " · Enter expands", " · Enter кеңейтеді")
 			}
 			m.put(body.x, y, body.w, label, style)
 			m.drawInput(&f.value, rect{body.x, y + 1, body.w, 1}, f.secret, i == d.index)

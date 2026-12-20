@@ -34,7 +34,7 @@ func (m *model) textEncodingForm(record catalog.Record) {
 	if current == "" {
 		current = inheritedTextEncoding
 	}
-	encoding := choiceField("encoding", "Кодировка книги", current, inheritedTextEncoding, "auto", "utf-8", "windows-1251", "utf-16le", "utf-16be")
+	encoding := m.choiceField("encoding", "Кодировка книги", current, inheritedTextEncoding, "auto", "utf-8", "windows-1251", "utf-16le", "utf-16be")
 	encoding.help += " · Изменение профиля действует после перезапуска"
 	m.openForm("Кодировка TXT · "+record.Metadata.Title, []field{encoding}, func(values map[string]string) error {
 		form := m.dialog

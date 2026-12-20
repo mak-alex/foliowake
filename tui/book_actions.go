@@ -199,7 +199,7 @@ func (m *model) highlightForm() {
 	position.Offset = 0
 	position.Quote = quote
 	id := m.session.BookID
-	fields := []field{choiceField("color", "Цвет", "blue", "blue", "yellow", "green", "pink"), textField("note", "Заметка", "", "Enter — многострочный комментарий, можно оставить пустым"), textField("title", "Название", chapter.Title, "Заголовок записи"), textField("quote", "Весь текущий блок", quote, "Выделяется семантический блок у верхней строки; произвольный диапазон не выбирается")}
+	fields := []field{m.choiceField("color", "Цвет", "blue", "blue", "yellow", "green", "pink"), textField("note", "Заметка", "", "Enter — многострочный комментарий, можно оставить пустым"), textField("title", "Название", chapter.Title, "Заголовок записи"), textField("quote", "Весь текущий блок", quote, "Выделяется семантический блок у верхней строки; произвольный диапазон не выбирается")}
 	fields[1].multiline = true
 	fields[3].readonly = true
 	m.openForm("Выделение текущего блока", fields, func(values map[string]string) error {
