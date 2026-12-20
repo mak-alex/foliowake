@@ -28,7 +28,11 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Foliowake:", err)
+		message := err.Error()
+		if en, kk, ok := config.ValidationTranslations(err); ok {
+			message = cliLanguageFromEnv(os.Getenv).tr(message, en, kk)
+		}
+		fmt.Fprintln(os.Stderr, "Foliowake:", message)
 		os.Exit(1)
 	}
 }
