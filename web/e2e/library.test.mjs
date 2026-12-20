@@ -670,7 +670,7 @@ test("browser-opds-kazakh Сетевой каталог и повтор поис
   await page.getByRole("status", { name: "Каталог жүктеліп жатыр…", exact: true }).waitFor();
   pendingPage.resolve();
   await page.getByRole("heading", { name: "Каталог қолжетімсіз", exact: true }).waitFor();
-  await page.getByText("каталог вернул HTTP 503", { exact: true }).waitFor();
+  await page.getByText("Каталог HTTP 503 жауабын қайтарды", { exact: true }).waitFor();
   assert.equal(pages, 1);
   await page.getByRole("button", { name: "Қайталау", exact: true }).click();
   await page.getByRole("heading", { name: "Исходное название раздела", exact: true }).waitFor();

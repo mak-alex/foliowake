@@ -112,6 +112,8 @@ const apiErrorDetails = {
 export function localizeAPIError(value, tr) {
   const detail = String(value?.error || "");
   const normalized = detail.toLowerCase();
+  const catalogStatus = /^каталог вернул HTTP ([1-5]\d{2})$/.exec(detail);
+  if (catalogStatus) return tr(detail, `The catalog returned HTTP ${catalogStatus[1]}`, `Каталог HTTP ${catalogStatus[1]} жауабын қайтарды`);
   const exact = Object.prototype.hasOwnProperty.call(apiErrorDetails, normalized) && apiErrorDetails[normalized];
   if (exact) return tr(detail, ...exact);
   const label = Object.prototype.hasOwnProperty.call(apiErrorLabels, value?.code) && apiErrorLabels[value.code];

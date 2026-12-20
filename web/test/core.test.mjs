@@ -166,6 +166,11 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   assert.equal(apiResponseError(response, { ...value, error: raw }, en).message, `Server unavailable · ${raw}`);
   assert.equal(apiResponseError(response, { code: "future_code", error: raw }, kk).message, raw);
   assert.equal(apiResponseError(response, "proxy error", en).message, "503: proxy error");
+  const opds = { code: "invalid_request", error: "каталог вернул HTTP 503" };
+  assert.equal(apiResponseError(response, opds, kk).message, "Каталог HTTP 503 жауабын қайтарды");
+  assert.equal(apiResponseError(response, opds, en).message, "The catalog returned HTTP 503");
+  assert.equal(apiResponseError(response, opds, ru).message, opds.error);
+  assert.equal(apiResponseError(response, opds, en).detail, opds.error);
   assert.equal(localizeAPIError({ error: "Соединение для передачи книги прервалось." }, kk), "Кітапты тасымалдау байланысы үзілді.");
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });
