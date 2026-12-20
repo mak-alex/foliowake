@@ -377,7 +377,11 @@ func failure(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "code": code})
+	body := map[string]string{"error": err.Error(), "code": code}
+	if validation, ok := err.(*config.ValidationError); ok {
+		body["error_en"], body["error_kk"] = validation.Text("en"), validation.Text("kk")
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 func decode(w http.ResponseWriter, r *http.Request, out any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)

@@ -136,6 +136,8 @@ const apiErrorDetails = {
 
 export function localizeAPIError(value, tr) {
   const detail = String(value?.error || "");
+  if (typeof value?.error_en === "string" && value.error_en && typeof value?.error_kk === "string" && value.error_kk)
+    return tr(detail, value.error_en, value.error_kk);
   const normalized = detail.toLowerCase();
   const catalogStatus = /^каталог вернул HTTP ([1-5]\d{2})$/.exec(detail);
   if (catalogStatus) return tr(detail, `The catalog returned HTTP ${catalogStatus[1]}`, `Каталог HTTP ${catalogStatus[1]} жауабын қайтарды`);
@@ -164,7 +166,7 @@ export function localizeAPIError(value, tr) {
 
 export function apiResponseError(response, value, tr) {
   const detail = String(value?.error || `${response.status}: ${typeof value === "string" ? value.slice(0, 220) : response.statusText}`);
-  const error = new Error(localizeAPIError({ code: value?.code, error: detail }, tr));
+  const error = new Error(localizeAPIError({ code: value?.code, error: detail, error_en: value?.error_en, error_kk: value?.error_kk }, tr));
   error.detail = detail;
   error.code = value?.code;
   error.status = response.status;

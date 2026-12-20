@@ -10558,3 +10558,30 @@ test("browser-android-reading-conflicts Различает главы EPUB пр�
   await pdf.getByText("Страница 4 · 40%", { exact: true }).waitFor();
   await pdf.getByText("Страница 9 · 90%", { exact: true }).waitFor();
 });
+
+
+test("browser-settings-validation-languages Settings server rejects invalid drafts in the interface language", { timeout: 35000 }, async(t) => {
+  const {page} = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const settingsURL = origin + "/api/v1/settings";
+  const headers = { "X-LibreShelf-Client": "test" };
+  const settings = await page.request.get(settingsURL).then(r => r.json());
+  for (const [language, expected] of [["ru", "размер шрифта: 12–48"], ["en", "Font size: 12–48"], ["kk", "Қаріп өлшемі: 12–48"]]) {
+    settings.appearance.language = language;
+    const saved = await page.request.put(settingsURL, { headers, data: settings });
+    assert.ok(saved.ok(), await saved.text());
+    await page.goto(origin + "/#settings");
+    await page.reload();
+    await page.waitForFunction(code => document.documentElement.lang === code, language);
+    await page.locator('[data-action="settings-group"][data-group="advanced"]').click();
+    const editor = page.locator("#settings-json");
+    const proposed = JSON.parse(await editor.inputValue());
+    proposed.reader.font_size = 100;
+    const draft = JSON.stringify(proposed, null, 2);
+    await editor.fill(draft);
+    await page.locator('[data-action="settings-save"]').click();
+    await page.locator("#settings-error").getByText(expected, {exact: true}).waitFor();
+    assert.equal(JSON.parse(await editor.inputValue()).reader.font_size, 100);
+    assert.equal((await page.request.get(settingsURL).then(r => r.json())).reader.font_size, settings.reader.font_size);
+  }
+});

@@ -210,3 +210,18 @@ test("native server diagnostics retain their details after translation", async (
     assert.equal(localizeAPIError(value, kk), kazakh);
   }
 });
+
+
+test("shared settings diagnostics choose interface language and retain raw error code", async () => {
+  const { apiResponseError } = await import("../static/core.js");
+  const value = { code: "invalid_request", error: "размер шрифта: 12–48", error_en: "Font size: 12–48", error_kk: "Қаріп өлшемі: 12–48" };
+  for (const [i, expected] of [value.error, value.error_en, value.error_kk].entries()) {
+    const error = apiResponseError({ status: 400 }, value, (...labels) => labels[i]);
+    assert.equal(error.message, expected);
+    assert.equal(error.detail, value.error);
+    assert.equal(error.code, value.code);
+    assert.equal(error.status, 400);
+  }
+  const fallback = apiResponseError({ status: 400 }, { ...value, error_kk: null }, ru => ru);
+  assert.equal(fallback.detail, value.error);
+});
