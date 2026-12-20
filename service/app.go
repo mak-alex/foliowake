@@ -76,6 +76,9 @@ type App struct {
 	facetLoads        map[facetCacheKey]*facetLoad
 	managedImport     chan struct{}
 	audiobookFolder   sync.Mutex
+	shtormInstallMu   sync.Mutex
+	shtormInstallJob  string
+	shtormInstaller   *shtormInstaller
 	pdfOCR            pdfOCRState
 	closeOnce         sync.Once
 	closeErr          error

@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from synology_spk import LIFECYCLE_SCRIPTS, package_name, revision, validate
 
@@ -183,6 +185,103 @@ class SynologyPackageTest(unittest.TestCase):
             model = Path(temporary, "model.gguf")
             model.write_bytes(data)
             self.assertEqual(digest(model), sha256(data).hexdigest())
+
+    def test_shtorm_download_replaces_interrupted_staging_only_after_hash_check(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        download = runpy.run_path(str(script))["download"]
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary, "model.q8.gguf")
+            pending = path.with_name("." + path.name + ".partial")
+            path.write_bytes(b"previous")
+            pending.write_bytes(b"interrupted download")
+            with patch("urllib.request.urlopen", return_value=BytesIO(b"wrong")):
+                with self.assertRaises(ValueError):
+                    download("https://example.test/model", path, sha256(b"verified").hexdigest())
+            self.assertEqual(path.read_bytes(), b"previous")
+            self.assertFalse(pending.exists())
+            with patch("urllib.request.urlopen", return_value=BytesIO(b"verified")):
+                download("https://example.test/model", path, sha256(b"verified").hexdigest())
+            self.assertEqual(path.read_bytes(), b"verified")
+            self.assertFalse(pending.exists())
+
+    def test_shtorm_checks_disk_space_before_runtime_and_again_before_download(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        install = runpy.run_path(str(script))["install"]
+        globals = install.__globals__
+        self.assertEqual(sum(globals["ASSET_SIZES"].values()), 238897008)
+        with TemporaryDirectory() as temporary:
+            assets, providers = Path(temporary, "assets"), Path(temporary, "providers")
+            assets.mkdir()
+            events, runtime, downloads = [], [], []
+            def disk(free):
+                return SimpleNamespace(free=free)
+            replacements = {"install_runtime": lambda _: runtime.append(True), "download": lambda *args, **kwargs: downloads.append(args)}
+            with patch.dict(globals, replacements), patch("shutil.disk_usage", return_value=disk(100)):
+                with self.assertRaises(globals["InsufficientSpace"]):
+                    install(assets, providers, ["slow"], lambda *args: events.append(args))
+            self.assertEqual(runtime, [])
+            self.assertEqual(events[-1], ("space", 100, 238897008))
+            with patch.dict(globals, replacements), patch("shutil.disk_usage", side_effect=[disk(238897008), disk(100)]):
+                with self.assertRaises(globals["InsufficientSpace"]):
+                    install(assets, providers, ["slow"], lambda *args: events.append(args))
+            self.assertEqual(runtime, [True])
+            self.assertEqual(downloads, [])
+            self.assertEqual(events[-1], ("space", 100, 238897008))
+            self.assertFalse(providers.exists())
+
+    def test_shtorm_installer_selects_one_model_and_keeps_manifest_on_failure(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        install = runpy.run_path(str(script))["install"]
+        with TemporaryDirectory() as temporary:
+            assets = Path(temporary, "assets")
+            assets.mkdir()
+            providers = Path(temporary, "profile", "narration", "providers")
+            providers.mkdir(parents=True)
+            manifest = providers / "shtorm-fast-q8.json"
+            manifest.write_bytes(b"previous manifest")
+            downloads = []
+            events = []
+            def download(url, target, checksum, progress=None):
+                downloads.append(target)
+            def verify_failure(*args):
+                raise RuntimeError("test failure")
+            replacements = {"install_runtime": lambda _: Path(sys.executable), "download": download,
+                            "verify": verify_failure}
+            with patch.dict(install.__globals__, replacements):
+                with self.assertRaises(RuntimeError):
+                    install(assets, providers, ["fast"], lambda *args: events.append(args))
+            self.assertEqual(manifest.read_bytes(), b"previous manifest")
+            self.assertTrue(any("shtorm-fast-q8" in path.parts for path in downloads))
+            self.assertFalse(any("shtorm-slow-q8" in path.parts for path in downloads))
+            self.assertEqual([event[0] for event in events], ["space", "runtime", "space", "verify"])
+            replacements["verify"] = lambda *args: None
+            with patch.dict(install.__globals__, replacements):
+                install(assets, providers, ["fast"], lambda *args: events.append(args))
+            self.assertIn(b"shtorm-fast-q8", manifest.read_bytes())
+            self.assertEqual([path.name for path in providers.iterdir()], ["shtorm-fast-q8.json"])
+            self.assertEqual(events[-1][0], "done")
+
+    def test_shtorm_cli_defaults_to_both_models_and_locks_shared_runtime(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        main = runpy.run_path(str(script))["main"]
+        with TemporaryDirectory() as temporary:
+            profile, assets = Path(temporary, "profile"), Path(temporary, "assets")
+            calls = []
+            stub = lambda _assets, _providers, modes, _progress: calls.append(modes)
+            with patch.dict(main.__globals__, {"install": stub}), patch.object(sys, "argv",
+                    [str(script), str(profile), "--assets", str(assets)]):
+                main()
+            self.assertEqual(calls, [["slow", "fast"]])
+            with patch.dict(main.__globals__, {"install": stub}), patch.object(sys, "argv",
+                    [str(script), str(profile), "--assets", str(assets), "--model", "fast"]):
+                main()
+            self.assertEqual(calls[-1], ["fast"])
+            if sys.platform != "win32":
+                lock = main.__globals__["installation_lock"]
+                with lock(assets):
+                    with self.assertRaises(BlockingIOError):
+                        with lock(assets):
+                            self.fail("одновременная установка разрешена")
 
     def test_archive_members_and_metadata(self):
         version = "0.3.5"

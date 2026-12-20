@@ -13,6 +13,7 @@ import urllib.request
 import venv
 import wave
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -33,6 +34,18 @@ DICTIONARY_FILES = {
     "omographs.json.gz": "04a9e81c68d65f65ba493fe0110f99e79087548c2beeec3032e2b66e28706f36",
 }
 
+# Размеры закреплённых файлов соответствуют Android-пакетам и карточкам модели.
+ASSET_SIZES = {
+    "config.json": 1159,
+    "tokenizer.json": 405108,
+    "default-voice.safetensors": 512120,
+    "model.q8.gguf": 216252128,
+    "README.md": 4376,
+    "accents.json.gz": 20954156,
+    "yo_words.json.gz": 548914,
+    "omographs.json.gz": 219047,
+}
+
 
 def sha256(path):
     digest = hashlib.sha256()
@@ -42,15 +55,24 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def download(url, target, checksum):
+def download(url, target, checksum, progress=None):
+    staging = target.with_name("." + target.name + ".partial")
+    staging.unlink(missing_ok=True)
     if target.is_file() and sha256(target) == checksum:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
-        staging = Path(output.name)
     try:
-        with urllib.request.urlopen(url, timeout=90) as source, staging.open("wb") as output:
-            shutil.copyfileobj(source, output)
+        with urllib.request.urlopen(url, timeout=90) as source, staging.open("xb") as output:
+            if progress is None:
+                shutil.copyfileobj(source, output)
+            else:
+                total = int(source.headers.get("Content-Length", "0"))
+                received = 0
+                progress("download", received, total, target.name)
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    output.write(chunk)
+                    received += len(chunk)
+                    progress("download", received, total, target.name)
         if sha256(staging) != checksum:
             raise ValueError(f"Контрольная сумма {target.name} не совпала")
         staging.replace(target)
@@ -69,13 +91,57 @@ def publish_file(target, content):
             staging.unlink(missing_ok=True)
 
 
-def install_runtime(path):
-    python = path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    versions = "from importlib.metadata import version; assert version('ptts') == '0.8.4' and version('num2words') == '0.5.14'"
-    if not python.is_file() or subprocess.run([python, "-I", "-c", versions], capture_output=True).returncode:
-        venv.EnvBuilder(with_pip=True).create(path)
-        subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check",
-                        "ptts==0.8.4", "num2words==0.5.14"], check=True)
+class InsufficientSpace(OSError):
+    pass
+
+
+def check_space(assets, pending, progress=None):
+    required = sum(ASSET_SIZES[target.name] for _, target, _ in pending)
+    available = shutil.disk_usage(assets).free
+    if progress:
+        progress("space", available, required)
+    if available < required:
+        raise InsufficientSpace(f"Нужно {required} байт, свободно {available} байт")
+
+
+class InstallBusy(BlockingIOError):
+    pass
+
+
+@contextmanager
+def installation_lock(assets):
+    with (assets / ".shtorm-install.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            if not lock.tell():
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                raise InstallBusy("Установка Shtorm уже выполняется") from error
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise InstallBusy("Установка Shtorm уже выполняется") from error
+        yield
+
+
+def install_runtime(assets):
+    relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    versions = "import ptts, num2words; from importlib.metadata import version; assert version('ptts') == '0.8.4' and version('num2words') == '0.5.14'"
+    for directory in ("shtorm-runtime", "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"):
+        python = assets / directory / relative
+        if python.is_file() and not subprocess.run([python, "-I", "-c", versions], capture_output=True).returncode:
+            return python
+    path = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"
+    python = path / relative
+    venv.EnvBuilder(with_pip=True).create(path)
+    subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
+                    "ptts==0.8.4", "num2words==0.5.14"], check=True, stdout=sys.stderr)
     return python
 
 
@@ -96,16 +162,34 @@ def main():
     parser = argparse.ArgumentParser(description="Локальная установка Shtorm Slow и Fast Q8 для LibreShelf")
     parser.add_argument("profile", type=Path, help="Каталог данных LibreShelf")
     parser.add_argument("--assets", required=True, type=Path, help="Локальный каталог для моделей и среды Phonon")
+    parser.add_argument("--model", choices=MODELS, help="Одна модель. По умолчанию устанавливаются обе.")
+    parser.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if sys.version_info < (3, 9):
         parser.error("Требуется Python 3.9 или новее")
     assets = args.assets.resolve()
     providers = args.profile.resolve() / "narration" / "providers"
     assets.mkdir(mode=0o700, parents=True, exist_ok=True)
-    python = install_runtime(assets / "shtorm-runtime")
+    modes = [args.model] if args.model else list(MODELS)
+    progress = (lambda phase, processed, total, filename="": print(json.dumps({
+        "phase": phase, "processed": processed, "total": total, "filename": filename,
+    }), flush=True)) if args.progress_json else None
+    try:
+        with installation_lock(assets):
+            install(assets, providers, modes, progress)
+    except InstallBusy:
+        print("Установка Shtorm уже выполняется", file=sys.stderr)
+        raise SystemExit(75)
+    except InsufficientSpace as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(76)
+
+
+def install(assets, providers, modes, progress=None):
     downloads = [(DICTIONARY + name, assets / "ruaccent" / name, checksum)
                  for name, checksum in DICTIONARY_FILES.items()]
-    for mode, (revision, weights, voice, card) in MODELS.items():
+    for mode in modes:
+        revision, weights, voice, card = MODELS[mode]
         url = f"https://huggingface.co/kvark128/PocketTTS-RU-{mode}-phonon/resolve/{revision}/"
         files = {
             "config.json": "1d18f271f05d9f8093be7b9dcab3810573a56265775e84c57d480f905fb88644",
@@ -116,12 +200,29 @@ def main():
         }
         downloads.extend((url + name, assets / f"shtorm-{mode}-q8" / name, checksum)
                          for name, checksum in files.items())
-    with ThreadPoolExecutor(max_workers=4) as workers:
-        list(workers.map(lambda arguments: download(*arguments), downloads))
+    pending = []
+    for url, target, checksum in downloads:
+        target.with_name("." + target.name + ".partial").unlink(missing_ok=True)
+        if not target.is_file() or sha256(target) != checksum:
+            pending.append((url, target, checksum))
+    check_space(assets, pending, progress)
+    if progress:
+        progress("runtime", 0, 0)
+    python = install_runtime(assets)
+    # Python-зависимости могут занять часть свободного места.
+    check_space(assets, pending, progress)
+    if progress:
+        for arguments in pending:
+            download(*arguments, progress=progress)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(lambda arguments: download(*arguments), pending))
     runner_source = Path(__file__).resolve().parents[1] / "narration" / "shtorm.py"
     runner = assets / f"shtorm-{sha256(runner_source)[:12]}.py"
     publish_file(runner, runner_source.read_bytes())
-    for mode in MODELS:
+    for mode in modes:
+        if progress:
+            progress("verify", 0, 0)
         model_id = f"shtorm-{mode}-q8"
         command_args = ["-I", str(runner), str(assets / model_id), str(assets / "ruaccent"), model_id]
         verify(python, command_args, model_id)
@@ -129,7 +230,10 @@ def main():
                     "voices": [{"id": "default", "label": "Диктор", "language": "ru"}]}
         providers.mkdir(mode=0o700, parents=True, exist_ok=True)
         publish_file(providers / (model_id + ".json"), (json.dumps(manifest, ensure_ascii=False) + "\n").encode())
-        print(f"Установлен и проверен {model_id}", flush=True)
+        if progress:
+            progress("done", 1, 1)
+        else:
+            print(f"Установлен и проверен {model_id}", flush=True)
 
 
 if __name__ == "__main__":

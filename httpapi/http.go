@@ -121,6 +121,9 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 	mux.HandleFunc("DELETE /api/v1/books/{id}/ocr", h.pdfOCR)
 	mux.HandleFunc("GET /api/v1/reader/{session}/chapters/{index}", h.chapter)
 	mux.HandleFunc("GET /api/v1/narration/voices", h.narrationVoices)
+	mux.HandleFunc(shtormInstallGet, h.shtormInstall)
+	mux.HandleFunc(shtormInstallPost, h.shtormInstall)
+	mux.HandleFunc(shtormInstallDelete, h.shtormInstall)
 	mux.HandleFunc("POST /api/v1/reader/{session}/narration", h.synthesizeNarration)
 	mux.HandleFunc("GET /api/v1/reader/{session}/resources/{resource}", h.resource)
 	mux.HandleFunc(audioTrackRoute, h.audioTrack)
@@ -202,12 +205,25 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 			app.MarkArchiveActivity()
 		}
 		items := app.Jobs.List()
+		if !h.canManageLocalSource(r) {
+			items = slices.DeleteFunc(items, func(job jobs.Snapshot) bool { return job.Kind == service.ShtormInstallJobKind })
+		}
 		if profile := catalog.ProfileID(r.Context()); profile != "" {
 			items = slices.DeleteFunc(items, func(job jobs.Snapshot) bool { return job.SourceID != "managed-books-"+profile })
 		}
 		respond(w, map[string]any{"items": items})
 	})
 	mux.HandleFunc("POST /api/v1/jobs/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		if job, err := app.Jobs.Get(r.PathValue("id")); err == nil && job.Kind == service.ShtormInstallJobKind {
+			if !h.canManageLocalSource(r) {
+				authError(w, http.StatusForbidden, "narration_install_owner", errors.New("установка голосов доступна владельцу в защищённом подключении"))
+				return
+			}
+			if r.PathValue("action") != "cancel" {
+				failure(w, errors.New("установку голоса можно отменить и запустить заново"))
+				return
+			}
+		}
 		err := app.Jobs.Control(r.PathValue("id"), r.PathValue("action"))
 		value, _ := app.Jobs.Get(r.PathValue("id"))
 		result(w, value, err)
@@ -1089,6 +1105,7 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(opdsPublicationFlag, "1")
 	}
 	if h.canManageLocalSource(r) {
+		w.Header().Set(shtormInstallHeader, "1")
 		mode := "path"
 		if h.mobile {
 			mode = "source"
