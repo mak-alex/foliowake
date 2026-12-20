@@ -9597,6 +9597,53 @@ test("browser-narration-local-model Голос можно загрузить и 
   assert.match(await bell.getAttribute("title"), /Озвучка на устройстве/);
 });
 
+test("browser-narration-connected-local Android использует загруженный голос, когда сервер недоступен для синтеза", { timeout: 30000 }, async (t) => {
+  const { page, id, first } = await openNarrationFixture(t, { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const voice = { id: "shtorm-slow-q8:default", model: "Shtorm Slow Q8", label: "Диктор", language: "ru" };
+  let serverMode = "empty", playback, command;
+  await page.route(`${android}/**`, async (route) => {
+    const request = route.request(), { pathname, search } = new URL(request.url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, downloaded: 1 } });
+    if (pathname === "/api/v1/narration/voices") {
+      if (serverMode === "error") return route.fulfill({ status: 503, json: { error: "Недоступно" } });
+      return route.fulfill({ json: { voices: serverMode === "ready" ? [voice] : [] } });
+    }
+    if (pathname === "/android/narration") {
+      if (request.method() === "POST") {
+        command = request.postDataJSON();
+        playback = { active: true, wanted: true, playing: true, on_device: !!command.voice_info.on_device, position: command.position, phrase: first };
+      }
+      return route.fulfill({ json: { available: true, can_prepare: true, voices: [{ ...voice, on_device: true }], ...playback } });
+    }
+    const headers = request.headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  for (serverMode of ["empty", "ready", "error"]) {
+    playback = command = undefined;
+    const list = page.waitForResponse(android + "/api/v1/narration/voices");
+    await page.goto(`${android}/?book=${id}`);
+    await readText(page);
+    await list;
+    const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Фоновые задачи" });
+    await bell.tap();
+    if (serverMode === "ready") {
+      await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).waitFor();
+    } else {
+      await dialog.getByText("Диктор готов озвучивать книгу на устройстве.", { exact: true }).waitFor();
+      assert.equal(await dialog.getByRole("button", { name: "Сохранить озвучку главы", exact: true }).count(), 0);
+    }
+    await dialog.getByRole("button", { name: "Готово", exact: true }).tap();
+    await page.getByRole("button", { name: "Слушать", exact: true }).tap();
+    await expectNarrationHighlight(page, first);
+    assert.equal(command.action, "start");
+    assert.equal(command.voice, voice.id);
+    assert.equal(!!command.voice_info.on_device, serverMode !== "ready");
+  }
+});
+
 test("browser-android-book-actions Android показывает рабочие действия в карточке книги", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";

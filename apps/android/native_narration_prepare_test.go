@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"libreshelf/book"
+	"libreshelf/narration"
 )
 
 func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
@@ -20,6 +22,7 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 	audio := append(append([]byte("OggS"), make([]byte, 24)...), []byte("OpusHead")...)
 	var fingerprint atomic.Pointer[string]
 	var requests atomic.Int32
+	var voiceUnavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -33,6 +36,10 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		case "/api/v1/reader/paired-reflow-reader/narration":
+			if voiceUnavailable.Load() {
+				offlineError(w, http.StatusServiceUnavailable, "narration_unavailable", narration.ErrUnavailable.Error())
+				return
+			}
 			var fragment struct {
 				Chapter int
 				Block   int
@@ -112,5 +119,12 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 	}
 	if _, err := s.nativeAudio(t.Context(), opened.ID, voice, phrase, t.TempDir()); err != nil || requests.Load() != 2 {
 		t.Fatalf("после отключения фрагмент запрошен у сервера: %v", err)
+	}
+
+	s.online.Store(true)
+	voiceUnavailable.Store(true)
+	voice.ID = "missing-device-voice"
+	if _, err := s.nativeAudio(t.Context(), opened.ID, voice, phrase, t.TempDir()); !errors.Is(err, narration.ErrUnavailable) {
+		t.Fatalf("нельзя распознать отсутствие голоса сервера: %v", err)
 	}
 }

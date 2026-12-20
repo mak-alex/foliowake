@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"libreshelf/narration"
 )
 
 const (
@@ -321,9 +323,14 @@ func (s *readerSession) nativeAudio(ctx context.Context, session string, voice n
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		var remote struct{ Error string }
-		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&remote) == nil && remote.Error != "" {
-			return "", errors.New(remote.Error)
+		var remote struct{ Error, Code string }
+		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&remote) == nil {
+			if response.StatusCode == http.StatusServiceUnavailable && remote.Code == "narration_unavailable" {
+				return "", narration.ErrUnavailable
+			}
+			if remote.Error != "" {
+				return "", errors.New(remote.Error)
+			}
 		}
 		return "", errors.New("домашний сервер не смог продолжить озвучивание")
 	}
