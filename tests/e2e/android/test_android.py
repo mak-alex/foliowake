@@ -26,7 +26,7 @@ MANUAL_SHELF = "Offline Manual Shelf"
 SMART_SHELF = "Offline Smart Shelf"
 
 
-def device_invitation(server, profile):
+def fixture_server_tls(server, profile):
     address = urlsplit(server)
     assert address.scheme == "https" and address.hostname and address.port and not address.path
     # The temporary server creates its own key. Verify the served public key against it before sending its owner credential.
@@ -38,6 +38,11 @@ def device_invitation(server, profile):
     context = ssl.create_default_context(cadata=certificate)
     owner = (profile / ".mobile-access").read_text().strip()
     assert re.fullmatch(r"[A-Za-z0-9_-]{43}", owner), "Invalid temporary server access key"
+    return context, owner, public
+
+
+def device_invitation(server, profile):
+    context, owner, public = fixture_server_tls(server, profile)
     request = Request(server + "/api/v1/auth/device-invites", data=b"{}", method="POST", headers={
         "X-LibreShelf-Client": "test", "Content-Type": "application/json", "Authorization": "Bearer " + owner,
     })
@@ -260,8 +265,24 @@ def run_smoke(args, report):
             raise AssertionError("Android did not destroy and recreate the Activity")
         find(placeholder, part=True, class_name="android.widget.Button")
         assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
-        tap(placeholder, part=True, class_name="android.widget.Button")
-        find(placeholder, class_name="android.widget.EditText")
+        tree = ET.parse(args.artifacts / "last-window.xml")
+        assert any(node.get("class") == "android.widget.Button" and placeholder in (node.get("text", "") + node.get("content-desc", "")) and node.get("enabled") == "true" for node in tree.iter("node")), "The recreated address button stayed disabled"
+        report["address_after_activity_enabled"] = True
+        for attempt in range(4):
+            tap(placeholder, part=True, class_name="android.widget.Button")
+            try:
+                find(placeholder, class_name="android.widget.EditText", wait=6)
+                break
+            except AssertionError:
+                if attempt == 3:
+                    # Distinguish an address editor problem from the whole native surface losing input.
+                    tap("Account", "Учётная запись", class_name="android.widget.Button")
+                    try:
+                        find("Username or email", "Никнейм или почта", wait=6)
+                        report["other_native_control_responsive"] = True
+                    except AssertionError:
+                        report["other_native_control_responsive"] = False
+                    raise AssertionError("The recreated address button did not reopen the native dialog") from None
         tap("Cancel", "Отмена", class_name="android.widget.Button")
         report["address_activity_recreated"] = True
         return_from_native_setup(placeholder)
@@ -432,7 +453,7 @@ def run_smoke(args, report):
         find("Catalog actions")
         check_airplane_mode()
 
-    def check_reconnect(server, profile):
+    def check_reconnect(server, profile, direct=False):
         def server_settings():
             tap("Foliowake · Сүзгілер мен навигация")
             tap("Баптаулар", class_name="android.widget.Button")
@@ -455,21 +476,52 @@ def run_smoke(args, report):
 
         set_interface_language("Қазақша")
         enable_network()
-        report["stage"] = "reconnect_invitation"
-        link = device_invitation(server, profile)
-        try:
-            output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-c",
-                         "android.intent.category.BROWSABLE", "-d", shlex.quote(link), PACKAGE)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            raise AssertionError("Android could not open the temporary device invitation") from None
-        assert b"Error:" not in output, "Android did not open the temporary device invitation"
-        find("Foliowake шақыруы")
-        find(urlsplit(server).netloc, part=True)
-        tap("Қосу", class_name="android.widget.Button")
+        if direct:
+            context, owner, _ = fixture_server_tls(server, profile)
+            def device_ids():
+                request = Request(server + "/api/v1/auth/devices", headers={
+                    "X-LibreShelf-Client": "test", "Authorization": "Bearer " + owner,
+                })
+                with urlopen(request, timeout=8, context=context) as response:
+                    profiles = json.load(response)
+                return {value["id"] for value in profiles}
+            before = device_ids()
+            assert not before, "Temporary server already has devices"
+            report["stage"] = "direct_address_input"
+            server_settings()
+            tap("Серверге қосылу")
+            tap("Сервер мекенжайы не сілтеме", part=True, class_name="android.widget.Button")
+            find(class_name="android.widget.EditText")
+            time.sleep(1)
+            adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+            adb("shell", "input", "keyevent", "KEYCODE_FORWARD_DEL")
+            find("192.168.1.12:7410", class_name="android.widget.EditText")
+            adb("shell", "input", "text", server)
+            find(server, class_name="android.widget.EditText")
+            report["direct_address_typed_exactly"] = True
+            tap("Дайын", class_name="android.widget.Button")
+            find(server, part=True, class_name="android.widget.Button")
+            tap("Құрылғыны қосу", class_name="android.widget.Button")
+        else:
+            report["stage"] = "reconnect_invitation"
+            link = device_invitation(server, profile)
+            try:
+                output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-c",
+                             "android.intent.category.BROWSABLE", "-d", shlex.quote(link), PACKAGE)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                raise AssertionError("Android could not open the temporary device invitation") from None
+            assert b"Error:" not in output, "Android did not open the temporary device invitation"
+            find("Foliowake шақыруы")
+            find(urlsplit(server).netloc, part=True)
+            tap("Қосу", class_name="android.widget.Button")
         report["stage"] = "reconnect_connect"
         find("Каталог әрекеттері", wait=60)
         server_settings()
         find("Сервер қосылды", wait=60)
+        if direct:
+            connected = device_ids()
+            assert len(connected - before) == 1, "The temporary server did not register the directly connected device"
+            report["direct_device_profile_verified"] = True
         report["stage"] = "reconnect_offline"
         adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
         adb("shell", "svc", "wifi", "disable")
@@ -478,6 +530,9 @@ def run_smoke(args, report):
         find("Офлайн · сервер қолжетімсіз", wait=60)
         enable_network()
         find("Сервер қосылды", wait=60)
+        if direct:
+            assert device_ids() == connected, "The server device profile changed after Wi-Fi restoration"
+            report["direct_profile_same_after_reconnect"] = True
         report["stage"] = "reconnect_restored"
         tap("Кітапхана", class_name="android.widget.Button")
         show_device_books()
@@ -608,6 +663,18 @@ def run_smoke(args, report):
             adb("push", str(other), f"/sdcard/Download/{other.name}")
             pdf = Path(__file__).resolve().parents[2] / "testdata" / PDF_FIXTURE
             adb("push", str(pdf), f"/sdcard/Download/{PDF_FIXTURE}")
+        if args.direct_connection:
+            report["stage"] = "direct_connection_local_book"
+            launch()
+            import_book(FIXTURE)
+            tap("Начать чтение", "Start reading")
+            find(MARKERS[0], part=True)
+            tap("Следующая", "Next")
+            find(MARKERS[1], part=True)
+            tap("Вернуться в библиотеку", "Back to library")
+            check_reconnect(args.reconnect_server, args.reconnect_profile, direct=True)
+            report["direct_connection"] = True
+            return
         if args.replacement_from:
             report["stage"] = "signed_apk_replacement"
             check_replacement(manifest)
@@ -719,6 +786,7 @@ def main():
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",
                         help="проверить остановку сервиса озвучки без активного плеера")
+    parser.add_argument("--direct-connection", action="store_true", help="отдельный реальный ввод HTTPS-адреса и прямое подключение без приглашения")
     parser.add_argument("--reconnect-server", help="HTTPS-адрес отдельного тестового serve-mobile для восстановления связи")
     parser.add_argument("--reconnect-profile", type=Path, help="временный каталог профиля этого тестового сервера")
     args = parser.parse_args()
@@ -726,6 +794,8 @@ def main():
         parser.error("--replacement-from runs a separate offline replacement check")
     if args.address_lifecycle and not args.address_input_only:
         parser.error("--address-lifecycle requires --address-input-only on a disposable emulator")
+    if args.direct_connection and not (args.reconnect_server and args.reconnect_profile):
+        parser.error("--direct-connection requires the isolated temporary reconnect server and profile")
     if bool(args.reconnect_server) != bool(args.reconnect_profile):
         parser.error("--reconnect-server and --reconnect-profile must be provided together")
     args.artifacts.mkdir(parents=True, exist_ok=True)
