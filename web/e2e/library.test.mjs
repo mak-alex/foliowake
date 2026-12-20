@@ -4133,6 +4133,11 @@ test("browser-inpx-folder-books Подпапки являются отдельн
 
 test("browser-inpx-owner Владелец включает, исправляет и скачивает INPX", { timeout: 60000 }, async (t) => {
   const { page, temp } = await openLibrary(t);
+  // Manual folder extraction must start before automatic cover extraction enriches the fixtures.
+  const settingsURL = new URL("/api/v1/settings", page.url()).href;
+  const settings = await (await page.request.get(settingsURL)).json();
+  settings.indexing.extract_visible_covers = false;
+  assert.ok((await page.request.put(settingsURL, { data: settings, headers: { "X-LibreShelf-Client": "web" } })).ok());
   const folder = join(temp, "Папка INPX");
   await mkdir(folder);
   await writeFile(join(folder, "Книга.txt"), "Текст книги для индекса.");
