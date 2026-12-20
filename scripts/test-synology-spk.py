@@ -177,27 +177,45 @@ class SynologyPackageTest(unittest.TestCase):
                 self.assertNotEqual(run(), 0)
                 self.assertEqual(set(backups.iterdir()), {saved, second})
 
+    def test_shtorm_runtime_dependency_versions(self):
+        requirements = runpy.run_path(str(Path(__file__).with_name("install-shtorm.py")))["runtime_requirements"]
+        for minor, linux, windows_arm in (
+            (9, "2.0.2", "2.0.2"), (10, "2.2.6", "2.2.6"), (11, "2.2.6", "2.3.5"),
+            (12, "2.2.6", "2.3.5"), (13, "2.2.6", "2.3.5"), (14, "2.5.5", "2.5.5"), (15, "2.5.5", "2.5.5"),
+        ):
+            for platform, numpy in (("linux-x86_64", linux), ("win-arm64", windows_arm), ("macosx-11.0-arm64", linux)):
+                with self.subTest(minor=minor, platform=platform):
+                    self.assertEqual(requirements((3, minor), platform), {
+                        "ptts": "0.8.4", "num2words": "0.5.14", "numpy": numpy, "docopt": "0.6.2",
+                    })
+
     @unittest.skipIf(sys.platform == "win32", "DSM uses the Unix venv layout")
     def test_shtorm_runtime_keeps_working_env_and_uses_new_linked_env_on_failure(self):
         script = Path(__file__).with_name("install-shtorm.py")
         install_runtime = runpy.run_path(str(script))["install_runtime"]
-        with TemporaryDirectory() as temporary:
+        with TemporaryDirectory() as temporary, patch("sys.version_info", (3, 9)):
             assets = Path(temporary)
             old = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14" / "bin/python"
             old.parent.mkdir(parents=True)
             old.write_bytes(b"previous runtime")
-            with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)), patch("venv.EnvBuilder") as builder:
+            with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as run, patch("venv.EnvBuilder") as builder:
                 self.assertEqual(install_runtime(assets), old)
                 builder.assert_not_called()
+                probe = run.call_args.args[0][-1]
+                self.assertIn("'numpy': '2.0.2'", probe)
+                self.assertIn("'docopt': '0.6.2'", probe)
             for failure in (OSError("broken copied interpreter"), SimpleNamespace(returncode=1)):
                 with self.subTest(failure=failure), patch("subprocess.run", side_effect=[
                     failure, SimpleNamespace(returncode=0), SimpleNamespace(returncode=0)
                 ]) as run, patch("venv.EnvBuilder") as builder:
-                    linked = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14-links" / "bin/python"
+                    linked = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14-numpy-2.0.2-docopt-0.6.2-py3.9-links" / "bin/python"
                     self.assertEqual(install_runtime(assets), linked)
                     builder.assert_called_once_with(symlinks=True, with_pip=False)
                     builder.return_value.create.assert_called_once_with(linked.parent.parent)
                     run.assert_any_call([linked, "-Im", "ensurepip", "--upgrade", "--default-pip"],
+                                        check=True, stdout=sys.stderr)
+                    run.assert_any_call([linked, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
+                                         "ptts==0.8.4", "num2words==0.5.14", "numpy==2.0.2", "docopt==0.6.2"],
                                         check=True, stdout=sys.stderr)
             self.assertEqual(old.read_bytes(), b"previous runtime")
 
