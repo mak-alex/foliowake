@@ -10566,7 +10566,7 @@ test("browser-settings-validation-languages Settings server rejects invalid draf
   const settingsURL = origin + "/api/v1/settings";
   const headers = { "X-LibreShelf-Client": "test" };
   const settings = await page.request.get(settingsURL).then(r => r.json());
-  for (const [language, expected] of [["ru", "размер шрифта: 12–48"], ["en", "Font size: 12–48"], ["kk", "Қаріп өлшемі: 12–48"]]) {
+  for (const [language, expected] of [["ru", "укажите одно русское слово и тот же вариант с ударением или буквой ё; размер шрифта: 12–48"], ["en", "Enter a single Russian word and the same word with stress or the letter ё; Font size: 12–48"], ["kk", "Бір орыс сөзін және сол сөздің екпін қойылған немесе ё әрпі бар нұсқасын көрсетіңіз; Қаріп өлшемі: 12–48"]]) {
     settings.appearance.language = language;
     const saved = await page.request.put(settingsURL, { headers, data: settings });
     assert.ok(saved.ok(), await saved.text());
@@ -10577,11 +10577,13 @@ test("browser-settings-validation-languages Settings server rejects invalid draf
     const editor = page.locator("#settings-json");
     const proposed = JSON.parse(await editor.inputValue());
     proposed.reader.font_size = 100;
+    proposed.reader.pronunciations = [{ word: "invalid", spoken: "different" }];
     const draft = JSON.stringify(proposed, null, 2);
     await editor.fill(draft);
     await page.locator('[data-action="settings-save"]').click();
     await page.locator("#settings-error").getByText(expected, {exact: true}).waitFor();
     assert.equal(JSON.parse(await editor.inputValue()).reader.font_size, 100);
+    assert.deepEqual(JSON.parse(await editor.inputValue()).reader.pronunciations, proposed.reader.pronunciations);
     assert.equal((await page.request.get(settingsURL).then(r => r.json())).reader.font_size, settings.reader.font_size);
   }
 });

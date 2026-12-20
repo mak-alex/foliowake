@@ -14,15 +14,21 @@ type Pronunciation struct {
 	Spoken    string `json:"spoken"`
 }
 
+// Pronunciation validation errors retain the existing diagnostic text.
+var (
+	ErrPronunciationLimit = errors.New("в словаре ударений допускается до 256 записей")
+	ErrPronunciationRule  = errors.New("укажите одно русское слово и тот же вариант с ударением или буквой ё")
+)
+
 func ValidatePronunciations(rules []Pronunciation) error {
 	if len(rules) > 256 {
-		return errors.New("в словаре ударений допускается до 256 записей")
+		return ErrPronunciationLimit
 	}
 	seen := make(map[[2]string]bool, len(rules))
 	for _, rule := range rules {
 		key := [2]string{rule.ContentID, rule.Word}
 		if seen[key] || !rule.valid() {
-			return errors.New("укажите одно русское слово и тот же вариант с ударением или буквой ё")
+			return ErrPronunciationRule
 		}
 		seen[key] = true
 	}

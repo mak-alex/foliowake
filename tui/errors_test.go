@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"libreshelf/book"
 	"libreshelf/catalog"
 )
 
@@ -83,5 +84,23 @@ func TestSettingsValidationUsesCurrentLanguageAndKeepsDraft(t *testing.T) {
 				t.Fatalf("unexpected validation result or draft changed: %q", m.status)
 			}
 		})
+	}
+}
+
+func TestSourceValidationFeedbackKeepsRawWrapper(t *testing.T) {
+	err := book.ValidateComicSeriesAliases([]book.ComicSeriesAlias{{Series: "Test"}})
+	for i, language := range []string{"ru", "en", "kk"} {
+		m := newModel(nil, nil, t.Context(), func() {})
+		m.cfg.Appearance.Language = language
+		m.failure(err)
+		want := [3]string{"укажите вариант и название серии, до 128 символов каждое", "Enter the variant and series name, up to 128 characters each", "Нұсқа мен серия атауын көрсетіңіз, әрқайсысы 128 таңбадан аспауы тиіс"}[i]
+		if m.status != want || !m.statusError {
+			t.Fatalf("%s source feedback: %q", language, m.status)
+		}
+		wrapped := fmt.Errorf("raw source detail: %w", err)
+		m.failure(wrapped)
+		if m.status != wrapped.Error() {
+			t.Fatal("source context was discarded")
+		}
 	}
 }

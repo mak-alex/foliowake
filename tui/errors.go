@@ -6,8 +6,8 @@ import (
 )
 
 func (m *model) errorText(err error) string {
-	if validation, ok := err.(*config.ValidationError); ok {
-		return validation.Text(m.tr("ru", "en", "kk"))
+	if en, kk, ok := config.ValidationTranslations(err); ok {
+		return m.tr(err.Error(), en, kk)
 	}
 	// Keep wrapped service diagnostics intact; local validation uses these sentinels directly.
 	switch err {

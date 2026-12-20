@@ -378,8 +378,8 @@ func failure(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	body := map[string]string{"error": err.Error(), "code": code}
-	if validation, ok := err.(*config.ValidationError); ok {
-		body["error_en"], body["error_kk"] = validation.Text("en"), validation.Text("kk")
+	if en, kk, ok := config.ValidationTranslations(err); ok {
+		body["error_en"], body["error_kk"] = en, kk
 	}
 	_ = json.NewEncoder(w).Encode(body)
 }

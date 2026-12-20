@@ -12,10 +12,18 @@ type ComicSeriesAlias struct {
 	Series  string `json:"series"`
 }
 
+// Comic series alias validation errors retain the existing diagnostic text.
+var (
+	ErrComicSeriesAliasLimit     = errors.New("для источника допускается до 64 вариантов названий серий")
+	ErrComicSeriesAliasName      = errors.New("укажите вариант и название серии, до 128 символов каждое")
+	ErrComicSeriesAliasAmbiguous = errors.New("вариант названия или написание основной серии повторяется неоднозначно")
+	ErrComicSeriesAliasTarget    = errors.New("основное название не может одновременно быть вариантом")
+)
+
 // ValidateComicSeriesAliases принимает только однозначные соответствия полных названий.
 func ValidateComicSeriesAliases(rules []ComicSeriesAlias) error {
 	if len(rules) > 64 {
-		return errors.New("для источника допускается до 64 вариантов названий серий")
+		return ErrComicSeriesAliasLimit
 	}
 	variants := make(map[string]bool, len(rules))
 	targets := make(map[string]string, len(rules))
@@ -23,18 +31,18 @@ func ValidateComicSeriesAliases(rules []ComicSeriesAlias) error {
 		for _, name := range []string{rule.Variant, rule.Series} {
 			if name != strings.TrimSpace(name) || utf8.RuneCountInString(name) > 128 ||
 				strings.Contains(name, "=>") || strings.ContainsFunc(name, unicode.IsControl) || ComicSeriesNameKey(name) == "" {
-				return errors.New("укажите вариант и название серии, до 128 символов каждое")
+				return ErrComicSeriesAliasName
 			}
 		}
 		variant, target := ComicSeriesNameKey(rule.Variant), ComicSeriesNameKey(rule.Series)
 		if variants[variant] || (targets[target] != "" && targets[target] != rule.Series) {
-			return errors.New("вариант названия или написание основной серии повторяется неоднозначно")
+			return ErrComicSeriesAliasAmbiguous
 		}
 		variants[variant], targets[target] = true, rule.Series
 	}
 	for _, rule := range rules {
 		if rule.Variant != rule.Series && targets[ComicSeriesNameKey(rule.Variant)] != "" {
-			return errors.New("основное название не может одновременно быть вариантом")
+			return ErrComicSeriesAliasTarget
 		}
 	}
 	return nil
