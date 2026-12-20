@@ -93,7 +93,7 @@ func (a *mobileApp) showServerMigration() {
 	window.OnClosed(func() {
 		if a.setup == window {
 			a.setup = nil
-			a.addressEditing = false
+			a.addressCancel = nil
 			if !a.switching {
 				a.connecting = false
 				a.message = ""

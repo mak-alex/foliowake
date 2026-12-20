@@ -15,23 +15,31 @@ func (a *mobileApp) addressField(c *ui.Context, language androidLanguage, title,
 		if label == "" {
 			label = hint
 		}
-		ui.Button(c, label).Label(title + ": " + label).FillWidth().Disabled(a.connecting || a.addressEditing).OnClick(func() {
+		ui.Button(c, label).Label(title + ": " + label).FillWidth().Disabled(a.connecting).OnClick(func() {
 			window := a.setup
-			if window == nil || a.connecting || a.addressEditing {
+			if window == nil || a.connecting {
 				return
 			}
-			a.addressEditing = true
+			if a.addressCancel != nil {
+				a.addressCancel()
+			}
 			ctx, cancel := context.WithCancel(a.ctx)
+			a.addressCancel = cancel
+			a.addressEditID++
+			editID := a.addressEditID
 			off := window.OnClosed(cancel)
 			go func() {
-				defer cancel()
 				defer off()
-				result, err := platformandroid.EditServerAddress(ctx, title, address, hint, string(language), submit)
+				if ctx.Err() != nil {
+					return
+				}
+				result, err := platformandroid.EditServerAddress(ctx, editID, title, address, hint, string(language), submit)
 				window.Update(func() {
-					if a.setup != window {
+					defer cancel()
+					if a.setup != window || ctx.Err() != nil {
 						return
 					}
-					a.addressEditing = false
+					a.addressCancel = nil
 					if err != nil {
 						a.message = serverAddressEditorError
 						return

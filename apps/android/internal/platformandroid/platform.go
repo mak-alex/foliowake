@@ -84,10 +84,10 @@ type ServerAddressEdit struct {
 	Address   string `json:"address"`
 }
 
-func EditServerAddress(ctx context.Context, title, address, hint, language string, submit bool) (ServerAddressEdit, error) {
+func EditServerAddress(ctx context.Context, id int64, title, address, hint, language string, submit bool) (ServerAddressEdit, error) {
 	var result ServerAddressEdit
 	err := mygo.Native("libreshelfPlatform").Call(ctx, "editServerAddress", map[string]any{
-		"title": title, "address": address, "hint": hint, "ui_language": language, "submit": submit,
+		"id": id, "title": title, "address": address, "hint": hint, "ui_language": language, "submit": submit,
 	}, &result)
 	return result, err
 }

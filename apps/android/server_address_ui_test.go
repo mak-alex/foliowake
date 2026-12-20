@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"libreshelf-android/internal/platformandroid"
 )
 
@@ -25,5 +27,21 @@ func TestServerAddressEditPreservesDraftAndExplicitSubmit(t *testing.T) {
 	}
 	if !app.applyServerAddressEdit(platformandroid.ServerAddressEdit{Accepted: true, Submitted: true, Address: app.address}) {
 		t.Fatal("explicit device submit was discarded")
+	}
+}
+
+func TestNativeAddressRemainsEditableWhenPreviousRequestPending(t *testing.T) {
+	app := &mobileApp{mode: "device", setupLanguage: "en", addressCancel: func() {}}
+	label := "Server address or link: 192.168.1.12:7410"
+	screen := ui.NewTester(app.setupView, 400, 800)
+	field, ok := screen.AccessByRole(ui.RoleButton, label)
+	if !ok || field.Disabled {
+		t.Fatalf("a previous native dialog request must not disable the address field: %+v", field)
+	}
+	app.connecting = true
+	screen = ui.NewTester(app.setupView, 400, 800)
+	field, ok = screen.AccessByRole(ui.RoleButton, label)
+	if !ok || !field.Disabled {
+		t.Fatalf("the address field must remain disabled during connection: %+v", field)
 	}
 }

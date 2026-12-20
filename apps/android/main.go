@@ -38,7 +38,8 @@ type mobileApp struct {
 	showPassword     bool
 	updating         bool
 	address          string
-	addressEditing   bool
+	addressCancel    context.CancelFunc
+	addressEditID    int64
 	token            string
 	message          string
 	connecting       bool
@@ -231,7 +232,7 @@ func (a *mobileApp) showConnection(account bool) {
 	a.setup = mygo.NewWindow(mygo.WindowOptions{Title: title, Hidden: true, Content: ui.View(a.setupView)})
 	a.setup.OnClosed(func() {
 		a.setup = nil
-		a.addressEditing = false
+		a.addressCancel = nil
 		a.connecting = false
 		a.token = ""
 		a.credentials, a.needsCode, a.showPassword = accountForm{}, false, false

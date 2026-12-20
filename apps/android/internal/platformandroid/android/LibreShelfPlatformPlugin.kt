@@ -43,6 +43,9 @@ internal fun String.shareText(ru: String, en: String, kk: String): String = when
 
 @Suppress("DEPRECATION")
 class LibreShelfPlatformPlugin : MyGoPlugin {
+    private var addressDialog: AlertDialog? = null
+    private var addressEditID = 0L
+
     private val signatureFlags: Int
         get() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
@@ -53,6 +56,10 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
     private fun editServerAddress(args: JSONObject, reply: PluginReply) {
         val language = args.optString("ui_language")
         val activity = PluginHost.activity ?: return reply.failure(PluginFailure("AddressEditor", language.shareText("Откройте Foliowake", "Open Foliowake", "Foliowake қолданбасын ашыңыз")))
+        val editID = args.optLong("id")
+        if (editID <= addressEditID) return reply.success(JSONObject().put("accepted", false))
+        addressEditID = editID
+        addressDialog?.let { previous -> runCatching { previous.dismiss() } }
         val submit = args.optBoolean("submit")
         val edit = EditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -91,6 +98,7 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         fun finish() {
             if (completed) return
             completed = true
+            if (addressDialog === dialog) addressDialog = null
             lifecycle?.removeObserver(observer)
             reply.success(result)
         }
@@ -109,7 +117,14 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         lifecycle?.addObserver(observer)
         edit.requestFocus()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        dialog.show()
+        addressDialog = dialog
+        try {
+            dialog.show()
+        } catch (error: Exception) {
+            if (addressDialog === dialog) addressDialog = null
+            lifecycle?.removeObserver(observer)
+            throw error
+        }
     }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
