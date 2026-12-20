@@ -25,10 +25,10 @@ func (m *model) showMetadataHistory(id string, offset int) {
 		var history *dialog
 		items := make([]choice, 0, len(page.Items)+2)
 		for _, revision := range page.Items {
-			fields, details := metadataRevisionDetails(revision)
-			label := time.UnixMilli(revision.CreatedAt).Format("02.01.2006 15:04") + " · " + fields
+			fields, details := m.metadataRevisionDetails(revision)
+			label := time.UnixMilli(revision.CreatedAt).Format(m.tr("02.01.2006 15:04", "Jan 2, 2006 15:04", "02.01.2006 15:04")) + " · " + fields
 			if revision.UndoneAt > 0 {
-				label = "Отменено · " + label
+				label = m.tr("Отменено · ", "Undone · ", "Кері қайтарылды · ") + label
 			}
 			items = append(items, choice{label: label, detail: details, action: func() {
 				m.dialog = history
@@ -36,18 +36,18 @@ func (m *model) showMetadataHistory(id string, offset int) {
 					m.dialog = &dialog{kind: "help", title: label, help: details, parent: history}
 					return
 				}
-				m.confirm("Отменить выбранное изменение?", "Поля операции: "+fields+".\n\nПоздние независимые правки сохранятся.", func() {
+				m.confirm(m.tr("Отменить выбранное изменение?", "Undo the selected change?", "Таңдалған өзгерісті кері қайтару керек пе?"), m.tr("Поля операции: ", "Fields changed: ", "Өзгертілген өрістер: ")+fields+m.tr(".\n\nПоздние независимые правки сохранятся.", ".\n\nLater independent edits are preserved.", ".\n\nКейінгі тәуелсіз түзетулер сақталады."), func() {
 					m.undoMetadataRevision(revision, history, offset)
 				})
 			}})
 		}
 		if offset > 0 {
-			items = append(items, choice{label: "Предыдущая страница", action: func() { m.showMetadataHistory(id, max(0, offset-page.Limit)) }})
+			items = append(items, choice{label: m.tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), action: func() { m.showMetadataHistory(id, max(0, offset-page.Limit)) }})
 		}
 		if int64(offset+page.Limit) < page.Total {
-			items = append(items, choice{label: "Следующая страница", action: func() { m.showMetadataHistory(id, offset+page.Limit) }})
+			items = append(items, choice{label: m.tr("Следующая страница", "Next page", "Келесі бет"), action: func() { m.showMetadataHistory(id, offset+page.Limit) }})
 		}
-		m.choices("История метаданных", "Enter — отменить выбранную операцию", items)
+		m.choices(m.tr("История метаданных", "Metadata history", "Метадеректер тарихы"), m.tr("Enter — отменить выбранную операцию", "Enter undoes the selected operation", "Enter таңдалған әрекетті кері қайтарады"), items)
 		history = m.dialog
 	})
 }
@@ -61,7 +61,7 @@ func (m *model) undoMetadataRevision(revision catalog.MetadataRevision, history 
 			m.failure(err)
 			return
 		}
-		m.toast("Изменение метаданных отменено", false)
+		m.toast(m.tr("Изменение метаданных отменено", "Metadata change undone", "Метадеректер өзгерісі кері қайтарылды"), false)
 		m.loadLibrary(true)
 		if m.dialog == history {
 			m.showMetadataHistory(revision.BookID, offset)
@@ -69,11 +69,11 @@ func (m *model) undoMetadataRevision(revision catalog.MetadataRevision, history 
 	})
 }
 
-func metadataRevisionDetails(revision catalog.MetadataRevision) (string, string) {
+func (m *model) metadataRevisionDetails(revision catalog.MetadataRevision) (string, string) {
 	labels := map[string]string{
-		"title": "Название", "authors": "Авторы", "language": "Язык", "genres": "Жанры",
-		"series": "Серия", "series_index": "Номер в серии", "description": "Аннотация",
-		"publisher": "Издательство", "year": "Год", "isbn": "ISBN", "cover_id": "ID обложки",
+		"title": m.tr("Название", "Title", "Атауы"), "authors": m.tr("Авторы", "Authors", "Авторлар"), "language": m.tr("Язык", "Language", "Тіл"), "genres": m.tr("Жанры", "Genres", "Жанрлар"),
+		"series": m.tr("Серия", "Series", "Серия"), "series_index": m.tr("Номер в серии", "Series number", "Сериядағы нөмір"), "description": m.tr("Аннотация", "Description", "Сипаттама"),
+		"publisher": m.tr("Издательство", "Publisher", "Баспагер"), "year": m.tr("Год", "Year", "Жыл"), "isbn": "ISBN", "cover_id": m.tr("ID обложки", "Cover ID", "Мұқаба ID"),
 	}
 	fields := make([]string, 0, len(revision.Fields)+1)
 	details := make([]string, 0, len(revision.Fields)+2)
@@ -86,11 +86,11 @@ func metadataRevisionDetails(revision catalog.MetadataRevision) (string, string)
 		details = append(details, fmt.Sprintf("%s: %s → %s", label, metadataHistoryValue(change.Before), metadataHistoryValue(change.After)))
 	}
 	if revision.CoverChanged {
-		fields = append(fields, "Обложка")
-		details = append(details, "Источник обложки: "+revision.CoverSourceBefore+" → "+revision.CoverSourceAfter)
+		fields = append(fields, m.tr("Обложка", "Cover", "Мұқаба"))
+		details = append(details, m.tr("Источник обложки: ", "Cover source: ", "Мұқаба дереккөзі: ")+revision.CoverSourceBefore+" → "+revision.CoverSourceAfter)
 	}
 	if revision.SourceBefore != "" || revision.SourceAfter != "" {
-		details = append(details, "Происхождение сведений: "+revision.SourceBefore+" → "+revision.SourceAfter)
+		details = append(details, m.tr("Происхождение сведений: ", "Metadata source: ", "Метадеректер дереккөзі: ")+revision.SourceBefore+" → "+revision.SourceAfter)
 	}
 	return strings.Join(fields, ", "), strings.Join(details, "\n\n")
 }

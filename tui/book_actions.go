@@ -18,7 +18,7 @@ func (m *model) ratingForm(record catalog.Record) {
 		rating := value
 		label := fmt.Sprintf("%d / 5", rating)
 		if rating == 0 {
-			label = "0 — без оценки"
+			label = m.tr("0 — без оценки", "0 — unrated", "0 — бағаланбаған")
 		}
 		items = append(items, choice{label: label, action: func() {
 			m.mutate(func(ctx context.Context) (any, error) {
@@ -28,12 +28,12 @@ func (m *model) ratingForm(record catalog.Record) {
 					m.failure(err)
 					return
 				}
-				m.toast(fmt.Sprintf("Оценка сохранена: %d / 5", rating), false)
+				m.toast(fmt.Sprintf(m.tr("Оценка сохранена: %d / 5", "Rating saved: %d / 5", "Баға сақталды: %d / 5"), rating), false)
 				m.refreshLibrary()
 			})
 		}})
 	}
-	m.choices("Личная оценка", record.Metadata.Title+" · Enter сохраняет выбранную оценку", items)
+	m.choices(m.tr("Личная оценка", "Personal rating", "Жеке баға"), record.Metadata.Title+m.tr(" · Enter сохраняет выбранную оценку", " · Enter saves the selected rating", " · Enter таңдалған бағаны сақтайды"), items)
 	if record.State.Rating >= 0 && record.State.Rating <= 5 {
 		m.dialog.index = record.State.Rating
 	}
@@ -45,15 +45,15 @@ func (m *model) markBook(id string) {
 	} else if len(m.marked) < maxMarkedBooks {
 		m.marked[id] = true
 	} else {
-		m.toast("Предел выбора: 2000 книг; обработайте текущий набор", true)
+		m.toast(m.tr("Предел выбора: 2000 книг; обработайте текущий набор", "Selection limit: 2000 books; process the current selection", "Таңдау шегі: 2000 кітап; ағымдағы таңдауды өңдеңіз"), true)
 		return
 	}
-	m.toast(fmt.Sprintf("Выбрано: %d · B действия · U снять выбор", len(m.marked)), false)
+	m.toast(fmt.Sprintf(m.tr("Выбрано: %d · B действия · U снять выбор", "Selected: %d · B actions · U clear selection", "Таңдалды: %d · B әрекеттер · U таңдауды алып тастау"), len(m.marked)), false)
 }
 
 func (m *model) markPage() {
 	if m.pending["library"] {
-		m.toast("Дождитесь обновления страницы", false)
+		m.toast(m.tr("Дождитесь обновления страницы", "Wait for the page to update", "Беттің жаңартылуын күтіңіз"), false)
 		return
 	}
 	for _, record := range m.page.Items {
@@ -62,7 +62,7 @@ func (m *model) markPage() {
 		}
 		m.marked[record.ID] = true
 	}
-	m.toast(fmt.Sprintf("Выбрано: %d · добавлена текущая страница · B действия", len(m.marked)), false)
+	m.toast(fmt.Sprintf(m.tr("Выбрано: %d · добавлена текущая страница · B действия", "Selected: %d · current page added · B actions", "Таңдалды: %d · ағымдағы бет қосылды · B әрекеттер"), len(m.marked)), false)
 }
 
 func (m *model) markedIDs() []string {
@@ -77,25 +77,33 @@ func (m *model) markedIDs() []string {
 func (m *model) bulkMenu() {
 	ids := m.markedIDs()
 	if len(ids) == 0 {
-		m.toast("m отмечает книгу; A выбирает текущую страницу", false)
+		m.toast(m.tr("m отмечает книгу; A выбирает текущую страницу", "m marks a book; A selects the current page", "m кітапты белгілейді; A ағымдағы бетті таңдайды"), false)
 		return
 	}
-	m.choices(fmt.Sprintf("Действия с выбранными: %d", len(ids)), "Набор включает отмеченные книги с других страниц; U снимает выбор", []choice{
-		{label: "Добавить в избранное", action: func() { value := true; m.confirmBulk(ids, "Избранное", catalog.StatePatch{Favorite: &value}) }},
-		{label: "Убрать из избранного", action: func() {
-			value := false
-			m.confirmBulk(ids, "Без избранного", catalog.StatePatch{Favorite: &value})
+	m.choices(fmt.Sprintf(m.tr("Действия с выбранными: %d", "Selected books: %d", "Таңдалған кітаптар: %d"), len(ids)), m.tr("Набор включает отмеченные книги с других страниц; U снимает выбор", "Includes selected books from other pages; U clears selection", "Басқа беттердегі таңдалған кітаптар кіреді; U таңдауды алып тастайды"), []choice{
+		{label: m.tr("Добавить в избранное", "Add to favorites", "Таңдаулыға қосу"), action: func() {
+			value := true
+			m.confirmBulk(ids, m.tr("Избранное", "Favorite", "Таңдаулы"), catalog.StatePatch{Favorite: &value})
 		}},
-		{label: "Назначить статус чтения", action: func() {
+		{label: m.tr("Убрать из избранного", "Remove from favorites", "Таңдаулыдан алып тастау"), action: func() {
+			value := false
+			m.confirmBulk(ids, m.tr("Без избранного", "Not favorite", "Таңдаулы емес"), catalog.StatePatch{Favorite: &value})
+		}},
+		{label: m.tr("Назначить статус чтения", "Set reading status", "Оқу күйін орнату"), action: func() {
 			var choices []choice
 			for _, value := range []string{"unread", "reading", "planned", "finished"} {
 				status := value
-				choices = append(choices, choice{label: m.statusName(status), action: func() { m.confirmBulk(ids, "Статус: "+m.statusName(status), catalog.StatePatch{Status: &status}) }})
+				choices = append(choices, choice{label: m.statusName(status), action: func() {
+					m.confirmBulk(ids, m.tr("Статус: ", "Status: ", "Күйі: ")+m.statusName(status), catalog.StatePatch{Status: &status})
+				}})
 			}
-			m.choices("Статус выбранных книг", fmt.Sprintf("Будет изменено книг: %d", len(ids)), choices)
+			m.choices(m.tr("Статус выбранных книг", "Reading status of selected books", "Таңдалған кітаптардың оқу күйі"), fmt.Sprintf(m.tr("Будет изменено книг: %d", "Books to update: %d", "Жаңартылатын кітаптар: %d"), len(ids)), choices)
 		}},
-		{label: "Добавить в коллекцию", action: func() { m.chooseCollection(ids) }},
-		{label: "Снять выбор", action: func() { m.marked = make(map[string]bool); m.toast("Выбор книг снят", false) }},
+		{label: m.tr("Добавить в коллекцию", "Add to collection", "Жинаққа қосу"), action: func() { m.chooseCollection(ids) }},
+		{label: m.tr("Снять выбор", "Clear selection", "Таңдауды алып тастау"), action: func() {
+			m.marked = make(map[string]bool)
+			m.toast(m.tr("Выбор книг снят", "Book selection cleared", "Кітап таңдауы алынып тасталды"), false)
+		}},
 	})
 }
 
@@ -106,7 +114,7 @@ type bulkResult struct {
 
 // confirmBulk выполняет конечный набор изменений последовательно в существующем пуле.
 func (m *model) confirmBulk(ids []string, label string, patch catalog.StatePatch) {
-	m.confirm("Применить к выбранным книгам?", fmt.Sprintf("%s\nКниг: %d. Изменяются только отмеченные записи; исходники сохраняются.", label, len(ids)), func() {
+	m.confirm(m.tr("Применить к выбранным книгам?", "Apply to the selected books?", "Таңдалған кітаптарға қолдану керек пе?"), fmt.Sprintf(m.tr("%s\nКниг: %d. Изменяются только отмеченные записи; исходники сохраняются.", "%s\nBooks: %d. Only the selected records change; the original files are preserved.", "%s\nКітаптар: %d. Тек таңдалған жазбалар өзгереді; түпнұсқа файлдар сақталады."), label, len(ids)), func() {
 		m.mutate(func(ctx context.Context) (any, error) {
 			result := bulkResult{total: len(ids)}
 			for _, id := range ids {
@@ -128,7 +136,7 @@ func (m *model) confirmBulk(ids []string, label string, patch catalog.StatePatch
 				return
 			}
 			result := value.(bulkResult)
-			message := fmt.Sprintf("%s · обработано %d/%d", label, result.count, result.total)
+			message := fmt.Sprintf(m.tr("%s · обработано %d/%d", "%s · processed %d/%d", "%s · өңделді %d/%d"), label, result.count, result.total)
 			if result.firstError != "" {
 				message += " · " + result.firstError
 			}
@@ -141,12 +149,12 @@ func (m *model) confirmBulk(ids []string, label string, patch catalog.StatePatch
 func (m *model) chooseCollection(ids []string) {
 	m.addBooksToCollection = append([]string{}, ids...)
 	m.show(collectionsView)
-	m.toast(fmt.Sprintf("Выберите обычную полку · книг: %d · Enter добавить", len(ids)), false)
+	m.toast(fmt.Sprintf(m.tr("Выберите обычную полку · книг: %d · Enter добавить", "Choose a regular shelf · books: %d · Enter adds them", "Кәдімгі сөрені таңдаңыз · кітаптар: %d · Enter қосады"), len(ids)), false)
 }
 
 func (m *model) addToChosenCollection(collection catalog.Collection) {
 	if collection.Query != "" {
-		m.toast("Умная коллекция определяется условиями; выберите обычную полку", true)
+		m.toast(m.tr("Умная коллекция определяется условиями; выберите обычную полку", "A smart collection is defined by rules; choose a regular shelf", "Ақылды жинақ шарттармен анықталады; кәдімгі сөрені таңдаңыз"), true)
 		return
 	}
 	ids := append([]string{}, m.addBooksToCollection...)
@@ -160,15 +168,15 @@ func (m *model) addToChosenCollection(collection catalog.Collection) {
 			}
 			m.addBooksToCollection = nil
 			if len(ids) == 1 {
-				m.toast("Книга добавлена в коллекцию", false)
+				m.toast(m.tr("Книга добавлена в коллекцию", "Book added to collection", "Кітап жинаққа қосылды"), false)
 			} else {
-				m.toast(fmt.Sprintf("В коллекцию добавлено: %d", len(ids)), false)
+				m.toast(fmt.Sprintf(m.tr("В коллекцию добавлено: %d", "Added to collection: %d", "Жинаққа қосылды: %d"), len(ids)), false)
 			}
 			m.refreshCollections()
 		})
 	}
 	if len(ids) > 1 {
-		m.confirm("Добавить выбранные книги на полку?", fmt.Sprintf("Полка: %s\nКниг: %d. Повторное добавление не создаёт дубликаты.", collection.Name, len(ids)), run)
+		m.confirm(m.tr("Добавить выбранные книги на полку?", "Add selected books to the shelf?", "Таңдалған кітаптарды сөреге қосу керек пе?"), fmt.Sprintf(m.tr("Полка: %s\nКниг: %d. Повторное добавление не создаёт дубликаты.", "Shelf: %s\nBooks: %d. Adding again does not create duplicates.", "Сөре: %s\nКітаптар: %d. Қайта қосу телнұсқа жасамайды."), collection.Name, len(ids)), run)
 	} else {
 		run()
 	}

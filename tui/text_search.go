@@ -22,8 +22,8 @@ func (m *model) openTextSearch(query string) {
 			return
 		}
 		coverage := value.(catalog.TextCoverage)
-		m.openForm("Поиск по текстам библиотеки", []field{
-			textField("q", "Текст запроса", query, textCoverageLabel(coverage)),
+		m.openForm(m.tr("Поиск по текстам библиотеки", "Search library texts", "Кітапхана мәтіндері бойынша іздеу"), []field{
+			textField("q", m.tr("Текст запроса", "Search query", "Іздеу сұрауы"), query, m.textCoverageLabel(coverage)),
 		}, func(values map[string]string) error {
 			q := strings.TrimSpace(values["q"])
 			if q == "" {
@@ -64,18 +64,18 @@ func (m *model) findIndexedText(query string, offset int) {
 			}})
 		}
 		if offset > 0 {
-			items = append(items, choice{label: "Предыдущая страница", action: func() { m.findIndexedText(query, max(0, offset-result.page.Limit)) }})
+			items = append(items, choice{label: m.tr("Предыдущая страница", "Previous page", "Алдыңғы бет"), action: func() { m.findIndexedText(query, max(0, offset-result.page.Limit)) }})
 		}
 		if int64(offset+result.page.Limit) < result.page.Total {
-			items = append(items, choice{label: "Следующая страница", action: func() { m.findIndexedText(query, offset+result.page.Limit) }})
+			items = append(items, choice{label: m.tr("Следующая страница", "Next page", "Келесі бет"), action: func() { m.findIndexedText(query, offset+result.page.Limit) }})
 		}
-		items = append(items, choice{label: "Изменить запрос", action: func() { m.openTextSearch(query) }})
-		m.choices("Результаты поиска по текстам", fmt.Sprintf("Совпадений: %d · %s", result.page.Total, textCoverageLabel(result.coverage)), items)
+		items = append(items, choice{label: m.tr("Изменить запрос", "Edit query", "Сұрауды өзгерту"), action: func() { m.openTextSearch(query) }})
+		m.choices(m.tr("Результаты поиска по текстам", "Text search results", "Мәтіндік іздеу нәтижелері"), fmt.Sprintf(m.tr("Совпадений: %d · %s", "Matches: %d · %s", "Сәйкестіктер: %d · %s"), result.page.Total, m.textCoverageLabel(result.coverage)), items)
 	})
 }
 
-func textCoverageLabel(coverage catalog.TextCoverage) string {
-	return fmt.Sprintf("В индексе: %d/%d · Без текста: %d · Не обработано: %d", coverage.Indexed, coverage.Eligible, coverage.NoText, coverage.Unindexed)
+func (m *model) textCoverageLabel(coverage catalog.TextCoverage) string {
+	return fmt.Sprintf(m.tr("В индексе: %d/%d · Без текста: %d · Не обработано: %d", "Indexed: %d/%d · No text: %d · Pending: %d", "Индексте: %d/%d · Мәтінсіз: %d · Өңделмеген: %d"), coverage.Indexed, coverage.Eligible, coverage.NoText, coverage.Unindexed)
 }
 
 func (m *model) selectTextIndexSource() {
@@ -85,7 +85,7 @@ func (m *model) selectTextIndexSource() {
 			items = append(items, choice{label: source.Name, action: func() { m.startTextIndex(source.ID) }})
 		}
 	}
-	m.choices("Полнотекстовый индекс источника", "Одна задача обрабатывает до 50 книг", items)
+	m.choices(m.tr("Полнотекстовый индекс источника", "Source full-text index", "Дереккөздің толықмәтінді индексі"), m.tr("Одна задача обрабатывает до 50 книг", "One task processes up to 50 books", "Бір тапсырма 50 кітапқа дейін өңдейді"), items)
 }
 
 func (m *model) startTextIndex(sourceID string) {
@@ -96,7 +96,7 @@ func (m *model) startTextIndex(sourceID string) {
 			m.failure(err)
 			return
 		}
-		m.toast("Полнотекстовая индексация запущена · F7 задачи", false)
+		m.toast(m.tr("Полнотекстовая индексация запущена · F7 задачи", "Full-text indexing started · F7 Tasks", "Толықмәтінді индекстеу басталды · F7 Тапсырмалар"), false)
 		m.refreshJobs()
 	})
 }

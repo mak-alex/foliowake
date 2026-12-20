@@ -232,7 +232,7 @@ func (m *model) activate() {
 			return
 		}
 		if (m.pending["library"] && !m.libraryBackground) || !m.searchDue.IsZero() {
-			m.toast("Дождитесь результатов поиска", false)
+			m.toast(m.tr("Дождитесь результатов поиска", "Wait for search results", "Іздеу нәтижелерін күтіңіз"), false)
 			return
 		}
 		if record, ok := m.selectedBook(); ok {
@@ -254,7 +254,7 @@ func (m *model) activate() {
 		query := catalog.Query{Limit: m.cfg.Library.PageSize, Sort: "title", IncludeDeleted: m.cfg.Library.ShowDeleted}
 		if strings.TrimSpace(c.Query) != "" {
 			var err error
-			query, err = collectionQuery(c.Query, m.cfg.Library.PageSize)
+			query, err = m.collectionQuery(c.Query, m.cfg.Library.PageSize)
 			if err != nil {
 				m.failure(err)
 				return
@@ -311,7 +311,7 @@ func (m *model) runeKey(r rune) {
 		case 'u':
 			m.facetPicker("sources")
 		case 'c':
-			m.collectionForm(&catalog.Collection{Name: "Новая подборка", Query: m.effectiveQuery().Values().Encode()})
+			m.collectionForm(&catalog.Collection{Name: m.tr("Новая подборка", "New selection", "Жаңа топтама"), Query: m.effectiveQuery().Values().Encode()})
 		case 'R':
 			if ok && m.query.CollectionID != "" {
 				collectionID := m.query.CollectionID
@@ -322,7 +322,7 @@ func (m *model) runeKey(r rune) {
 						m.failure(e)
 						return
 					}
-					m.toast("Книга убрана с полки; исходник сохранён", false)
+					m.toast(m.tr("Книга убрана с полки; исходник сохранён", "Book removed from shelf; the original file is preserved", "Кітап сөреден алынды; түпнұсқа файл сақталды"), false)
 					m.refreshLibrary()
 				})
 			}
@@ -375,7 +375,7 @@ func (m *model) runeKey(r rune) {
 						})
 					}})
 				}
-				m.choices("Статус чтения", "Статус независим от избранного и полок", list)
+				m.choices(m.tr("Статус чтения", "Reading status", "Оқу күйі"), m.tr("Статус независим от избранного и полок", "Reading status is independent of favorites and shelves", "Оқу күйі таңдаулы және сөрелерге тәуелді емес"), list)
 			}
 		case 'a':
 			if ok {
@@ -389,7 +389,7 @@ func (m *model) runeKey(r rune) {
 			m.markPage()
 		case 'U':
 			m.marked = make(map[string]bool)
-			m.toast("Выбор книг снят", false)
+			m.toast(m.tr("Выбор книг снят", "Book selection cleared", "Кітап таңдауы алынып тасталды"), false)
 		case 'B':
 			m.bulkMenu()
 		case 'v':
@@ -419,7 +419,7 @@ func (m *model) runeKey(r rune) {
 						m.failure(e)
 						return
 					}
-					m.toast("Извлечение встроенных сведений поставлено в очередь", false)
+					m.toast(m.tr("Извлечение встроенных сведений поставлено в очередь", "Embedded metadata extraction queued", "Кірістірілген метадеректерді шығару кезекке қойылды"), false)
 					m.refreshJobs()
 				})
 			}
@@ -486,7 +486,7 @@ func (m *model) runeKey(r rune) {
 		case 'd':
 			if index < len(m.collections) {
 				id := m.collections[index].ID
-				m.confirm("Удалить коллекцию?", "Исходные книги и читательские данные сохраняются.", func() {
+				m.confirm(m.tr("Удалить коллекцию?", "Delete collection?", "Жинақты жою керек пе?"), m.tr("Исходные книги и читательские данные сохраняются.", "Original books and reading data are preserved.", "Түпнұсқа кітаптар мен оқу деректері сақталады."), func() {
 					m.mutate(func(ctx context.Context) (any, error) {
 						return nil, m.app.Catalog.DeleteCollectionCompare(ctx, id, nil)
 					}, func(m *model, _ any, e error) {
@@ -500,7 +500,7 @@ func (m *model) runeKey(r rune) {
 			}
 		case 'c':
 			m.addBooksToCollection = nil
-			m.toast("Выбор книги для коллекции отменён", false)
+			m.toast(m.tr("Выбор книги для коллекции отменён", "Book selection for the collection canceled", "Жинақ үшін кітап таңдау тоқтатылды"), false)
 		}
 	case sourcesView:
 		if m.feed != nil {
@@ -541,7 +541,7 @@ func (m *model) runeKey(r rune) {
 		case 'd':
 			if index < len(m.sources) {
 				id := m.sources[index].ID
-				m.confirm("Отключить источник?", "Определение будет удалено. Каталог, книги и прогресс сохранятся.", func() {
+				m.confirm(m.tr("Отключить источник?", "Disconnect source?", "Дереккөзді ажырату керек пе?"), m.tr("Определение будет удалено. Каталог, книги и прогресс сохранятся.", "The source definition will be removed. Catalog, books and progress are preserved.", "Дереккөз анықтамасы жойылады. Каталог, кітаптар және оқу орны сақталады."), func() {
 					m.mutate(func(context.Context) (any, error) { return nil, m.app.DeleteSource(id) }, func(m *model, _ any, e error) {
 						if e != nil {
 							m.failure(e)
@@ -755,9 +755,22 @@ func (m *model) filterForm() {
 	if m.allLanguages {
 		languages = "*"
 	}
-	fields := []field{textField("q", "Поиск", m.query.Q, "Название, автор, серия, аннотация"), textField("languages", "Языки", languages, "Коды через запятую; * — все; пусто — предпочтения"), textField("formats", "Форматы", strings.Join(m.query.Formats, ","), "fb2,epub,pdf,txt"), textField("genres", "Жанры", strings.Join(m.query.Genres, ","), "Исходные коды жанров через запятую"), m.choiceField("status", "Статус", m.query.Status, "", "unread", "reading", "planned", "finished"), m.choiceField("favorite", "Избранное", favorite, "", "true", "false"), m.choiceField("availability", "Доступность", m.query.Availability, "", "present", "missing", "offline", "unknown", "remote", "error"), m.choiceField("deleted", "Показывать удалённые INPX", strconv.FormatBool(m.query.IncludeDeleted), "false", "true"), m.choiceField("index_deleted", "Пометка удаления INPX", indexDeleted, "", "true", "false"), textField("source", "Источник", m.query.SourceID, "ID источника; пусто — все"), textField("collection", "Коллекция", m.query.CollectionID, "ID полки; пусто — все"), m.choiceField("sort", "Сортировка", m.query.Sort, "title", "author", "recent", "progress", "added", "series")}
-	fields = append(fields, textField("author", "Точное имя автора", m.query.Author, "Пусто — все авторы"), textField("series", "Точное название серии", m.query.Series, "Пусто — все серии"))
-	m.openForm("Комбинированные фильтры", fields, func(values map[string]string) error {
+	fields := []field{
+		textField("q", m.tr("Поиск", "Search", "Іздеу"), m.query.Q, m.tr("Название, автор, серия, аннотация", "Title, author, series, description", "Атауы, авторы, сериясы, сипаттамасы")),
+		textField("languages", m.tr("Языки", "Languages", "Тілдер"), languages, m.tr("Коды через запятую; * — все; пусто — предпочтения", "Comma-separated codes; * for all; leave blank for preferences", "Кодтар үтірмен бөлінеді; * — барлығы; бос қалса — таңдаулы тілдер")),
+		textField("formats", m.tr("Форматы", "Formats", "Пішімдер"), strings.Join(m.query.Formats, ","), "fb2,epub,pdf,txt"),
+		textField("genres", m.tr("Жанры", "Genres", "Жанрлар"), strings.Join(m.query.Genres, ","), m.tr("Исходные коды жанров через запятую", "Original genre codes separated by commas", "Бастапқы жанр кодтары үтірмен бөлінеді")),
+		m.choiceField("status", m.tr("Статус", "Status", "Күйі"), m.query.Status, "", "unread", "reading", "planned", "finished"),
+		m.choiceField("favorite", m.tr("Избранное", "Favorite", "Таңдаулы"), favorite, "", "true", "false"),
+		m.choiceField("availability", m.tr("Доступность", "Availability", "Қолжетімділік"), m.query.Availability, "", "present", "missing", "offline", "unknown", "remote", "error"),
+		m.choiceField("deleted", m.tr("Показывать удалённые INPX", "Show deleted INPX entries", "Жойылған INPX жазбаларын көрсету"), strconv.FormatBool(m.query.IncludeDeleted), "false", "true"),
+		m.choiceField("index_deleted", m.tr("Пометка удаления INPX", "INPX deletion flag", "INPX жою белгісі"), indexDeleted, "", "true", "false"),
+		textField("source", m.tr("Источник", "Source", "Дереккөз"), m.query.SourceID, m.tr("ID источника; пусто — все", "Source ID; leave blank for all", "Дереккөз ID; бос қалса — барлығы")),
+		textField("collection", m.tr("Коллекция", "Collection", "Жинақ"), m.query.CollectionID, m.tr("ID полки; пусто — все", "Shelf ID; leave blank for all", "Сөре ID; бос қалса — барлығы")),
+		m.choiceField("sort", m.tr("Сортировка", "Sort", "Сұрыптау"), m.query.Sort, "title", "author", "recent", "progress", "added", "series"),
+	}
+	fields = append(fields, textField("author", m.tr("Точное имя автора", "Exact author name", "Автордың нақты есімі"), m.query.Author, m.tr("Пусто — все авторы", "Leave blank for all authors", "Бос қалса — барлық авторлар")), textField("series", m.tr("Точное название серии", "Exact series title", "Серияның нақты атауы"), m.query.Series, m.tr("Пусто — все серии", "Leave blank for all series", "Бос қалса — барлық сериялар")))
+	m.openForm(m.tr("Комбинированные фильтры", "Combined filters", "Біріктірілген сүзгілер"), fields, func(values map[string]string) error {
 		q := catalog.Query{Q: values["q"], Languages: comma(values["languages"]), Formats: comma(values["formats"]), Genres: comma(values["genres"]), Status: values["status"], Availability: values["availability"], IncludeDeleted: values["deleted"] == "true", SourceID: values["source"], CollectionID: values["collection"], Sort: values["sort"], Limit: m.cfg.Library.PageSize}
 		q.Author, q.Series = strings.TrimSpace(values["author"]), strings.TrimSpace(values["series"])
 		if q.Series == m.query.Series && q.Series != "" {
@@ -846,15 +859,15 @@ func (m *model) collectionForm(existing *catalog.Collection) {
 	if existing != nil {
 		value = *existing
 	}
-	fields := []field{textField("name", "Название", value.Name, ""), textField("description", "Описание", value.Description, "Enter — многострочный редактор"), textField("query", "Умный запрос", value.Query, `Параметры, обычный текст или JSON {"Rules":{…}}; пусто — обычная полка`)}
+	fields := []field{textField("name", m.tr("Название", "Name", "Атауы"), value.Name, ""), textField("description", m.tr("Описание", "Description", "Сипаттама"), value.Description, m.tr("Enter — многострочный редактор", "Enter opens the multiline editor", "Enter көпжолды редакторды ашады")), textField("query", m.tr("Умный запрос", "Smart query", "Ақылды сұрау"), value.Query, m.tr(`Параметры, обычный текст или JSON {"Rules":{…}}; пусто — обычная полка`, `Parameters, plain text or JSON {"Rules":{…}}; blank for a regular shelf`, `Параметрлер, кәдімгі мәтін немесе JSON {"Rules":{…}}; бос қалса — кәдімгі сөре`))}
 	fields[1].multiline = true
 	fields[2].multiline = true
-	m.openForm("Коллекция", fields, func(v map[string]string) error {
+	m.openForm(m.tr("Коллекция", "Collection", "Жинақ"), fields, func(v map[string]string) error {
 		value.Name = v["name"]
 		value.Description = v["description"]
 		value.Query = strings.TrimSpace(v["query"])
 		if value.Query != "" {
-			query, e := collectionQuery(value.Query, m.cfg.Library.PageSize)
+			query, e := m.collectionQuery(value.Query, m.cfg.Library.PageSize)
 			if e != nil {
 				return e
 			}
@@ -869,7 +882,7 @@ func (m *model) collectionForm(existing *catalog.Collection) {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast("Коллекция сохранена", false)
+			m.toast(m.tr("Коллекция сохранена", "Collection saved", "Жинақ сақталды"), false)
 			m.refreshCollections()
 		})
 		return nil

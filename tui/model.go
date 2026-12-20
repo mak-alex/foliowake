@@ -470,20 +470,20 @@ func (m *model) statusName(status string) string {
 		return m.tr("Не начато", "Not started", "Басталмады")
 	}
 }
-func availabilityName(s string) string {
+func (m *model) availabilityName(s string) string {
 	switch s {
 	case "present":
-		return "Файл доступен"
+		return m.tr("Файл доступен", "File available", "Файл қолжетімді")
 	case "missing":
-		return "Файл не найден"
+		return m.tr("Файл не найден", "File not found", "Файл табылмады")
 	case "offline":
-		return "Источник отключён"
+		return m.tr("Источник отключён", "Source offline", "Дереккөз ажыратылған")
 	case "remote":
-		return "Удалённая книга"
+		return m.tr("Удалённая книга", "Remote book", "Қашықтағы кітап")
 	case "error":
-		return "Ошибка файла"
+		return m.tr("Ошибка файла", "File error", "Файл қатесі")
 	default:
-		return "Ещё не проверено"
+		return m.tr("Ещё не проверено", "Not checked yet", "Әлі тексерілмеген")
 	}
 }
 func comma(s string) []string {
@@ -496,5 +496,5 @@ func comma(s string) []string {
 	return result
 }
 func (m *model) infoLine() string {
-	return fmt.Sprintf("%d / %d книг · %s", len(m.page.Items), m.page.Total, strings.Join(m.query.Languages, ", "))
+	return fmt.Sprintf("%d / %d %s · %s", len(m.page.Items), m.page.Total, m.bookCountUnit(m.page.Total), strings.Join(m.query.Languages, ", "))
 }
