@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/gdamore/tcell/v2"
 	"libreshelf/book"
 	"libreshelf/catalog"
@@ -208,7 +207,7 @@ func (m *model) loadLibrary(keepSelection bool) {
 		m.page = page
 		if m.searchNotice {
 			m.searchNotice = false
-			m.toast(fmt.Sprintf(m.tr("Найдено: %d", "Found: %d", "Табылды: %d"), m.page.Total), false)
+			m.toast(m.formatNumbers(m.tr("Найдено: %d", "Found: %d", "Табылды: %d"), m.page.Total), false)
 		}
 		m.clampSelection(libraryView, len(m.page.Items))
 		m.refreshFacets()
@@ -497,5 +496,5 @@ func comma(s string) []string {
 	return result
 }
 func (m *model) infoLine() string {
-	return fmt.Sprintf("%d / %d %s · %s", len(m.page.Items), m.page.Total, m.bookCountUnit(m.page.Total), strings.Join(m.query.Languages, ", "))
+	return m.formatNumbers("%d / %d %s · %s", len(m.page.Items), m.page.Total, m.bookCountUnit(m.page.Total), strings.Join(m.query.Languages, ", "))
 }

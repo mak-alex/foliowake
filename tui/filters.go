@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"libreshelf/catalog"
 	"strings"
 )
@@ -89,7 +88,7 @@ func (m *model) facetPicker(kind string) {
 		if label == "" {
 			label = f.Value
 		}
-		items = append(items, choice{label: fmt.Sprintf("%s%s · %d", marker, label, f.Count), detail: m.tr("Исходное значение: ", "Original value: ", "Бастапқы мән: ") + f.Value, action: func() {
+		items = append(items, choice{label: m.formatNumbers("%s%s · %d", marker, label, f.Count), detail: m.tr("Исходное значение: ", "Original value: ", "Бастапқы мән: ") + f.Value, action: func() {
 			switch kind {
 			case "genres":
 				m.query.Genres = toggle(m.query.Genres, f.Value)

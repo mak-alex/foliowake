@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"hash"
 	"io"
 	"libreshelf/service"
@@ -199,7 +198,7 @@ func (r backupDigestCheck) Read([]byte) (int, error) {
 }
 
 func (m *model) backupCounts(s service.BackupSummary) string {
-	return fmt.Sprintf(m.tr("Книг: %d · Заметок: %d · Позиций: %d · Полок: %d · Связей: %d · Источников: %d · Ручных правок: %d · Обложек: %d", "Books: %d · Notes: %d · Positions: %d · Shelves: %d · Links: %d · Sources: %d · Manual edits: %d · Covers: %d", "Кітаптар: %d · Жазбалар: %d · Оқу орындары: %d · Сөрелер: %d · Байланыстар: %d · Дереккөздер: %d · Қолмен түзетулер: %d · Мұқабалар: %d"), s.Books, s.Annotations, s.ReadingStates, s.Collections, s.Memberships, s.Sources, s.ManualMetadata, s.Covers)
+	return m.formatNumbers(m.tr("Книг: %d · Заметок: %d · Позиций: %d · Полок: %d · Связей: %d · Источников: %d · Ручных правок: %d · Обложек: %d", "Books: %d · Notes: %d · Positions: %d · Shelves: %d · Links: %d · Sources: %d · Manual edits: %d · Covers: %d", "Кітаптар: %d · Жазбалар: %d · Оқу орындары: %d · Сөрелер: %d · Байланыстар: %d · Дереккөздер: %d · Қолмен түзетулер: %d · Мұқабалар: %d"), s.Books, s.Annotations, s.ReadingStates, s.Collections, s.Memberships, s.Sources, s.ManualMetadata, s.Covers)
 }
 
 func (m *model) backupConflicts(c service.RestoreConflicts) string {
@@ -207,5 +206,5 @@ func (m *model) backupConflicts(c service.RestoreConflicts) string {
 	if c.Settings {
 		settings = m.tr("различаются", "differ", "ерекшеленеді")
 	}
-	return fmt.Sprintf(m.tr("Конфликты: заметки %d · позиции %d · полки %d · правки %d · обложки %d. Настройки %s.", "Conflicts: notes %d · positions %d · shelves %d · edits %d · covers %d. Settings %s.", "Қайшылықтар: жазбалар %d · оқу орындары %d · сөрелер %d · түзетулер %d · мұқабалар %d. Баптаулар %s."), c.Annotations, c.ReadingStates, c.Collections, c.ManualMetadata, c.Covers, settings)
+	return m.formatNumbers(m.tr("Конфликты: заметки %d · позиции %d · полки %d · правки %d · обложки %d. Настройки %s.", "Conflicts: notes %d · positions %d · shelves %d · edits %d · covers %d. Settings %s.", "Қайшылықтар: жазбалар %d · оқу орындары %d · сөрелер %d · түзетулер %d · мұқабалар %d. Баптаулар %s."), c.Annotations, c.ReadingStates, c.Collections, c.ManualMetadata, c.Covers, settings)
 }
