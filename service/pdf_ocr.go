@@ -148,14 +148,14 @@ func (a *App) StartPDFOCR(ctx context.Context, id, contentID, language string) (
 			if err := p.CheckpointContext(ctx); err != nil {
 				return err
 			}
-			p.Report("pdf-ocr", int64(processed), int64(total), "Распознавание страниц")
+			p.ReportLocalized("pdf-ocr", int64(processed), int64(total), "Распознавание страниц", "Recognizing pages", "Беттерді тану")
 			return nil
 		})
 		if err != nil {
 			return err
 		}
 		if draft.Revision == "" {
-			p.Report("pdf-ocr-no-text", int64(draft.Pages), int64(draft.Pages), "Распознано 0 слов")
+			p.ReportLocalized("pdf-ocr-no-text", int64(draft.Pages), int64(draft.Pages), "Распознано 0 слов", "Recognized 0 words", "0 сөз танылды")
 			return nil
 		}
 		parts, err := textParts(ctx, draft.Document)

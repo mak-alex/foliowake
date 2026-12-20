@@ -116,10 +116,12 @@ func (a *App) backfillComicFilenames(ctx context.Context, def source.Definition,
 		}
 		examined, changed = examined+page, changed+updated
 		message := fmt.Sprintf("Обновлено выпусков: %d", changed)
+		english := fmt.Sprintf("Issues updated: %d", changed)
+		kazakh := fmt.Sprintf("Жаңартылған шығарылымдар: %d", changed)
 		if after == "" {
-			p.Report("comics", int64(examined), int64(examined), message)
+			p.ReportLocalized("comics", int64(examined), int64(examined), message, english, kazakh)
 			return nil
 		}
-		p.Report("comics", int64(examined), 0, message)
+		p.ReportLocalized("comics", int64(examined), 0, message, english, kazakh)
 	}
 }

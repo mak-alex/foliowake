@@ -156,10 +156,13 @@ func (a *App) runFolderEnrich(ctx context.Context, p *jobs.Progress, def source.
 				failures++
 			}
 			processed++
-			p.Report("metadata", processed, 0, message)
+			p.ReportLocalized("metadata", processed, 0, message, "Reading embedded metadata", "Кірістірілген метадеректерді оқу")
 		}
 	}
-	p.Report("metadata", processed, processed, fmt.Sprintf("Проверено %d; недоступно или повреждено: %d", processed, failures))
+	p.ReportLocalized("metadata", processed, processed,
+		fmt.Sprintf("Проверено %d; недоступно или повреждено: %d", processed, failures),
+		fmt.Sprintf("Checked %d; unavailable or damaged: %d", processed, failures),
+		fmt.Sprintf("Тексерілді %d; қолжетімсіз немесе зақымдалған: %d", processed, failures))
 	return nil
 }
 

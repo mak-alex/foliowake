@@ -151,6 +151,7 @@ func TestCatalogScreenStatusLanguage(t *testing.T) {
 			m.jobList = []jobs.Snapshot{
 				{Kind: "scan", Title: "Индексация · Қазақша · сөре", State: "queued", Phase: "presence", Message: "Архив 001.zip"},
 				{Kind: "custom", Title: "Индексация · custom job", State: "running", Phase: "vendor-phase", Error: "RAW details: книга.pdf"},
+				{Kind: "scan", Title: "Индексация · Другой каталог", State: "running", Phase: "catalog", Message: "Каталог сохранён", MessageEN: "Catalog saved", MessageKK: "Каталог сақталды"},
 			}
 			m.render()
 			frame = waitFrame(t, screen, [3]string{"Фоновая обработка", "Background tasks", "Фондық тапсырмалар"}[i])
@@ -159,6 +160,7 @@ func TestCatalogScreenStatusLanguage(t *testing.T) {
 				[3]string{"Индексация", "Indexing", "Индекстеу"}[i] + " · Қазақша · сөре",
 				[3]string{"Проверка наличия файлов", "Checking file availability", "Файлдардың бар-жоғын тексеру"}[i],
 				"Архив 001.zip", "Индексация · custom job", "vendor-phase", "RAW details: книга.pdf",
+				[3]string{"Каталог сохранён", "Catalog saved", "Каталог сақталды"}[i],
 			} {
 				if !strings.Contains(frame, want) {
 					t.Fatalf("job display lost %q: %s", want, frame)

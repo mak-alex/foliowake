@@ -321,7 +321,7 @@ test("каталог, фильтры, чтение, настройки, заме
       .join("\n") + "\nconst esc=escapeHTML;";
   w.eval(
     source +
-      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render,mobileServerState,notifyDesktopInstall};",
+      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render,mobileServerState,notifyDesktopInstall,jobHTML};",
   );
   const until = async (fn) => {
     for (let i = 0; i < 100; i++) {
@@ -552,6 +552,28 @@ test("каталог, фильтры, чтение, настройки, заме
     w.__test.S.filter.q = "";
     await w.__test.loadBooks({ reset: true });
     const initialRequests = bookRequests();
+    const jobLanguage = w.__test.S.config.appearance.language;
+    const jobPreview = w.document.createElement("div");
+    const localizedJob = {
+      id: "locale-proof", kind: "scan", state: "completed", title: "Индексация · Коллекция", title_en: "Indexing · Коллекция", title_kk: "Индекстеу · Коллекция",
+      phase: "catalog", phase_ru: "Каталог", phase_en: "Catalog", phase_kk: "Каталог", message: "Каталог сохранён", message_en: "Catalog saved", message_kk: "Каталог сақталды",
+    };
+    for (const [language, title, phase, message] of [
+      ["ru", "Индексация · Коллекция", "Каталог", "Каталог сохранён"],
+      ["en", "Indexing · Коллекция", "Catalog", "Catalog saved"],
+      ["kk", "Индекстеу · Коллекция", "Каталог", "Каталог сақталды"],
+    ]) {
+      w.__test.S.config.appearance.language = language;
+      jobPreview.innerHTML = w.__test.jobHTML(localizedJob);
+      assert.equal(jobPreview.querySelector("h3").textContent, title);
+      assert.deepEqual([...jobPreview.querySelectorAll(".job-message")].map(el => el.textContent), [phase, message]);
+      jobPreview.innerHTML = w.__test.jobHTML({ id: "old", title: "Имя <источника>", phase: "vendor-phase", message: "Файл.zip", error: "RAW <error>" });
+      assert.equal(jobPreview.querySelector("h3").textContent, "Имя <источника>");
+      assert.equal(jobPreview.querySelector(".job-message").textContent, "vendor-phase");
+      assert.equal(jobPreview.querySelector("span.job-message").textContent, "RAW <error>");
+      assert.equal(jobPreview.querySelector("error"), null);
+    }
+    w.__test.S.config.appearance.language = jobLanguage;
     const enrich = { id: "enrich", kind: "enrich", state: "running", processed: 1 };
     jobs = [enrich];
     await w.__test.loadJobs();

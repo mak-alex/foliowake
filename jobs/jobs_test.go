@@ -9,6 +9,46 @@ import (
 	"time"
 )
 
+func TestLocalizedProgressPreservesRawMessages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	s := jobs.New(ctx, 1, 2)
+	defer s.Close()
+	ready, proceed := make(chan struct{}), make(chan struct{})
+	job, err := s.Submit("scan", "Индексация · Қазақша · folder", "", func(ctx context.Context, progress *jobs.Progress) error {
+		progress.ReportLocalized("catalog", 1, 2, "Чтение каталога", "Reading the catalog", "Каталогты оқу")
+		close(ready)
+		select {
+		case <-proceed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		progress.Report("presence", 2, 2, "Каталог сақталды.zip")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	current, err := s.Get(job.ID)
+	if err != nil || current.Title != "Индексация · Қазақша · folder" || current.TitleEN != "Indexing · Қазақша · folder" || current.TitleKK != "Индекстеу · Қазақша · folder" || current.Phase != "catalog" || current.PhaseEN != "Catalog" || current.Message != "Чтение каталога" || current.MessageKK != "Каталогты оқу" {
+		t.Fatalf("localized snapshot: %+v, %v", current, err)
+	}
+	close(proceed)
+	final, err := s.Wait(ctx, job.ID)
+	if err != nil || final.State != "completed" || final.Message != "Каталог сақталды.zip" || final.MessageEN != "" || final.MessageKK != "" || final.Phase != "presence" || final.PhaseEN != "Checking file availability" {
+		t.Fatalf("raw progress must clear previous translations: %+v, %v", final, err)
+	}
+	custom := jobs.Snapshot{Kind: "custom", Title: "Индексация · custom"}
+	if ru, en, kk := jobs.TitleLabels(custom); ru != custom.Title || en != custom.Title || kk != custom.Title {
+		t.Fatalf("custom title changed: %q %q %q", ru, en, kk)
+	}
+}
+
 // Проверка отмены ожидающей задачи важна при занятом исполнителе и заполненной очереди.
 func TestQueuedCancellationDoesNotWaitForWorker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
