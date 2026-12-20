@@ -43,6 +43,9 @@ mkdir -p "$stage/payload/bin" "$stage/spk"
 )
 cp -R "$root/packaging/synology/." "$stage/spk"
 cp "$root/CHANGELOG.md" "$stage/payload/"
+mkdir -p "$stage/payload/scripts" "$stage/payload/narration"
+cp "$root/scripts/install-shtorm.py" "$stage/payload/scripts/"
+cp "$root/narration/shtorm.py" "$stage/payload/narration/"
 wizard="$stage/spk/WIZARD_UIFILES"
 cp "$wizard/render-uifile.sh" "$wizard/install_uifile.sh"
 mv "$wizard/render-uifile.sh" "$wizard/upgrade_uifile.sh"
@@ -59,7 +62,7 @@ if tar --version | grep -q '^bsdtar'; then
 else
   ownership=(--owner=0 --group=0 --numeric-owner)
 fi
-tar "${ownership[@]}" --format=ustar -czf "$stage/spk/package.tgz" -C "$stage/payload" bin CHANGELOG.md ui
+tar "${ownership[@]}" --format=ustar -czf "$stage/spk/package.tgz" -C "$stage/payload" bin CHANGELOG.md ui scripts narration
 digest="$(openssl dgst -md5 -r "$stage/spk/package.tgz" | awk '{print $1}')"
 cat > "$stage/spk/INFO" <<INFO
 package="Foliowake"

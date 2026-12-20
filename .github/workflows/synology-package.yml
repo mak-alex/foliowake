@@ -17,6 +17,8 @@ on:
       - 'mobilehost/**'
       - 'packaging/synology/**'
       - 'scripts/build-synology-spk.sh'
+      - 'scripts/install-shtorm.py'
+      - 'narration/shtorm.py'
       - 'scripts/synology_spk.py'
       - 'scripts/test-synology-spk.py'
       - 'service/app.go'
@@ -53,7 +55,7 @@ jobs:
           revision="$(python3 -B scripts/synology_spk.py "$version")"
           timestamp="$(git log -1 --format=%ct)"
           spk="$(TAR_OPTIONS="--sort=name --mtime=@$timestamp" bash scripts/build-synology-spk.sh "$RUNNER_TEMP/foliowake-synology" "$revision")"
-          python3 -B scripts/synology_spk.py "$version" "$spk"
+          python3 -B scripts/synology_spk.py "$version" "$spk" --require-narration
           digest="$(sha256sum "$spk" | awk '{print $1}')"
           printf 'path=%s\nsha256=%s\n' "$spk" "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

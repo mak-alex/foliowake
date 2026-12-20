@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 from contextlib import closing
-from hashlib import md5
+from hashlib import md5, sha256
 from io import BytesIO
 from os import environ
 from pathlib import Path
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -22,10 +23,14 @@ def add(archive, name, data, mode=0o644):
 
 
 def fixture(path, *, arch="v1000", version="0.3.5-1003005", machine=b"\x3e\x00",
-            wrong_digest=False, skip_hook=False, bad_path=None, privilege=b'{"defaults":{"run-as":"package"}}'):
+            wrong_digest=False, skip_hook=False, skip_worker=False, skip_installer=False, bad_path=None, privilege=b'{"defaults":{"run-as":"package"}}'):
     stream = BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as inner:
         add(inner, "bin/foliowake", b"\x7fELF\x02\x01\x01" + b"\0" * 11 + machine + b"\0" * 44, 0o755)
+        if not skip_installer:
+            add(inner, "scripts/install-shtorm.py", b"installer")
+        if not skip_worker:
+            add(inner, "narration/shtorm.py", b"worker")
         if bad_path:
             add(inner, bad_path, b"archive path")
     payload = stream.getvalue()
@@ -170,17 +175,30 @@ class SynologyPackageTest(unittest.TestCase):
                 self.assertNotEqual(run(), 0)
                 self.assertEqual(set(backups.iterdir()), {saved, second})
 
+    def test_shtorm_installer_streams_model_hash(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        digest = runpy.run_path(str(script))["sha256"]
+        data = bytes(range(251)) * 9000
+        with TemporaryDirectory() as temporary:
+            model = Path(temporary, "model.gguf")
+            model.write_bytes(data)
+            self.assertEqual(digest(model), sha256(data).hexdigest())
+
     def test_archive_members_and_metadata(self):
         version = "0.3.5"
         with TemporaryDirectory() as temporary:
             path = Path(temporary, package_name(version))
             fixture(path)
+            validate(version, path, require_narration=True)
+            fixture(path, skip_installer=True, skip_worker=True)
             validate(version, path)
             errors = [
                 ({"arch": "armv8"}, "архитектура"),
                 ({"version": "0.3.4-1003004"}, "Версия в INFO"),
                 ({"wrong_digest": True}, "Контрольная сумма"),
                 ({"skip_hook": True}, "scripts/preupgrade"),
+                ({"skip_installer": True}, "scripts/install-shtorm.py"),
+                ({"skip_worker": True}, "narration/shtorm.py"),
                 ({"machine": b"\xb7\x00"}, "x86-64"),
                 ({"bad_path": "../outside"}, "Недопустимая запись"),
                 ({"bad_path": "bin//foliowake"}, "Недопустимая запись"),
@@ -190,7 +208,7 @@ class SynologyPackageTest(unittest.TestCase):
                 with self.subTest(options=options):
                     fixture(path, **options)
                     with self.assertRaisesRegex(ValueError, message):
-                        validate(version, path)
+                        validate(version, path, require_narration=True)
             with self.assertRaisesRegex(ValueError, "Имя SPK"):
                 validate("0.3.6", path)
 

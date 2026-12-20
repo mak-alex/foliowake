@@ -46,7 +46,7 @@ def require_file(entries, name, executable=False):
     return item
 
 
-def validate(version, path):
+def validate(version, path, *, require_narration=False):
     if path.name != package_name(version):
         raise ValueError("Имя SPK не соответствует версии выпуска.")
     if not path.is_file() or path.is_symlink():
@@ -85,6 +85,9 @@ def validate(version, path):
             with tarfile.open(fileobj=payload, mode="r:gz") as inner:
                 inner_entries = members(inner)
                 program = require_file(inner_entries, "bin/foliowake", executable=True)
+                if require_narration:
+                    require_file(inner_entries, "scripts/install-shtorm.py")
+                    require_file(inner_entries, "narration/shtorm.py")
                 with inner.extractfile(program) as binary:
                     header = binary.read(20)
                 # ELF64 little-endian и e_machine EM_X86_64.
@@ -96,11 +99,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("archive", nargs="?", type=Path)
+    parser.add_argument("--require-narration", action="store_true")
     args = parser.parse_args()
     try:
         if args.archive is None:
             print(revision(args.version))
         else:
-            validate(args.version, args.archive)
+            validate(args.version, args.archive, require_narration=args.require_narration)
     except (OSError, EOFError, tarfile.TarError, ValueError) as error:
         raise SystemExit(f"Некорректный пакет Synology: {error}")

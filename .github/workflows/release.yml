@@ -196,7 +196,7 @@ jobs:
 
           spk="$RUNNER_TEMP/synology/foliowake-$RELEASE_VERSION-$DSM_REVISION-dsm7-v1000.spk"
           printf '%s  %s\n' "$DSM_SHA256" "$spk" | sha256sum --strict -c -
-          python3 -B scripts/synology_spk.py "$RELEASE_VERSION" "$spk"
+          python3 -B scripts/synology_spk.py "$RELEASE_VERSION" "$spk" --require-narration
           cp "$spk" "$release/"
           (
             cd "$release"
