@@ -18,21 +18,21 @@ func (m *model) saveSourceForm(value source.Definition, form *dialog) {
 		if m.dialog == form {
 			m.dialog = nil
 		}
-		m.toast("Источник сохранён · s запускает индексацию", false)
+		m.toast(m.tr("Источник сохранён · s запускает индексацию", "Source saved · s starts indexing", "Дереккөз сақталды · s индекстеуді бастайды"), false)
 		m.refreshSources()
 	})
 }
 
 func (m *model) rebindSourceForm(current source.Definition) {
 	if current.Kind != "files" && current.Kind != "inpx" {
-		m.toast("Перепривязка доступна для локального источника", true)
+		m.toast(m.tr("Перепривязка доступна для локального источника", "Relinking is available for a local source", "Қайта байланыстыру жергілікті дереккөз үшін қолжетімді"), true)
 		return
 	}
-	fields := []field{textField("path", "Новый локальный путь", current.Path, "Выберите перемещённую папку или файл того же источника")}
+	fields := []field{textField("path", m.tr("Новый локальный путь", "New local path", "Жаңа жергілікті жол"), current.Path, m.tr("Выберите перемещённую папку или файл того же источника", "Choose the moved folder or file of the same source", "Сол дереккөздің жылжытылған қалтасын немесе файлын таңдаңыз"))}
 	if current.Kind == "inpx" {
-		fields = append(fields, textField("archive_root", "Новая папка ZIP", "", "Пусто — сохранить прежнюю папку или искать ZIP рядом с перемещённым INPX"))
+		fields = append(fields, textField("archive_root", m.tr("Новая папка ZIP", "New ZIP folder", "Жаңа ZIP қалтасы"), "", m.tr("Пусто — сохранить прежнюю папку или искать ZIP рядом с перемещённым INPX", "Leave blank to keep the previous folder or look for ZIP beside the moved INPX", "Бос қалса, бұрынғы қалта сақталады немесе ZIP жылжытылған INPX жанынан ізделеді")))
 	}
-	m.openForm("Перепривязка источника", fields, func(values map[string]string) error {
+	m.openForm(m.tr("Перепривязка источника", "Relink source", "Дереккөзді қайта байланыстыру"), fields, func(values map[string]string) error {
 		path, archive := values["path"], values["archive_root"]
 		if strings.TrimSpace(path) == "" && strings.TrimSpace(archive) == "" {
 			return errors.New(m.tr("укажите новый путь источника или архивов", "enter the new source or archive path", "дереккөздің немесе архивтердің жаңа жолын көрсетіңіз"))
@@ -64,14 +64,14 @@ func (m *model) previewSourceChange(def source.Definition, form *dialog, oldPath
 			return
 		}
 		preview := value.(service.SourcePreview)
-		details := sourcePreviewDetails(preview, oldPath)
+		details := m.sourcePreviewDetails(preview, oldPath)
 		if !preview.CanSave {
-			m.dialog = &dialog{kind: "help", title: "Источник требует проверки", help: details, parent: form}
+			m.dialog = &dialog{kind: "help", title: m.tr("Источник требует проверки", "Source needs review", "Дереккөзді тексеру қажет"), help: details, parent: form}
 			return
 		}
-		title := "Подключить источник?"
+		title := m.tr("Подключить источник?", "Connect source?", "Дереккөзді қосу керек пе?")
 		if def.ID != "" {
-			title = "Перепривязать источник?"
+			title = m.tr("Перепривязать источник?", "Relink source?", "Дереккөзді қайта байланыстыру керек пе?")
 		}
 		m.confirm(title, details, func() {
 			m.dialog = form
@@ -85,9 +85,9 @@ func (m *model) previewSourceChange(def source.Definition, form *dialog, oldPath
 }
 
 func (m *model) previewImportedBook(imported service.ImportedBook) {
-	status := "Книга добавлена в библиотеку"
+	status := m.tr("Книга добавлена в библиотеку", "Book added to library", "Кітап кітапханаға қосылды")
 	if imported.Duplicate {
-		status = "Книга уже есть в библиотеке"
+		status = m.tr("Книга уже есть в библиотеке", "Book is already in the library", "Кітап кітапханада бар")
 	}
 	description := []rune(imported.Metadata.Description)
 	if len(description) > 220 {
@@ -95,39 +95,39 @@ func (m *model) previewImportedBook(imported service.ImportedBook) {
 	}
 	details := strings.Join([]string{status, strings.Join(imported.Metadata.Authors, ", "), string(description), imported.Warning}, "\n")
 	m.choices(imported.Metadata.Title, details, []choice{
-		{label: "Читать", action: func() { m.openBook(imported.ID, nil, "") }},
-		{label: "Изменить сведения", action: func() { m.metadataForm(imported.Record) }},
+		{label: m.tr("Читать", "Read", "Оқу"), action: func() { m.openBook(imported.ID, nil, "") }},
+		{label: m.tr("Изменить сведения", "Edit metadata", "Метадеректерді өзгерту"), action: func() { m.metadataForm(imported.Record) }},
 	})
 	m.refreshLibrary()
 	m.refreshSources()
 }
 
-func sourcePreviewDetails(p service.SourcePreview, oldPath string) string {
-	types := map[string]string{"directory": "папка", "file": "файл", "zip": "ZIP-архив", "inpx": "INPX", "opds": "OPDS"}
-	lines := []string{"Тип: " + types[p.Type]}
+func (m *model) sourcePreviewDetails(p service.SourcePreview, oldPath string) string {
+	types := map[string]string{"directory": m.tr("папка", "folder", "қалта"), "file": m.tr("файл", "file", "файл"), "zip": m.tr("ZIP-архив", "ZIP archive", "ZIP архиві"), "inpx": "INPX", "opds": "OPDS"}
+	lines := []string{m.tr("Тип: ", "Type: ", "Түрі: ") + types[p.Type]}
 	if p.Type == "opds" {
-		lines = append(lines, "Адрес: "+p.Definition.URL)
+		lines = append(lines, m.tr("Адрес: ", "Address: ", "Мекенжай: ")+p.Definition.URL)
 	} else {
 		if oldPath != "" {
-			lines = append(lines, "Прежний путь: "+oldPath)
+			lines = append(lines, m.tr("Прежний путь: ", "Previous path: ", "Бұрынғы жол: ")+oldPath)
 		}
-		lines = append(lines, "Путь: "+p.Definition.Path, fmt.Sprintf("Записей в выборке: %d", p.Sampled))
+		lines = append(lines, m.tr("Путь: ", "Path: ", "Жол: ")+p.Definition.Path, fmt.Sprintf(m.tr("Записей в выборке: %d", "Sampled records: %d", "Іріктемедегі жазбалар: %d"), p.Sampled))
 		if p.Definition.ArchiveRoot != "" {
-			lines = append(lines, "Папка ZIP: "+p.Definition.ArchiveRoot)
+			lines = append(lines, m.tr("Папка ZIP: ", "ZIP folder: ", "ZIP қалтасы: ")+p.Definition.ArchiveRoot)
 		}
 		if p.Type == "inpx" || p.ArchivesPresent+p.ArchivesMissing > 0 {
-			lines = append(lines, fmt.Sprintf("Архивов найдено: %d · недоступно: %d", p.ArchivesPresent, p.ArchivesMissing))
+			lines = append(lines, fmt.Sprintf(m.tr("Архивов найдено: %d · недоступно: %d", "Archives found: %d · unavailable: %d", "Табылған архивтер: %d · қолжетімсіз: %d"), p.ArchivesPresent, p.ArchivesMissing))
 		}
 		if oldPath != "" {
-			lines = append(lines, fmt.Sprintf("Проверено: %d · Совпало: %d · Конфликты: %d", p.Checked, p.Matched, p.Conflicts))
+			lines = append(lines, fmt.Sprintf(m.tr("Проверено: %d · Совпало: %d · Конфликты: %d", "Checked: %d · Matched: %d · Conflicts: %d", "Тексерілгені: %d · Сәйкес: %d · Қақтығыстар: %d"), p.Checked, p.Matched, p.Conflicts))
 		}
 		if p.Limited {
-			lines = append(lines, "Показана ограниченная выборка.")
+			lines = append(lines, m.tr("Показана ограниченная выборка.", "A limited sample is shown.", "Шектеулі іріктеме көрсетілді."))
 		}
 	}
 	lines = append(lines, p.Warnings...)
 	if len(p.INPXCandidates) > 1 {
-		lines = append(lines, "Обнаружены файлы INPX:")
+		lines = append(lines, m.tr("Обнаружены файлы INPX:", "INPX files found:", "INPX файлдары табылды:"))
 		lines = append(lines, p.INPXCandidates...)
 	}
 	return strings.Join(lines, "\n")
@@ -146,9 +146,9 @@ func (m *model) applySourceRebind(def source.Definition, form *dialog) {
 		}
 		result := value.(service.SourceRebindResult)
 		if result.ScanError != "" {
-			m.toast("Источник перепривязан. Повторите сканирование клавишей s: "+result.ScanError, true)
+			m.toast(m.tr("Источник перепривязан. Повторите сканирование клавишей s: ", "Source relinked. Press s to retry scanning: ", "Дереккөз қайта байланыстырылды. Сканерлеуді қайталау үшін s пернесін басыңыз: ")+result.ScanError, true)
 		} else {
-			m.toast("Источник перепривязан · F7 показывает задачу сканирования", false)
+			m.toast(m.tr("Источник перепривязан · F7 показывает задачу сканирования", "Source relinked · F7 shows the scanning task", "Дереккөз қайта байланыстырылды · F7 сканерлеу тапсырмасын көрсетеді"), false)
 		}
 		m.refreshSources()
 		m.refreshJobs()
