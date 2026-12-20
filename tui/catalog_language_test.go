@@ -137,11 +137,21 @@ func TestCatalogScreenStatusLanguage(t *testing.T) {
 				t.Fatalf("file status not localized: %s", got)
 			}
 			m.view = jobsView
-			m.jobList = []jobs.Snapshot{{Title: "Job example", State: "queued"}}
+			m.jobList = []jobs.Snapshot{
+				{Kind: "scan", Title: "Индексация · Қазақша · сөре", State: "queued", Phase: "presence", Message: "Архив 001.zip"},
+				{Kind: "custom", Title: "Индексация · custom job", State: "running", Phase: "vendor-phase", Error: "RAW details: книга.pdf"},
+			}
 			m.render()
 			frame = waitFrame(t, screen, [3]string{"Фоновая обработка", "Background tasks", "Фондық тапсырмалар"}[i])
-			if !strings.Contains(frame, [3]string{"В очереди", "Queued", "Кезекте"}[i]) {
-				t.Fatalf("job status not localized: %s", frame)
+			for _, want := range []string{
+				[3]string{"В очереди", "Queued", "Кезекте"}[i],
+				[3]string{"Индексация", "Indexing", "Индекстеу"}[i] + " · Қазақша · сөре",
+				[3]string{"Проверка наличия файлов", "Checking file availability", "Файлдардың бар-жоғын тексеру"}[i],
+				"Архив 001.zip", "Индексация · custom job", "vendor-phase", "RAW details: книга.pdf",
+			} {
+				if !strings.Contains(frame, want) {
+					t.Fatalf("job display lost %q: %s", want, frame)
+				}
 			}
 		})
 	}

@@ -749,8 +749,8 @@ func (m *model) renderJobs() {
 		if j.Total > 0 {
 			progress = fmt.Sprintf("%d / %d · %.1f%%", j.Processed, j.Total, float64(j.Processed)*100/float64(j.Total))
 		}
-		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(j.Title+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
-		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(j.Phase+" · "+progress, r.w-4), style)
+		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(m.jobTitle(j)+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
+		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(m.jobPhase(j.Phase)+" · "+progress, r.w-4), style)
 		message := j.Message
 		if j.Error != "" {
 			message = j.Error
