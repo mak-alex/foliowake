@@ -687,8 +687,16 @@ func TestAndroidBackgroundFailureKeepsHomeAndNotesAvailable(t *testing.T) {
 		case "/api/v1/health":
 			offlineJSON(w, 200, map[string]any{"ready": true, "version": "0.3.7"})
 		case "/api/v1/collections":
+			if status.Load() == 0 {
+				<-r.Context().Done()
+				return
+			}
 			w.WriteHeader(int(status.Load()))
 		case "/api/v1/books", "/api/v1/reading/continue", "/api/v1/annotations":
+			if r.URL.Path == "/api/v1/annotations" && status.Load() == -1 {
+				<-r.Context().Done()
+				return
+			}
 			if r.URL.Query().Has("search_scope") || r.URL.Query().Has("notes_scope") {
 				t.Error("device scope leaked into upstream request")
 			}
@@ -738,6 +746,23 @@ func TestAndroidBackgroundFailureKeepsHomeAndNotesAvailable(t *testing.T) {
 	}
 	if s.refreshShelves() || !s.online.Load() {
 		t.Fatal("collection failure incorrectly made the home server unavailable")
+	}
+	check(http.StatusOK)
+	// Client-level transport timeout while the enclosing request context is still active.
+	status.Store(0)
+	s.client.Timeout = 100 * time.Millisecond
+	if s.refreshShelves() || !s.online.Load() {
+		t.Fatal("collection timeout incorrectly made the home server unavailable")
+	}
+	status.Store(-1)
+	request("/api/v1/annotations?notes_scope=server", http.StatusGatewayTimeout, "")
+	if !s.online.Load() {
+		t.Fatal("notes timeout incorrectly made the home server unavailable")
+	}
+	s.client.Timeout = 0
+	status.Store(http.StatusServiceUnavailable)
+	if err := s.probe(t.Context()); err != nil || !s.online.Load() {
+		t.Fatalf("healthy server did not confirm connectivity after timeout: %v", err)
 	}
 	check(http.StatusOK)
 	// A rejected token still disables remote access, while device notes remain accessible.

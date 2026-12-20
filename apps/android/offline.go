@@ -440,7 +440,7 @@ func (s *readerSession) upstreamWithClient(ctx context.Context, client *http.Cli
 	}
 	response, err := client.Do(req)
 	// An endpoint error does not establish that the authenticated home server is offline.
-	if s.local != nil && ctx.Err() == nil && (err != nil || response.StatusCode < 500) {
+	if s.local != nil && ctx.Err() == nil && !transportTimedOut(err) && (err != nil || response.StatusCode < 500) {
 		s.online.Store(err == nil && response.StatusCode != http.StatusUnauthorized)
 	}
 	return response, err
