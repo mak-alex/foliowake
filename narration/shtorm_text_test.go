@@ -77,3 +77,18 @@ func writeShtormTestDictionary(t *testing.T, dir, name, data string) {
 		t.Fatal(err)
 	}
 }
+
+func TestShtormDictionaryDoesNotChooseAmbiguousYoGlobally(t *testing.T) {
+	root := t.TempDir()
+	const sample = "Все готовы. Все готово. Всем спасибо. Во всем. Всё ясно."
+	writeShtormTestDictionary(t, root, "yo_words.json.gz", `{"все":"всё","всем":"всём","всё":"все"}`)
+	writeShtormTestDictionary(t, root, "omographs.json.gz", `{}`)
+	writeShtormTestDictionary(t, root, "accents.json.gz", `{}`)
+	words, err := LoadShtormWords(t.Context(), root, []string{sample})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := words.Fragments(sample); !reflect.DeepEqual(got, []string{"Все готовы. Всё готово. Всем спасибо. Во всём. Всё ясно."}) {
+		t.Fatalf("не сохранён выбор ё по контексту: %q", got)
+	}
+}

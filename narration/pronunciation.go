@@ -14,6 +14,19 @@ var pronunciationWord = regexp.MustCompile(`[\pL\pM\pN]+`)
 
 // WithPronunciation меняет только отправляемый синтезатору текст. Якорь остаётся в исходном тексте.
 func WithPronunciation(text, contentID string, rules []book.Pronunciation) string {
+	words := pronunciationRules(contentID, rules)
+	if len(words) == 0 {
+		return text
+	}
+	return pronunciationWord.ReplaceAllStringFunc(text, func(original string) string {
+		if pronounced := pronunciationFor(original, words); pronounced != "" {
+			return pronounced
+		}
+		return original
+	})
+}
+
+func pronunciationRules(contentID string, rules []book.Pronunciation) map[string]string {
 	var words map[string]string
 	for _, rule := range rules {
 		if rule.ContentID != "" && rule.ContentID != contentID {
@@ -26,16 +39,18 @@ func WithPronunciation(text, contentID string, rules []book.Pronunciation) strin
 			words[rule.Word] = rule.Spoken
 		}
 	}
+	return words
+}
+
+func pronunciationFor(original string, words map[string]string) string {
 	if len(words) == 0 {
-		return text
+		return ""
 	}
-	return pronunciationWord.ReplaceAllStringFunc(text, func(original string) string {
-		word := strings.ReplaceAll(strings.ToLower(norm.NFC.String(original)), "\u0301", "")
-		if pronounced := words[word]; pronounced != "" {
-			return matchWordCase(original, pronounced)
-		}
-		return original
-	})
+	word := strings.ReplaceAll(strings.ToLower(norm.NFC.String(original)), "\u0301", "")
+	if pronounced := words[word]; pronounced != "" {
+		return matchWordCase(original, pronounced)
+	}
+	return ""
 }
 
 func matchWordCase(original, word string) string {

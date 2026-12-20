@@ -45,8 +45,8 @@ func LoadShtormWords(ctx context.Context, dictionaryDir string, chapterText []st
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, word := range shtormRussian.FindAllString(prepareShtormText(text), -1) {
-			if !strings.ContainsRune(word, shtormAcute) {
+		for _, word := range shtormRussian.FindAllString(prepareShtormText(ContextPronunciation(Passage{Text: text})), -1) {
+			if !strings.ContainsRune(word, shtormAcute) && !strings.ContainsRune(strings.ToLower(word), 'ё') {
 				wanted[strings.ToLower(word)] = struct{}{}
 			}
 		}
@@ -57,6 +57,9 @@ func LoadShtormWords(ctx context.Context, dictionaryDir string, chapterText []st
 		return nil, err
 	}
 
+	// Эти формы требуют контекста; словарь ё не может выбрать их за все случаи.
+	delete(yo, "все")
+	delete(yo, "всем")
 	candidates := map[string]struct{}{}
 	for original := range wanted {
 		word := original
@@ -279,8 +282,13 @@ func shtormNumber(value int) string {
 
 // Fragments нормализует текст перед делением на фрагменты для синтеза.
 func (w *ShtormWords) Fragments(text string) []string {
-	text = shtormRussian.ReplaceAllStringFunc(prepareShtormText(text), func(original string) string {
-		if strings.ContainsRune(original, shtormAcute) {
+	return w.PassageFragments(Passage{Text: text})
+}
+
+// PassageFragments applies context and reader pronunciation before dictionary lookup and splitting.
+func (w *ShtormWords) PassageFragments(passage Passage) []string {
+	text := shtormRussian.ReplaceAllStringFunc(prepareShtormText(ContextPronunciation(passage)), func(original string) string {
+		if strings.ContainsRune(original, shtormAcute) || strings.ContainsRune(strings.ToLower(original), 'ё') {
 			return original
 		}
 		word := w.pronunciations[strings.ToLower(original)]

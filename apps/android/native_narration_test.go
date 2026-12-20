@@ -288,3 +288,46 @@ func TestNativeNarrationDrainsCachedClipBeforeReportingMissingAudio(t *testing.T
 		t.Fatalf("повтор запускается не с первого отсутствующего фрагмента: %+v", got)
 	}
 }
+
+func TestNativeShtormContextAcrossPhraseBoundaryAndCache(t *testing.T) {
+	prefix := strings.Repeat("а ", 158)
+	doc := &book.Document{ContentID: "yo-boundary", Chapters: []book.Chapter{
+		{Blocks: []book.Block{{Text: prefix + "обо всем."}, {Text: prefix + "все готово."}, {Text: "Всем спасибо."}}},
+	}}
+	first, ok := nextNativePhrase(doc, book.Position{})
+	if !ok || !strings.HasSuffix(first.text, "обо") {
+		t.Fatalf("граница первой фразы: %+v", first)
+	}
+	second, ok := nextNativePhrase(doc, book.Position{Offset: first.end})
+	if !ok || second.text != "всем." || second.position.Quote != second.text || second.position.Offset != 320 || second.end != 325 {
+		t.Fatalf("изменён исходный диапазон: %+v", second)
+	}
+	if got := (&narration.ShtormWords{}).PassageFragments(second.passage()); len(got) != 1 || got[0] != "всём." {
+		t.Fatalf("не учтён предыдущий фрагмент: %q", got)
+	}
+	third, ok := nextNativePhrase(doc, book.Position{Block: 1})
+	if !ok || !strings.HasSuffix(third.text, "все") || !strings.HasSuffix(narration.ContextPronunciation(third.passage()), "всё") {
+		t.Fatalf("не учтён следующий фрагмент: %+v", third)
+	}
+	plural, ok := nextNativePhrase(doc, book.Position{Block: 2})
+	if !ok || narration.ContextPronunciation(plural.passage()) != plural.text {
+		t.Fatalf("искажена форма множественного числа: %+v", plural)
+	}
+	library := &localLibrary{dir: t.TempDir()}
+	voice := "shtorm-slow-q8:default"
+	legacy := second
+	legacy.before = ""
+	if library.nativeAudioPath(voice, second) == library.nativeAudioPath(voice, legacy) {
+		t.Fatal("исправленная фраза использует старый кеш")
+	}
+	custom := second
+	custom.pronunciations = []book.Pronunciation{{Word: "всем", Spoken: "все́м"}}
+	if library.nativeAudioPath(voice, second) == library.nativeAudioPath(voice, custom) {
+		t.Fatal("поправка читателя использует звук с другим произношением")
+	}
+	uncorrected := plural
+	uncorrected.before = ""
+	if library.nativeAudioPath(voice, plural) != library.nativeAudioPath(voice, uncorrected) {
+		t.Fatal("без необходимости изменён существующий ключ кеша")
+	}
+}

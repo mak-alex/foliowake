@@ -39,7 +39,7 @@ def normalize(text, accents, yo, homographs):
         if "́" in original:
             return original
         name = original.lower()
-        word = yo.get(name, name)
+        word = name if name in ("все", "всем") or "ё" in name else yo.get(name, name)
         if word in homographs or "ё" in word or sum(letter in VOWELS for letter in word) < 2:
             stressed = word
         else:

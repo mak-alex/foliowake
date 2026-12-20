@@ -125,6 +125,7 @@ func (p *nativePreparation) run(ctx context.Context, s *readerSession, doc *book
 
 func (p *nativePreparation) renderChapter(ctx context.Context, s *readerSession, doc *book.Document, chapter int, voice nativeNarrationVoice) error {
 	var phrases []nativePhrase
+	rules := s.local.preferences.Snapshot().Reader.Pronunciations
 	pos := book.Position{Chapter: chapter}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -137,6 +138,7 @@ func (p *nativePreparation) renderChapter(ctx context.Context, s *readerSession,
 		if len(phrases) == nativeChapterPhraseLimit {
 			return errors.New("глава слишком длинная для подготовки целиком")
 		}
+		phrase.pronunciations = rules
 		phrases = append(phrases, phrase)
 		pos = phrase.position
 		pos.Offset = phrase.end
@@ -163,7 +165,9 @@ func (p *nativePreparation) renderChapter(ctx context.Context, s *readerSession,
 			return err
 		}
 		if _, ok := s.local.cachedNativeAudio(voice.ID, phrase, ""); !ok {
-			return errors.New("в кеше недостаточно места для всей главы")
+			if _, legacy := s.local.cachedNativeAudio(voice.ID, phrase.legacyCachePhrase(), ""); !legacy {
+				return errors.New("в кеше недостаточно места для всей главы")
+			}
 		}
 	}
 	return nil

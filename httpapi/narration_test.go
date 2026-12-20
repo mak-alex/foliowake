@@ -67,7 +67,7 @@ func TestNarrationSynthesizesImportedBook(t *testing.T) {
 		}
 		seen[key] = true
 		t.Run(key, func(t *testing.T) {
-			text := "В соседнем саду зацвели яблони, а над рекой уже поднимался туман."
+			text := "Все готово. В соседнем саду зацвели яблони, а над рекой уже поднимался туман."
 			if voice.Language == "en" {
 				text = "The sea whispered against the shore as morning light spread over the silent harbor."
 			}
@@ -87,10 +87,38 @@ func TestNarrationSynthesizesImportedBook(t *testing.T) {
 				!bytes.HasPrefix(data, []byte("RIFF")) || string(data[8:12]) != "WAVE" || binary.LittleEndian.Uint32(data[24:28]) != 24000 {
 				t.Fatalf("не получена настоящая фонограмма: HTTP %d, %d байт, MIME %s", clip.Code, len(data), clip.Header().Get("Content-Type"))
 			}
+			if voice.Language == "ru" {
+				want := narration.ContextPronunciationKey(narration.Passage{Text: text})
+				if want == "" || clip.Header().Get(narration.ContextPronunciationHeader) != want {
+					t.Fatalf("не подтверждён контекст озвучки: %q", clip.Header().Get(narration.ContextPronunciationHeader))
+				}
+			}
 			input, _ = json.Marshal(narrationRange{End: len([]rune(text)), Voice: "unknown:voice"})
 			if denied := request(http.MethodPost, path, string(input)); denied.Code != 400 {
 				t.Fatalf("произвольный голос допущен: HTTP %d", denied.Code)
 			}
 		})
+	}
+}
+
+func TestNarrationRangeKeepsYoContextAcrossSplitButNotParagraphs(t *testing.T) {
+	doc := &book.Document{Capabilities: book.Capabilities{Text: true}, Chapters: []book.Chapter{
+		{Blocks: []book.Block{{Text: "Обо всем."}, {Text: "Обо"}, {Text: "Всем спасибо."}, {Text: "Все готово."}}},
+	}}
+	for _, tc := range []struct {
+		fragment        narrationRange
+		visible, spoken string
+	}{
+		{narrationRange{Start: 3, End: 9}, "всем.", "всём."},
+		{narrationRange{Block: 2, Start: 0, End: 12}, "Всем спасибо", "Всем спасибо"},
+		{narrationRange{Block: 3, Start: 0, End: 4}, "Все", "Всё"},
+	} {
+		text, err := tc.fragment.text(doc)
+		if err != nil || text != tc.visible {
+			t.Fatalf("изменён исходный текст: %q, %v", text, err)
+		}
+		if got := narration.ContextPronunciation(tc.fragment.context(doc, text)); got != tc.spoken {
+			t.Errorf("неверное произношение %q: %q, ожидалось %q", tc.visible, got, tc.spoken)
+		}
 	}
 }

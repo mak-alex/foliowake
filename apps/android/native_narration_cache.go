@@ -71,7 +71,13 @@ func (l *localLibrary) nativeAudioChapter(content string, chapter int) string {
 
 func (l *localLibrary) nativeAudioPath(voice string, phrase nativePhrase) string {
 	p := phrase.position
-	name := strconv.Itoa(p.Block) + "-" + strconv.Itoa(p.Offset) + "-" + strconv.Itoa(phrase.end) + ".ogg"
+	name := strconv.Itoa(p.Block) + "-" + strconv.Itoa(p.Offset) + "-" + strconv.Itoa(phrase.end)
+	if !phrase.legacyAudio {
+		if key := narration.ContextPronunciationKey(phrase.passage()); key != "" {
+			name += "-" + key
+		}
+	}
+	name += ".ogg"
 	return filepath.Join(l.nativeAudioChapter(p.ContentID, p.Chapter), cacheDigest(voice), name)
 }
 
@@ -361,6 +367,16 @@ func (s *readerSession) nativeAudio(ctx context.Context, session string, voice n
 				return "", err
 			}
 			suffix = ".wav"
+		}
+		actual := response.Header.Get(narration.ContextPronunciationHeader)
+		if actual == "" {
+			// Старые серверы не подтверждают контекстное произношение.
+			phrase = phrase.legacyCachePhrase()
+		} else if actual != narration.ContextPronunciationKey(phrase.passage()) {
+			if stage == "" {
+				return "", errors.New("настройки произношения сервера отличаются от устройства")
+			}
+			return stageNativeAudio(stage, suffix, staged)
 		}
 		if err := s.local.saveNativeAudio(ctx, voice, phrase, data); err != nil && stage == "" {
 			return "", errors.New("не удалось сохранить фрагмент озвучки на устройстве")
