@@ -13,18 +13,37 @@ import (
 	"strings"
 )
 
+var (
+	errBackupNotRegular    = errors.New("укажите обычный файл резервной копии")
+	errBackupChanged       = errors.New("резервная копия изменилась после предпросмотра")
+	errBackupTargetMissing = errors.New("каталог закрытого профиля не найден")
+)
+
+func (m *model) backupFailure(err error) {
+	switch {
+	case errors.Is(err, errBackupNotRegular):
+		m.failure(errors.New(m.tr(errBackupNotRegular.Error(), "select a regular backup file", "кәдімгі резервтік көшірме файлын таңдаңыз")))
+	case errors.Is(err, errBackupChanged):
+		m.failure(errors.New(m.tr(errBackupChanged.Error(), "the backup changed after preview", "резервтік көшірме алдын ала қараудан кейін өзгерді")))
+	case errors.Is(err, errBackupTargetMissing):
+		m.failure(errors.New(m.tr(errBackupTargetMissing.Error(), "closed profile directory not found", "жабық профиль бумасы табылмады")))
+	default:
+		m.failure(err)
+	}
+}
+
 func (m *model) backupMenu() {
-	m.choices("Резервная копия и восстановление", "↑/↓ — выбрать · Enter — открыть", []choice{
-		{label: "Создать резервную копию", action: m.backupForm},
-		{label: "Восстановить отдельный профиль", action: func() { m.restoreForm("") }},
-		{label: "Объединить с закрытым профилем", action: func() { m.restoreForm(service.RestoreMerge) }},
-		{label: "Заменить данные закрытого профиля", action: func() { m.restoreForm(service.RestoreReplace) }},
+	m.choices(m.tr("Резервная копия и восстановление", "Backup and restore", "Резервтік көшірме және қалпына келтіру"), m.tr("↑/↓ — выбрать · Enter — открыть", "↑/↓ — select · Enter — open", "↑/↓ — таңдау · Enter — ашу"), []choice{
+		{label: m.tr("Создать резервную копию", "Create backup", "Резервтік көшірме жасау"), action: m.backupForm},
+		{label: m.tr("Восстановить отдельный профиль", "Restore a separate profile", "Бөлек профильді қалпына келтіру"), action: func() { m.restoreForm("") }},
+		{label: m.tr("Объединить с закрытым профилем", "Merge into a closed profile", "Жабық профильмен біріктіру"), action: func() { m.restoreForm(service.RestoreMerge) }},
+		{label: m.tr("Заменить данные закрытого профиля", "Replace data in a closed profile", "Жабық профиль деректерін ауыстыру"), action: func() { m.restoreForm(service.RestoreReplace) }},
 	})
 }
 
 func (m *model) backupForm() {
-	m.openForm("Новый файл резервной копии", []field{
-		textField("path", "Путь к файлу копии", "", "Копия содержит личные данные и настройки"),
+	m.openForm(m.tr("Новый файл резервной копии", "New backup file", "Жаңа резервтік көшірме файлы"), []field{
+		textField("path", m.tr("Путь к файлу копии", "Backup file path", "Көшірме файлының жолы"), "", m.tr("Копия содержит личные данные и настройки", "The backup contains personal data and settings", "Көшірмеде жеке деректер мен баптаулар бар")),
 	}, func(values map[string]string) error {
 		path := values["path"]
 		if strings.TrimSpace(path) == "" {
@@ -35,13 +54,13 @@ func (m *model) backupForm() {
 			return m.app.BackupToFile(ctx, path)
 		}, func(m *model, value any, err error) {
 			if err != nil {
-				m.failure(err)
+				m.backupFailure(err)
 				return
 			}
 			if m.dialog == form {
 				m.dialog = nil
 			}
-			m.toast("Резервная копия сохранена · "+backupCounts(value.(service.BackupSummary)), false)
+			m.toast(m.tr("Резервная копия сохранена · ", "Backup saved · ", "Резервтік көшірме сақталды · ")+m.backupCounts(value.(service.BackupSummary)), false)
 		})
 		return nil
 	})
@@ -53,22 +72,22 @@ type backupPreview struct {
 }
 
 func (m *model) restoreForm(mode service.RestoreMode) {
-	title, confirmation := "Восстановление отдельного профиля", "Восстановить отдельный профиль?"
-	targetLabel, targetHelp := "Новый каталог профиля", "Родительский каталог должен существовать"
+	title, confirmation := m.tr("Восстановление отдельного профиля", "Restore a separate profile", "Бөлек профильді қалпына келтіру"), m.tr("Восстановить отдельный профиль?", "Restore a separate profile?", "Бөлек профиль қалпына келтірілсін бе?")
+	targetLabel, targetHelp := m.tr("Новый каталог профиля", "New profile directory", "Жаңа профиль бумасы"), m.tr("Родительский каталог должен существовать", "The parent directory must exist", "Жоғарғы каталог болуы керек")
 	var consequence string
 	if mode != "" {
-		targetLabel, targetHelp = "Каталог закрытого профиля", "Завершите работу LibreShelf с этим профилем"
+		targetLabel, targetHelp = m.tr("Каталог закрытого профиля", "Closed profile directory", "Жабық профиль бумасы"), m.tr("Завершите работу LibreShelf с этим профилем", "Close LibreShelf using this profile", "Осы профильдегі LibreShelf қолданбасын жабыңыз")
 	}
 	switch mode {
 	case service.RestoreMerge:
-		title, confirmation = "Слияние с закрытым профилем", "Объединить копию с профилем?"
-		consequence = "Слияние сохраняет настройки назначения и более новые позиции и заметки."
+		title, confirmation = m.tr("Слияние с закрытым профилем", "Merge with a closed profile", "Жабық профильмен біріктіру"), m.tr("Объединить копию с профилем?", "Merge the backup with the profile?", "Көшірме профильмен біріктірілсін бе?")
+		consequence = m.tr("Слияние сохраняет настройки назначения и более новые позиции и заметки.", "Merging preserves destination settings and newer positions and notes.", "Біріктіру мақсатты баптауларды, жаңа оқу орындары мен жазбаларды сақтайды.")
 	case service.RestoreReplace:
-		title, confirmation = "Замена закрытого профиля", "Заменить данные профиля копией?"
-		consequence = "Личные данные и настройки назначения будут заменены копией. Прежний профиль сохранится для отката."
+		title, confirmation = m.tr("Замена закрытого профиля", "Replace a closed profile", "Жабық профильді ауыстыру"), m.tr("Заменить данные профиля копией?", "Replace profile data with the backup?", "Профиль деректері көшірмемен ауыстырылсын ба?")
+		consequence = m.tr("Личные данные и настройки назначения будут заменены копией. Прежний профиль сохранится для отката.", "Destination data and settings will be replaced with the backup. The old profile is preserved for recovery.", "Мақсатты деректер мен баптаулар көшірмемен ауыстырылады. Алдыңғы профиль қалпына келтіру үшін сақталады.")
 	}
 	m.openForm(title, []field{
-		textField("source", "Файл резервной копии", "", "Состав копии будет показан перед восстановлением"),
+		textField("source", m.tr("Файл резервной копии", "Backup file", "Резервтік көшірме файлы"), "", m.tr("Состав копии будет показан перед восстановлением", "The backup contents are shown before restoration", "Көшірме мазмұны қалпына келтіру алдында көрсетіледі")),
 		textField("target", targetLabel, "", targetHelp),
 	}, func(values map[string]string) error {
 		path, target := values["source"], values["target"]
@@ -90,7 +109,7 @@ func (m *model) restoreForm(mode service.RestoreMode) {
 			} else {
 				details, err = service.PreviewBackup(ctx, input, target)
 				if err == nil && !details.TargetExists {
-					err = errors.New("каталог закрытого профиля не найден")
+					err = errBackupTargetMissing
 				}
 			}
 			return backupPreview{details, digest.Sum(nil)}, err
@@ -99,13 +118,13 @@ func (m *model) restoreForm(mode service.RestoreMode) {
 				return
 			}
 			if err != nil {
-				m.failure(err)
+				m.backupFailure(err)
 				return
 			}
 			preview := value.(backupPreview)
-			help := backupCounts(preview.details.Backup) + "\n\nКаталог: " + target
+			help := m.backupCounts(preview.details.Backup) + m.tr("\n\nКаталог: ", "\n\nDirectory: ", "\n\nБума: ") + target
 			if mode != "" {
-				help += "\n\n" + backupConflicts(preview.details.Conflicts) + "\n\n" + consequence
+				help += "\n\n" + m.backupConflicts(preview.details.Conflicts) + "\n\n" + consequence
 			}
 			m.confirm(confirmation, help, func() {
 				m.dialog = form
@@ -132,7 +151,7 @@ func (m *model) finishRestore(path, target string, mode service.RestoreMode, exp
 		return service.RestorePreview{Backup: summary}, err
 	}, func(m *model, value any, err error) {
 		if err != nil {
-			m.failure(err)
+			m.backupFailure(err)
 			return
 		}
 		restored := value.(service.RestorePreview)
@@ -140,17 +159,17 @@ func (m *model) finishRestore(path, target string, mode service.RestoreMode, exp
 			if m.dialog == form {
 				m.dialog = nil
 			}
-			m.toast("Профиль восстановлен · "+backupCounts(restored.Backup), false)
+			m.toast(m.tr("Профиль восстановлен · ", "Profile restored · ", "Профиль қалпына келтірілді · ")+m.backupCounts(restored.Backup), false)
 			return
 		}
-		title := "Слияние завершено"
+		title := m.tr("Слияние завершено", "Merge completed", "Біріктіру аяқталды")
 		if mode == service.RestoreReplace {
-			title = "Замена завершена"
+			title = m.tr("Замена завершена", "Replacement completed", "Ауыстыру аяқталды")
 		}
 		if m.dialog == form {
-			m.dialog = &dialog{kind: "help", title: title, help: backupCounts(restored.Backup) + "\n\n" + backupConflicts(restored.Conflicts) + "\n\nПрежний профиль для отката:\n" + restored.PreviousProfile}
+			m.dialog = &dialog{kind: "help", title: title, help: m.backupCounts(restored.Backup) + "\n\n" + m.backupConflicts(restored.Conflicts) + m.tr("\n\nПрежний профиль для отката:\n", "\n\nPrevious profile for recovery:\n", "\n\nҚалпына келтіруге арналған алдыңғы профиль:\n") + restored.PreviousProfile}
 		} else {
-			m.toast(title+" · прежний профиль: "+restored.PreviousProfile, false)
+			m.toast(title+m.tr(" · прежний профиль: ", " · previous profile: ", " · алдыңғы профиль: ")+restored.PreviousProfile, false)
 		}
 	})
 }
@@ -161,7 +180,7 @@ func openBackupSource(path string) (*os.File, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("укажите обычный файл резервной копии")
+		return nil, errBackupNotRegular
 	}
 	return os.Open(path)
 }
@@ -174,19 +193,19 @@ type backupDigestCheck struct {
 // Read сверяет фактически прочитанную копию до того, как восстановление начнёт запись.
 func (r backupDigestCheck) Read([]byte) (int, error) {
 	if !bytes.Equal(r.actual.Sum(nil), r.expected) {
-		return 0, errors.New("резервная копия изменилась после предпросмотра")
+		return 0, errBackupChanged
 	}
 	return 0, io.EOF
 }
 
-func backupCounts(s service.BackupSummary) string {
-	return fmt.Sprintf("Книг: %d · Заметок: %d · Позиций: %d · Полок: %d · Связей: %d · Источников: %d · Ручных правок: %d · Обложек: %d", s.Books, s.Annotations, s.ReadingStates, s.Collections, s.Memberships, s.Sources, s.ManualMetadata, s.Covers)
+func (m *model) backupCounts(s service.BackupSummary) string {
+	return fmt.Sprintf(m.tr("Книг: %d · Заметок: %d · Позиций: %d · Полок: %d · Связей: %d · Источников: %d · Ручных правок: %d · Обложек: %d", "Books: %d · Notes: %d · Positions: %d · Shelves: %d · Links: %d · Sources: %d · Manual edits: %d · Covers: %d", "Кітаптар: %d · Жазбалар: %d · Оқу орындары: %d · Сөрелер: %d · Байланыстар: %d · Дереккөздер: %d · Қолмен түзетулер: %d · Мұқабалар: %d"), s.Books, s.Annotations, s.ReadingStates, s.Collections, s.Memberships, s.Sources, s.ManualMetadata, s.Covers)
 }
 
-func backupConflicts(c service.RestoreConflicts) string {
-	settings := "совпадают"
+func (m *model) backupConflicts(c service.RestoreConflicts) string {
+	settings := m.tr("совпадают", "match", "сәйкес келеді")
 	if c.Settings {
-		settings = "различаются"
+		settings = m.tr("различаются", "differ", "ерекшеленеді")
 	}
-	return fmt.Sprintf("Конфликты: заметки %d · позиции %d · полки %d · правки %d · обложки %d. Настройки %s.", c.Annotations, c.ReadingStates, c.Collections, c.ManualMetadata, c.Covers, settings)
+	return fmt.Sprintf(m.tr("Конфликты: заметки %d · позиции %d · полки %d · правки %d · обложки %d. Настройки %s.", "Conflicts: notes %d · positions %d · shelves %d · edits %d · covers %d. Settings %s.", "Қайшылықтар: жазбалар %d · оқу орындары %d · сөрелер %d · түзетулер %d · мұқабалар %d. Баптаулар %s."), c.Annotations, c.ReadingStates, c.Collections, c.ManualMetadata, c.Covers, settings)
 }

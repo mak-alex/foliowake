@@ -5,7 +5,6 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/mattn/go-runewidth"
 	"libreshelf/catalog"
-	"libreshelf/config"
 	"libreshelf/format"
 	"strings"
 	"unicode"
@@ -781,7 +780,7 @@ func jobState(state string) string {
 func (m *model) renderSettings() {
 	w, h := m.screen.Size()
 	p := m.colors()
-	groups := config.Schema()
+	groups := m.settingsSchema()
 	if m.group >= len(groups) {
 		m.group = 0
 	}
@@ -791,7 +790,7 @@ func (m *model) renderSettings() {
 	}
 	left := rect{1, 5, leftWidth, h - 8}
 	right := rect{leftWidth + 2, 5, w - leftWidth - 3, h - 8}
-	m.box(left, "Группы", !m.settingsFocus)
+	m.box(left, m.tr("Группы", "Groups", "Топтар"), !m.settingsFocus)
 	m.box(right, groups[m.group].Title, m.settingsFocus)
 	for i, g := range groups {
 		if 7+i >= h-4 {
@@ -812,6 +811,9 @@ func (m *model) renderSettings() {
 	for i := start; i < len(fields) && i < start+rows; i++ {
 		f := fields[i]
 		value := settingString(m.settings, f)
+		if f.Type == "select" {
+			value = m.settingOption(value)
+		}
 		if f.Type == "password" && value != "" {
 			value = "••••••••"
 		}
