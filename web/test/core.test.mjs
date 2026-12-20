@@ -225,3 +225,107 @@ test("shared settings diagnostics choose interface language and retain raw error
   const fallback = apiResponseError({ status: 400 }, { ...value, error_kk: null }, ru => ru);
   assert.equal(fallback.detail, value.error);
 });
+
+test("server account and setup diagnostics localize while preserving status and raw detail", async () => {
+  const { apiResponseError } = await import("../static/core.js");
+  const rows = [
+    ["device_connect_unavailable", "подключение без пароля доступно в приложении по защищённому адресу домашнего сервера", "Passwordless connection is available in the app via the secure home server address", "Құпиясөзсіз қосылу қолданбада үй серверінің қорғалған мекенжайы арқылы қолжетімді"],
+    ["audiobook_folder_owner", "импорт папки MP3 доступен владельцу в защищённом подключении", "The owner can import an MP3 folder over a secure connection", "Иесі MP3 папкасын қорғалған қосылым арқылы импорттай алады"],
+    ["inpx_unavailable", "Личный индекс пока недоступен", "The personal index is not available yet", "Жеке индекс әзірге қолжетімсіз"],
+    ["narration_install_owner", "установка голосов доступна владельцу в защищённом подключении", "The owner can install voices over a secure connection", "Иесі дауыстарды қорғалған қосылым арқылы орната алады"],
+    ["folder_enrich_unavailable", "не удалось изменить задачу для этой подпапки", "Could not change the job for this subfolder", "Осы ішкі папканың тапсырмасын өзгерту мүмкін болмады"],
+    ["inpx_unavailable", "Индекс пока недоступен", "The index is not available yet", "Индекс әзірге қолжетімсіз"],
+    ["release_check_desktop", "фоновая проверка доступна в локальном настольном приложении", "Background update checks are available in the local desktop app", "Фондық жаңарту тексерісі жергілікті жұмыс үстелі қолданбасында қолжетімді"],
+    ["release_check_running", "проверка обновлений уже выполняется", "An update check is already running", "Жаңартуларды тексеру жүріп жатыр"],
+    ["device_profile", "двухфакторная защита доступна для учётных записей", "Two-factor authentication is available for accounts", "Есептік жазбалар үшін екі факторлы аутентификация қолжетімді"],
+    ["ocr_requires_secure", "распознавание PDF доступно в защищённом подключении", "PDF text recognition is available over a secure connection", "PDF мәтінін тану қорғалған қосылымда қолжетімді"],
+    ["release_check_owner", "проверка обновлений доступна владельцу в защищённом подключении", "The owner can check for updates over a secure connection", "Иесі жаңартуларды қорғалған қосылым арқылы тексере алады"],
+    ["lan_reader_policy_owner", "гостевыми источниками управляет владелец в защищённом подключении", "The owner manages guest sources over a secure connection", "Иесі қонақтарға арналған дереккөздерді қорғалған қосылым арқылы басқарады"],
+    ["opds_publication_owner", "каталогом OPDS управляет владелец в защищённом подключении", "The owner manages the OPDS catalog over a secure connection", "Иесі OPDS каталогын қорғалған қосылым арқылы басқарады"],
+    ["too_many_attempts", "слишком много попыток входа, подождите минуту", "Too many sign-in attempts. Wait a minute", "Кіру әрекеті тым көп. Бір минут күтіңіз"],
+    ["auth_unavailable", "служба входа временно недоступна", "Sign-in is temporarily unavailable", "Кіру қызметі уақытша қолжетімсіз"],
+    ["device_revoked", "доступ устройства отозван владельцем библиотеки", "The library owner revoked this device’s access", "Кітапхана иесі бұл құрылғының кіру рұқсатын қайтарып алды"],
+    ["invalid_device_token", "неверный или уже используемый ключ устройства", "The device key is invalid or already in use", "Құрылғы кілті жарамсыз немесе бұрыннан қолданыста"],
+    ["invalid_invite", "приглашение неверно, истекло или уже использовано", "The invitation is invalid, expired, or already used", "Шақыру жарамсыз, мерзімі өткен немесе бұрын қолданылған"],
+    ["folder_enrich_busy", "дождитесь окончания текущего обхода или извлечения сведений", "Wait for the current scan or metadata extraction to finish", "Ағымдағы тексеру немесе метадеректерді алу аяқталғанша күтіңіз"],
+    ["source_scan_active", "дождитесь окончания текущего обновления источника", "Wait for the current source update to finish", "Дереккөздің ағымдағы жаңартуы аяқталғанша күтіңіз"],
+    ["narration_install_busy", "установка серверного голоса уже выполняется", "A server voice is already being installed", "Сервер дауысы орнатылып жатыр"],
+    ["narration_install_unavailable", "установщик серверных голосов недоступен", "The server voice installer is unavailable", "Сервер дауыстарын орнату құралы қолжетімсіз"],
+    ["upgrade_required", "для учётной записи откройте защищённый адрес HTTPS", "Open the secure HTTPS address for your account", "Есептік жазба үшін қорғалған HTTPS мекенжайын ашыңыз"],
+    ["upgrade_required", "для подключения и управления устройствами откройте защищённый адрес HTTPS", "Open the secure HTTPS address to connect and manage devices", "Құрылғыларды қосу және басқару үшін қорғалған HTTPS мекенжайын ашыңыз"],
+    ["invalid_registration", "для новой учётной записи укажите никнейм из 2–32 букв, цифр или знаков ._-, кроме имени владельца", "For a new account, choose a nickname of 2–32 letters, digits or ._- characters, other than the owner’s name", "Жаңа есептік жазбаға иесінің атынан бөлек 2–32 әріптен, саннан немесе ._- таңбаларынан тұратын лақап ат таңдаңыз"],
+    ["invalid_registration", "укажите корректный адрес электронной почты", "Enter a valid email address", "Жарамды электрондық пошта мекенжайын енгізіңіз"],
+    ["invalid_registration", "введите непустой пароль объёмом до 512 байт без управляющих символов", "Enter a non-empty password of up to 512 bytes without control characters", "Басқару таңбалары жоқ, көлемі 512 байттан аспайтын бос емес құпиясөз енгізіңіз"],
+    ["invalid_credentials", "проверьте никнейм, почту, пароль и код", "Check your nickname, email, password and code", "Лақап атыңызды, электрондық поштаңызды, құпиясөзіңізді және кодты тексеріңіз"],
+    ["totp_required", "введите код из приложения-аутентификатора", "Enter the code from your authenticator app", "Аутентификатор қолданбасындағы кодты енгізіңіз"],
+    ["invalid_registration", "никнейм или почта уже используются", "The nickname or email is already in use", "Лақап ат немесе электрондық пошта бұрыннан қолданыста"],
+    ["invalid_request", "подтвердите установку серверного голоса и загрузку файлов", "Confirm the server voice installation and file download", "Сервер дауысын орнатуды және файлдарды жүктеуді растаңыз"],
+    ["invalid_request", "выберите Shtorm Slow Q8 или Fast Q8", "Choose Shtorm Slow Q8 or Fast Q8", "Shtorm Slow Q8 немесе Fast Q8 таңдаңыз"],
+  ];
+  for (const [code, error, en, kk] of rows) {
+    const response = { status: 403, statusText: "Forbidden" };
+    for (const [index, expected] of [error, en, kk].entries()) {
+      const localized = apiResponseError(response, { code, error }, (...languages) => languages[index]);
+      assert.equal(localized.message, expected);
+      assert.equal(localized.detail, error);
+      assert.equal(localized.status, 403);
+      assert.equal(localized.code, code);
+    }
+  }
+  const raw = "connection refused";
+  const labels = [
+    ["audiobook_folder_owner", "Owner access required to import an audiobook", "Аудиокітапты импорттау үшін иесінің рұқсаты қажет"],
+    ["auth_unavailable", "Sign-in unavailable", "Кіру қолжетімсіз"],
+    ["device_connect_unavailable", "Device connection unavailable", "Құрылғыны қосу қолжетімсіз"],
+    ["device_profile", "Account required", "Есептік жазба қажет"],
+    ["device_revoked", "Device access revoked", "Құрылғыға кіру рұқсаты қайтарылған"],
+    ["folder_enrich_busy", "Folder scan or metadata extraction is in progress", "Папканы тексеру немесе метадеректерді алу жүріп жатыр"],
+    ["folder_enrich_unavailable", "Folder metadata extraction unavailable", "Папка метадеректерін алу қолжетімсіз"],
+    ["inpx_unavailable", "Library index unavailable", "Кітапхана индексі қолжетімсіз"],
+    ["invalid_device_token", "Invalid device key", "Құрылғы кілті жарамсыз"],
+    ["invalid_invite", "Invalid invitation", "Шақыру жарамсыз"],
+    ["invalid_registration", "Invalid account details", "Есептік жазба деректері жарамсыз"],
+    ["invalid_credentials", "Invalid credentials", "Кіру деректері жарамсыз"],
+    ["lan_reader_policy_owner", "Owner access required to manage guest sources", "Қонақтарға арналған дереккөздерді басқару үшін иесінің рұқсаты қажет"],
+    ["narration_install_busy", "Voice installation in progress", "Дауыс орнатылып жатыр"],
+    ["narration_install_owner", "Owner access required to install server voices", "Сервер дауыстарын орнату үшін иесінің рұқсаты қажет"],
+    ["narration_install_unavailable", "Voice installation unavailable", "Дауыс орнату қолжетімсіз"],
+    ["ocr_requires_secure", "Secure connection required for OCR", "Мәтінді тану үшін қорғалған қосылым қажет"],
+    ["opds_publication_owner", "Owner access required to manage OPDS", "OPDS басқару үшін иесінің рұқсаты қажет"],
+    ["release_check_desktop", "Local desktop application required", "Жергілікті жұмыс үстелі қолданбасы қажет"],
+    ["release_check_owner", "Owner access required to check updates", "Жаңартуларды тексеру үшін иесінің рұқсаты қажет"],
+    ["release_check_running", "Update check in progress", "Жаңартулар тексеріліп жатыр"],
+    ["release_check_unavailable", "Update check unavailable", "Жаңартуларды тексеру қолжетімсіз"],
+    ["source_scan_active", "Source scan in progress", "Дереккөз тексеріліп жатыр"],
+    ["too_many_attempts", "Too many sign-in attempts", "Кіру әрекеті тым көп"],
+    ["totp_required", "Authenticator code required", "Аутентификатор коды қажет"],
+    ["upgrade_required", "Secure HTTPS connection required", "Қорғалған HTTPS қосылымы қажет"],
+  ];
+  for (const [code, en, kk] of labels) {
+    const response = { status: 503 };
+    assert.equal(apiResponseError(response, { code, error: raw }, (_, english) => english).message, `${en} · ${raw}`);
+    assert.equal(apiResponseError(response, { code, error: raw }, (_, __, kazakh) => kazakh).message, `${kk} · ${raw}`);
+  }
+});
+
+
+test("profile requests use the shared locale for specific account and device errors", async (t) => {
+  const { profileRequest } = await import("../static/profile.js");
+  for (const [code, error, path, expected] of [
+    ["invalid_registration", "укажите корректный адрес электронной почты", "register", "Жарамды электрондық пошта мекенжайын енгізіңіз"],
+    ["device_revoked", "доступ устройства отозван владельцем библиотеки", "devices", "Кітапхана иесі бұл құрылғының кіру рұқсатын қайтарып алды"],
+  ]) {
+    const fetch = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ code, error }), { status: 403 }));
+    try {
+      await assert.rejects(profileRequest(path, undefined, (_, __, kk) => kk), failure => {
+        assert.equal(failure.message, expected);
+        assert.equal(failure.detail, error);
+        assert.equal(failure.code, code);
+        assert.equal(failure.status, 403);
+        return true;
+      });
+    } finally {
+      fetch.mock.restore();
+    }
+  }
+});

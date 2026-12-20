@@ -1,4 +1,4 @@
-import { escapeHTML as esc } from "./core.js";
+import { escapeHTML as esc, localizeAPIError } from "./core.js";
 
 export async function profileRequest(path, body, tr) {
   const response = await fetch("/api/v1/auth/" + path, {
@@ -13,8 +13,10 @@ export async function profileRequest(path, body, tr) {
   });
   const value = await response.json().catch(() => null);
   if (response.ok) return value;
-  let message = value?.error || response.statusText;
+  const detail = value?.error || response.statusText;
+  let message = detail;
   if (tr) {
+    message = localizeAPIError({ ...value, error: detail }, tr);
     switch (value?.code) {
       case "invalid_credentials":
         message = tr("Проверьте никнейм, почту, пароль или код.", "Check your nickname, email, password, or code.",
@@ -32,9 +34,8 @@ export async function profileRequest(path, body, tr) {
         message = tr("Для входа откройте HTTPS-адрес сервера.", "Open the server’s HTTPS address to sign in.",
           "Есептік жазбаны пайдалану үшін сервердің HTTPS мекенжайын ашыңыз.");
         break;
-      case "invalid_registration":
       case "invalid_request":
-        if (path === "register" || value.code === "invalid_registration") {
+        if (path === "register") {
           message = tr(message, "Could not create your account. Check the invitation and the details you entered.",
             "Тіркелу мүмкін болмады. Шақыруды және енгізілген деректерді тексеріңіз.");
         }
@@ -46,6 +47,7 @@ export async function profileRequest(path, body, tr) {
     }
   }
   const error = new Error(message);
+  error.detail = detail;
   error.code = value?.code;
   error.status = response.status;
   throw error;
