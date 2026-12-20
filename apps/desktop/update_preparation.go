@@ -18,6 +18,7 @@ type desktopUpdateState struct {
 	service.PortablePreparationProgress
 	Version    string `json:"version,omitempty"`
 	Error      string `json:"error,omitempty"`
+	ErrorCode  string `json:"error_code,omitempty"`
 	CanInstall bool   `json:"can_install,omitempty"`
 }
 
@@ -78,6 +79,7 @@ func newDesktopUpdate(ctx context.Context, profile, config, apk, readyTicket str
 						update.state.Phase = "ready"
 						update.state.Version = report.Version
 						update.state.Error = report.Error
+						update.state.ErrorCode = report.ErrorCode
 					}
 				}
 			}
@@ -98,6 +100,7 @@ func (u *desktopUpdate) Status() desktopUpdateState {
 			u.installPipe = nil
 			u.state.Phase = "ready"
 			u.state.Error = report.Error
+			u.state.ErrorCode = report.ErrorCode
 		}
 	}
 	return u.state
@@ -130,6 +133,7 @@ func (u *desktopUpdate) Prepare(version string) (desktopUpdateState, error) {
 		})
 		u.mu.Lock()
 		defer u.mu.Unlock()
+		failedPhase := u.state.Phase
 		u.state.PortablePreparationProgress = service.PortablePreparationProgress{Phase: "ready"}
 		switch {
 		case errors.Is(err, context.Canceled):
@@ -137,6 +141,7 @@ func (u *desktopUpdate) Prepare(version string) (desktopUpdateState, error) {
 		case err != nil:
 			u.state.Phase = "error"
 			u.state.Error = err.Error()
+			u.state.ErrorCode = failedPhase
 		default:
 			u.path = path
 		}
@@ -167,6 +172,7 @@ func (u *desktopUpdate) Install() (desktopUpdateState, error) {
 	if err != nil {
 		report.Pending = false
 		report.Error = err.Error()
+		report.ErrorCode = "handoff"
 		return u.state, errors.Join(err, writeDesktopInstallReport(u.profile, report))
 	}
 	// Дескриптор остаётся у процесса даже после закрытия окон.
@@ -230,6 +236,7 @@ func (u *desktopUpdate) Reveal() (desktopUpdateState, error) {
 				u.path = ""
 				u.state.Phase = "error"
 				u.state.Error = "папка подготовленного выпуска переместилась или недоступна"
+				u.state.ErrorCode = "prepared_missing"
 			}
 			return u.state, nil
 		}

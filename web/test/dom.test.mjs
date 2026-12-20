@@ -321,7 +321,7 @@ test("каталог, фильтры, чтение, настройки, заме
       .join("\n") + "\nconst esc=escapeHTML;";
   w.eval(
     source +
-      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render,mobileServerState};",
+      "\nwindow.__test={S,api,fire,toast,navigate,action,loadBooks,loadJobs,sanitizedChapter,openBook,saveReaderPosition,findMetadata,editMetadata,applyHighlights,refreshVisibleCovers,refreshEvictedCovers,render,mobileServerState,notifyDesktopInstall};",
   );
   const until = async (fn) => {
     for (let i = 0; i < 100; i++) {
@@ -363,10 +363,12 @@ test("каталог, фильтры, чтение, настройки, заме
     const notice = [...w.document.querySelectorAll("#toasts .toast")].find((el) => /Доступно обновление · 0\.3\.5/.test(el.textContent));
     assert.ok(notice);
     assert.equal(w.document.querySelector("#release-status"), null, "диалог не открывается автоматически");
-    let preparation = { phase: "unavailable" };
+    let preparation = { phase: "unavailable" }, outcome, revealError;
     const desktopCalls = [];
     w.mygo = { call: async (method, ...args) => {
       desktopCalls.push([method, args]);
+      if (method === "DesktopUpdate.Outcome") return outcome;
+      if (method === "DesktopUpdate.Reveal" && revealError) throw new Error(revealError);
       if (method === "DesktopUpdate.Prepare") preparation = {
         phase: "downloading", downloaded: 1024, total: 2048, version: args[0],
       };
@@ -392,7 +394,7 @@ test("каталог, фильтры, чтение, настройки, заме
     await until(downloadProgress);
     assert.equal(downloadProgress().value, 1024);
     assert.equal(downloadProgress().max, 2048);
-    const previousLanguage = w.__test.S.config.appearance.language;
+    const originalLanguage = w.__test.S.config.appearance.language;
     w.__test.S.config.appearance.language = "kk";
     for (const [phase, message] of [
       ["checking", "Шығарылым тексеріліп жатыр…"],
@@ -407,18 +409,30 @@ test("каталог, фильтры, чтение, настройки, заме
       await until(() => status.textContent !== previousStatus);
       assert.equal(status.textContent, message);
     }
-    w.__test.S.config.appearance.language = previousLanguage;
-    preparation = { phase: "error", error: "GitHub CLI не подтвердил происхождение архива.", version: "0.3.5" };
+    preparation = { phase: "error", error: "GitHub CLI не подтвердил происхождение архива. <unsafe>", error_code: "verifying", version: "0.3.5" };
     await releaseTimers.get(400)();
-    await until(() => /не подтвердил происхождение/.test(preparedSection().textContent));
+    await until(() => /Пакеттің тұтастығы мен шығу тегін растау мүмкін болмады/.test(preparedSection().querySelector('[role="status"]').textContent));
+    const diagnostics = () => preparedSection().querySelector("details");
+    assert.equal(diagnostics().hidden, false);
+    assert.equal(diagnostics().querySelector("p").textContent, preparation.error);
+    assert.equal(diagnostics().querySelector("unsafe"), null);
+    w.__test.S.config.appearance.language = originalLanguage;
     click(prepare());
     await until(downloadProgress);
+    assert.equal(diagnostics().hidden, true);
     preparation = { phase: "ready", version: "0.3.5", can_install: true };
     await releaseTimers.get(400)();
     const revealPackage = () => preparedSection().querySelector('button[data-prepare="Reveal"]:not([hidden])');
     await until(revealPackage);
+    w.__test.S.config.appearance.language = "en";
+    revealError = "папка исчезла";
     click(revealPackage());
-    await until(() => desktopCalls.some(([method]) => method === "DesktopUpdate.Reveal"));
+    await until(() => /Could not open the release folder/.test(preparedSection().querySelector('[role="status"]').textContent));
+    assert.equal(diagnostics().querySelector("p").textContent, revealError);
+    revealError = null;
+    w.__test.S.config.appearance.language = originalLanguage;
+    click(revealPackage());
+    await until(() => diagnostics().hidden);
     assert.equal(desktopCalls.filter(([method]) => method === "DesktopUpdate.Install").length, 0);
     const installPackage = () => preparedSection().querySelector('button[data-prepare="Install"]:not([hidden]):not([disabled])');
     await until(installPackage);
@@ -453,6 +467,20 @@ test("каталог, фильтры, чтение, настройки, заме
     assert.match(w.document.querySelector("#release-details").textContent, /0\.3\.6/);
     assert.equal(releaseRequests(), 4);
     click(closeRelease());
+    w.__test.S.config.appearance.language = "en";
+    outcome = { version: "0.3.5", error: "профиль остался занят", error_code: "profile_busy" };
+    await w.__test.notifyDesktopInstall();
+    click(w.document.querySelector("#toasts .toast .btn"));
+    assert.match(w.document.querySelector("#modal-form").textContent, /The profile is busy. Close other Foliowake instances./);
+    assert.equal(w.document.querySelector("#modal-form details p").textContent, outcome.error);
+    click(closeRelease());
+    outcome = { version: "0.3.5", error: "старый отчёт" };
+    await w.__test.notifyDesktopInstall();
+    click(w.document.querySelector("#toasts .toast .btn"));
+    assert.match(w.document.querySelector("#modal-form").textContent, /Update error./);
+    assert.equal(w.document.querySelector("#modal-form details p").textContent, outcome.error);
+    click(closeRelease());
+    w.__test.S.config.appearance.language = originalLanguage;
     desktopUpdates = false;
     await w.__test.api("/settings");
     await w.__test.action("release-check", w.document.body);

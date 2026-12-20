@@ -49,7 +49,7 @@ func TestDesktopInstallWaitsForProfile(t *testing.T) {
 	}
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Millisecond)
-	if err := waitForDesktopProfile(ctx, dir); err == nil || !strings.Contains(err.Error(), "профиль остался занят") {
+	if err := waitForDesktopProfile(ctx, dir); !errors.Is(err, errDesktopProfileBusy) || !strings.Contains(err.Error(), "профиль остался занят") {
 		t.Fatalf("занятый профиль принят: %v", err)
 	}
 	cancel()
@@ -189,13 +189,15 @@ func TestDesktopInstallRecordsFailureAndRestartsPreviousRelease(t *testing.T) {
 			return true, nil
 		})
 		expected := []string{previous}
+		expectedCode := "installation"
 		if failedLaunch {
 			expected = []string{newDir, previous}
+			expectedCode = "launch"
 		}
 		if !errors.Is(err, problem) || !slices.Equal(selected, expected) {
 			t.Fatalf("выбор версии: %v (%v)", selected, err)
 		}
-		if report := readDesktopInstallReport(profile); report.Version != plan.Version || report.Prepared != plan.Prepared ||
+		if report := readDesktopInstallReport(profile); report.Version != plan.Version || report.Prepared != plan.Prepared || report.ErrorCode != expectedCode ||
 			(failedLaunch && (report.Install != newDir || report.Recovery != recovery)) {
 			t.Fatalf("неполный отчёт: %+v", report)
 		}
@@ -221,7 +223,7 @@ func TestDesktopInstallSuccessfulPublishLaunchesNewRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report := readDesktopInstallReport(plan.Profile); report.Pending || report.Install != next || report.Recovery != result.RecoveryProfile || report.Previous != previous || report.Error != "" {
+	if report := readDesktopInstallReport(plan.Profile); report.Pending || report.Install != next || report.Recovery != result.RecoveryProfile || report.Previous != previous || report.Error != "" || report.ErrorCode != "" {
 		t.Fatalf("неполный отчёт после подтверждения: %+v", report)
 	}
 }
@@ -240,7 +242,7 @@ func TestDesktopInstallDoesNotOpenPreviousProfileAfterUnconfirmedStartup(t *test
 		return true, crash
 	})
 	report := readDesktopInstallReport(profile)
-	if !errors.Is(err, crash) || !strings.Contains(report.Error, crash.Error()) || report.Recovery != result.RecoveryProfile {
+	if !errors.Is(err, crash) || !strings.Contains(report.Error, crash.Error()) || report.Recovery != result.RecoveryProfile || report.ErrorCode != "launch" {
 		t.Fatalf("неверный результат сбоя запуска: %+v (%v)", report, err)
 	}
 }
@@ -309,5 +311,15 @@ sleep 1
 	}
 	if started, err := launchDesktopRelease(installation, plan, service.Version); !started || err != nil {
 		t.Fatalf("не получено подтверждение из дочернего процесса: %v (%v)", started, err)
+	}
+}
+
+func TestDesktopInstallReportWithoutErrorCodeRemainsReadable(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profile, desktopInstallReportFile), []byte(`{"version":"1.2.3","error":"старый отчёт"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if report := readDesktopInstallReport(profile); report.Version != "1.2.3" || report.ErrorCode != "" || report.Error != "старый отчёт" {
+		t.Fatalf("старый отчёт не прочитан: %+v", report)
 	}
 }

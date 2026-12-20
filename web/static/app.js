@@ -1045,11 +1045,29 @@ const desktopPreparationStages = {
   unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…", "Тексерілген пакет ашылып жатыр…"],
 };
 
+const desktopUpdateErrors = {
+  checking: ["Не удалось проверить выпуск или подготовить установку.", "Could not check the release or prepare the installation.", "Шығарылымды тексеру немесе орнатуға дайындау мүмкін болмады."],
+  downloading: ["Не удалось скачать пакет.", "Could not download the package.", "Пакетті жүктеп алу мүмкін болмады."],
+  verifying: ["Не удалось подтвердить целостность и происхождение пакета.", "Could not verify package integrity and provenance.", "Пакеттің тұтастығы мен шығу тегін растау мүмкін болмады."],
+  unpacking: ["Не удалось распаковать или сохранить проверенный пакет.", "Could not extract or save the verified package.", "Тексерілген пакетті ашу немесе сақтау мүмкін болмады."],
+  prepared_missing: ["Папка подготовленного выпуска переместилась или недоступна.", "The prepared release folder was moved or is unavailable.", "Дайындалған шығарылым бумасы жылжытылған немесе қолжетімсіз."],
+  handoff: ["Не удалось передать управление процессу установки.", "Could not hand off to the installer.", "Орнатушыға басқаруды беру мүмкін болмады."],
+  profile_busy: ["Профиль занят. Закройте другие экземпляры Foliowake.", "The profile is busy. Close other Foliowake instances.", "Профиль бос емес. Foliowake бағдарламасының басқа даналарын жабыңыз."],
+  installation: ["Не удалось установить подготовленный выпуск.", "Could not install the prepared release.", "Дайындалған шығарылымды орнату мүмкін болмады."],
+  launch: ["Не удалось подтвердить запуск новой версии.", "Could not confirm the new version started.", "Жаңа нұсқаның іске қосылғанын растау мүмкін болмады."],
+  previous_launch: ["Не удалось запустить предыдущую версию.", "Could not start the previous version.", "Алдыңғы нұсқаны іске қосу мүмкін болмады."],
+  reveal: ["Не удалось открыть папку выпуска.", "Could not open the release folder.", "Шығарылым бумасын ашу мүмкін болмады."],
+};
+function desktopUpdateError(code) {
+  const text = Object.hasOwn(desktopUpdateErrors, code) && desktopUpdateErrors[code];
+  return text ? tr(...text) : tr("Ошибка обновления.", "Update error.", "Жаңарту қатесі.");
+}
+
 function mountDesktopPreparation(scope) {
   const section = scope.querySelector("[data-prepare-release]");
   if (!section) return;
   const version = section.dataset.prepareRelease;
-  section.innerHTML = `<p role="status" hidden></p><progress aria-label="${esc(tr("Скачивание пакета", "Package download", "Пакетті жүктеп алу"))}" hidden></progress>
+  section.innerHTML = `<p role="status" hidden></p><details class="muted" hidden><summary>${esc(tr("Технические подробности", "Technical details", "Техникалық мәліметтер"))}</summary><p data-update-error></p></details><progress aria-label="${esc(tr("Скачивание пакета", "Package download", "Пакетті жүктеп алу"))}" hidden></progress>
     <div class="row wrap">
       <button class="btn primary" type="button" data-prepare="Prepare" hidden>${esc(tr("Подготовить пакет", "Prepare package", "Пакетті дайындау"))}</button>
       <button class="btn ghost" type="button" data-prepare="Cancel" hidden>${esc(tr("Отменить подготовку", "Cancel preparation", "Дайындаудан бас тарту"))}</button>
@@ -1057,6 +1075,8 @@ function mountDesktopPreparation(scope) {
       <button class="btn outline" type="button" data-prepare="Reveal" hidden>${esc(tr("Показать папку выпуска", "Show release folder", "Шығарылым бумасын көрсету"))}</button>
     </div>`;
   const status = section.querySelector("[role=status]");
+  const diagnostics = section.querySelector("details");
+  const diagnosticText = diagnostics.querySelector("[data-update-error]");
   const progress = section.querySelector("progress");
   const prepare = section.querySelector('[data-prepare="Prepare"]');
   const cancel = section.querySelector('[data-prepare="Cancel"]');
@@ -1069,13 +1089,16 @@ function mountDesktopPreparation(scope) {
     const ready = matching && state.phase === "ready";
     const installing = state.phase === "installing";
     const unavailable = state.phase === "unavailable";
+    const error = matching && (ready || state.phase === "error") && state.error;
+    diagnosticText.textContent = error || "";
+    diagnostics.hidden = !error;
     const text = stage ? tr(...stage)
       : unavailable ? tr("Обновите эту установку её штатным способом.", "Use this installation’s usual update method.", "Бұл орнатылымды әдеттегі жаңарту тәсілімен жаңартыңыз.")
       : installing ? tr("Закрываем Foliowake для установки…", "Closing Foliowake to install…", "Орнату үшін Foliowake жабылып жатыр…")
-      : ready && state.error ? state.error
+      : ready && state.error ? desktopUpdateError(state.error_code)
       : ready && state.can_install ? tr("Пакет проверен. Для установки Foliowake закроется и создаст снимок профиля.", "Package verified. Foliowake will close and create a profile snapshot to install it.", "Пакет тексерілді. Орнату үшін Foliowake жабылып, профильдің көшірмесін жасайды.")
       : ready ? tr("Пакет проверен и подготовлен для установки вручную.", "The verified package is ready for manual installation.", "Пакет тексеріліп, қолмен орнатуға дайындалды.")
-      : matching && state.phase === "error" ? state.error
+      : matching && state.phase === "error" ? desktopUpdateError(state.error_code)
       : matching && state.phase === "canceled" ? tr("Подготовка отменена.", "Preparation canceled.", "Дайындау тоқтатылды.") : "";
     if (status.textContent !== text) status.textContent = text;
     status.hidden = !text;
@@ -1097,6 +1120,7 @@ function mountDesktopPreparation(scope) {
     pending = true;
     const actionButtons = method === "Status" ? [] : [prepare, cancel, install, reveal];
     for (const button of actionButtons) button.disabled = true;
+    let bridge = false;
     try {
       if (method === "Install") {
         if (S.settingsDirty) throw new Error(tr("Сохраните изменения настроек перед перезапуском.", "Save settings changes before restarting.", "Қайта іске қоспас бұрын баптаулар өзгерістерін сақтаңыз."));
@@ -1108,12 +1132,17 @@ function mountDesktopPreparation(scope) {
           }
         }
       }
+      bridge = true;
       current = await window.mygo.call("DesktopUpdate." + method, ...(method === "Prepare" ? [version] : []));
       if (section.isConnected) paint(current);
     } catch (error) {
-      if (section.isConnected && current) {
-        paint(current);
-        status.textContent = error.message || String(error);
+      if (section.isConnected) {
+        if (current) paint(current);
+        const detail = error.message || String(error);
+        const code = { Status: "checking", Prepare: "checking", Install: "handoff", Reveal: "reveal" }[method];
+        status.textContent = bridge ? desktopUpdateError(code) : detail;
+        diagnosticText.textContent = bridge ? detail : "";
+        diagnostics.hidden = !bridge;
         status.hidden = false;
       }
     } finally {
@@ -1132,11 +1161,11 @@ async function notifyDesktopInstall() {
   if (!S.automaticReleaseCheck || !canManageLocalServer()) return;
   const report = await window.mygo.call("DesktopUpdate.Outcome").catch(() => null);
   if (!report?.version) return;
-  const problem = report.pending ? tr("Установка обновления не завершилась.", "The update installation did not finish.", "Жаңартуды орнату аяқталмады.") : report.error;
+  const problem = report.pending ? tr("Установка обновления не завершилась.", "The update installation did not finish.", "Жаңартуды орнату аяқталмады.") : report.error && desktopUpdateError(report.error_code);
   const title = problem ? tr("Не удалось завершить обновление", "Could not finish the update", "Жаңартуды аяқтау мүмкін болмады")
     : `${tr("Установлен Foliowake", "Installed Foliowake", "Foliowake орнатылды")} ${report.version}`;
   const details = () => showModal(title, "",
-    `${problem ? `<p>${esc(problem)}</p>` : ""}${report.install ?
+    `${problem ? `<p>${esc(problem)}</p>` : ""}${report.error ? `<details class="muted"><summary>${esc(tr("Технические подробности", "Technical details", "Техникалық мәліметтер"))}</summary><p>${esc(report.error)}</p></details>` : ""}${report.install ?
       `<p>${esc(tr("Папка установленного выпуска", "Installed release folder", "Орнатылған шығарылым бумасы"))} <strong>${esc(report.install)}</strong></p>` : ""}${report.previous ?
       `<p>${esc(tr("Предыдущая сборка", "Previous release", "Алдыңғы жинақ"))} <strong>${esc(report.previous)}</strong></p>` : ""}${report.recovery ?
       `<p>${esc(tr("Снимок профиля", "Profile snapshot", "Профиль көшірмесі"))} <strong>${esc(report.recovery)}</strong></p>` : ""}${report.install && report.install !== report.previous ?

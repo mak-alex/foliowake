@@ -22,19 +22,22 @@ const desktopInstallWorkerArg = "--foliowake-install-worker"
 const desktopInstallReportFile = ".desktop-update-result.json"
 const desktopInstallInputLimit = 256 << 10
 
+var errDesktopProfileBusy = errors.New("профиль остался занят, закройте другие экземпляры Foliowake")
+
 type desktopInstallRequest struct {
 	Profile, Prepared, Version    string
 	MobileListen, APK, WorkingDir string
 }
 
 type desktopInstallReport struct {
-	Version  string `json:"version"`
-	Pending  bool   `json:"pending,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Install  string `json:"install,omitempty"`
-	Previous string `json:"previous,omitempty"`
-	Recovery string `json:"recovery,omitempty"`
-	Prepared string `json:"prepared,omitempty"`
+	Version   string `json:"version"`
+	Pending   bool   `json:"pending,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	Install   string `json:"install,omitempty"`
+	Previous  string `json:"previous,omitempty"`
+	Recovery  string `json:"recovery,omitempty"`
+	Prepared  string `json:"prepared,omitempty"`
 }
 
 func startDesktopInstallWorker(executable, install string, plan desktopInstallRequest) (*os.File, error) {
@@ -87,7 +90,7 @@ func runDesktopInstallWorker(ctx context.Context, input io.ReadCloser, executabl
 	plan, closed, err := readDesktopInstallRequest(wait, input)
 	if err != nil {
 		if filepath.IsAbs(plan.Profile) {
-			return errors.Join(err, writeDesktopInstallReport(plan.Profile, desktopInstallReport{Version: plan.Version, Prepared: plan.Prepared, Error: err.Error()}))
+			return errors.Join(err, writeDesktopInstallReport(plan.Profile, desktopInstallReport{Version: plan.Version, Prepared: plan.Prepared, Error: err.Error(), ErrorCode: "handoff"}))
 		}
 		return err
 	}
@@ -99,7 +102,11 @@ func runDesktopInstallWorker(ctx context.Context, input io.ReadCloser, executabl
 		err = waitForDesktopProfile(wait, plan.Profile)
 	}
 	if err != nil {
-		return errors.Join(err, writeDesktopInstallReport(plan.Profile, desktopInstallReport{Version: plan.Version, Prepared: plan.Prepared, Error: err.Error()}))
+		code := "installation"
+		if errors.Is(err, errDesktopProfileBusy) {
+			code = "profile_busy"
+		}
+		return errors.Join(err, writeDesktopInstallReport(plan.Profile, desktopInstallReport{Version: plan.Version, Prepared: plan.Prepared, Error: err.Error(), ErrorCode: code}))
 	}
 	operation, stop := context.WithTimeout(ctx, 20*time.Minute)
 	defer stop()
@@ -160,7 +167,7 @@ func waitForDesktopProfile(ctx context.Context, profile string) error {
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
-			return errors.New("профиль остался занят, закройте другие экземпляры Foliowake")
+			return errDesktopProfileBusy
 		}
 		lock, err := instance.AcquireExisting(root)
 		if !errors.Is(err, instance.ErrInUse) {
@@ -171,7 +178,7 @@ func waitForDesktopProfile(ctx context.Context, profile string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("профиль остался занят, закройте другие экземпляры Foliowake")
+			return errDesktopProfileBusy
 		case <-ticker.C:
 		}
 	}
@@ -194,6 +201,7 @@ func completeDesktopInstall(ctx context.Context, install string, plan desktopIns
 			}
 			return nil
 		}
+		report.ErrorCode = "launch"
 		installErr = errors.Join(fmt.Errorf("не удалось подтвердить запуск новой версии: %w", err), checkpointErr)
 		if started {
 			report.Error = installErr.Error()
@@ -201,6 +209,9 @@ func completeDesktopInstall(ctx context.Context, install string, plan desktopIns
 		}
 	}
 	report.Error = installErr.Error()
+	if report.ErrorCode == "" {
+		report.ErrorCode = "installation"
+	}
 	// При неизвестном результате обмена запускается только подтверждённая предыдущая версия.
 	if _, err := service.DesktopPortableInstall(portableDesktopExecutable(report.Previous)); err != nil {
 		report.Previous = result.PreviousInstall
@@ -212,6 +223,7 @@ func completeDesktopInstall(ctx context.Context, install string, plan desktopIns
 	if _, err := launch(report.Previous, plan, service.Version); err != nil {
 		installErr = errors.Join(installErr, fmt.Errorf("прежний выпуск не запустился: %w", err))
 		report.Error = installErr.Error()
+		report.ErrorCode = "previous_launch"
 		installErr = errors.Join(installErr, writeDesktopInstallReport(plan.Profile, report))
 	}
 	return installErr
