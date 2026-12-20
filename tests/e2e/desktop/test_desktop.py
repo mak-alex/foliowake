@@ -212,8 +212,11 @@ def macos_driver():
     if available.returncode == AX_UNAVAILABLE:
         raise SystemExit(AX_UNAVAILABLE)
     available.check_returncode()
-    def drive(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=""):
-        if crash_frame:
+    def drive(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame="", locale_case=None):
+        if locale_case is not None:
+            language, next_language, from_catalog = locale_case
+            arguments = [BOOK_TITLE, BOOK_TEXT, "locale", f"{language},{next_language},{int(from_catalog)}"]
+        elif crash_frame:
             arguments = ["", crash_frame, "crash-preview"]
         elif search_opds:
             arguments = [OPDS_TITLE, OPDS_TEXT, "opds-search", OPDS_QUERY]
@@ -352,9 +355,10 @@ def test_linux_narration(cli, desktop, stage, profile):
     print("Native narration PASS (Linux): Shtorm дошёл до второго фрагмента, пауза и сохранённая позиция подтверждены.")
 
 
-def test_linux_locales(cli, desktop):
-    # Give only the test windows a deterministic system language (English in WebKit).
-    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8", LANGUAGE="")
+def test_native_locales(cli, desktop, driver, platform_name):
+    # Give only the Linux test windows a deterministic system language (English in WebKit).
+    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8", LANGUAGE="") if platform_name == "Linux" else None
+    first_language = "en" if platform_name == "Linux" else "system"
     with tempfile.TemporaryDirectory(prefix="foliowake-native-locales-") as directory:
         stage = Path(directory)
         profile = stage / "profile"
@@ -368,21 +372,20 @@ def test_linux_locales(cli, desktop):
         config["default_opds_disabled"] = True
         settings.write_text(json.dumps(config), encoding="utf-8")
         book_id = json.loads(run_cli(cli, "list", "--data", profile))["items"][0]["id"]
-        for language, next_language, from_catalog in [("en", "kk", True), ("kk", "ru", False), ("ru", "en", False), ("en", "", False)]:
+        for language, next_language, from_catalog in [(first_language, "kk", True), ("kk", "ru", False), ("ru", "en", False), ("en", "", False)]:
             run_desktop(desktop, profile, stage / f"{language}-{next_language}.log",
-                        lambda pid, _pdf: linux_driver(pid, False, locale_case=(language, next_language, from_catalog)),
+                        lambda pid, _pdf: driver(pid, False, locale_case=(language, next_language, from_catalog)),
                         *([] if from_catalog else ["--book-id", book_id]), env=env)
             assert json.loads(settings.read_text(encoding="utf-8"))["appearance"]["language"] == (next_language or language)
-            print(f"Native Linux locale PASS: {language} reading, {next_language or language} persisted.")
+            print(f"Native {platform_name} locale PASS: {language} reading, {next_language or language} persisted.")
         assert book.read_bytes() == original
         run_cli(cli, "verify", "--data", profile)
 
 
 def test_native(cli, desktop):
     platform_name = platform.system()
-    if platform_name == "Linux":
-        test_linux_locales(cli, desktop)
     driver = macos_driver() if platform_name == "Darwin" else linux_driver
+    test_native_locales(cli, desktop, driver, platform_name)
     with tempfile.TemporaryDirectory(prefix="libreshelf-native-") as directory:
         stage = Path(directory)
         profile = stage / "profile"
