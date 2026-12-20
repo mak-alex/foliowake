@@ -177,6 +177,30 @@ class SynologyPackageTest(unittest.TestCase):
                 self.assertNotEqual(run(), 0)
                 self.assertEqual(set(backups.iterdir()), {saved, second})
 
+    @unittest.skipIf(sys.platform == "win32", "DSM uses the Unix venv layout")
+    def test_shtorm_runtime_keeps_working_env_and_uses_new_linked_env_on_failure(self):
+        script = Path(__file__).with_name("install-shtorm.py")
+        install_runtime = runpy.run_path(str(script))["install_runtime"]
+        with TemporaryDirectory() as temporary:
+            assets = Path(temporary)
+            old = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14" / "bin/python"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"previous runtime")
+            with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)), patch("venv.EnvBuilder") as builder:
+                self.assertEqual(install_runtime(assets), old)
+                builder.assert_not_called()
+            for failure in (OSError("broken copied interpreter"), SimpleNamespace(returncode=1)):
+                with self.subTest(failure=failure), patch("subprocess.run", side_effect=[
+                    failure, SimpleNamespace(returncode=0), SimpleNamespace(returncode=0)
+                ]) as run, patch("venv.EnvBuilder") as builder:
+                    linked = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14-links" / "bin/python"
+                    self.assertEqual(install_runtime(assets), linked)
+                    builder.assert_called_once_with(symlinks=True, with_pip=False)
+                    builder.return_value.create.assert_called_once_with(linked.parent.parent)
+                    run.assert_any_call([linked, "-Im", "ensurepip", "--upgrade", "--default-pip"],
+                                        check=True, stdout=sys.stderr)
+            self.assertEqual(old.read_bytes(), b"previous runtime")
+
     def test_shtorm_installer_streams_model_hash(self):
         script = Path(__file__).with_name("install-shtorm.py")
         digest = runpy.run_path(str(script))["sha256"]

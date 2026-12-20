@@ -133,13 +133,25 @@ def installation_lock(assets):
 def install_runtime(assets):
     relative = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     versions = "import ptts, num2words; from importlib.metadata import version; assert version('ptts') == '0.8.4' and version('num2words') == '0.5.14'"
-    for directory in ("shtorm-runtime", "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"):
+    runtime = "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"
+    symlinks = os.name != "nt"
+    directories = ["shtorm-runtime", runtime]
+    # Keep relocated Python packages linked to their original shared libraries.
+    if symlinks:
+        directories.append(runtime + "-links")
+    for directory in directories:
         python = assets / directory / relative
-        if python.is_file() and not subprocess.run([python, "-I", "-c", versions], capture_output=True).returncode:
-            return python
-    path = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14"
+        if not python.is_file():
+            continue
+        try:
+            if not subprocess.run([python, "-I", "-c", versions], capture_output=True).returncode:
+                return python
+        except OSError:
+            continue
+    path = assets / directories[-1]
     python = path / relative
-    venv.EnvBuilder(with_pip=True).create(path)
+    venv.EnvBuilder(symlinks=symlinks, with_pip=False).create(path)
+    subprocess.run([python, "-Im", "ensurepip", "--upgrade", "--default-pip"], check=True, stdout=sys.stderr)
     subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
                     "ptts==0.8.4", "num2words==0.5.14"], check=True, stdout=sys.stderr)
     return python
