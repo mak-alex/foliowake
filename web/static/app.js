@@ -9147,14 +9147,14 @@ function showSelectionBar(frame = document.getElementById("book-frame"), chapter
     tr("Действия с выделенным текстом", "Selected text actions", "Белгіленген мәтін әрекеттері"),
   );
   el.innerHTML = `${selected.position && !S.lanReader ? [
-    ["yellow", "#e6b563", "Сары"],
-    ["green", "#76c9a3", "Жасыл"],
-    ["blue", "#2f8cff", "Көк"],
-    ["pink", "#db81b8", "Қызғылт"],
+    ["yellow", "#e6b563", "жёлтым", "Сары"],
+    ["green", "#76c9a3", "зелёным", "Жасыл"],
+    ["blue", "#2f8cff", "синим", "Көк"],
+    ["pink", "#db81b8", "розовым", "Қызғылт"],
   ]
     .map(
-      ([color, hex, kk]) =>
-        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить: " + color, "Highlight: " + color, kk + " түспен белгілеу"))}"></button>`,
+      ([color, hex, ru, kk]) =>
+        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить " + ru, "Highlight: " + color, kk + " түспен белгілеу"))}"></button>`,
     )
     .join("") + btn("selection-note", tr("Заметка", "Note", "Жазба"), "edit", "ghost small") : ""}${pronunciationSelection(S.reader, selected) ? btn("selection-pronunciation", tr("Ударение", "Word stress", "Екпін"), "headphones", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy", "Көшіру"), "copy", "ghost small")}`;
   document.body.append(el);

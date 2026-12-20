@@ -3526,7 +3526,10 @@ test("browser-24 Поиск и выделение текста на PDF сохр
   assert.ok(word.x >= sheet.x && word.y >= sheet.y);
   assert.ok(word.x + word.width <= sheet.x + sheet.width && word.y + word.height <= sheet.y + sheet.height);
   await hit.dblclick();
-  await page.getByRole("button", { name: "Выделить: yellow", exact: true }).click();
+  for (const color of ["жёлтым", "зелёным", "синим", "розовым"]) {
+    await page.getByRole("button", { name: `Выделить ${color}`, exact: true }).waitFor();
+  }
+  await page.getByRole("button", { name: "Выделить жёлтым", exact: true }).click();
   const highlight = page.locator(".pdf-word.pdf-highlight-yellow").getByText("independent", { exact: true });
   await highlight.waitFor();
   const response = await page.request.get(new URL(`/api/v1/books/${encodeURIComponent(id)}/annotations`, page.url()).href);
