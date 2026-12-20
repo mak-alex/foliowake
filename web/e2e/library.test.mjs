@@ -35,6 +35,32 @@ before(async () => {
   });
 });
 
+for (const [locale, labels] of [
+  ["en-US", { font: "Font family", storage: "Document cache, MB", network: "Allow external metadata", view: "Catalog view", covers: "Covers", reader: "Typography and navigation", updates: "Updates", dialog: "Foliowake updates", check: "Check for updates", latest: "Latest stable version" }],
+  ["kk-KZ", { font: "Қаріп гарнитурасы", storage: "Құжаттар кэші, МБ", network: "Сыртқы метадеректерге рұқсат беру", view: "Каталог көрінісі", covers: "Мұқабалар", reader: "Типографика және навигация", updates: "Жаңартулар", dialog: "Foliowake жаңартулары", check: "Жаңартуларды тексеру", latest: "Соңғы тұрақты нұсқа" }],
+]) test(`browser-settings-schema-locale ${locale} Настройки и схема переведены`, { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale });
+  const origin = new URL(page.url()).origin;
+  await page.goto(origin + "/?preview=settings-schema#settings");
+  const search = page.locator("#settings-search");
+  await search.waitFor();
+  for (const [query, label] of [["reader.font_family", labels.font], ["storage.cache_mb", labels.storage], ["network.allow_remote_metadata", labels.network], ["library.view", labels.view]]) {
+    await search.fill(query);
+    await page.getByLabel(label, { exact: true }).waitFor();
+  }
+  const view = page.getByRole("combobox", { name: labels.view });
+  assert.equal(await view.locator('option[value="grid"]').textContent(), labels.covers);
+  await search.fill("");
+  await page.locator('[data-action="settings-group"][data-group="reader"]').click();
+  await page.getByText(labels.reader, { exact: true }).waitFor();
+  await page.route("**/api/v1/updates/check", (route) => route.fulfill({ json: { current: "0.3.7", latest: "0.4.0", newer: true, release_url: "https://github.com/mak-alex/foliowake/releases/tag/v0.4.0" } }));
+  await page.getByRole("button", { name: labels.updates, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: labels.dialog });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: labels.check, exact: true }).click();
+  await dialog.getByText(labels.latest, { exact: false }).waitFor();
+});
+
 test("browser-release-check Владелец проверяет стабильный выпуск из настроек", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t);
   const origin = new URL(page.url()).origin;
