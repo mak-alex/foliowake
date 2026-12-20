@@ -1681,7 +1681,14 @@ test("browser-source-form-kazakh Подключение и проверка ис
   await dialog.getByRole("status").getByText(/Дереккөз тексерілді/).waitFor();
   await dialog.getByRole("button", { name: "Қосылу", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(".source-card").getByRole("heading", { name: "Жаңа кітаптар" }).waitFor();
+  const source = page.locator(".source-card").filter({ hasText: "Жаңа кітаптар" });
+  await source.getByRole("heading", { name: "Жаңа кітаптар" }).waitFor();
+  await source.getByRole("button", { name: "Дереккөз әрекеттері" }).click();
+  await page.getByRole("menuitem", { name: "INPX индекстері", exact: true }).click();
+  const indexes = page.getByRole("dialog", { name: "INPX индекстері" });
+  await indexes.getByRole("button", { name: "Автоматты жаңартуды қосу", exact: true }).waitFor();
+  await indexes.getByText("Қалталарға арналған бөлек индекстер", { exact: true }).click();
+  await indexes.getByRole("button", { name: "Қалталарды сақтау", exact: true }).waitFor();
 });
 
 test("browser-backup-form-kazakh Режимы, проверка и восстановление профиля на казахском", { timeout: 30000 }, async (t) => {
@@ -1853,6 +1860,31 @@ test("browser-audiobook-folder-preview Владелец видит порядо�
   await confirm.click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await item.getAttribute("data-book"), id);
+  assert.equal(await page.locator(".book-card").count(), 1);
+});
+
+test("browser-audiobook-folder-kazakh Порядок MP3 и импорт аудиокниги на казахском", { timeout: 30000 }, async (t) => {
+  const { page, temp } = await openLibrary(t, { locale: "kk-KZ" });
+  const title = "Дыбыстық кітап";
+  const folder = join(temp, title);
+  await mkdir(folder);
+  const fixture = await readFile(new URL("../../tests/testdata/audiobook-sine.mp3", import.meta.url));
+  const tracks = ["02. Тарау.mp3", "10. Тарау.mp3"];
+  for (const file of tracks.toReversed()) await writeFile(join(folder, file), fixture);
+  const name = "MP3 қалтасын импорттау";
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await dialog.getByRole("textbox", { name: "MP3 қалтасының жолы" }).fill(folder);
+  await dialog.getByRole("textbox", { name: "Ойнату тізімі" }).waitFor();
+  const confirm = dialog.getByRole("button", { name: "Аудиокітапты импорттау", exact: true });
+  assert.equal(await confirm.isDisabled(), true);
+  await dialog.getByRole("button", { name: "Ретін көрсету", exact: true }).click();
+  const order = dialog.getByRole("list", { name: "Дыбыс жолдарының реті" });
+  await order.getByText(tracks[1], { exact: true }).waitFor();
+  assert.deepEqual(await order.getByRole("listitem").allTextContents(), tracks);
+  await confirm.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
   assert.equal(await page.locator(".book-card").count(), 1);
 });
 

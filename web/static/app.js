@@ -9943,20 +9943,20 @@ function catalogActions(anchor) {
   if (S.filter.rules && !S.filter.folder_id)
     items.push({ action: "save-search", icon: "collections", label: tr("Сохранить условие как полку", "Save rule as a shelf", "Шартты сөре ретінде сақтау") });
   if (onReadingList())
-    items.push({ action: "clear-reading-list", icon: "close", label: tr("Очистить список «Читаю»", "Clear reading list") });
+    items.push({ action: "clear-reading-list", icon: "close", label: tr("Очистить список «Читаю»", "Clear reading list", "«Оқып жүрмін» тізімін тазарту") });
   if (S.selectedIDs.size) items.push(
     { action: "bulk-collection", icon: "collections", label: tr("На полку", "Add to shelf", "Сөреге қосу") },
     { action: "bulk-favorite", icon: "star", label: tr("В избранное", "Favorite", "Таңдаулыларға қосу") },
-    { action: "clear-selection", icon: "close", label: tr("Снять выделение", "Clear selection") },
+    { action: "clear-selection", icon: "close", label: tr("Снять выделение", "Clear selection", "Таңдауды алып тастау") },
   );
   if (!S.mobileAccess)
     items.push({ action: "import-files", icon: "plus", label: tr("Импортировать файлы", "Import files", "Файлдарды импорттау") });
   if (S.audiobookFolder)
     items.push({ action: "import-audiobook-folder", icon: "folder", label: audiobookFolderLabel() });
   if (androidClient) items.push(
-    { action: "library-section", icon: "download", label: tr("На устройстве", "On this device"), attrs: 'data-section="device"' },
+    { action: "library-section", icon: "download", label: tr("На устройстве", "On this device", "Осы құрылғыда"), attrs: 'data-section="device"' },
     ...androidImportActions(),
-    { href: "/android/import-storage", icon: "folder", label: tr("Найти во внутренней памяти", "Find in internal storage") },
+    { href: "/android/import-storage", icon: "folder", label: tr("Найти во внутренней памяти", "Find in internal storage", "Ішкі жадтан табу") },
   );
   if (androidClient) {
     items.push({ action: "android-share-app", icon: "share", label: tr("Поделиться приложением", "Share Foliowake", "Foliowake қолданбасын бөлісу") });
@@ -10059,9 +10059,9 @@ const inpxJobActive = (job) => job && ["queued", "running", "paused"].includes(j
 
 function inpxFolderCountsHTML(counts) {
   if (!counts) return "";
-  const available = counts.available ? tr("Папка доступна", "Folder available") : tr("Папка недоступна", "Folder unavailable");
-  const indexed = tr("В каталоге", "In catalog");
-  const needsMetadata = tr("К извлечению", "Ready for extraction");
+  const available = counts.available ? tr("Папка доступна", "Folder available", "Қалта қолжетімді") : tr("Папка недоступна", "Folder unavailable", "Қалта қолжетімсіз");
+  const indexed = tr("В каталоге", "In catalog", "Каталогта");
+  const needsMetadata = tr("К извлечению", "Ready for extraction", "Шығарып алуға дайын");
   return `<span>${esc(available)}</span> · <span>${esc(indexed)} · ${n(counts.indexed)}</span>${
     counts.available ? ` · <span>${esc(needsMetadata)} · ${n(counts.needs_metadata)}</span>` : ""
   }`;
@@ -10078,8 +10078,8 @@ function inpxMetadataTaskHTML(job, source, folder, disabled) {
   if (!folder) return card;
   const attrs = `data-id="${esc(source)}" data-folder="${esc(folder)}"`;
   return card + (inpxJobActive(job)
-    ? btn("cancel-inpx-enrichment", tr("Отменить извлечение", "Cancel extraction"), "close", "small outline", `${attrs} data-job="${esc(job.id)}"`)
-    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata"), "refresh", "small outline", `${attrs}${disabled ? " disabled" : ""}`));
+    ? btn("cancel-inpx-enrichment", tr("Отменить извлечение", "Cancel extraction", "Шығарып алудан бас тарту"), "close", "small outline", `${attrs} data-job="${esc(job.id)}"`)
+    : btn("enrich-inpx-folder", tr("Извлечь встроенные сведения", "Extract embedded metadata", "Кірістірілген мәліметтерді шығарып алу"), "refresh", "small outline", `${attrs}${disabled ? " disabled" : ""}`));
 }
 
 async function refreshINPXFolderCounts(card) {
@@ -10137,20 +10137,20 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
   const previousField = previousForm?.elements.inpx_folders;
   const canEditFolders = Array.isArray(folders);
   const draft = canEditFolders && keepDraft && previousField && previousField.value !== previousField.defaultValue ? previousField.value : undefined;
-  const autoUpdate = maintain_inpx ? tr("Выключить автообновление", "Turn off automatic updates") : tr("Включить автообновление", "Turn on automatic updates");
+  const autoUpdate = maintain_inpx ? tr("Выключить автообновление", "Turn off automatic updates", "Автоматты жаңартуды өшіру") : tr("Включить автообновление", "Turn on automatic updates", "Автоматты жаңартуды қосу");
   const labels = {
-    pending: tr("Ожидает обновления", "Waiting for an update"),
-    ready: tr("Готов", "Ready"),
-    offline: tr("Папка недоступна", "Folder unavailable"),
-    disabled: tr("Автообновление выключено", "Automatic updates off"),
-    error: tr("Ошибка обновления. Проверьте журнал сервера.", "Update failed. Check the server log."),
+    pending: tr("Ожидает обновления", "Waiting for an update", "Жаңартуды күтуде"),
+    ready: tr("Готов", "Ready", "Дайын"),
+    offline: tr("Папка недоступна", "Folder unavailable", "Қалта қолжетімсіз"),
+    disabled: tr("Автообновление выключено", "Automatic updates off", "Автоматты жаңарту өшірулі"),
+    error: tr("Ошибка обновления. Проверьте журнал сервера.", "Update failed. Check the server log.", "Жаңарту сәтсіз аяқталды. Сервер журналын тексеріңіз."),
   };
   const indexRows = (entries, folder) => entries.map((item) => {
-    const label = item.kind === "books" ? tr("Скачать индекс книг", "Download book index") : tr("Скачать индекс комиксов", "Download comics index");
+    const label = item.kind === "books" ? tr("Скачать индекс книг", "Download book index", "Кітаптар индексін жүктеп алу") : tr("Скачать индекс комиксов", "Download comics index", "Комикстер индексін жүктеп алу");
     const folderAttrs = folder ? ` data-folder="${esc(folder.id)}" aria-label="${esc(label + " · " + folder.path)}"` : "";
     return `<div class="row between wrap"><div>
       <strong>${esc(item.kind)}.inpx</strong><p>${esc(labels[item.state] || labels.pending)}</p>
-      ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(uiLanguage()))}</small>` : ""}</div>
+      ${item.published_at ? `<small class="muted">${esc(tr("Последняя публикация", "Last published", "Соңғы жарияланған уақыты"))} · ${esc(new Date(item.published_at * 1000).toLocaleString(uiLanguage()))}</small>` : ""}</div>
       ${item.published_at ? btn("download-inpx", label, "download", "outline", `data-kind="${esc(item.kind)}" data-id="${esc(id)}"${folderAttrs}`) : ""}</div>`;
   }).join("");
   const grouped = (folders || []).map((folder) => {
@@ -10162,27 +10162,27 @@ async function showSourceINPX(id, previousForm, keepDraft = true) {
         ${job ? `data-inpx-job="${esc(job.id)}" data-inpx-active="${Boolean(inpxJobActive(job))}"` : ""}>${inpxMetadataTaskHTML(job, id, folder.id, disabled)}</div>
       ${indexRows(folder.items, folder)}</div>`;
   }).join("");
-  const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders"))}</summary>
-    ${field(tr("Папки для отдельных индексов", "Folders for separate indexes"),
+  const editor = canEditFolders ? `<details ${folders.length || draft !== undefined ? "open" : ""}><summary>${esc(tr("Отдельные индексы для папок", "Separate indexes for folders", "Қалталарға арналған бөлек индекстер"))}</summary>
+    ${field(tr("Папки для отдельных индексов", "Folders for separate indexes", "Бөлек индекстерге арналған қалталар"),
       `<textarea name="inpx_folders" rows="3" spellcheck="false">${esc(folders.map((folder) => folder.path).join("\n"))}</textarea>`,
-      tr("Укажите по одному пути относительно источника на строку. Сохраните точное написание названий папок.", "Enter one path relative to the source per line. Use the exact folder names."))}
+      tr("Укажите по одному пути относительно источника на строку. Сохраните точное написание названий папок.", "Enter one path relative to the source per line. Use the exact folder names.", "Әр жолға дереккөзге қатысты бір жолды енгізіңіз. Қалта атауларының жазылуын дәл сақтаңыз."))}
     </details>` : "";
-  showModal(tr("Индексы INPX", "INPX indexes"), source.name,
+  showModal(tr("Индексы INPX", "INPX indexes", "INPX индекстері"), source.name,
     `<div class="stack">
       ${scan_job ? `<div data-inpx-job="${esc(scan_job.id)}" data-inpx-active="true" data-source="${esc(id)}">${jobHTML(scan_job, false)}</div>` : ""}
-      <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source"))}">
-        ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source"))}</strong>` : ""}
+      <div class="stack" role="group" aria-label="${esc(tr("Весь источник", "Entire source", "Бүкіл дереккөз"))}">
+        ${grouped ? `<strong>${esc(tr("Весь источник", "Entire source", "Бүкіл дереккөз"))}</strong>` : ""}
         ${indexRows(items)}
         ${btn("source-inpx-setting", autoUpdate, "", "outline", `data-id="${esc(id)}" data-maintain="${!maintain_inpx}"`)}
       </div>
       ${grouped}${editor}
-      ${btn("source-inpx", tr("Обновить статус", "Refresh status"), "refresh", "outline", `data-id="${esc(id)}"`)}
+      ${btn("source-inpx", tr("Обновить статус", "Refresh status", "Күйді жаңарту"), "refresh", "outline", `data-id="${esc(id)}"`)}
     </div>`,
     canEditFolders ? (data, form) => withSourceINPXControls(form, async () => {
       const inpx_folders = data.get("inpx_folders").split(/\r?\n/).filter(Boolean);
       await api(path, { method: "PUT", body: { maintain_inpx, inpx_folders } });
       await showSourceINPX(id, form, false);
-    }) : null, tr("Сохранить папки", "Save folders"), { cancelText: tr("Закрыть", "Close", "Жабу") });
+    }) : null, tr("Сохранить папки", "Save folders", "Қалталарды сақтау"), { cancelText: tr("Закрыть", "Close", "Жабу") });
   if (draft !== undefined) document.getElementById("modal-form").elements.inpx_folders.value = draft;
 }
 function sourceMenu(id, anchor) {
@@ -10192,23 +10192,23 @@ function sourceMenu(id, anchor) {
     [
       {
         action: "edit-source",
-        label: tr("Изменить источник", "Edit source"),
+        label: tr("Изменить источник", "Edit source", "Дереккөзді өзгерту"),
         icon: "edit",
         attrs: `data-id="${esc(id)}"`,
       },
-      ...(s.inpx_access ? [{ action: "source-inpx", label: tr("Индексы INPX", "INPX indexes"), icon: "download", attrs: `data-id="${esc(id)}"` }] : []),
+      ...(s.inpx_access ? [{ action: "source-inpx", label: tr("Индексы INPX", "INPX indexes", "INPX индекстері"), icon: "download", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "toggle-source",
         label: s.enabled
-          ? tr("Отключить источник", "Disable source")
-          : tr("Включить источник", "Enable source"),
+          ? tr("Отключить источник", "Disable source", "Дереккөзді өшіру")
+          : tr("Включить источник", "Enable source", "Дереккөзді қосу"),
         icon: s.enabled ? "pause" : "play",
         attrs: `data-id="${esc(id)}"`,
       },
       { separator: true },
       {
         action: "remove-source",
-        label: tr("Убрать из приложения", "Remove from application"),
+        label: tr("Убрать из приложения", "Remove from application", "Қолданбадан алып тастау"),
         icon: "trash",
         danger: true,
         attrs: `data-id="${esc(id)}"`,
@@ -10392,7 +10392,7 @@ function shortcutModal() {
     null,
   );
 }
-const audiobookFolderLabel = () => tr("Импортировать папку MP3", "Import MP3 folder");
+const audiobookFolderLabel = () => tr("Импортировать папку MP3", "Import MP3 folder", "MP3 қалтасын импорттау");
 const audiobookFolderButton = () => S.audiobookFolder ? btn("import-audiobook-folder", audiobookFolderLabel(), "folder") : "";
 
 function showAudiobookFolder() {
@@ -10400,45 +10400,45 @@ function showAudiobookFolder() {
   const scoped = S.audiobookFolder === "source";
   const sources = S.sources.filter((source) => source.enabled && source.kind === "files");
   const key = "audiobook-folder", endpoint = "/imports/audiobook-folder";
-  const pathLabel = scoped ? tr("Подпапка MP3", "MP3 subfolder") : tr("Путь к папке MP3", "MP3 folder path");
-  const pathHint = scoped ? tr("Путь относительно источника. Пустое поле выбирает его корневую папку.", "Path relative to the source. Leave empty for its root folder.")
-    : tr("Абсолютный путь на компьютере, где запущен Foliowake.", "Absolute path on the computer running Foliowake.");
+  const pathLabel = scoped ? tr("Подпапка MP3", "MP3 subfolder", "MP3 ішкі қалтасы") : tr("Путь к папке MP3", "MP3 folder path", "MP3 қалтасының жолы");
+  const pathHint = scoped ? tr("Путь относительно источника. Пустое поле выбирает его корневую папку.", "Path relative to the source. Leave empty for its root folder.", "Дереккөзге қатысты жол. Өріс бос қалса, оның түбірлік қалтасы таңдалады.")
+    : tr("Абсолютный путь на компьютере, где запущен Foliowake.", "Absolute path on the computer running Foliowake.", "Foliowake іске қосылған компьютердегі абсолютті жол.");
   if (scoped && !sources.length) {
-    showModal(audiobookFolderLabel(), "", `<p>${esc(tr("Подключите файловый источник с аудиокнигами.", "Connect a file source containing audiobooks."))}</p>`, null);
+    showModal(audiobookFolderLabel(), "", `<p>${esc(tr("Подключите файловый источник с аудиокнигами.", "Connect a file source containing audiobooks.", "Аудиокітаптары бар файлдық дереккөзді қосыңыз."))}</p>`, null);
     return;
   }
   let reviewed;
   showModal(audiobookFolderLabel(), "", `<div class="stack">
     ${scoped ? field(tr("Источник", "Source", "Дереккөз"), `<select name="source_id">${sources.map((source) => option(source.id, source.name)).join("")}</select>`) : ""}
     ${field(pathLabel, input("path", "", "text", scoped ? "" : "required"), pathHint)}
-    ${field(tr("Плейлист", "Playlist"), input("playlist", "", "text", 'placeholder="chapters.cue"'),
-      tr("Необязательно. Укажите относительный путь к M3U, M3U8 или CUE внутри папки MP3.", "Optional. Enter a path to an M3U, M3U8 or CUE file inside the MP3 folder."))}
+    ${field(tr("Плейлист", "Playlist", "Ойнату тізімі"), input("playlist", "", "text", 'placeholder="chapters.cue"'),
+      tr("Необязательно. Укажите относительный путь к M3U, M3U8 или CUE внутри папки MP3.", "Optional. Enter a path to an M3U, M3U8 or CUE file inside the MP3 folder.", "Міндетті емес. MP3 қалтасындағы M3U, M3U8 немесе CUE файлына қатысты жолды көрсетіңіз."))}
     <p role="status" data-audiobook-status></p>
     <div data-audiobook-order></div>
-    ${btn("confirm-audiobook-folder", tr("Импортировать аудиокнигу", "Import audiobook"), "download", "primary", "disabled")}
+    ${btn("confirm-audiobook-folder", tr("Импортировать аудиокнигу", "Import audiobook", "Аудиокітапты импорттау"), "download", "primary", "disabled")}
     </div>`, async (data, form) => {
       const payload = Object.fromEntries(data);
       resetPreview();
-      status.textContent = tr("Проверяем дорожки…", "Checking the tracks…");
+      status.textContent = tr("Проверяем дорожки…", "Checking the tracks…", "Дыбыс жолдары тексеріліп жатыр…");
       const signal = abort(key);
       try {
         const { preview } = await api(endpoint, { method: "POST", body: payload, signal });
         if (!form.isConnected || signal.aborted) return;
         reviewed = { ...payload, confirmation: preview.confirmation };
         const order = {
-          filename: tr("По названиям файлов", "By filename"),
-          tags: tr("По номерам дисков и дорожек", "By disc and track numbers"),
-          playlist: tr("По плейлисту", "From playlist"),
-          cue: tr("По разметке CUE", "From CUE sheet"),
+          filename: tr("По названиям файлов", "By filename", "Файл атаулары бойынша"),
+          tags: tr("По номерам дисков и дорожек", "By disc and track numbers", "Диск пен дыбыс жолдарының нөмірлері бойынша"),
+          playlist: tr("По плейлисту", "From playlist", "Ойнату тізімі бойынша"),
+          cue: tr("По разметке CUE", "From CUE sheet", "CUE белгіленімі бойынша"),
         };
         output.innerHTML = `<h3>${esc(preview.title)}</h3>
           <p>${esc(order[preview.order] || "")}</p>
-          <ol aria-label="${esc(tr("Порядок дорожек", "Track order"))}">${preview.tracks.map(({ path }) => `<li>${esc(path)}</li>`).join("")}</ol>
-          ${preview.chapters?.length ? `<ol aria-label="${esc(tr("Главы", "Chapters"))}">${preview.chapters.map((chapter) => {
+          <ol aria-label="${esc(tr("Порядок дорожек", "Track order", "Дыбыс жолдарының реті"))}">${preview.tracks.map(({ path }) => `<li>${esc(path)}</li>`).join("")}</ol>
+          ${preview.chapters?.length ? `<ol aria-label="${esc(tr("Главы", "Chapters", "Тараулар"))}">${preview.chapters.map((chapter) => {
             const millis = chapter.start_ms % 1000;
             const seconds = audiobookDuration(chapter.start_ms - millis) || "0:00";
             const time = seconds + (millis ? "." + String(millis).padStart(3, "0") : "");
-            return `<li>${esc(chapter.title)} · ${esc(tr("Дорожка", "Track"))} ${n(chapter.track + 1)} · ${time}</li>`;
+            return `<li>${esc(chapter.title)} · ${esc(tr("Дорожка", "Track", "Дыбыс жолы"))} ${n(chapter.track + 1)} · ${time}</li>`;
           }).join("")}</ol>` : ""}`;
         confirm.disabled = false;
       } catch (error) {
@@ -10446,7 +10446,7 @@ function showAudiobookFolder() {
       } finally {
         if (!signal.aborted) status.textContent = "";
       }
-    }, tr("Показать порядок", "Preview order"), { keepOpen: true, onCancel: () => controllers.get(key)?.abort() });
+    }, tr("Показать порядок", "Preview order", "Ретін көрсету"), { keepOpen: true, onCancel: () => controllers.get(key)?.abort() });
 
   const form = layer.querySelector("form");
   const status = form.querySelector("[data-audiobook-status]");
@@ -10468,7 +10468,7 @@ function showAudiobookFolder() {
     const signal = abort(key), startingView = S.view;
     confirm.disabled = true;
     for (const field of fields) field.disabled = true;
-    status.textContent = tr("Копируем аудиокнигу…", "Importing the audiobook…");
+    status.textContent = tr("Копируем аудиокнигу…", "Importing the audiobook…", "Аудиокітап көшіріліп жатыр…");
     try {
       const { book } = await api(endpoint, { method: "POST", body: reviewed, signal });
       if (!form.isConnected || signal.aborted) return;
@@ -10619,7 +10619,7 @@ function pickImportCover(id) {
       if (importPreview?.id === id && layer.querySelector("[data-import-preview]"))
         showImportPreview({ ...importPreview, ...updated });
       else render();
-      toast(tr("Обложка обновлена", "Cover updated"));
+      toast(tr("Обложка обновлена", "Cover updated", "Мұқаба жаңартылды"));
     })());
   }, { once: true });
   picker.click();
@@ -10627,7 +10627,7 @@ function pickImportCover(id) {
 function showImportedSources(sources) {
   if (sources.length === 1) return showSourceBooks(sources[0].id);
   if (!sources.length) return navigate("sources");
-  showModal(tr("Импортированные источники", "Imported sources"), null, `<div class="stack">${sources.map((source) =>
+  showModal(tr("Импортированные источники", "Imported sources", "Импортталған дереккөздер"), null, `<div class="stack">${sources.map((source) =>
     btn("show-source-books", source.name, "folder", "outline", `data-id="${esc(source.id)}"`)
   ).join("")}</div>`, null);
 }
@@ -10785,7 +10785,7 @@ async function action(name, el, event) {
     case "series-next": {
       const { next } = await api(`/books/${encodeURIComponent(id || S.selected.id)}/series/next`);
       if (next) return openBook(next.id);
-      return toast(tr("В каталоге нет следующей книги этой серии", "There is no next book in this series in the catalog"));
+      return toast(tr("В каталоге нет следующей книги этой серии", "There is no next book in this series in the catalog", "Бұл серияның келесі кітабы каталогта жоқ"));
     }
     case "catalog-view":
       S.config.library.view = el.dataset.view;
@@ -10941,7 +10941,7 @@ async function action(name, el, event) {
       if (!editor || editor.profile !== studyNotesAccount()) return;
       const note = editor.note;
       if (form.elements.title.value !== note.title || form.elements.body.value !== note.body || form.elements.citation?.value.trim()) {
-        return toast(tr("Сохраните изменения, прежде чем открыть источник", "Save changes before opening the source"), "error");
+        return toast(tr("Сохраните изменения, прежде чем открыть источник", "Save changes before opening the source", "Дереккөзді ашпас бұрын өзгерістерді сақтаңыз"), "error");
       }
       closeModal();
       return openAnnotationLink(id);
@@ -10963,7 +10963,7 @@ async function action(name, el, event) {
         S.selected ||
         (await api("/books/" + encodeURIComponent(id)));
       showModal(
-        tr("Расположение книги", "Book location"),
+        tr("Расположение книги", "Book location", "Кітаптың орналасқан жері"),
         bookTitle(b),
         `<div class="stack">${Object.entries(b.location || {})
           .filter(([, v]) => v)
@@ -11005,7 +11005,7 @@ async function action(name, el, event) {
     case "copy-visibility": {
       const hidden = el.dataset.hidden === "true";
       await api(`/books/${encodeURIComponent(id)}/copies/visibility`, { method: "PUT", body: { hidden } });
-      toast(hidden ? tr("Копия скрыта", "Copy hidden") : tr("Книга возвращена в библиотеку", "Book restored to the library"));
+      toast(hidden ? tr("Копия скрыта", "Copy hidden", "Көшірме жасырылды") : tr("Книга возвращена в библиотеку", "Book restored to the library", "Кітап кітапханаға қайтарылды"));
       await loadBooks({ reset: true, background: true });
       fire(refreshFacets());
       if (el.dataset.origin && el.isConnected) await showBookCopies(el.dataset.origin);
@@ -11069,7 +11069,7 @@ async function action(name, el, event) {
       toast(
         tr(
           "Извлечение метаданных добавлено в очередь",
-          "Metadata extraction queued",
+          "Metadata extraction queued", "Метадеректерді шығарып алу кезекке қосылды",
         ),
       );
       return loadJobs();
@@ -11078,7 +11078,7 @@ async function action(name, el, event) {
         method: "POST",
         body: { limit: 100 },
       });
-      toast(tr("Извлечение запущено", "Extraction started"));
+      toast(tr("Извлечение запущено", "Extraction started", "Шығарып алу басталды"));
       return loadJobs();
     case "add-source":
       return sourceForm();
@@ -11102,7 +11102,7 @@ async function action(name, el, event) {
       if (!source?.comic_alias_access || !form) return;
       const draft = parseComicAliasLines(new FormData(form).get("comic_series_aliases"));
       if (comicAliasLines(draft) !== comicAliasLines(source.comic_series_aliases || []))
-        throw new Error(tr("Сохраните варианты серий перед обновлением.", "Save the series aliases before scanning."));
+        throw new Error(tr("Сохраните варианты серий перед обновлением.", "Save the series aliases before scanning.", "Жаңартпас бұрын серия атауларының нұсқаларын сақтаңыз."));
       el.disabled = true;
       try {
         await startScan(id, "comic-aliases/scan");
@@ -11159,17 +11159,17 @@ async function action(name, el, event) {
     }
     case "remove-source":
       return confirmAction(
-        tr("Убрать источник?", "Remove this source?"),
+        tr("Убрать источник?", "Remove this source?", "Дереккөз алып тасталсын ба?"),
         tr(
           "Источник исчезнет из настроек. Оригиналы книг, прогресс и заметки не удаляются.",
-          "The source will be removed from settings. Original books, reading progress, and notes are preserved.",
+          "The source will be removed from settings. Original books, reading progress, and notes are preserved.", "Дереккөз баптаулардан алынады. Кітаптардың түпнұсқалары, оқу барысы және жазбалар сақталады.",
         ),
         async () => {
           await api("/sources/" + encodeURIComponent(id), { method: "DELETE" });
           await refreshOverview();
-          toast(tr("Источник отключён", "Source removed"));
+          toast(tr("Источник отключён", "Source removed", "Дереккөз ажыратылды"));
         },
-        tr("Убрать источник", "Remove source"),
+        tr("Убрать источник", "Remove source", "Дереккөзді алып тастау"),
       );
     case "pause-job":
     case "resume-job":
@@ -11184,7 +11184,7 @@ async function action(name, el, event) {
       toast(
         tr(
           "Демонстрационная библиотека создаётся",
-          "Creating the demo library",
+          "Creating the demo library", "Үлгі кітапхана жасалып жатыр",
         ),
       );
       await refreshOverview();
@@ -11361,7 +11361,7 @@ async function action(name, el, event) {
           toast(
             tr(
               "Исправьте JSON перед сменой раздела.",
-              "Fix the JSON before changing sections.",
+              "Fix the JSON before changing sections.", "Бөлімді ауыстырмас бұрын JSON пішімін түзетіңіз.",
             ),
             "error",
           );
@@ -11394,9 +11394,9 @@ async function action(name, el, event) {
       return showDeviceList();
     case "device-revoke":
       if (!/^[0-9a-f]{32}$/.test(id)) return;
-      return showModal(tr("Отозвать доступ устройства?", "Revoke device access?"), el.dataset.name,
-        `<p>${esc(tr("Устройство потеряет доступ к домашнему серверу. Сохранённые данные профиля останутся в библиотеке.", "The device will lose access to the home server. Its profile data will stay in the library."))}</p>`,
-        async () => { await profileRequest(`devices/${id}/revoke`, {}); await showDeviceList(); }, tr("Отозвать доступ", "Revoke access"));
+      return showModal(tr("Отозвать доступ устройства?", "Revoke device access?", "Құрылғының кіру рұқсаты қайтарып алынсын ба?"), el.dataset.name,
+        `<p>${esc(tr("Устройство потеряет доступ к домашнему серверу. Сохранённые данные профиля останутся в библиотеке.", "The device will lose access to the home server. Its profile data will stay in the library.", "Құрылғы үй серверіне кіре алмайды. Сақталған профиль деректері кітапханада қалады."))}</p>`,
+        async () => { await profileRequest(`devices/${id}/revoke`, {}); await showDeviceList(); }, tr("Отозвать доступ", "Revoke access", "Кіру рұқсатын қайтарып алу"));
     case "profile-show-register":
       return showProfileSignIn("register");
     case "profile-show-login":
@@ -11442,8 +11442,8 @@ async function action(name, el, event) {
     case "android-check-update": {
       const result = await checkAndroidUpdate(true);
       if (result?.build) return showAndroidUpdate();
-      if (result?.error) return toast(tr("Не удалось проверить обновления. Попробуйте ещё раз.", "Could not check for updates. Try again."), "error");
-      return toast(tr("Новых обновлений нет", "No updates available"));
+      if (result?.error) return toast(tr("Не удалось проверить обновления. Попробуйте ещё раз.", "Could not check for updates. Try again.", "Жаңартуларды тексеру мүмкін болмады. Қайта көріңіз."), "error");
+      return toast(tr("Новых обновлений нет", "No updates available", "Жаңа жаңартулар жоқ"));
     }
     case "android-keep-change": {
       const response = await fetch("/android/conflicts/" + encodeURIComponent(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keep: el.dataset.keep }) }).catch(() => null);
@@ -11509,13 +11509,13 @@ async function action(name, el, event) {
       return render();
     case "add-genre":
       showModal(
-        tr("Новое соответствие жанра", "New genre mapping"),
+        tr("Новое соответствие жанра", "New genre mapping", "Жанрдың жаңа сәйкестігі"),
         "",
-        `<div class="stack">${field(tr("Исходный код", "Original code"), input("code", "", "text", 'required placeholder="sf_fantasy"'))}${field(tr("Название", "Display label"), input("label", "", "text", "required"))}</div>`,
+        `<div class="stack">${field(tr("Исходный код", "Original code", "Бастапқы код"), input("code", "", "text", 'required placeholder="sf_fantasy"'))}${field(tr("Название", "Display label", "Атауы"), input("label", "", "text", "required"))}</div>`,
         async (data) => {
           const k = String(data.get("code")).trim();
           if (["__proto__", "constructor", "prototype"].includes(k))
-            throw new Error(tr("Недопустимый код.", "Invalid code."));
+            throw new Error(tr("Недопустимый код.", "Invalid code.", "Жарамсыз код."));
           S.settingsDraft.library.genre_mapping[k] = String(
             data.get("label"),
           ).trim();
@@ -11808,11 +11808,11 @@ function settingsInput(target) {
       paintTypographyPreview(document.getElementById("settings-type-preview"), S.settingsDraft.reader);
     target.setCustomValidity("");
   } catch (e) {
-    target.setCustomValidity(tr("Введите корректный JSON", "Enter valid JSON"));
+    target.setCustomValidity(tr("Введите корректный JSON", "Enter valid JSON", "Жарамды JSON енгізіңіз"));
     S.settingsDirty = true;
     S.settingsError = tr(
       "В одном из полей указан некорректный JSON.",
-      "One of the fields contains invalid JSON.",
+      "One of the fields contains invalid JSON.", "Өрістердің бірінде жарамсыз JSON берілген.",
     );
   }
 }
@@ -12298,7 +12298,7 @@ document.addEventListener("dragenter", (e) => {
     const el = document.createElement("div");
     el.id = "drop-overlay";
     el.className = "drop-overlay";
-    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP and INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are"))}</small></div>`;
+    el.innerHTML = `<div>${icon("download")}<h2>${esc(tr("Добавить книги в библиотеку", "Add books to your library", "Кітапханаға кітаптар қосу"))}</h2><p>${esc(tr("EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP и INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP and INPX", "EPUB, FB2, MOBI, AZW3, PDF, CBR, CBZ, TXT, MP3, M4B, ZIP және INPX"))}</p><small>${esc(tr("Оригиналы останутся на месте", "Your original files stay where they are", "Түпнұсқалар өз орнында қалады"))}</small></div>`;
     document.body.append(el);
   }
 });
@@ -12612,7 +12612,7 @@ async function bootstrap() {
         history.replaceState({ view: "reader", bookID: linkedBook.toLowerCase() }, "", launchURL);
       } else {
         history.replaceState(history.state, "", launchURL);
-        toast(tr("Некорректная ссылка на книгу", "Invalid book link"), "error");
+        toast(tr("Некорректная ссылка на книгу", "Invalid book link", "Кітап сілтемесі жарамсыз"), "error");
       }
     }
     const linkedSeries = seriesOrderFromHash(location.hash);
