@@ -3956,7 +3956,7 @@ async function showAndroidShare(kind, id) {
         headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
         body: JSON.stringify(request),
       });
-      if (!result.ok) throw new Error((await result.json()).error);
+      if (!result.ok) throw apiResponseError(result, await result.json().catch(() => null), tr);
     }), tr("Отправить ссылку", "Send link", "Сілтемені жіберу"), { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function androidDeviceShare(invitation) {
@@ -3966,7 +3966,7 @@ async function androidDeviceShare(invitation) {
       headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
       body: JSON.stringify(invitation ? { kind: "device", invitation } : { kind: "device" }),
     });
-    if (!response.ok) throw new Error((await response.json()).error);
+    if (!response.ok) throw apiResponseError(response, await response.json().catch(() => null), tr);
     return response.status === 204 ? undefined : response.json();
   });
 }
@@ -3979,7 +3979,7 @@ async function showDeviceInvite() {
     return;
   }
   if (!androidClient && !canManageLocalServer()) return;
-  const share = androidClient ? await androidDeviceShare() : await mobileServerQR("DeviceInviteQR", (await profileRequest("device-invites", {})).invite);
+  const share = androidClient ? await androidDeviceShare() : await mobileServerQR("DeviceInviteQR", (await profileRequest("device-invites", {}, tr)).invite);
   const invitation = new URL(share.url);
   const browserInvitation = invitation.protocol === "http:" && invitation.pathname === "/connect/device" && !invitation.search && invitation.hash.length > 1;
   const legacyInvitation = invitation.protocol === "libreshelf:" && invitation.host === "device" && !invitation.hash;
@@ -4008,7 +4008,7 @@ async function showDeviceInvite() {
     apk ? tr("Отправить APK и приглашение", "Send APK and invitation", "APK пен шақыруды жіберу") : tr("Отправить приглашение", "Send invitation", "Шақыру жіберу"), { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function showDeviceList() {
-  const devices = await profileRequest("devices");
+  const devices = await profileRequest("devices", undefined, tr);
   showModal(tr("Подключённые устройства", "Connected devices", "Қосылған құрылғылар"), "",
     devices.length ? `<div class="stack">${devices.map((device) => `<div class="row wrap"><strong>${esc(device.nickname)}</strong>
       ${btn("device-revoke", tr("Отозвать доступ", "Revoke access", "Қолжетімділікті қайтарып алу"), "key", "small outline", `data-id="${esc(device.id)}" data-name="${esc(device.nickname)}"`)}</div>`).join("")}</div>`
@@ -11427,7 +11427,7 @@ async function action(name, el, event) {
       if (!/^[0-9a-f]{32}$/.test(id)) return;
       return showModal(tr("Отозвать доступ устройства?", "Revoke device access?", "Құрылғының кіру рұқсаты қайтарып алынсын ба?"), el.dataset.name,
         `<p>${esc(tr("Устройство потеряет доступ к домашнему серверу. Сохранённые данные профиля останутся в библиотеке.", "The device will lose access to the home server. Its profile data will stay in the library.", "Құрылғы үй серверіне кіре алмайды. Сақталған профиль деректері кітапханада қалады."))}</p>`,
-        async () => { await profileRequest(`devices/${id}/revoke`, {}); await showDeviceList(); }, tr("Отозвать доступ", "Revoke access", "Кіру рұқсатын қайтарып алу"));
+        async () => { await profileRequest(`devices/${id}/revoke`, {}, tr); await showDeviceList(); }, tr("Отозвать доступ", "Revoke access", "Кіру рұқсатын қайтарып алу"));
     case "profile-show-register":
       return showProfileSignIn("register");
     case "profile-show-login":
