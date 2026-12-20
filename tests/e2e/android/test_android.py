@@ -3,13 +3,15 @@ import hashlib
 import json
 import re
 import shlex
+import ssl
 import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from itertools import pairwise
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -22,6 +24,28 @@ SHELF_CONTROL = "Foliowake Shelf Control"
 PDF_FIXTURE = "pdf-annotation-export.pdf"
 MANUAL_SHELF = "Offline Manual Shelf"
 SMART_SHELF = "Offline Smart Shelf"
+
+
+def device_invitation(server, profile):
+    address = urlsplit(server)
+    assert address.scheme == "https" and address.hostname and address.port and not address.path
+    # The temporary server creates its own key. Verify the served public key against it before sending its owner credential.
+    certificate = ssl.get_server_certificate((address.hostname, address.port), timeout=8)
+    public_pem = subprocess.check_output(["openssl", "x509", "-pubkey", "-noout"], input=certificate.encode())
+    public = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=public_pem)
+    expected = subprocess.check_output(["openssl", "pkey", "-in", str(profile / ".mobile-tls-key"), "-pubout", "-outform", "DER"])
+    assert public == expected, "The temporary server certificate does not match its generated key"
+    context = ssl.create_default_context(cadata=certificate)
+    owner = (profile / ".mobile-access").read_text().strip()
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", owner), "Invalid temporary server access key"
+    request = Request(server + "/api/v1/auth/device-invites", data=b"{}", method="POST", headers={
+        "X-LibreShelf-Client": "test", "Content-Type": "application/json", "Authorization": "Bearer " + owner,
+    })
+    with urlopen(request, timeout=8, context=context) as response:
+        value = json.load(response)
+    invite = value.get("invite", "")
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", invite), "Invalid temporary device invitation"
+    return "libreshelf://device?" + urlencode({"server": server, "pin": hashlib.sha256(public).hexdigest(), "invite": invite})
 
 
 def make_book(path):
@@ -260,16 +284,16 @@ def run_smoke(args, report):
         find("Catalog actions")
         check_airplane_mode()
 
-    def check_reconnect(server):
+    def check_reconnect(server, profile):
         def server_settings():
-            tap("Foliowake · Filters and navigation")
-            tap("Settings", class_name="android.widget.Button")
+            tap("Foliowake · Сүзгілер мен навигация")
+            tap("Баптаулар", class_name="android.widget.Button")
             try:
-                find("Home server", wait=3)
+                find("Үй сервері", wait=3)
             except AssertionError:
-                tap("Appearance", class_name="android.view.View")
-                tap("Server")
-                find("Home server")
+                tap("Сыртқы көрініс", class_name="android.view.View")
+                tap("Сервер")
+                find("Үй сервері")
 
         def enable_network():
             adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
@@ -281,55 +305,42 @@ def run_smoke(args, report):
                 time.sleep(.5)
             raise AssertionError("Android Wi-Fi did not reconnect")
 
-        # Enter the address before enabling Wi-Fi so the AVD's IME network jobs cannot interrupt editing.
-        server_settings()
-        tap("Connect a server")
-        find("Server address or link")
-        report["stage"] = "reconnect_address"
-        tap(class_name="android.widget.EditText")
-        field = next(node for node in ET.parse(args.artifacts / "last-window.xml").iter("node")
-                     if node.get("class") == "android.widget.EditText")
-        current = field.get("text", "")
-        if current and current not in ("192.168.1.12:7410", "Server address or link"):
-            adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-            adb("shell", "input", "keyevent", "KEYCODE_DEL")
-        time.sleep(.3)
-        input_method = adb("shell", "dumpsys", "input_method").decode()
-        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
-            adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        for char in server:
-            adb("shell", "input", "text", char)
-            time.sleep(.12)
-        find(server, class_name="android.widget.EditText")
-        (args.artifacts / "reconnect-address.xml").write_bytes((args.artifacts / "last-window.xml").read_bytes())
-        input_method = adb("shell", "dumpsys", "input_method").decode()
-        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
-            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        set_interface_language("Қазақша")
         enable_network()
-        find(server, class_name="android.widget.EditText")
+        report["stage"] = "reconnect_invitation"
+        link = device_invitation(server, profile)
+        try:
+            output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-c",
+                         "android.intent.category.BROWSABLE", "-d", shlex.quote(link), PACKAGE)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            raise AssertionError("Android could not open the temporary device invitation") from None
+        assert b"Error:" not in output, "Android did not open the temporary device invitation"
+        find("Foliowake шақыруы")
+        find(urlsplit(server).netloc, part=True)
+        tap("Қосу", class_name="android.widget.Button")
         report["stage"] = "reconnect_connect"
-        tap("Connect device")
-        find("Catalog actions", wait=60)
+        find("Каталог әрекеттері", wait=60)
         server_settings()
-        find("Server connected", wait=60)
+        find("Сервер қосылды", wait=60)
         report["stage"] = "reconnect_offline"
         adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
         check_airplane_mode()
-        find("Offline · server unavailable", wait=60)
+        find("Офлайн · сервер қолжетімсіз", wait=60)
         enable_network()
-        find("Server connected", wait=60)
+        find("Сервер қосылды", wait=60)
         report["stage"] = "reconnect_restored"
-        tap("Library", class_name="android.widget.Button")
+        tap("Кітапхана", class_name="android.widget.Button")
         show_device_books()
         tap(TITLE, book_title=TITLE)
-        tap("Continue reading", "Start reading", class_name="android.widget.Button")
+        tap("Оқуды жалғастыру", "Оқуды бастау", class_name="android.widget.Button")
         find(MARKERS[1], part=True)
         adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
         check_airplane_mode()
+        report["reconnect_locale"] = "kk"
 
     def open_shelf_rule_select(*labels, tabs):
         try:
@@ -507,7 +518,7 @@ def run_smoke(args, report):
             tap("Close", class_name="android.widget.Button")
             find("Catalog actions")
             report["stage"] = "paired_reconnect"
-            check_reconnect(args.reconnect_server)
+            check_reconnect(args.reconnect_server, args.reconnect_profile)
             report["paired_reconnect"] = True
     except Exception:
         for filename, command in (
@@ -535,7 +546,10 @@ def main():
     parser.add_argument("--narration-idle-start", action="store_true",
                         help="проверить остановку сервиса озвучки без активного плеера")
     parser.add_argument("--reconnect-server", help="HTTPS-адрес отдельного тестового serve-mobile для восстановления связи")
+    parser.add_argument("--reconnect-profile", type=Path, help="временный каталог профиля этого тестового сервера")
     args = parser.parse_args()
+    if bool(args.reconnect_server) != bool(args.reconnect_profile):
+        parser.error("--reconnect-server and --reconnect-profile must be provided together")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     report = {"result": "FAIL", "stage": "preflight"}
     try:

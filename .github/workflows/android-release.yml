@@ -215,6 +215,7 @@ jobs:
           done
           python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" \
             --artifacts "$artifacts" --nearby-intent --reconnect-server "https://$host:17411" \
+            --reconnect-profile "$RUNNER_TEMP/foliowake-reconnect-profile" \
             "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
