@@ -179,6 +179,14 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   const share = { code: "share_unavailable", error: "Не удалось открыть меню Android. Скопируйте приглашение вручную" };
   assert.equal(localizeAPIError(share, en), "Could not open the Android share menu. Copy the invitation manually");
   assert.equal(localizeAPIError(share, kk), "Android бөлісу мәзірін ашу мүмкін болмады. Шақыруды қолмен көшіріңіз");
+  const pdf = { code: "pdf_timeout", error: "Deadline: Истекло время обработки PDF" };
+  assert.equal(apiResponseError({ status: 422 }, pdf, en).message, "PDF processing timed out. Try again");
+  assert.equal(apiResponseError({ status: 422 }, pdf, kk).message, "PDF өңдеу уақыты аяқталды. Қайта көріңіз");
+  assert.equal(apiResponseError({ status: 422 }, pdf, ru).message, pdf.error);
+  assert.equal(apiResponseError({ status: 422 }, pdf, kk).detail, pdf.error);
+  const pdfBusy = { code: "pdf_busy", error: raw };
+  assert.equal(localizeAPIError(pdfBusy, en), `PDF queue is busy · ${raw}`);
+  assert.equal(localizeAPIError({ code: "pdf_text", error: "PDF: Текстовый слой требует Android 15" }, kk), "Мәтін қабаты Android 15 немесе одан жаңа нұсқаны қажет етеді");
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });
 

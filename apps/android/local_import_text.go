@@ -34,6 +34,14 @@ func (language androidLanguage) importError(err error) string {
 			return tr("Откройте настройки Foliowake в Android или выберите отдельную папку.", "Open Foliowake's Android settings or choose a folder.", "Foliowake қолданбасының Android баптауларын ашыңыз немесе жеке қалтаны таңдаңыз.")
 		case "Cancelled":
 			return tr("Импорт остановлен.", "Import stopped.", "Импорттау тоқтатылды.")
+		case "Request":
+			return tr("Не удалось подготовить импорт. Попробуйте снова.", "Could not prepare the import. Try again.", "Импорттауды дайындау мүмкін болмады. Қайта көріңіз.")
+		case "NoMethod":
+			return tr("Неизвестный запрос импорта. Обновите приложение.", "Unknown import request. Update the app.", "Белгісіз импорттау сұрауы. Қолданбаны жаңартыңыз.")
+		case "Picker":
+			return tr("Не удалось открыть выбор книг. Попробуйте снова.", "Could not open the book picker. Try again.", "Кітап таңдау терезесін ашу мүмкін болмады. Қайта көріңіз.")
+		case "Read":
+			return tr("Не удалось прочитать выбранные файлы. Проверьте доступ и свободное место.", "Could not read the selected files. Check access and free space.", "Таңдалған файлдарды оқу мүмкін болмады. Рұқсаттар мен бос орынды тексеріңіз.")
 		}
 	}
 	switch {
