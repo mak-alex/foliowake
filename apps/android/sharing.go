@@ -93,7 +93,7 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		if err := platformandroid.ShareURL(ctx, target.URL); err != nil {
+		if err := platformandroid.ShareURL(ctx, target.URL, string(s.nativeAndroidLanguage())); err != nil {
 			offlineError(w, http.StatusServiceUnavailable, "share_unavailable", "Не удалось открыть меню Android. Скопируйте ссылку вручную")
 			return
 		}
@@ -103,7 +103,7 @@ func (s *readerSession) share(w http.ResponseWriter, r *http.Request) {
 	writeShareQR(w, target)
 }
 
-func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter, id string, archive bool, shareFile func(context.Context, string, string) error) {
+func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter, id string, archive bool, shareFile func(context.Context, string, string, string) error) {
 	item, filename, name := s.local.bookFileForSharing(id)
 	if filename == "" {
 		offlineError(w, http.StatusNotFound, "book_not_local", "Файл книги ещё не сохранён на устройстве")
@@ -131,7 +131,7 @@ func (s *readerSession) shareBookFile(ctx context.Context, w http.ResponseWriter
 		}
 		filename, extension = temporary, extension+".zip"
 	}
-	if err := shareFile(ctx, filename, stem+extension); err != nil {
+	if err := shareFile(ctx, filename, stem+extension, string(s.nativeAndroidLanguage())); err != nil {
 		if temporary != "" {
 			_ = os.Remove(temporary)
 		}
@@ -240,7 +240,7 @@ func (s *readerSession) shareDeviceInvitation(ctx context.Context, w http.Respon
 		apk = target.URL
 	}
 	if invitation != "" {
-		if err := platformandroid.ShareDeviceInvitation(ctx, invitation, apk); err != nil {
+		if err := platformandroid.ShareDeviceInvitation(ctx, invitation, apk, string(s.nativeAndroidLanguage())); err != nil {
 			offlineError(w, http.StatusServiceUnavailable, "share_unavailable", "Не удалось открыть меню Android. Скопируйте приглашение вручную")
 			return
 		}

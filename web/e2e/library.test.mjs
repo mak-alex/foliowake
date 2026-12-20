@@ -2583,7 +2583,7 @@ test("browser-android-localized-errors Типизированная ошибка
   await page.route(`${android}/**`, async (route) => {
     const { pathname, search, searchParams } = new URL(route.request().url());
     if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1,
-      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "Соединение для передачи книги прервалось." } } });
+      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "соединение для передачи книги прервалось или не установлено" } } });
     if (pathname === "/android/update") return route.fulfill({ status: 204 });
     if (pathname === "/api/v1/annotations") {
       if (searchParams.get("notes_scope") === "device") return route.fulfill({ json: { items: [note] } });
@@ -2598,7 +2598,7 @@ test("browser-android-localized-errors Типизированная ошибка
   await page.getByRole("button", { name: "Қайталау", exact: true }).click();
   await page.getByText("Сервердегі жазба", { exact: true }).waitFor();
   await page.locator(".notification-button").click();
-  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді.", { exact: true }).waitFor();
+  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді немесе орнатылмады", { exact: true }).waitFor();
 });
 
 test("browser-android-local-notes Заметки устройства видны до ответа сервера и после тайм-аута", { timeout: 25000 }, async (t) => {

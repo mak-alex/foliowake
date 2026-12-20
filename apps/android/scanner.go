@@ -147,7 +147,8 @@ func (a *mobileApp) scanNearbyQR(bookID string) {
 	if job := session.nearbyJobs.snapshot(); job != nil && job.active() {
 		return
 	}
-	tr := a.nativeAndroidLanguage().tr
+	language := a.nativeAndroidLanguage()
+	tr := language.tr
 	prompt := tr("Наведите камеру на QR-код, который показал отправитель в Foliowake.", "Point the camera at the QR code shown by the sender in Foliowake.", "Камераны жіберуші Foliowake ішінде көрсеткен QR кодына бағыттаңыз.")
 	if bookID != "" {
 		prompt = tr("Наведите камеру на QR-код, который показал получатель в Foliowake.", "Point the camera at the QR code shown by the recipient in Foliowake.", "Камераны алушы Foliowake ішінде көрсеткен QR кодына бағыттаңыз.")
@@ -174,7 +175,7 @@ func (a *mobileApp) scanNearbyQR(bookID string) {
 		if err := session.startNearbyJob(bookID, netip.Addr{}, invitation); err != nil {
 			go func() {
 				_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: library, Type: mygo.MessageInfo,
-					Title: "Передача книги", Message: nearbyJobError(err)})
+					Title: tr("Передача книги", "Book transfer", "Кітапты тасымалдау"), Message: language.nearbyJobMessage(err)})
 			}()
 		}
 	})

@@ -18,7 +18,10 @@ func (a *mobileApp) nativeAndroidLanguage() androidLanguage {
 }
 
 func (s *readerSession) nativeAndroidLanguage() androidLanguage {
-	return s.screenLanguage(androidScreenLanguage(mygo.App.PreferredLanguages()))
+	if language := s.screenLanguage(""); language != "" {
+		return language
+	}
+	return androidScreenLanguage(mygo.App.PreferredLanguages())
 }
 
 func (s *readerSession) screenLanguage(system androidLanguage) androidLanguage {

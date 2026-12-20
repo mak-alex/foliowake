@@ -273,6 +273,37 @@ func nearbyJobError(err error) string {
 	return "Не удалось передать книгу. Проверьте локальную сеть и свободное место на устройстве."
 }
 
+func (language androidLanguage) nearbyJobMessage(err error) string {
+	detail := nearbyJobError(err)
+	tr := language.tr
+	switch detail {
+	case errNearbyInvite.Error():
+		return tr(detail, "The transfer invitation is invalid or has expired", "Тасымалдау шақыруы жарамсыз немесе мерзімі аяқталған")
+	case errNearbyBusy.Error():
+		return tr(detail, "A book transfer is already in progress", "Құрылғыда кітап тасымалданып жатыр")
+	case errNearbyTrust.Error():
+		return tr(detail, "Could not verify the device key from the invitation", "Шақырудағы құрылғы кілтін тексеру мүмкін болмады")
+	case errNearbyRole.Error():
+		return tr(detail, "Choose a sender and a receiver for the transfer", "Тасымалдау үшін жіберуші мен алушыны таңдаңыз")
+	case errNearbyProtocol.Error():
+		return tr(detail, "Invalid transfer data received", "Тасымалдаудың жарамсыз деректері алынды")
+	case errNearbyDeclined.Error():
+		return tr(detail, "The recipient did not accept the book", "Алушы кітапты қабылдамады")
+	case errNearbySave.Error():
+		return tr(detail, "Could not save the book on the recipient's device", "Кітапты алушының құрылғысында сақтау мүмкін болмады")
+	case errNearbyHash.Error():
+		return tr(detail, "The received book checksum did not match", "Алынған кітаптың бақылау сомасы сәйкес келмеді")
+	case errNearbyConnection.Error():
+		return tr(detail, "The book transfer connection was interrupted or could not be established", "Кітапты тасымалдау байланысы үзілді немесе орнатылмады")
+	case errNearbyNotLocal.Error():
+		return tr(detail, "The book is not saved on this device or exceeds the size limit", "Кітап құрылғыда сақталмаған немесе өлшем шегінен асып кеткен")
+	case "Время ожидания истекло. Начните передачу заново.":
+		return tr(detail, "The transfer timed out. Start it again.", "Тасымалдаудың күту уақыты аяқталды. Оны қайта бастаңыз.")
+	default:
+		return tr(detail, "Could not transfer the book. Check the local network and free space on the device.", "Кітапты тасымалдау мүмкін болмады. Жергілікті желі мен құрылғыдағы бос орынды тексеріңіз.")
+	}
+}
+
 func (s *nearbyJobState) control(id, action string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
