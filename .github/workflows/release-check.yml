@@ -79,6 +79,9 @@ jobs:
       - name: Check new translation gaps
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
         run: npm --prefix web run check:translations -- HEAD^1 HEAD
+      - name: Check Android update changelog
+        if: runner.os == 'Linux'
+        run: python3 -B scripts/android-update-manifest.py apps/android/mygo.json CHANGELOG.md >/dev/null
       - name: Install macOS PDF backend
         if: runner.os == 'macOS'
         run: brew install poppler
