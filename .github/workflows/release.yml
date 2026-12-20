@@ -9,8 +9,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        resolution: [compact]
+        resolution: [native, compact]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -19,7 +20,7 @@ jobs:
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-probe-apk
-          run-id: 50634410614
+          run-id: 50635131478
           github-token: ${{ github.token }}
       - name: Install Android tools and verify APK
         shell: bash
