@@ -1,4 +1,4 @@
-import { withRequestTimeout } from "./core.js";
+import { withRequestTimeout, apiResponseError, localizeAPIError } from "./core.js";
 
 const endpoint = "/android/narration";
 
@@ -15,7 +15,7 @@ export async function nativeNarrationStatus(session, chapter) {
   }
 }
 
-export function nativeNarrationCommand(session, action, data = {}) {
+export function nativeNarrationCommand(session, action, data = {}, tr = (ru) => ru) {
   return withRequestTimeout(6500, async (signal) => {
     const response = await fetch(endpoint, {
       method: "POST", cache: "no-store", signal,
@@ -23,14 +23,14 @@ export function nativeNarrationCommand(session, action, data = {}) {
       body: JSON.stringify({ action, session, ...data }),
     });
     const state = await response.json();
-    if (!response.ok) throw new Error(state.error || response.statusText || String(response.status));
+    if (!response.ok) throw apiResponseError(response, state, tr);
     return state;
   });
 }
 
 export class NativeNarration {
-  constructor({ session, bookID, title, author, position, voice, voiceInfo, onPosition, onChange }) {
-    Object.assign(this, { session, bookID, title, author, position, voice, voiceInfo, onPosition, onChange });
+  constructor({ session, bookID, title, author, position, voice, voiceInfo, onPosition, onChange, tr = (ru) => ru }) {
+    Object.assign(this, { session, bookID, title, author, position, voice, voiceInfo, onPosition, onChange, tr });
     this.native = true;
     this.actions = Promise.resolve();
     this.speed = 1;
@@ -40,7 +40,7 @@ export class NativeNarration {
   }
 
   send(action, data) {
-    return nativeNarrationCommand(this.session, action, data);
+    return nativeNarrationCommand(this.session, action, data, this.tr);
   }
 
   update(state) {
@@ -50,7 +50,7 @@ export class NativeNarration {
     this.loading = !!state.loading;
     this.onDevice = !!state.on_device;
     this.finished = !!state.finished;
-    this.error = state.error || "";
+    this.error = state.error ? localizeAPIError(state, this.tr) : "";
     this.current = state.phrase ? { phrase: { text: state.phrase }, chapter: { title: state.chapter_title || "" } } : null;
     if (state.position?.content_id) {
       this.position = state.position;

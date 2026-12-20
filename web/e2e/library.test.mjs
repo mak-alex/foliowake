@@ -670,7 +670,7 @@ test("browser-opds-kazakh Сетевой каталог и повтор поис
   await page.getByRole("status", { name: "Каталог жүктеліп жатыр…", exact: true }).waitFor();
   pendingPage.resolve();
   await page.getByRole("heading", { name: "Каталог қолжетімсіз", exact: true }).waitFor();
-  await page.getByText("каталог вернул HTTP 503", { exact: true }).waitFor();
+  await page.getByText("Каталог HTTP 503 жауабын қайтарды", { exact: true }).waitFor();
   assert.equal(pages, 1);
   await page.getByRole("button", { name: "Қайталау", exact: true }).click();
   await page.getByRole("heading", { name: "Исходное название раздела", exact: true }).waitFor();
@@ -1639,7 +1639,7 @@ test("browser-source-jobs-locale Источники, индексация и и�
   assert.ok(source.ok(), await source.text());
 
   await page.goto(`${origin}/#sources`);
-  await page.getByRole("button", { name: "Дереккөз қосу", exact: true }).waitFor();
+  await page.locator(".page-head").getByRole("button", { name: "Дереккөз қосу", exact: true }).waitFor();
   const card = page.locator(".source-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await card.getByText("Кітаптар бумасы", { exact: true }).waitFor();
   await card.getByRole("button", { name: "Жаңарту", exact: true }).click();
@@ -2573,6 +2573,32 @@ test("browser-09 Резервная копия восстанавливает з
   await page.getByText(/Профиль восстановлен/).waitFor();
   const { stdout } = await runCLI(binary, ["export-notes", "--data", restored], { timeout: 10000 });
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
+});
+
+test("browser-android-localized-errors Типизированная ошибка сервера и статус передачи на казахском", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const note = { id: "a".repeat(32), kind: "note", title: "Жеке жазба" };
+  let attempts = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1,
+      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "Соединение для передачи книги прервалось." } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/annotations") {
+      if (searchParams.get("notes_scope") === "device") return route.fulfill({ json: { items: [note] } });
+      if (++attempts === 1) return route.fulfill({ status: 503, json: { code: "server_unavailable", error: "Связь с сервером потеряна" } });
+      return route.fulfill({ json: { items: [{ ...note, id: "b".repeat(32), title: "Сервердегі жазба" }] } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByText("Жеке жазба", { exact: true }).waitFor();
+  await page.getByText("Сервермен байланыс үзілді", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Қайталау", exact: true }).click();
+  await page.getByText("Сервердегі жазба", { exact: true }).waitFor();
+  await page.locator(".notification-button").click();
+  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді.", { exact: true }).waitFor();
 });
 
 test("browser-android-local-notes Заметки устройства видны до ответа сервера и после тайм-аута", { timeout: 25000 }, async (t) => {
