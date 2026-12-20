@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"net/url"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/camera"
@@ -100,6 +101,44 @@ func nearbyScanBook(raw string) (string, bool) {
 	return id, err == nil && len(query) == 1 && len(query["book"]) == 1 && validBookID(id)
 }
 
+func (a *mobileApp) openNearbyURL(raw string) {
+	if _, err := parseNearbyBookInvite(raw, time.Now()); err != nil {
+		a.nearbyLinkError(err)
+		return
+	}
+	if a.library == nil || a.session == nil {
+		a.nearbyIncoming = raw
+		return
+	}
+	if a.scanner != nil || a.setup != nil || a.connecting || a.switching || a.deviceConnecting || a.importing || a.recoveryWindow != nil {
+		a.nearbyLinkError(errNearbyBusy)
+		return
+	}
+	mode, err := a.session.nearbyJobs.storeInvitation(raw, time.Now())
+	if err == nil {
+		err = a.library.Page().LoadURL(a.session.appOrigin() + "/?nearby=" + mode + "#library")
+	}
+	if err != nil {
+		a.nearbyLinkError(err)
+	}
+}
+
+func (a *mobileApp) nearbyLinkError(err error) {
+	if a.library == nil {
+		return
+	}
+	parent := a.library
+	tr := a.nativeAndroidLanguage().tr
+	message := tr("Не удалось открыть приглашение. Покажите новый QR-код и попробуйте ещё раз.", "Could not open the invitation. Show a new QR code and try again.", "Шақыруды ашу мүмкін болмады. Жаңа QR кодын көрсетіп, қайта көріңіз.")
+	if err == errNearbyBusy {
+		message = tr("Завершите текущее действие в Foliowake и снова откройте приглашение.", "Finish the current action in Foliowake and reopen the invitation.", "Foliowake қолданбасындағы ағымдағы әрекетті аяқтап, шақыруды қайта ашыңыз.")
+	}
+	go func() {
+		_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageInfo,
+			Title: tr("Передача книги", "Book transfer", "Кітапты тасымалдау"), Message: message})
+	}()
+}
+
 func (a *mobileApp) scanNearbyQR(bookID string) {
 	if a.library == nil || a.session == nil || a.scanner != nil || a.switching || a.deviceConnecting || a.importing {
 		return
@@ -108,16 +147,18 @@ func (a *mobileApp) scanNearbyQR(bookID string) {
 	if job := session.nearbyJobs.snapshot(); job != nil && job.active() {
 		return
 	}
-	prompt := "Наведите камеру на QR-код, который показал отправитель."
+	tr := a.nativeAndroidLanguage().tr
+	prompt := tr("Наведите камеру на QR-код, который показал отправитель в Foliowake.", "Point the camera at the QR code shown by the sender in Foliowake.", "Камераны жіберуші Foliowake ішінде көрсеткен QR кодына бағыттаңыз.")
 	if bookID != "" {
-		prompt = "Наведите камеру на QR-код, который показал получатель."
+		prompt = tr("Наведите камеру на QR-код, который показал получатель в Foliowake.", "Point the camera at the QR code shown by the recipient in Foliowake.", "Камераны алушы Foliowake ішінде көрсеткен QR кодына бағыттаңыз.")
 	}
 	var invitation string
 	scan := &qrScanner{
-		prompt: prompt, invalid: "Нужен действующий QR-код передачи книги от второго устройства.",
-		denied:      "Разрешите камеру или введите приглашение вручную.",
-		unavailable: "Камера недоступна. Покажите QR-код на этом устройстве или введите приглашение.",
-		closeLabel:  "Вернуться к передаче",
+		prompt:      prompt,
+		invalid:     tr("Нужен действующий QR-код передачи книги от второго устройства.", "A valid book transfer QR code from the other device is required.", "Екінші құрылғының жарамды кітап тасымалдау QR коды қажет."),
+		denied:      tr("Разрешите камеру или введите приглашение вручную.", "Allow camera access or enter the invitation manually.", "Камераға рұқсат беріңіз немесе шақыруды қолмен енгізіңіз."),
+		unavailable: tr("Камера недоступна. Покажите QR-код на этом устройстве или введите приглашение.", "The camera is unavailable. Show your QR code or enter the invitation.", "Камера қолжетімсіз. Осы құрылғыда QR кодын көрсетіңіз немесе шақыруды енгізіңіз."),
+		closeLabel:  tr("Вернуться к передаче", "Back to transfer", "Тасымалдауға оралу"),
 		accept: func(raw string) bool {
 			if validateNearbyRole(raw, bookID != "") != nil {
 				return false

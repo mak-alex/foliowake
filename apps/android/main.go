@@ -51,6 +51,7 @@ type mobileApp struct {
 	accountTrust     pairing
 	incoming         *pairing
 	annotationLink   string
+	nearbyIncoming   string
 }
 
 func main() {
@@ -80,6 +81,10 @@ func main() {
 }
 
 func (a *mobileApp) openAppURL(raw string) {
+	if strings.HasPrefix(raw, "foliowake://transfer") {
+		a.openNearbyURL(raw)
+		return
+	}
 	fragment := web.AnnotationLinkFragment(raw)
 	if fragment == "" {
 		a.openDeviceURL(raw)
@@ -662,6 +667,12 @@ func (a *mobileApp) loadLibrary(session *readerSession, pair pairing) error {
 	start := pair.webPath()
 	if a.annotationLink != "" {
 		start = "/" + a.annotationLink
+	}
+	if a.nearbyIncoming != "" {
+		if mode, err := session.nearbyJobs.storeInvitation(a.nearbyIncoming, time.Now()); err == nil {
+			start = "/?nearby=" + mode + "#library"
+		}
+		a.nearbyIncoming = ""
 	}
 	if err := page.LoadURL(session.appOrigin() + start); err != nil {
 		return err

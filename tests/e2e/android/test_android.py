@@ -2,12 +2,14 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from itertools import pairwise
 from pathlib import Path
+from urllib.parse import urlencode
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -132,6 +134,30 @@ def run_smoke(args, report):
                        "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
         assert activity.startswith(PACKAGE + "/"), activity
         adb("shell", "am", "start", "-W", "-n", activity)
+        find("Действия каталога", "Catalog actions")
+
+    def check_nearby_intent():
+        # Приглашение синтетическое; сетевое соединение не запускается.
+        def open_invitation(role):
+            expires = int(time.time()) + 90
+            query = {"address": "192.168.1.2:43210", "pin": "0" * 64,
+                     "code": "A" * 43, "role": role, "expires": expires}
+            link = "foliowake://transfer?" + urlencode(sorted(query.items()))
+            intent = ("-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", shlex.quote(link), PACKAGE)
+            activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", *intent).decode().splitlines()[-1]
+            assert activity.startswith(PACKAGE + "/"), "Android не зарегистрировал приглашение Foliowake"
+            output = adb("shell", "am", "start", "-W", *intent).decode()
+            assert "Error:" not in output, "Android не открыл приглашение в Foliowake"
+            return link
+
+        adb("shell", "am", "force-stop", PACKAGE)
+        link = open_invitation(1)
+        find("Подключиться по приглашению", "Connect with invitation")
+        find(link, class_name="android.widget.EditText")
+        tap("Готово", "Done")
+        open_invitation(2)
+        find("Приглашение получено. Выберите скачанную книгу", "Invitation received. Select a downloaded book", part=True)
+        tap("Готово", "Done")
         find("Действия каталога", "Catalog actions")
 
     def check_airplane_mode():
@@ -262,6 +288,10 @@ def run_smoke(args, report):
             other.write_text("A separate book for the smart shelf.", encoding="utf-8")
             adb("push", str(other), f"/sdcard/Download/{other.name}")
         launch()
+        if args.nearby_intent:
+            report["stage"] = "nearby_external_intent"
+            check_nearby_intent()
+            report["nearby_external_intent"] = True
         if args.narration_idle_start:
             report["stage"] = "narration_idle_start"
             check_narration_idle_start(adb)
@@ -335,6 +365,8 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--nearby-intent", action="store_true",
+                        help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",
                         help="проверить остановку сервиса озвучки без активного плеера")
     args = parser.parse_args()
