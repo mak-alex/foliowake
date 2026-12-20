@@ -125,6 +125,8 @@ jobs:
       - run: npm --prefix web ci
       - name: Open a book from the Windows release package
         shell: pwsh
+        env:
+          FOLIOWAKE_TEST_DESKTOP_LOCALES: '1'
         run: node web/e2e/windows-release.mjs (Join-Path $env:RUNNER_TEMP desktop) $env:RELEASE_VERSION $env:RELEASE_ARCH
 
   android:

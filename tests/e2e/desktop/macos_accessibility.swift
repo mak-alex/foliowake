@@ -60,6 +60,81 @@ func click(_ caption: String) {
 let mode = CommandLine.arguments[4]
 let bookTitle = CommandLine.arguments[2]
 let bookText = CommandLine.arguments[3]
+if mode == "locale" {
+    guard CommandLine.arguments.count == 6 else { fail("Expected locale test parameters.") }
+    let parameters = CommandLine.arguments[5].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+    guard parameters.count == 3 else { fail("Invalid locale test parameters.") }
+    let language = parameters[0] == "system"
+        ? Locale.preferredLanguages.compactMap { $0.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) }.first { ["en", "ru", "kk"].contains($0) } ?? "ru"
+        : parameters[0]
+    let target = parameters[1]
+    let labels = [
+        "en": ["Library", "Reading", "Back to library", "Filters and navigation", "Settings", "Interface language", "Save settings"],
+        "ru": ["Библиотека", "Чтение", "Вернуться в библиотеку", "Фильтры и навигация", "Настройки", "Язык интерфейса", "Сохранить настройки"],
+        "kk": ["Кітапхана", "Оқу", "Кітапханаға оралу", "Сүзгілер мен навигация", "Баптаулар", "Интерфейс тілі", "Баптауларды сақтау"],
+    ]
+    guard let current = labels[language] else { fail("Unknown test locale.") }
+    if parameters[2] == "1" {
+        _ = find("Foliowake — " + current[0], role: kAXWindowRole)
+        let book = find(bookTitle, role: kAXRowRole)
+        guard AXUIElementSetAttributeValue(book, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+            fail("Could not focus the test book.")
+        }
+        for keyDown in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: keyDown) else {
+                fail("Could not send Return.")
+            }
+            event.postToPid(pid)
+        }
+    }
+    _ = find("Foliowake — " + current[1], role: kAXWindowRole)
+    _ = find(bookText)
+    if !target.isEmpty {
+        guard let next = labels[target], let choice = ["en": "English", "ru": "Русский", "kk": "Қазақша"][target] else {
+            fail("Unknown target locale.")
+        }
+        click(current[2])
+        _ = find("Foliowake — " + current[0], role: kAXWindowRole)
+        click("Foliowake · " + current[3])
+        click(current[4])
+        let system = ["en": "System language", "ru": "Как в системе", "kk": "Жүйе тілі"][language]!
+        let options = [system, "English", "Русский", "Қазақша"]
+        let down: CGKeyCode = 125, up: CGKeyCode = 126, enter: CGKeyCode = 36
+        // A delayed native popup can miss an arrow event. Re-read the value before retrying.
+        for _ in 0..<3 {
+            let picker = find(current[5], role: kAXPopUpButtonRole)
+            guard let value = attribute(picker, kAXValueAttribute) as? String,
+                  let selected = options.firstIndex(of: value), let desired = options.firstIndex(of: choice) else {
+                fail("Cannot determine the selected language.")
+            }
+            if selected == desired { break }
+            guard AXUIElementSetAttributeValue(picker, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+                  AXUIElementPerformAction(picker, kAXPressAction as CFString) == .success else {
+                fail("Could not focus and open the language picker.")
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+            let offset = desired - selected
+            for key in Array(repeating: offset > 0 ? down : up, count: abs(offset)) + [enter] {
+                for pressed in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: pressed) else {
+                        fail("Could not send a language selection key.")
+                    }
+                    event.postToPid(pid)
+                }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        let picker = find(current[5], role: kAXPopUpButtonRole)
+        guard (attribute(picker, kAXValueAttribute) as? String) == choice else {
+            fail("Language picker did not select \(choice): \(attribute(picker, kAXValueAttribute) as? String ?? "unavailable")")
+        }
+        click(current[6])
+        _ = find(next[5], role: kAXPopUpButtonRole)
+    }
+    print("Native macOS locale: \(language) reading, target: \(target)")
+    exit(0)
+}
 if mode == "sync-pdf" {
     _ = find("Foliowake — Чтение", role: kAXWindowRole)
     _ = find("Страница 2 / 2")

@@ -14,6 +14,10 @@ on:
         description: Test official Linux ZIP 0.3.6 and latest portable release with native recovery
         type: boolean
         default: false
+      published_desktop_locale:
+        description: Test native language switching and restart in a published desktop version (e.g. 0.3.8)
+        type: string
+        default: ''
   workflow_call:
     inputs:
       published_windows_update:
@@ -30,7 +34,7 @@ permissions:
 
 jobs:
   release-check:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.published_windows_update && !inputs.published_desktop_update)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.published_windows_update && !inputs.published_desktop_update && !inputs.published_desktop_locale)
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +110,7 @@ jobs:
           fi
 
   windows-portable:
-    if: github.event_name != 'workflow_dispatch' || !inputs.published_desktop_update || inputs.published_windows_update
+    if: github.event_name != 'workflow_dispatch' || !inputs.published_desktop_update || inputs.published_windows_update || inputs.published_desktop_locale
     permissions:
       contents: read
       attestations: read
@@ -181,12 +185,42 @@ jobs:
           go test -v -buildvcs=false -count=1 -timeout 5m -run '^TestWindowsPublishedPortableUpdate$' ./service
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: inputs.published_windows_update
+        if: inputs.published_windows_update || inputs.published_desktop_locale
         with:
           node-version: '26.14.0'
           architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Test published Windows locale matrix
+        if: inputs.published_desktop_locale
+        shell: pwsh
+        env:
+          GOARCH: ${{ matrix.arch }}
+          FOLIOWAKE_LOCALE_VERSION: ${{ inputs.published_desktop_locale }}
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+          FOLIOWAKE_TEST_DESKTOP_LOCALES: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:FOLIOWAKE_LOCALE_VERSION
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable release version.' }
+          $proof = Join-Path $env:RUNNER_TEMP 'foliowake-windows-locale'
+          New-Item -ItemType Directory -Path $proof | Out-Null
+          $zip = "foliowake-$version-windows-$env:GOARCH.zip"
+          gh release download "v$version" --repo $env:GITHUB_REPOSITORY --pattern $zip --pattern SHA256SUMS --dir $proof
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = Join-Path $proof $zip
+          $sum = @(Get-Content (Join-Path $proof 'SHA256SUMS') | Where-Object { $_ -match "^[0-9a-f]{64}\s+\*?$([regex]::Escape($zip))$" })
+          if ($sum.Count -ne 1 -or (Get-FileHash -LiteralPath $archive).Hash -ne ($sum[0] -split '\s+')[0]) {
+            throw 'Published ZIP checksum did not match.'
+          }
+          gh attestation verify $archive --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+          npm --prefix web ci
+          node web/e2e/windows-release.mjs $proof $version $env:GOARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Test OPDS in Windows and update native packages
         if: inputs.published_windows_update
         shell: pwsh
@@ -248,6 +282,44 @@ jobs:
               Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
             }
           }
+
+  published-macos-locale:
+    if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_locale
+    name: Published macOS native locale
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_PROMPT_DISABLED: '1'
+      FOLIOWAKE_LOCALE_VERSION: ${{ inputs.published_desktop_locale }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test published native locale matrix
+        shell: bash
+        run: |
+          version="$FOLIOWAKE_LOCALE_VERSION"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          stage="$RUNNER_TEMP/foliowake-macos-locale"
+          mkdir -p "$stage"
+          stem="foliowake-$version-darwin-arm64"
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "$stem.zip" --pattern SHA256SUMS --dir "$stage"
+          (cd "$stage"; grep -F "  $stem.zip" SHA256SUMS | shasum -a 256 -c -)
+          gh attestation verify "$stage/$stem.zip" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          unzip -q "$stage/$stem.zip" -d "$stage"
+          unset GH_TOKEN
+          python3 -B - "$stage/$stem" <<'PYTEST'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, 'tests/e2e/desktop')
+          from test_desktop import macos_driver, test_native_locales
+          package = Path(sys.argv[1])
+          test_native_locales(str(package / 'foliowake'), str(package / 'Foliowake.app/Contents/MacOS/Foliowake'), macos_driver(), 'Darwin')
+          PYTEST
 
   published-linux-update:
     if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_update
