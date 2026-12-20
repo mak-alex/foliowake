@@ -6495,8 +6495,11 @@ test("browser-mobile-text-swipe Свайп перелистывает корот
   await content.getByText(markers[0], { exact: true }).waitFor();
 });
 
-test("browser-android-audiobook-download Сохранение аудиокниги показывает ход, отмену и повтор", { timeout: 25000 }, async (t) => {
-  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+for (const [locale, labels] of [
+  ["ru-RU", {"inspector": "Сведения о книге", "save": "Сохранить офлайн", "download": "Скачивание аудиокниги", "close": "Закрыть", "cancel": "Отменить скачивание", "cancelled": "Скачивание отменено", "retry": "Повторить", "saved": "Сохранено на устройстве"}],
+  ["kk-KZ", {"inspector": "Кітап туралы мәліметтер", "save": "Офлайнға сақтау", "download": "Аудиокітапты жүктеп алу", "close": "Жабу", "cancel": "Жүктеп алудан бас тарту", "cancelled": "Жүктеп алу тоқтатылды", "retry": "Қайталау", "saved": "Құрылғыда сақталды"}]
+]) test(`browser-android-audiobook-download ${locale} Сохранение аудиокниги показывает ход, отмену и повтор`, { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
   const megabyte = 1024 * 1024;
   const book = {
@@ -6535,30 +6538,30 @@ test("browser-android-audiobook-download Сохранение аудиокниг
     }
     return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
   });
-  const inspector = page.getByRole("complementary", { name: "Сведения о книге" });
-  const save = inspector.getByRole("button", { name: "Сохранить офлайн", exact: true });
+  const inspector = page.getByRole("complementary", { name: labels.inspector });
+  const save = inspector.getByRole("button", { name: labels.save, exact: true });
   await page.goto(`${android}/?details=${book.id}`);
   await inspector.getByRole("heading", { name: book.metadata.title }).waitFor();
   assert.equal(await save.count(), 0);
   capability = true;
   await page.goto(`${android}/?details=${book.id}`);
   await save.tap();
-  const dialog = page.getByRole("dialog", { name: "Скачивание аудиокниги" });
+  const dialog = page.getByRole("dialog", { name: labels.download });
   const bar = dialog.getByRole("progressbar");
   await bar.waitFor();
   assert.equal(await bar.getAttribute("value"), String(16 * megabyte));
   assert.equal(await bar.getAttribute("max"), String(book.size));
-  await dialog.locator(".modal-footer").getByRole("button", { name: "Закрыть", exact: true }).tap();
+  await dialog.locator(".modal-footer").getByRole("button", { name: labels.close, exact: true }).tap();
   await save.tap();
-  await dialog.getByRole("button", { name: "Отменить скачивание", exact: true }).tap();
-  await dialog.getByText("Скачивание отменено", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: labels.cancel, exact: true }).tap();
+  await dialog.getByText(labels.cancelled, { exact: true }).waitFor();
   assert.equal(starts, 1);
   assert.equal(cancels, 1);
-  await dialog.getByRole("button", { name: "Повторить", exact: true }).tap();
+  await dialog.getByRole("button", { name: labels.retry, exact: true }).tap();
   await bar.waitFor();
   download.state = "ready";
-  await dialog.getByText("Сохранено на устройстве", { exact: true }).waitFor();
-  await inspector.getByText("Сохранено на устройстве", { exact: true }).waitFor();
+  await dialog.getByText(labels.saved, { exact: true }).waitFor();
+  await inspector.getByText(labels.saved, { exact: true }).waitFor();
   assert.equal(starts, 2);
 });
 
@@ -7212,8 +7215,11 @@ test("browser-mobile-apk-opds OPDS остаётся доступен без до
   await download.waitFor();
 });
 
-test("browser-discovery-opds Новинки появляются первыми в APK без подключения к домашнему серверу", { timeout: 30000 }, async (t) => {
-  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+for (const [locale, labels] of [
+  ["ru-RU", {"unavailable": "Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "opds": "Новинки OPDS", "retry": "Повторить", "catalog": "Действия каталога", "widgets": "Настроить виджеты", "save": "Сохранить"}],
+  ["kk-KZ", {"unavailable": "OPDS жаңалықтарын жүктеу мүмкін болмады. Интернет қосылымын тексеріңіз.", "opds": "OPDS жаңалықтары", "retry": "Қайталау", "catalog": "Каталог әрекеттері", "widgets": "Виджеттерді баптау", "save": "Сақтау"}]
+]) test(`browser-discovery-opds ${locale} Новинки появляются первыми в APK без подключения к домашнему серверу`, { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
   const source = { id: "flibusta-opds", name: "Flibusta OPDS", kind: "opds", enabled: true, url: "https://flibusta.is/opds" };
   const independentReads = Promise.withResolvers();
@@ -7242,22 +7248,22 @@ test("browser-discovery-opds Новинки появляются первыми 
   });
   await page.goto(android);
   const shelf = page.locator('[data-discovery-lane="opds"]');
-  await shelf.getByText("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", { exact: true }).waitFor();
-  assert.equal(await page.locator(".library-discovery h2").first().innerText(), "Новинки OPDS");
+  await shelf.getByText(labels.unavailable, { exact: true }).waitFor();
+  assert.equal(await page.locator(".library-discovery h2").first().innerText(), labels.opds);
   const before = await shelf.evaluate((element) => element.offsetHeight);
   unavailable = false;
-  await shelf.getByRole("button", { name: "Повторить", exact: true }).tap();
+  await shelf.getByRole("button", { name: labels.retry, exact: true }).tap();
   const publication = shelf.getByRole("button", { name: "Новинка без домашнего сервера", exact: true });
   await publication.waitFor();
   assert.equal(await publication.getAttribute("aria-disabled"), "false");
   assert.equal(await shelf.evaluate((element) => element.offsetHeight), before);
   assert.equal(remoteRecommendations, 0);
   independentReads.resolve();
-  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
-  await page.getByText("Настроить виджеты", { exact: true }).tap();
-  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
-  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
-  await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
+  await page.getByRole("button", { name: labels.catalog, exact: true }).tap();
+  await page.getByText(labels.widgets, { exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: labels.widgets });
+  await dialog.getByRole("checkbox", { name: labels.opds }).uncheck();
+  await dialog.getByRole("button", { name: labels.save, exact: true }).tap();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await shelf.count(), 0);
   const requests = browseRequests;
@@ -8188,6 +8194,23 @@ test("browser-android-share Локальная книга и публичный 
     { kind: "app" }, { kind: "device" }, { kind: "device", invitation }, { kind: "device" },
     { kind: "apk" }, { kind: "book-file", id }, { kind: "book", id }, { kind: "app" }, { kind: "book-file", id }, { kind: "book-zip", id },
   ]);
+  const settings = await page.request.get(backend + "/api/v1/settings").then((r) => r.json());
+  settings.appearance.language = "kk";
+  assert.ok((await page.request.put(backend + "/api/v1/settings", { data: settings, headers: { "X-LibreShelf-Client": "web" } })).ok());
+  online = true;
+  qrInvitation = invitation;
+  await page.reload();
+  await page.getByRole("button", { name: "Каталог әрекеттері", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Foliowake қолданбасын бөлісу", exact: true }).tap();
+  const localized = page.getByRole("dialog", { name: "Foliowake қолданбасын бөлісу" });
+  assert.equal(await localized.getByRole("textbox", { name: "Foliowake сайты" }).inputValue(), website);
+  await localized.getByRole("button", { name: "Сілтемені жіберу" }).tap();
+  await localized.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Каталог әрекеттері", exact: true }).tap();
+  await page.getByRole("menuitem", { name: "Құрылғыны шақыру", exact: true }).tap();
+  const kkInvite = page.getByRole("dialog", { name: "Құрылғыны шақыру" });
+  assert.equal(await kkInvite.getByRole("textbox", { name: "Шақыру сілтемесі" }).inputValue(), invitation);
+  await kkInvite.getByText(/15 минут жарамды/).waitFor();
 });
 
 test("browser-android-nearby QR, подтверждённые байты и открытие офлайн-копии", { timeout: 30000 }, async (t) => {
