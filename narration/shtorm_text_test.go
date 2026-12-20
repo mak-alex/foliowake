@@ -23,7 +23,7 @@ func TestShtormWordsNormalizesChapterAndKeepsOnlyRelevantEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Ёлка, ЁЖ, ЗАМОК, сло́во, за́мок и лес. джи пи ю, шадов, две тысячи со́рок два и двенадцать запятая пять."}
+	want := []string{"Ёлка, ЁЖ, ЗАМОК, сло́во, за́мок и лес. джи пи ю, шадов, две тысячи со́рок два и двенадцать целых пять десятых."}
 	if got := words.Fragments(sentence); !reflect.DeepEqual(got, want) {
 		t.Fatalf("результат нормализации %q, ожидалось %q", got, want)
 	}
