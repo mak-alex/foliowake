@@ -18,11 +18,12 @@ import (
 
 func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 	const id = "aabbccdd11223344556677889900cccc"
-	content := []byte("Первая фраза. Вторая фраза.")
+	content := []byte("Все готово. Вторая фраза.")
 	audio := append(append([]byte("OggS"), make([]byte, 24)...), []byte("OpusHead")...)
 	var fingerprint atomic.Pointer[string]
 	var requests atomic.Int32
 	var voiceUnavailable atomic.Bool
+	var upgraded atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -54,6 +55,11 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 				t.Errorf("неверный запрос подготовки: %+v, %v", fragment, err)
 			}
 			w.Header().Set("Content-Type", "audio/ogg")
+			if upgraded.Load() && fragment.Start == 0 {
+				w.Header().Set(narration.ContextPronunciationHeader, narration.ContextPronunciationKey(narration.Passage{Text: "Все готово."}))
+				_, _ = w.Write(append(bytes.Clone(audio), []byte("corrected")...))
+				return
+			}
 			_, _ = w.Write(audio)
 		default:
 			http.NotFound(w, r)
@@ -119,6 +125,27 @@ func TestAndroidPreparesWholeChapterAndReusesItWithoutServer(t *testing.T) {
 	}
 	if _, err := s.nativeAudio(t.Context(), opened.ID, voice, phrase, t.TempDir()); err != nil || requests.Load() != 2 {
 		t.Fatalf("после отключения фрагмент запрошен у сервера: %v", err)
+	}
+
+	first, ok := nextNativePhrase(session.Document, book.Position{})
+	if !ok || first.text != "Все готово." || narration.ContextPronunciationKey(first.passage()) == "" {
+		t.Fatalf("не найден контекстный фрагмент: %+v", first)
+	}
+	if _, cached := s.local.cachedNativeAudio(voice.ID, first, ""); cached {
+		t.Fatal("старый сервер отравил новый кеш произношения")
+	}
+	playback := &nativePlayback{s: s, ctx: t.Context(), doc: session.Document, voice: voice, dir: t.TempDir()}
+	clip := playback.synthesize(first)
+	if clip.err != nil || clip.phrase.position != first.position || !strings.HasSuffix(clip.path, ".ogg") {
+		t.Fatalf("старый кеш недоступен офлайн: %+v", clip)
+	}
+	s.online.Store(true)
+	upgraded.Store(true)
+	if _, err := s.nativeAudio(t.Context(), opened.ID, voice, first, ""); err != nil || requests.Load() != 3 {
+		t.Fatalf("не обновлён фрагмент при обновлении сервера: %v", err)
+	}
+	if _, cached := s.local.cachedNativeAudio(voice.ID, first, ""); !cached {
+		t.Fatal("подтверждённый сервером фрагмент не сохранился")
 	}
 
 	s.online.Store(true)

@@ -16,10 +16,16 @@ type nativePhrase struct {
 	text           string
 	before, after  string
 	pronunciations []book.Pronunciation
+	legacyAudio    bool
 }
 
 func (p nativePhrase) passage() narration.Passage {
 	return narration.Passage{Text: p.text, Before: p.before, After: p.after, ContentID: p.position.ContentID, Pronunciations: p.pronunciations}
+}
+
+func (p nativePhrase) legacyCachePhrase() nativePhrase {
+	p.legacyAudio = true
+	return p
 }
 
 func nextNativePhrase(doc *book.Document, pos book.Position) (nativePhrase, bool) {

@@ -67,7 +67,7 @@ func TestNarrationSynthesizesImportedBook(t *testing.T) {
 		}
 		seen[key] = true
 		t.Run(key, func(t *testing.T) {
-			text := "В соседнем саду зацвели яблони, а над рекой уже поднимался туман."
+			text := "Все готово. В соседнем саду зацвели яблони, а над рекой уже поднимался туман."
 			if voice.Language == "en" {
 				text = "The sea whispered against the shore as morning light spread over the silent harbor."
 			}
@@ -86,6 +86,12 @@ func TestNarrationSynthesizesImportedBook(t *testing.T) {
 			if clip.Code != 200 || clip.Header().Get("Content-Type") != "audio/wav" || len(data) < 24000 ||
 				!bytes.HasPrefix(data, []byte("RIFF")) || string(data[8:12]) != "WAVE" || binary.LittleEndian.Uint32(data[24:28]) != 24000 {
 				t.Fatalf("не получена настоящая фонограмма: HTTP %d, %d байт, MIME %s", clip.Code, len(data), clip.Header().Get("Content-Type"))
+			}
+			if voice.Language == "ru" {
+				want := narration.ContextPronunciationKey(narration.Passage{Text: text})
+				if want == "" || clip.Header().Get(narration.ContextPronunciationHeader) != want {
+					t.Fatalf("не подтверждён контекст озвучки: %q", clip.Header().Get(narration.ContextPronunciationHeader))
+				}
 			}
 			input, _ = json.Marshal(narrationRange{End: len([]rune(text)), Voice: "unknown:voice"})
 			if denied := request(http.MethodPost, path, string(input)); denied.Code != 400 {

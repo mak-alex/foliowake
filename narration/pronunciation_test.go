@@ -66,6 +66,12 @@ func TestRussianContextUsesNeighborsWithoutChangingExplicitOrUserPronunciation(t
 		{Passage{Text: "Всё готово.", Pronunciations: []book.Pronunciation{{Word: "всё", Spoken: "все"}}}, "Все готово."},
 		{Passage{Text: "При всем этом.", Pronunciations: []book.Pronunciation{{Word: "всем", Spoken: "все́м"}}}, "При все́м этом."},
 		{Passage{Text: "Все новые книги."}, "Все новые книги."},
+		{Passage{Text: "Мы все устали."}, "Мы все устали."},
+		{Passage{Text: "Все ли готовы?"}, "Все ли готовы?"},
+		{Passage{Text: "Все ещё живы."}, "Все ещё живы."},
+		{Passage{Text: "Со всем согласен."}, "Со всем согласен."},
+		{Passage{Text: "За всем этим."}, "За всем этим."},
+		{Passage{Text: "На всем протяжении."}, "На всём протяжении."},
 	}
 	const mixed = "Xвсе готово, все2 готово, все хорошо работают."
 	if got := ContextPronunciation(Passage{Text: mixed}); got != mixed {

@@ -66,6 +66,16 @@ func (h *handler) synthesizeNarration(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 	default:
 		w.Header().Set("Content-Type", contentType)
+		if key := narration.ContextPronunciationKey(passage); key != "" {
+			for _, voice := range h.app.Narration.Voices() {
+				if voice.ID == fragment.Voice || fragment.Voice == "" {
+					if voice.Language == "ru" {
+						w.Header().Set(narration.ContextPronunciationHeader, key)
+					}
+					break
+				}
+			}
+		}
 		w.Header().Set("Vary", "Accept")
 		_, _ = w.Write(audio)
 	}

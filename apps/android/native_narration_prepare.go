@@ -165,7 +165,9 @@ func (p *nativePreparation) renderChapter(ctx context.Context, s *readerSession,
 			return err
 		}
 		if _, ok := s.local.cachedNativeAudio(voice.ID, phrase, ""); !ok {
-			return errors.New("в кеше недостаточно места для всей главы")
+			if _, legacy := s.local.cachedNativeAudio(voice.ID, phrase.legacyCachePhrase(), ""); !legacy {
+				return errors.New("в кеше недостаточно места для всей главы")
+			}
 		}
 	}
 	return nil

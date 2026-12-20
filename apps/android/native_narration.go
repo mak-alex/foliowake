@@ -198,7 +198,9 @@ func (s *readerSession) startNativeNarration(req nativeNarrationRequest) (*nativ
 		first.pronunciations = pronunciations
 		_, _, installed := s.deviceShtormVoice(req.Voice, russian)
 		if _, cached := l.cachedNativeAudio(req.Voice, first, ""); !cached && !installed {
-			return nil, errOfflineNarrationMissing
+			if _, legacy := l.cachedNativeAudio(req.Voice, first.legacyCachePhrase(), ""); !legacy {
+				return nil, errOfflineNarrationMissing
+			}
 		}
 	}
 	if req.Speed == 0 {
@@ -494,6 +496,11 @@ func (p *nativePlayback) synthesize(phrase nativePhrase) nativeClip {
 	}
 	if model, dictionary, available := p.s.deviceShtormVoice(p.voice.ID, p.russian); available {
 		return p.synthesizeOnDevice(phrase, model, dictionary)
+	}
+	if narration.ContextPronunciationKey(phrase.passage()) != "" {
+		if path, ok, cacheErr := p.s.cachedNarrationAudio(p.ctx, p.voice.ID, phrase.legacyCachePhrase(), p.dir); ok || cacheErr != nil {
+			return nativeClip{path: path, phrase: phrase, err: cacheErr}
+		}
 	}
 	return nativeClip{phrase: phrase, err: err}
 }

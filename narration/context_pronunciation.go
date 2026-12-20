@@ -1,12 +1,26 @@
 package narration
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
+
+const ContextPronunciationHeader = "X-Foliowake-Narration-Context"
+
+// ContextPronunciationKey identifies changes to spoken text, leaving unchanged legacy clips usable.
+func ContextPronunciationKey(passage Passage) string {
+	spoken := ContextPronunciation(passage)
+	if spoken == norm.NFC.String(passage.Text) {
+		return ""
+	}
+	digest := sha256.Sum256([]byte("context-v1\n" + spoken))
+	return hex.EncodeToString(digest[:])
+}
 
 // ContextPronunciation chooses a spoken variant without modifying the passage or its anchors.
 func ContextPronunciation(passage Passage) string {
