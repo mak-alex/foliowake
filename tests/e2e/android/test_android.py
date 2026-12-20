@@ -168,6 +168,46 @@ def run_smoke(args, report):
         return (sum(b"wm_destroy_activity" in line or b"wm_on_destroy_called" in line for line in relevant),
                 sum(b"wm_create_activity" in line or b"wm_on_create_called" in line for line in relevant))
 
+    def check_native_surface_baseline():
+        # Test the existing published native screen without opening any address editor.
+        tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
+        tap("Settings", "Настройки", class_name="android.widget.Button")
+        tap("Appearance", "Внешний вид", class_name="android.view.View")
+        tap("Server", "Сервер")
+        tap("Connect a server", "Подключить сервер")
+        tap("Account", "Учётная запись", class_name="android.widget.Button")
+        find("Username or email", "Никнейм или почта")
+        tap("As a device", "Как устройство", class_name="android.widget.Button")
+        find("Connect device", "Подключить устройство")
+        report["native_surface_before_activity_responsive"] = True
+        original_pid = adb("shell", "pidof", PACKAGE).strip()
+        destroyed, created = activity_events()
+        activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+                       "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
+        assert activity.startswith(PACKAGE + "/"), activity
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+            "-f", "0x10008000", "-n", activity)
+        for _ in range(45):
+            next_destroyed, next_created = activity_events()
+            if next_destroyed > destroyed and next_created > created:
+                break
+            time.sleep(.5)
+        else:
+            raise AssertionError("Android did not actually destroy and recreate the baseline Activity")
+        find("Connect device", "Подключить устройство")
+        assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The baseline must recreate in the same process"
+        report["native_surface_same_pid_recreated"] = True
+        for attempt in range(4):
+            tap("Account", "Учётная запись", class_name="android.widget.Button")
+            try:
+                find("Username or email", "Никнейм или почта", wait=6)
+                report["native_surface_after_activity_responsive"] = True
+                return
+            except AssertionError:
+                if attempt == 3:
+                    report["native_surface_after_activity_responsive"] = False
+                    raise AssertionError("Published baseline reproduces the generic native surface input loss after Activity recreation") from None
+
     def open_native_address():
         tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
         tap("Settings", "Настройки", class_name="android.widget.Button")
@@ -260,8 +300,24 @@ def run_smoke(args, report):
             raise AssertionError("Android did not destroy and recreate the Activity")
         find(placeholder, part=True, class_name="android.widget.Button")
         assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
-        tap(placeholder, part=True, class_name="android.widget.Button")
-        find(placeholder, class_name="android.widget.EditText")
+        tree = ET.parse(args.artifacts / "last-window.xml")
+        assert any(node.get("class") == "android.widget.Button" and placeholder in (node.get("text", "") + node.get("content-desc", "")) and node.get("enabled") == "true" for node in tree.iter("node")), "The recreated address button stayed disabled"
+        report["address_after_activity_enabled"] = True
+        for attempt in range(4):
+            tap(placeholder, part=True, class_name="android.widget.Button")
+            try:
+                find(placeholder, class_name="android.widget.EditText", wait=6)
+                break
+            except AssertionError:
+                if attempt == 3:
+                    # Distinguish an address editor problem from the whole native surface losing input.
+                    tap("Account", "Учётная запись", class_name="android.widget.Button")
+                    try:
+                        find("Username or email", "Никнейм или почта", wait=6)
+                        report["other_native_control_responsive"] = True
+                    except AssertionError:
+                        report["other_native_control_responsive"] = False
+                    raise AssertionError("The recreated address button did not reopen the native dialog") from None
         tap("Cancel", "Отмена", class_name="android.widget.Button")
         report["address_activity_recreated"] = True
         return_from_native_setup(placeholder)
@@ -613,6 +669,10 @@ def run_smoke(args, report):
             check_replacement(manifest)
             return
         launch()
+        if args.native_surface_baseline:
+            report["stage"] = "published_native_surface_baseline"
+            check_native_surface_baseline()
+            return
         report["stage"] = "address_lifecycle" if args.address_lifecycle else "address_input"
         if args.address_lifecycle:
             check_native_address_lifecycle()
@@ -713,6 +773,7 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--replacement-from", type=Path, help="исходный подписанный APK с манифестом для проверки установки поверх")
+    parser.add_argument("--native-surface-baseline", action="store_true", help="диагностика исходного нативного экрана после реального пересоздания Activity")
     parser.add_argument("--address-input-only", action="store_true", help="проверить нативный ввод адреса на чистом эмуляторе")
     parser.add_argument("--address-lifecycle", action="store_true", help="проверить реальное уничтожение и восстановление Activity через новый корень задачи Android")
     parser.add_argument("--nearby-intent", action="store_true",
