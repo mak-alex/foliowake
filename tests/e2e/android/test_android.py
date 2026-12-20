@@ -161,6 +161,25 @@ def run_smoke(args, report):
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions", "Каталог әрекеттері")
 
+    def check_native_address_input():
+        tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
+        tap("Settings", "Настройки", class_name="android.widget.Button")
+        tap("Appearance", "Внешний вид", class_name="android.view.View")
+        tap("Server", "Сервер")
+        tap("Connect a server", "Подключить сервер")
+        find("Server address or link", "Адрес сервера или ссылка")
+        tap(class_name="android.widget.EditText")
+        address = "https://192.168.2.123:7411"
+        report["address_input_progress"] = 0
+        for index, char in enumerate(address):
+            adb("shell", "input", "text", char)
+            time.sleep(.15)
+            if (index + 1) % 4 == 0 or index + 1 == len(address):
+                find(address[:index+1], class_name="android.widget.EditText", wait=8)
+                report["address_input_progress"] = index + 1
+        (args.artifacts / "address-entered.xml").write_bytes((args.artifacts / "last-window.xml").read_bytes())
+        report["address_input"] = True
+
     def check_nearby_intent():
         # Приглашение синтетическое; сетевое соединение не запускается.
         def open_invitation(role):
@@ -449,6 +468,11 @@ def run_smoke(args, report):
             pdf = Path(__file__).resolve().parents[2] / "testdata" / PDF_FIXTURE
             adb("push", str(pdf), f"/sdcard/Download/{PDF_FIXTURE}")
         launch()
+        if args.address_input_only:
+            report["stage"] = "native_address_input"
+            check_native_address_input()
+            report["stage"] = "native_address_input_verified"
+            return
         if args.nearby_intent:
             report["stage"] = "nearby_external_intent"
             check_nearby_intent()
@@ -532,6 +556,17 @@ def run_smoke(args, report):
                 (args.artifacts / filename).write_bytes(adb(*command))
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 pass
+        if args.address_input_only:
+            try:
+                paths = adb("shell", "ls", "-t", "/data/anr").decode().splitlines()
+                for filename in paths[:8]:
+                    if not re.fullmatch(r"(?:temp_)?anr_[A-Za-z0-9._:-]+(?:\.txt)?", filename):
+                        continue
+                    data = adb("shell", "cat", "/data/anr/" + filename, timeout=20)
+                    if PACKAGE.encode() in data:
+                        (args.artifacts / ("native-" + filename)).write_bytes(data)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                pass
         raise
 
 
@@ -541,6 +576,7 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--address-input-only", action="store_true", help="минимальная диагностика нативного ввода адреса на чистом эмуляторе")
     parser.add_argument("--nearby-intent", action="store_true",
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",

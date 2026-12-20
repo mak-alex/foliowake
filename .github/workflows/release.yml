@@ -1,235 +1,73 @@
-name: Build release
-
-on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
-  workflow_dispatch:
-
+name: Android address input diagnostic
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
+  actions: read
 jobs:
-  metadata:
+  address-input:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.version.outputs.value }}
-      synology_revision: ${{ steps.version.outputs.synology_revision }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Verify release version
-        id: version
-        shell: bash
-        run: |
-          version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' service/app.go)"
-          android_version="$(jq -er '.version' apps/android/mygo.json)"
-          notes_version="$(awk '/^## / {print $2; exit}' CHANGELOG.md)"
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$android_version" != "$version" || "$notes_version" != "$version" ]]; then
-            printf '%s\n' 'Версии Go, Android и верхнего раздела CHANGELOG.md должны совпадать.' >&2
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
-            printf 'Для этой версии ожидается тег v%s.\n' "$version" >&2
-            exit 1
-          fi
-          revision="$(python3 -B scripts/synology_spk.py "$version")"
-          printf 'value=%s\nsynology_revision=%s\n' "$version" "$revision" >> "$GITHUB_OUTPUT"
-      - name: Test release publishing
-        run: |
-          python3 -B scripts/test-publish-release.py
-          python3 -B scripts/test-synology-spk.py
-          # A small input validates changelog limits before the actual APK is built.
-          python3 -B scripts/android-update-manifest.py apps/android/mygo.json CHANGELOG.md >/dev/null
-
-  checks:
-    permissions:
-      contents: read
-      attestations: read
-    uses: ./.github/workflows/release-check.yml
-
-  desktop:
-    needs: metadata
-    runs-on: macos-15
-    timeout-minutes: 35
-    env:
-      GOTOOLCHAIN: local
-      GOWORK: 'off'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            apps/desktop/go.sum
-      - name: Build desktop packages and verify checksums
-        shell: bash
-        run: |
-          test "$(uname -m)" = arm64
-          if ! brew list --versions llvm@22 >/dev/null; then brew install llvm@22; fi
-          export PATH="$(brew --prefix llvm@22)/bin:$PATH"
-          command -v llvm-rc llvm-cvtres
-          bash scripts/build-releases.sh "$RUNNER_TEMP/foliowake-desktop"
-          cd "$RUNNER_TEMP/foliowake-desktop"
-          shasum -a 256 -c SHA256SUMS
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: foliowake-desktop
-          path: ${{ runner.temp }}/foliowake-desktop/
-          if-no-files-found: error
-          compression-level: 0
-
-  windows-smoke:
-    needs: [metadata, desktop]
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-2025
-            arch: amd64
-            node-arch: x64
-          - runner: windows-2025
-            arch: '386'
-            node-arch: x64
-          - runner: windows-11-arm
-            arch: arm64
-            node-arch: arm64
-    name: Windows release smoke ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    env:
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
-      RELEASE_ARCH: ${{ matrix.arch }}
+        resolution: [native, compact]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26.14.0'
-          architecture: ${{ matrix['node-arch'] }}
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: foliowake-desktop
-          path: ${{ runner.temp }}/desktop
-      - run: npm --prefix web ci
-      - name: Open a book from the Windows release package
-        shell: pwsh
-        run: node web/e2e/windows-release.mjs (Join-Path $env:RUNNER_TEMP desktop) $env:RELEASE_VERSION $env:RELEASE_ARCH
-
-  android:
-    needs: metadata
-    uses: ./.github/workflows/android-release.yml
-    with:
-      version: ${{ needs.metadata.outputs.version }}
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
-  synology:
-    needs: metadata
-    uses: ./.github/workflows/synology-package.yml
-
-  release:
-    needs: [metadata, checks, desktop, windows-smoke, android, synology]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    env:
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
-      DSM_REVISION: ${{ needs.metadata.outputs.synology_revision }}
-      DSM_SHA256: ${{ needs.synology.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: foliowake-desktop
-          path: ${{ runner.temp }}/desktop
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: foliowake-android
-          path: ${{ runner.temp }}/android
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          artifact-ids: ${{ needs.synology.outputs.artifact_id }}
-          path: ${{ runner.temp }}/synology
-      - name: Verify and assemble release assets
+          path: ${{ runner.temp }}/foliowake-probe-apk
+          run-id: 50629948799
+          github-token: ${{ github.token }}
+      - name: Install Android tools and verify APK
         shell: bash
         run: |
-          release="$RUNNER_TEMP/release"
-          mkdir "$release"
-          (cd "$RUNNER_TEMP/desktop" && sha256sum --strict -c SHA256SUMS)
-          for target in darwin-arm64 linux-386 linux-amd64 linux-arm64 linux-armv7 windows-386 windows-amd64 windows-arm64; do
-            archive="$RUNNER_TEMP/desktop/foliowake-$RELEASE_VERSION-$target.zip"
-            unzip -tq "$archive"
-            cp "$archive" "$release/"
-          done
-
-          apk="$RUNNER_TEMP/android/foliowake-$RELEASE_VERSION-android.apk"
-          python3 - "$RELEASE_VERSION" "$apk" <<'PY'
-          from hashlib import file_digest
-          from json import loads
-          from pathlib import Path
-          from sys import argv
-
-          version, filename = argv[1:]
-          apk = Path(filename)
-          manifest = loads(Path(filename + '.json').read_text(encoding='utf-8'))
-          with apk.open('rb') as stream:
-              sha256 = file_digest(stream, 'sha256').hexdigest()
-          if manifest['version'] != version or manifest['size'] != apk.stat().st_size or manifest['sha256'] != sha256:
-              raise SystemExit('Метаданные обновления Android не соответствуют APK.')
-          PY
-          cp "$apk" "$apk.json" "$release/"
-
-          spk="$RUNNER_TEMP/synology/foliowake-$RELEASE_VERSION-$DSM_REVISION-dsm7-v1000.spk"
-          printf '%s  %s\n' "$DSM_SHA256" "$spk" | sha256sum --strict -c -
-          python3 -B scripts/synology_spk.py "$RELEASE_VERSION" "$spk" --require-narration
-          cp "$spk" "$release/"
-          (
-            cd "$release"
-            sha256sum -- *.zip *.apk *.apk.json *.spk > SHA256SUMS
-            sha256sum --strict -c SHA256SUMS
-          )
-          awk -v version="$RELEASE_VERSION" '
-            $0 == "## " version { section = 1; next }
-            section && /^## / { exit }
-            section { print }
-          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          name: foliowake-release
-          path: ${{ runner.temp }}/release/
-          if-no-files-found: error
-          compression-level: 0
-      - name: Attest desktop and Synology release packages
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            ${{ runner.temp }}/release/*.zip
-            ${{ runner.temp }}/release/*.spk
-      - name: Publish the verified stable release
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chown "$(id -un)" /dev/kvm
+          fi
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-36;google_apis;x86_64'
+          (set +o pipefail; yes | "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
+          "$tools/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'build-tools;35.0.0' "$image"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
+          test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+      - name: Reproduce native address input on fresh emulator
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish-release.py "$RUNNER_TEMP/release" "$RUNNER_TEMP/release-notes.md"
+          PROBE_RESOLUTION: ${{ matrix.resolution }}
+        shell: bash
+        run: |
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/foliowake-address-avd"
+          artifacts="$RUNNER_TEMP/foliowake-address-probe"
+          mkdir -p "$ANDROID_AVD_HOME" "$artifacts"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          serial=emulator-5554
+          printf 'no\n' | "$tools/avdmanager" create avd --name foliowake-address --package 'system-images;android-36;google_apis;x86_64' --device pixel_7
+          "$ANDROID_HOME/emulator/emulator" -avd foliowake-address -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -accel on > "$artifacts/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 240 "$adb" -s "$serial" wait-for-device
+          timeout 240 bash -c 'until [[ $("$1" -s "$2" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' _ "$adb" "$serial"
+          "$adb" -s "$serial" root
+          timeout 30 "$adb" -s "$serial" wait-for-device
+          "$adb" -s "$serial" shell wm dismiss-keyguard
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$adb" -s "$serial" shell settings put global "$setting" 0
+          done
+          if [[ "$PROBE_RESOLUTION" == compact ]]; then
+            "$adb" -s "$serial" shell wm size 720x1600
+            "$adb" -s "$serial" shell wm density 280
+          fi
+          apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
+          python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --address-input-only "${apks[0]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: foliowake-address-probe-${{ matrix.resolution }}
+          path: ${{ runner.temp }}/foliowake-address-probe/
+          if-no-files-found: ignore
