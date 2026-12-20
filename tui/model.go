@@ -319,7 +319,7 @@ func (m *model) show(v view) {
 		m.refreshLibrary()
 	case readerView:
 		if m.document == nil {
-			m.toast("Выберите книгу и нажмите Enter", false)
+			m.toast(m.tr("Выберите книгу и нажмите Enter", "Select a book and press Enter", "Кітапты таңдап, Enter пернесін басыңыз"), false)
 		} else {
 			m.requestLayout()
 		}

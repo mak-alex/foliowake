@@ -200,14 +200,14 @@ func (m *model) enqueue(name string, run func(context.Context) (any, error), don
 		return true
 	default:
 		cancel()
-		m.toast("Очередь занята; повторите действие", true)
+		m.toast(m.tr("Очередь занята; повторите действие", "The queue is busy; retry the action", "Кезек бос емес; әрекетті қайталаңыз"), true)
 		return false
 	}
 }
 
 func (m *model) mutate(run func(context.Context) (any, error), done func(*model, any, error)) {
 	if m.pending["mutation"] {
-		m.toast("Предыдущее изменение ещё сохраняется", false)
+		m.toast(m.tr("Предыдущее изменение ещё сохраняется", "The previous change is still being saved", "Алдыңғы өзгеріс әлі сақталып жатыр"), false)
 		return
 	}
 	m.enqueue("mutation", run, done)
@@ -218,11 +218,11 @@ func (m *model) quit() {
 		return
 	}
 	if m.dialog != nil {
-		m.confirm("Завершить работу?", "Несохранённое содержимое формы будет потеряно.", func() { m.dialog = nil; m.startQuit() })
+		m.confirm(m.tr("Завершить работу?", "Exit Foliowake?", "Foliowake қолданбасын жабу керек пе?"), m.tr("Несохранённое содержимое формы будет потеряно.", "Unsaved form contents will be lost.", "Нысанның сақталмаған мазмұны жоғалады."), func() { m.dialog = nil; m.startQuit() })
 		return
 	}
 	if m.settingsDirty {
-		m.confirm("Завершить без сохранения настроек?", "Ctrl+S сохраняет изменения настроек.", m.startQuit)
+		m.confirm(m.tr("Завершить без сохранения настроек?", "Exit without saving settings?", "Баптауларды сақтамай шығу керек пе?"), m.tr("Ctrl+S сохраняет изменения настроек.", "Ctrl+S saves the settings changes.", "Ctrl+S баптаулардағы өзгерістерді сақтайды."), m.startQuit)
 		return
 	}
 	m.startQuit()
