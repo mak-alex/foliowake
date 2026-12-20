@@ -565,7 +565,7 @@ func run() error {
 		for name, command := range commands {
 			path, err := exec.LookPath(command)
 			if err != nil {
-				tools[name] = "недоступен: " + err.Error()
+				tools[name] = tr("недоступен: ", "unavailable: ", "қолжетімсіз: ") + err.Error()
 			} else {
 				tools[name] = path
 			}

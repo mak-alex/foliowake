@@ -95,9 +95,10 @@ class TUITests(unittest.TestCase):
         terminal.wait_for("Marker 000")
 
     def test_update_command_uses_terminal_or_saved_language(self):
-        for preference, command in (
-            ("system", "Foliowake жаңартуларын тексеру"),
-            ("en", "Check for Foliowake updates"),
+        for preference, command, confirmation in (
+            ("system", "Foliowake жаңартуларын тексеру", "Foliowake қолданбасын жабу керек пе?"),
+            ("en", "Check for Foliowake updates", "Exit Foliowake?"),
+            ("ru", "Проверить обновления Foliowake", "Завершить работу?"),
         ):
             with self.subTest(preference=preference), tempfile.TemporaryDirectory() as directory:
                 profile = self.prepare(directory)
@@ -110,7 +111,7 @@ class TUITests(unittest.TestCase):
                     terminal.send(b"\x0b")
                     terminal.wait_for(command)
                     terminal.send(b"\x11")
-                    terminal.wait_for("Завершить работу?")
+                    terminal.wait_for(confirmation)
                     terminal.send(b"y")
                     self.assertEqual(terminal.finish(), 0)
 

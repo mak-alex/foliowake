@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"libreshelf/config"
 )
 
 func TestCLILanguage(t *testing.T) {
@@ -51,6 +56,49 @@ func TestCheckUpdateValidationLanguage(t *testing.T) {
 			err := checkUpdate([]string{"--install"}, test.language)
 			if err == nil || !strings.Contains(err.Error(), test.message) {
 				t.Fatalf("validation error = %v, want %q", err, test.message)
+			}
+		})
+	}
+}
+
+func TestDoctorUnavailableToolUsesCLILanguage(t *testing.T) {
+	for _, test := range []struct{ locale, prefix string }{
+		{"ru_RU.UTF-8", "недоступен: "},
+		{"en_US.UTF-8", "unavailable: "},
+		{"kk_KZ.UTF-8", "қолжетімсіз: "},
+	} {
+		t.Run(test.locale, func(t *testing.T) {
+			t.Setenv("LC_ALL", test.locale)
+			root := t.TempDir()
+			cfg := config.Default()
+			cfg.PDF.TextCommand = filepath.Join(root, "missing-pdftotext")
+			settings, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "settings.json"), settings, 0600); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(root, "doctor.json")
+			previous := os.Args
+			defer func() { os.Args = previous }()
+			os.Args = []string{"libreshelf", "doctor", "--data", root, "--output", output}
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report struct {
+				PDF map[string]string `json:"pdf"`
+			}
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatal(err)
+			}
+			value := report.PDF["pdftotext"]
+			if !strings.HasPrefix(value, test.prefix) || !strings.Contains(value, "missing-pdftotext") {
+				t.Fatalf("doctor pdftotext = %q, want prefix %q and original diagnostic", value, test.prefix)
 			}
 		})
 	}
