@@ -29,13 +29,24 @@ func TestCatalogDialogsUseInterfaceLanguage(t *testing.T) {
 				return m
 			}
 			m := newTestModel()
-			m.facets.Genres = []catalog.Facet{{Value: "sf_fantasy", Label: "Қазақша жанр", Count: 1}}
+			m.cfg.Library.GenreMapping = map[string]string{"sf_action": "Жеке жанр"}
+			m.facets.Genres = []catalog.Facet{
+				{Value: "sf_fantasy", Label: "Қазақша жанр", Count: 1},
+				{Value: "sci_history", Label: "История", Count: 1},
+				{Value: "sf_action", Label: "Боевая фантастика", Count: 1},
+				{Value: "custom_code", Label: "Custom source label", Count: 1},
+			}
 			m.facetPicker("genres")
 			if want := [3]string{"Жанры", "Genres", "Жанрлар"}[i]; m.dialog.title != want || !strings.Contains(m.dialog.choices[1].label, "Қазақша жанр") {
 				t.Fatalf("wrong facet: %+v", m.dialog)
 			}
-			m.dialog.choices[1].action()
-			if !slices.Equal(m.query.Genres, []string{"sf_fantasy"}) {
+			for j, want := range []string{[3]string{"История", "History", "Тарих"}[i], "Жеке жанр", "Custom source label"} {
+				if got := m.dialog.choices[j+2].label; !strings.Contains(got, want) {
+					t.Fatalf("genre label %q lacks %q", got, want)
+				}
+			}
+			m.dialog.choices[2].action()
+			if !slices.Equal(m.query.Genres, []string{"sci_history"}) {
 				t.Fatalf("facet code changed: %v", m.query.Genres)
 			}
 			m = newTestModel()
@@ -137,11 +148,21 @@ func TestCatalogScreenStatusLanguage(t *testing.T) {
 				t.Fatalf("file status not localized: %s", got)
 			}
 			m.view = jobsView
-			m.jobList = []jobs.Snapshot{{Title: "Job example", State: "queued"}}
+			m.jobList = []jobs.Snapshot{
+				{Kind: "scan", Title: "Индексация · Қазақша · сөре", State: "queued", Phase: "presence", Message: "Архив 001.zip"},
+				{Kind: "custom", Title: "Индексация · custom job", State: "running", Phase: "vendor-phase", Error: "RAW details: книга.pdf"},
+			}
 			m.render()
 			frame = waitFrame(t, screen, [3]string{"Фоновая обработка", "Background tasks", "Фондық тапсырмалар"}[i])
-			if !strings.Contains(frame, [3]string{"В очереди", "Queued", "Кезекте"}[i]) {
-				t.Fatalf("job status not localized: %s", frame)
+			for _, want := range []string{
+				[3]string{"В очереди", "Queued", "Кезекте"}[i],
+				[3]string{"Индексация", "Indexing", "Индекстеу"}[i] + " · Қазақша · сөре",
+				[3]string{"Проверка наличия файлов", "Checking file availability", "Файлдардың бар-жоғын тексеру"}[i],
+				"Архив 001.zip", "Индексация · custom job", "vendor-phase", "RAW details: книга.pdf",
+			} {
+				if !strings.Contains(frame, want) {
+					t.Fatalf("job display lost %q: %s", want, frame)
+				}
 			}
 		})
 	}

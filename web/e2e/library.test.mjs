@@ -4741,7 +4741,7 @@ test("browser-book-details-kazakh Карточка, копии, метаданн
   assert.equal(await readFile(firstFile, "utf8"), firstText);
 });
 
-test("browser-genre-labels Каталог читает названия жанров и отправляет исходные коды", { timeout: 35000 }, async (t) => {
+test("browser-genre-labels Каталог читает названия жанров и отправляет исходные коды", { timeout: 45000 }, async (t) => {
   const { page } = await openLibrary(t);
   const origin = new URL(page.url()).origin;
   const title = "Проверка названий жанров";
@@ -4793,6 +4793,33 @@ test("browser-genre-labels Каталог читает названия жанр
   await search;
   await dialog.waitFor({ state: "hidden" });
   await page.locator(".book-card").getByText(title, { exact: true }).waitFor();
+  const schema = await page.request.get(origin + "/api/v1/settings/schema").then(r => r.json());
+  const codes = Object.keys(schema.genre_labels).sort();
+  for (const language of ["en", "kk"]) {
+    assert.deepEqual(Object.keys(schema.genre_translations[language]).sort(), codes);
+  }
+  const settingsURL = origin + "/api/v1/settings";
+  const settings = await page.request.get(settingsURL).then(r => r.json());
+  settings.library.genre_mapping.sf_action = "Қазақша жеке жанр";
+  for (const [language, labels] of [
+    ["en", { love_contemporary: "Contemporary romance", sf_action: "Қазақша жеке жанр", sci_history: "History", nonf_publicism: "Journalism and commentary", extra_genre: "Extra genre" }],
+    ["kk", { love_contemporary: "Қазіргі махаббат романдары", sf_action: "Қазақша жеке жанр", sci_history: "Тарих", nonf_publicism: "Публицистика", extra_genre: "Extra genre" }],
+  ]) {
+    settings.appearance.language = language;
+    const saved = await page.request.put(settingsURL, { headers: { "X-LibreShelf-Client": "web" }, data: settings });
+    assert.ok(saved.ok(), await saved.text());
+    await page.reload();
+    await page.waitForFunction(code => document.documentElement.lang === code, language);
+    await page.locator(".book-card").getByText(title, { exact: true }).click();
+    await page.locator(".inspector .pill").getByText(labels.love_contemporary, { exact: true }).waitFor();
+    const toggle = page.getByRole("button", { name: language === "en" ? "Foliowake · Filters and navigation" : "Foliowake · Сүзгілер мен навигация", exact: true });
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    for (const [code, label] of Object.entries(labels)) {
+      const control = side.getByRole("checkbox", { name: new RegExp(label) });
+      await control.waitFor();
+      assert.equal(await control.inputValue(), code);
+    }
+  }
 });
 
 test("browser-advanced-filter-kazakh Библиотечные условия и поиск серии на казахском", { timeout: 25000 }, async (t) => {

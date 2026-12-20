@@ -115,6 +115,8 @@ func configValue(c config.Config, path string) ([]byte, error) {
 	return json.Marshal(value.Interface())
 }
 
+var errSettingsExtraJSON = errors.New("ожидается одно JSON-значение")
+
 func strictConfig(data []byte) (config.Config, error) {
 	var result config.Config
 	result.Reader.Alignment = config.Default().Reader.Alignment
@@ -126,7 +128,7 @@ func strictConfig(data []byte) (config.Config, error) {
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			err = errors.New("ожидается одно JSON-значение")
+			err = errSettingsExtraJSON
 		}
 		return result, err
 	}
@@ -137,14 +139,17 @@ func (m *model) setSetting(path string, data []byte) error {
 	if path == "" {
 		value, err := strictConfig(data)
 		if err != nil {
-			return err
+			if errors.Is(err, errSettingsExtraJSON) {
+				return err
+			}
+			return fmt.Errorf(m.tr("JSON настроек: %w", "Settings JSON: %w", "Баптаулар JSON: %w"), err)
 		}
 		next = value
 		m.sourcesEdited = true
 	} else {
 		var check any
 		if err := json.Unmarshal(data, &check); err != nil {
-			return err
+			return fmt.Errorf(m.tr("JSON настроек: %w", "Settings JSON: %w", "Баптаулар JSON: %w"), err)
 		}
 		raw, _ := json.Marshal(m.settings)
 		var root map[string]json.RawMessage
@@ -170,7 +175,7 @@ func (m *model) setSetting(path string, data []byte) error {
 		}
 		next, err = strictConfig(raw)
 		if err != nil {
-			return err
+			return fmt.Errorf(m.tr("JSON настроек: %w", "Settings JSON: %w", "Баптаулар JSON: %w"), err)
 		}
 		if parts[0] == "sources" {
 			m.sourcesEdited = true

@@ -460,7 +460,7 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	p := m.colors()
 	genres := make([]string, len(record.Metadata.Genres))
 	for i, value := range record.Metadata.Genres {
-		genres[i] = m.cfg.Library.GenreLabel(value)
+		genres[i] = m.genreLabel(value, "")
 	}
 	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, m.availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
 	lines = append(lines, fmt.Sprintf(m.tr("Личная оценка: %d / 5 · v изменить", "Personal rating: %d / 5 · v edit", "Жеке баға: %d / 5 · v өңдеу"), record.State.Rating))
@@ -749,8 +749,8 @@ func (m *model) renderJobs() {
 		if j.Total > 0 {
 			progress = fmt.Sprintf("%d / %d · %.1f%%", j.Processed, j.Total, float64(j.Processed)*100/float64(j.Total))
 		}
-		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(j.Title+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
-		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(j.Phase+" · "+progress, r.w-4), style)
+		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(m.jobTitle(j)+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
+		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(m.jobPhase(j.Phase)+" · "+progress, r.w-4), style)
 		message := j.Message
 		if j.Error != "" {
 			message = j.Error

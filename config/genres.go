@@ -13,13 +13,36 @@ func GenreLabels() map[string]string {
 	return maps.Clone(genreLabels)
 }
 
+// GenreLabelTranslations returns translated built-in labels for each additional interface language.
+func GenreLabelTranslations() map[string]map[string]string {
+	en := make(map[string]string, len(genreTranslations))
+	kk := make(map[string]string, len(genreTranslations))
+	for code, labels := range genreTranslations {
+		en[code], kk[code] = labels[0], labels[1]
+	}
+	return map[string]map[string]string{"en": en, "kk": kk}
+}
+
 // GenreLabel учитывает настройки профиля, сохраняя исходный ключ каталога.
 func (l Library) GenreLabel(value string) string {
+	return l.GenreLabelIn(value, "ru")
+}
+
+// GenreLabelIn localizes only a built-in genre label; custom labels retain priority.
+func (l Library) GenreLabelIn(value, language string) string {
 	if label := strings.TrimSpace(l.GenreMapping[value]); label != "" {
 		return label
 	}
 	value = strings.TrimSpace(value)
-	if label := genreLabels[strings.ToLower(value)]; label != "" {
+	key := strings.ToLower(value)
+	if label := genreLabels[key]; label != "" {
+		translated := genreTranslations[key]
+		if language == "en" && translated[0] != "" {
+			return translated[0]
+		}
+		if language == "kk" && translated[1] != "" {
+			return translated[1]
+		}
 		return label
 	}
 	if genreCode.MatchString(value) {
