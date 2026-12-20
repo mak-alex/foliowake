@@ -226,10 +226,10 @@ def macos_driver():
     return drive
 
 
-def run_desktop(desktop, profile, log_file, driver, *args):
+def run_desktop(desktop, profile, log_file, driver, *args, env=None):
     with log_file.open("w+") as log:
         process = subprocess.Popen(
-            [desktop, "--data-dir", profile, "--mobile-listen=", *args], stdout=log, stderr=log
+            [desktop, "--data-dir", profile, "--mobile-listen=", *args], stdout=log, stderr=log, env=env
         )
         try:
             driver(process.pid, bool(args))
@@ -353,7 +353,8 @@ def test_linux_narration(cli, desktop, stage, profile):
 
 
 def test_linux_locales(cli, desktop):
-    # The Linux package gate runs WebKit with LC_ALL=C.UTF-8 (English).
+    # Give only the test windows a deterministic system language (English in WebKit).
+    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8", LANGUAGE="")
     with tempfile.TemporaryDirectory(prefix="foliowake-native-locales-") as directory:
         stage = Path(directory)
         profile = stage / "profile"
@@ -370,7 +371,7 @@ def test_linux_locales(cli, desktop):
         for language, next_language, from_catalog in [("en", "kk", True), ("kk", "ru", False), ("ru", "en", False), ("en", "", False)]:
             run_desktop(desktop, profile, stage / f"{language}-{next_language}.log",
                         lambda pid, _pdf: linux_driver(pid, False, locale_case=(language, next_language, from_catalog)),
-                        *([] if from_catalog else ["--book-id", book_id]))
+                        *([] if from_catalog else ["--book-id", book_id]), env=env)
             assert json.loads(settings.read_text(encoding="utf-8"))["appearance"]["language"] == (next_language or language)
             print(f"Native Linux locale PASS: {language} reading, {next_language or language} persisted.")
         assert book.read_bytes() == original
