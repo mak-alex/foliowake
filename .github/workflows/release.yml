@@ -44,6 +44,8 @@ jobs:
         run: |
           python3 -B scripts/test-publish-release.py
           python3 -B scripts/test-synology-spk.py
+          # A small input validates changelog limits before the actual APK is built.
+          python3 -B scripts/android-update-manifest.py apps/android/mygo.json CHANGELOG.md >/dev/null
 
   checks:
     permissions:
