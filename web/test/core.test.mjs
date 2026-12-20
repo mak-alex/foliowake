@@ -174,3 +174,32 @@ test("typed API errors are localized without dropping raw diagnostics", async ()
   assert.equal(localizeAPIError({ error: "Соединение для передачи книги прервалось." }, kk), "Кітапты тасымалдау байланысы үзілді.");
   assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
 });
+
+test("native server diagnostics retain their details after translation", async () => {
+  const { localizeAPIError } = await import("../static/core.js");
+  const ru = (russian) => russian;
+  const en = (ru, english) => english;
+  const kk = (ru, en, kazakh) => kazakh;
+  const rows = [
+    ["выберите доступный адрес локальной сети", "Choose an available local network address", "Қолжетімді жергілікті желі мекенжайын таңдаңыз"],
+    ["порт должен быть в диапазоне 0–65535", "The port must be between 0 and 65535", "Порт 0–65535 аралығында болуы керек"],
+    ["некорректное приглашение", "Invalid invitation", "Шақыру жарамсыз"],
+    ["сначала запустите сервер в настройках", "Start the server in Settings first", "Алдымен баптауларда серверді іске қосыңыз"],
+    ["сначала запустите мобильный сервер в настройках", "Start the mobile server in Settings first", "Алдымен баптауларда мобильді серверді іске қосыңыз"],
+    ["защищённый адрес недоступен", "The secure address is unavailable", "Қорғалған мекенжай қолжетімсіз"],
+    ["защищённый адрес в локальной сети недоступен", "The secure address is unavailable on the local network", "Қорғалған мекенжай жергілікті желіде қолжетімсіз"],
+    ["выберите книгу для ссылки", "Choose a book for the link", "Сілтеме үшін кітапты таңдаңыз"],
+    ["не удалось запустить мобильный сервер: bind: address already in use", "Could not start the mobile server: bind: address already in use", "Мобильді серверді іске қосу мүмкін болмады: bind: address already in use"],
+    ["ключ мобильного доступа: permission denied", "Mobile access key: permission denied", "Мобильді кіру кілті: permission denied"],
+    ["Защищённый вход недоступен: certificate <error>", "Secure sign-in is unavailable: certificate <error>", "Қорғалған кіру қолжетімсіз: certificate <error>"],
+    ["мобильный сервер остановлен: connection closed", "The mobile server stopped: connection closed", "Мобильді сервер тоқтады: connection closed"],
+    ["Не удалось отозвать сохранённый токен: permission denied", "Could not revoke the saved token: permission denied", "Сақталған токенді кері қайтару мүмкін болмады: permission denied"],
+    ["constructor: future diagnostic", "Home server error · constructor: future diagnostic", "Үй серверінің қатесі · constructor: future diagnostic"],
+  ];
+  for (const [error, english, kazakh] of rows) {
+    const value = { code: "mobile_server", error };
+    assert.equal(localizeAPIError(value, ru), error);
+    assert.equal(localizeAPIError(value, en), english);
+    assert.equal(localizeAPIError(value, kk), kazakh);
+  }
+});

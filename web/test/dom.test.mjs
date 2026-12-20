@@ -625,6 +625,40 @@ test("каталог, фильтры, чтение, настройки, заме
       () => config.appearance.theme === "sepia" && !w.__test.S.settingsDirty,
     );
     assert.equal(w.__test.S.filter.limit, 24);
+    const previousServerLanguage = w.__test.S.config.appearance.language;
+    const serverState = w.__test.mobileServerState;
+    const previousServer = { ...serverState };
+    const serverCalls = [];
+    w.mygo = { call: async (method, ...args) => {
+      serverCalls.push([method, args]);
+      if (method === "MobileServer.Status") return { running: false, addresses: ["192.168.1.20"] };
+      if (method === "MobileServer.Start" && args[1] > 65535) throw new Error("порт должен быть в диапазоне 0–65535");
+      if (method === "MobileServer.Start") return { running: true, addresses: ["192.168.1.20"], url: "http://192.168.1.20:17410", token: "synthetic-token", secure_error: "Защищённый вход недоступен: certificate <error>" };
+      if (method === "MobileServer.OwnerQR") throw new Error("защищённый адрес недоступен");
+      return null;
+    }};
+    w.__test.S.config.appearance.language = "en";
+    const serverSection = w.document.createElement("button");
+    serverSection.dataset.group = "server";
+    await w.__test.action("settings-group", serverSection);
+    w.document.querySelector("#mobile-server-port").value = "65536";
+    await w.__test.action("mobile-server-start", w.document.body);
+    assert.equal(w.document.querySelector(".error-box[role=alert]").textContent, "The port must be between 0 and 65535");
+    w.__test.S.config.appearance.language = "kk";
+    w.__test.render();
+    assert.equal(w.document.querySelector(".error-box[role=alert]").textContent, "Порт 0–65535 аралығында болуы керек");
+    w.document.querySelector("#mobile-server-port").value = "17410";
+    await w.__test.action("mobile-server-start", w.document.body);
+    const serverError = w.document.querySelector("#settings-page .error-box");
+    assert.equal(serverError.textContent, "Қорғалған кіру қолжетімсіз: certificate <error>");
+    assert.equal(serverError.querySelector("error"), null);
+    assert.deepEqual(serverCalls.filter(([method]) => method === "MobileServer.Start"), [["MobileServer.Start", ["0.0.0.0", 65536]], ["MobileServer.Start", ["0.0.0.0", 17410]]]);
+    await assert.rejects(w.__test.action("owner-secure-qr", w.document.body), /Қорғалған мекенжай қолжетімсіз/);
+    Object.assign(serverState, previousServer);
+    delete w.mygo;
+    w.__test.S.config.appearance.language = previousServerLanguage;
+    serverSection.dataset.group = "appearance";
+    await w.__test.action("settings-group", serverSection);
     await w.__test.loadBooks();
     assert.equal(
       calls

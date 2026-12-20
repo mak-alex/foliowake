@@ -22,6 +22,7 @@ const apiErrorLabels = {
   timeout: ["Request timed out", "Сұраудың күту уақыты аяқталды"],
   cancelled: ["Operation cancelled", "Әрекет тоқтатылды"],
   server_unavailable: ["Server unavailable", "Сервер қолжетімсіз"],
+  mobile_server: ["Home server error", "Үй серверінің қатесі"],
   server_timeout: ["Server request timed out", "Сервер жауабын күту уақыты аяқталды"],
   discovery_timeout: ["Selection request timed out", "Топтаманы күту уақыты аяқталды"],
   offline: ["A server connection is required", "Серверге қосылу қажет"],
@@ -71,6 +72,14 @@ const apiErrorLabels = {
 
 // Translate exact firmware/server messages as well, including the same messages in status objects.
 const apiErrorDetails = {
+  "выберите доступный адрес локальной сети": ["Choose an available local network address", "Қолжетімді жергілікті желі мекенжайын таңдаңыз"],
+  "порт должен быть в диапазоне 0–65535": ["The port must be between 0 and 65535", "Порт 0–65535 аралығында болуы керек"],
+  "некорректное приглашение": ["Invalid invitation", "Шақыру жарамсыз"],
+  "сначала запустите сервер в настройках": ["Start the server in Settings first", "Алдымен баптауларда серверді іске қосыңыз"],
+  "сначала запустите мобильный сервер в настройках": ["Start the mobile server in Settings first", "Алдымен баптауларда мобильді серверді іске қосыңыз"],
+  "защищённый адрес недоступен": ["The secure address is unavailable", "Қорғалған мекенжай қолжетімсіз"],
+  "защищённый адрес в локальной сети недоступен": ["The secure address is unavailable on the local network", "Қорғалған мекенжай жергілікті желіде қолжетімсіз"],
+  "выберите книгу для ссылки": ["Choose a book for the link", "Сілтеме үшін кітапты таңдаңыз"],
   "связь с сервером потеряна": ["Connection to the server was lost", "Сервермен байланыс үзілді"],
   "сервер недоступен": ["Server unavailable", "Сервер қолжетімсіз"],
   "домашний сервер недоступен": ["Home server unavailable", "Үй сервері қолжетімсіз"],
@@ -116,6 +125,20 @@ export function localizeAPIError(value, tr) {
   if (catalogStatus) return tr(detail, `The catalog returned HTTP ${catalogStatus[1]}`, `Каталог HTTP ${catalogStatus[1]} жауабын қайтарды`);
   const exact = Object.prototype.hasOwnProperty.call(apiErrorDetails, normalized) && apiErrorDetails[normalized];
   if (exact) return tr(detail, ...exact);
+  if (value?.code === "mobile_server") {
+    const separator = detail.indexOf(": ");
+    if (separator >= 0) {
+      const prefix = normalized.slice(0, separator);
+      const labels = {
+        "не удалось запустить мобильный сервер": ["Could not start the mobile server", "Мобильді серверді іске қосу мүмкін болмады"],
+        "ключ мобильного доступа": ["Mobile access key", "Мобильді кіру кілті"],
+        "защищённый вход недоступен": ["Secure sign-in is unavailable", "Қорғалған кіру қолжетімсіз"],
+        "мобильный сервер остановлен": ["The mobile server stopped", "Мобильді сервер тоқтады"],
+        "не удалось отозвать сохранённый токен": ["Could not revoke the saved token", "Сақталған токенді кері қайтару мүмкін болмады"],
+      }[prefix];
+      if (Array.isArray(labels)) return tr(detail, labels[0] + detail.slice(separator), labels[1] + detail.slice(separator));
+    }
+  }
   const label = Object.prototype.hasOwnProperty.call(apiErrorLabels, value?.code) && apiErrorLabels[value.code];
   if (!label) return detail;
   const [en, kk] = label;

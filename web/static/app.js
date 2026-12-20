@@ -3649,6 +3649,7 @@ function localizedSetting(field) {
 const mobileServerState = { current: null, pending: false, error: "", address: "", port: 7410 };
 const canManageLocalServer = () => location.protocol === "http:" &&
   ["127.0.0.1", "localhost"].includes(location.hostname) && typeof window.mygo?.call === "function";
+const mobileServerError = (detail) => localizeAPIError({ code: "mobile_server", error: detail }, tr);
 async function showAndroidConflicts() {
   const response = await fetch("/android/conflicts", { cache: "no-store" }).catch(() => null);
   if (!response?.ok) throw new Error(tr("Не удалось загрузить изменения", "Could not load changes", "Өзгерістерді жүктеу мүмкін болмады"));
@@ -3719,7 +3720,8 @@ function mobileServerHTML() {
   const { current, pending, error, address, port } = mobileServerState;
   const addresses = current?.addresses || [];
   const heading = `<h3>${esc(tr("Доступ с телефона", "Phone access", "Телефоннан қол жеткізу"))}</h3>`;
-  const feedback = error || current?.error;
+  const detail = error || current?.error;
+  const feedback = detail && mobileServerError(detail);
   const controls = current?.running
     ? `${field(tr("Адрес для телефона", "Address for phone", "Телефонға арналған мекенжай"), input("mobile-url", current.url, "text", 'id="mobile-server-url" readonly'))}
       ${field(tr("Токен подключения", "Access token", "Кіру токені"), input("mobile-token", current.token, "text", 'id="mobile-server-token" readonly autocomplete="off" spellcheck="false"'))}
@@ -3730,7 +3732,7 @@ function mobileServerHTML() {
         <img src="${esc(current.secure_qr)}" alt="${esc(tr("QR защищённого адреса", "Secure address QR", "Қорғалған мекенжайдың QR коды"))}" width="192" height="192" style="max-width:100%;height:auto">
         ${field(tr("Ссылка для входа в APK", "Sign-in link for the app", "Қолданбаға кіру сілтемесі"), input("secure-entry", current.secure_url + "/#" + new URLSearchParams({ pin: current.fingerprint }), "text", 'id="mobile-secure-entry" readonly'))}
         <div class="row wrap">${btn("mobile-server-copy", tr("Копировать ссылку для входа", "Copy sign-in link", "Кіру сілтемесін көшіру"), "copy", "outline", 'data-target="mobile-secure-entry"')}${btn("profile-invite", tr("Пригласить читателя", "Invite a reader", "Оқырманды шақыру"), "plus", "outline")}${btn("owner-secure-qr", tr("Защищённый QR владельца", "Secure owner QR", "Иесінің қорғалған QR коды"), "key", "outline")}</div></details>
-      <div class="row wrap">${btn("device-invite", tr("Пригласить устройство", "Invite a device", "Құрылғыны шақыру"), "plus", "primary")}${btn("device-list", tr("Подключённые устройства", "Connected devices", "Қосылған құрылғылар"), "globe", "outline")}</div>` : current.secure_error ? `<p class="error-box">${esc(current.secure_error)}</p>` : ""}
+      <div class="row wrap">${btn("device-invite", tr("Пригласить устройство", "Invite a device", "Құрылғыны шақыру"), "plus", "primary")}${btn("device-list", tr("Подключённые устройства", "Connected devices", "Қосылған құрылғылар"), "globe", "outline")}</div>` : current.secure_error ? `<p class="error-box">${esc(mobileServerError(current.secure_error))}</p>` : ""}
       <div class="row wrap">${btn("mobile-server-copy", tr("Копировать адрес", "Copy address", "Мекенжайды көшіру"), "copy", "outline", 'data-target="mobile-server-url"')}${btn("mobile-server-copy", tr("Копировать токен", "Copy token", "Токенді көшіру"), "copy", "outline", 'data-target="mobile-server-token"')}${btn("mobile-server-stop", tr("Остановить сервер", "Stop server", "Серверді тоқтату"), "stop", "outline", pending ? "disabled" : "")}</div>`
     : `${field(tr("Адрес локальной сети", "Local network address", "Жергілікті желі мекенжайы"), `<select id="mobile-server-address">${option("0.0.0.0", tr("Все локальные интерфейсы", "All local interfaces", "Барлық жергілікті интерфейстер"), address || "0.0.0.0")}${addresses.map((value) => option(value, value, address)).join("")}</select>`)}
       ${field(tr("Порт", "Port", "Порт"), input("mobile-port", port, "number", 'id="mobile-server-port" min="0" max="65535"'), tr("0 — свободный порт выбирается автоматически", "0 lets the system select a free port", "0 — бос порт автоматты түрде таңдалады"))}
@@ -3751,6 +3753,13 @@ async function mobileServerCall(action, ...args) {
   } finally {
     state.pending = false;
     if (S.view === "settings" && S.settingsGroup === "server") render();
+  }
+}
+async function mobileServerQR(action, ...args) {
+  try {
+    return await window.mygo.call("MobileServer." + action, ...args);
+  } catch (error) {
+    throw new Error(mobileServerError(error.message || String(error)), { cause: error });
   }
 }
 async function copyMobileServerValue(id) {
@@ -3969,7 +3978,7 @@ async function showDeviceInvite() {
     return;
   }
   if (!androidClient && !canManageLocalServer()) return;
-  const share = androidClient ? await androidDeviceShare() : await window.mygo.call("MobileServer.DeviceInviteQR", (await profileRequest("device-invites", {})).invite);
+  const share = androidClient ? await androidDeviceShare() : await mobileServerQR("DeviceInviteQR", (await profileRequest("device-invites", {})).invite);
   const invitation = new URL(share.url);
   const browserInvitation = invitation.protocol === "http:" && invitation.pathname === "/connect/device" && !invitation.search && invitation.hash.length > 1;
   const legacyInvitation = invitation.protocol === "libreshelf:" && invitation.host === "device" && !invitation.hash;
@@ -4006,7 +4015,7 @@ async function showDeviceList() {
     undefined, { cancelText: tr("Готово", "Done", "Дайын") });
 }
 async function showOwnerQR() {
-  const { qr } = await window.mygo.call("MobileServer.OwnerQR");
+  const { qr } = await mobileServerQR("OwnerQR");
   showModal(tr("Защищённый QR владельца", "Secure owner QR", "Иесінің қорғалған QR коды"),
     tr("Код открывает полный доступ к библиотеке. Отсканируйте его со своего устройства.", "This code grants full library access. Scan it from your own device.", "Код кітапханаға толық қол жеткізуге мүмкіндік береді. Оны өз құрылғыңызбен сканерлеңіз."),
     `<img class="share-qr" src="${esc(qr)}" width="224" height="224" alt="${esc(tr("QR владельца", "Owner QR", "Иесінің QR коды"))}">`, null,
