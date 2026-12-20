@@ -86,7 +86,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			p.Report("inpx", 0, 0, err.Error())
 		}
 	}
-	p.Report("catalog", 0, 0, "Чтение каталога")
+	p.ReportLocalized("catalog", 0, 0, "Чтение каталога", "Reading the catalog", "Каталогты оқу")
 	fingerprint := sourceFingerprint(ctx, def)
 	previous, _ := a.loadFingerprint(def.ID)
 	if def.Kind != "inpx" || fingerprint == "" || fingerprint != previous {
@@ -108,7 +108,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		batch := make([]source.Entry, 0, batchSize)
 		count := int64(cursor.Entries)
 		if count > 0 {
-			p.Report("catalog", count, 0, "Продолжение с сохранённой порции")
+			p.ReportLocalized("catalog", count, 0, "Продолжение с сохранённой порции", "Resuming from the saved batch", "Сақталған топтамадан жалғастыру")
 		}
 		last := time.Now()
 		flush := func() error {
@@ -158,7 +158,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 				}
 			}
 			if time.Since(last) > 150*time.Millisecond {
-				p.Report("catalog", count, 0, "Каталог уже доступен для поиска")
+				p.ReportLocalized("catalog", count, 0, "Каталог уже доступен для поиска", "The catalog is ready for search", "Каталог іздеуге қолжетімді")
 				last = time.Now()
 			}
 			return nil
@@ -196,14 +196,14 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 		if err != nil {
 			return err
 		}
-		p.Report("catalog", count, count, "Каталог сохранён")
+		p.ReportLocalized("catalog", count, count, "Каталог сохранён", "Catalog saved", "Каталог сақталды")
 		a.invalidateFacets()
 		if def.Kind == "inpx" && fingerprint != "" {
 			_ = a.saveFingerprint(def.ID, fingerprint)
 			_ = a.saveArchiveFingerprints(def.ID, map[string]string{})
 		}
 		if partial {
-			p.Report("catalog", count, count, "Загружена ограниченная часть OPDS; продолжение доступно в каталоге")
+			p.ReportLocalized("catalog", count, count, "Загружена ограниченная часть OPDS; продолжение доступно в каталоге", "Part of the OPDS catalog was loaded; continue browsing to see more", "OPDS каталогының бір бөлігі жүктелді; қалғанын каталогтан көруге болады")
 		}
 		if len(inpxFolders) > 0 {
 			a.setHealth(def.ID, "online")
@@ -215,7 +215,7 @@ func (a *App) scan(ctx context.Context, def source.Definition, p *jobs.Progress)
 			}
 		}
 	} else {
-		p.Report("catalog", 0, 0, "INPX не изменился; проверяются только архивы")
+		p.ReportLocalized("catalog", 0, 0, "INPX не изменился; проверяются только архивы", "INPX has not changed; only archives are being checked", "INPX өзгермеді; тек архивтер тексеріліп жатыр")
 	}
 	if def.Kind == "inpx" {
 		if err := a.checkArchives(ctx, def, p); err != nil {
@@ -306,13 +306,13 @@ func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, fold
 				continue
 			}
 		}
-		p.Report("inpx", 0, 0, "Проверка строк INPX")
+		p.ReportLocalized("inpx", 0, 0, "Проверка строк INPX", "Checking INPX rows", "INPX жолдарын тексеру")
 		result, err := a.overlayINPX(ctx, def.ID, index.Path, folder, false, func(processed, total int) error {
-			status := "Проверка строк INPX"
 			if total > 0 {
-				status = "Сопоставление с архивами"
+				p.ReportLocalized("inpx", int64(processed), int64(total), "Сопоставление с архивами", "Matching against archives", "Архивтермен сәйкестендіру")
+			} else {
+				p.ReportLocalized("inpx", int64(processed), int64(total), "Проверка строк INPX", "Checking INPX rows", "INPX жолдарын тексеру")
 			}
-			p.Report("inpx", int64(processed), int64(total), status)
 			return p.Checkpoint()
 		})
 		if err != nil {
@@ -322,8 +322,10 @@ func (a *App) applyAdjacentINPX(ctx context.Context, def source.Definition, fold
 		if fingerprint != "" && result.Skipped == 0 && result.Conflicts == 0 && sourceFingerprint(ctx, index) == fingerprint {
 			complete[index.Path] = fingerprint
 		}
-		p.Report("inpx", int64(result.Scanned), int64(result.Scanned),
-			fmt.Sprintf("Совпадений %d · конфликтов %d · пропущено %d", result.Matched, result.Conflicts, result.Skipped))
+		p.ReportLocalized("inpx", int64(result.Scanned), int64(result.Scanned),
+			fmt.Sprintf("Совпадений %d · конфликтов %d · пропущено %d", result.Matched, result.Conflicts, result.Skipped),
+			fmt.Sprintf("Matches %d · conflicts %d · skipped %d", result.Matched, result.Conflicts, result.Skipped),
+			fmt.Sprintf("Сәйкестіктер %d · қайшылықтар %d · өткізіп жіберілді %d", result.Matched, result.Conflicts, result.Skipped))
 	}
 	if failures != nil {
 		return fmt.Errorf("не удалось применить INPX: %w", failures)
@@ -458,7 +460,7 @@ func (a *App) checkArchives(ctx context.Context, def source.Definition, p *jobs.
 	if changed {
 		_ = a.saveArchiveFingerprints(def.ID, cache)
 	}
-	p.Report("presence", int64(len(archives)), int64(len(archives)), "Наличие файлов проверено без распаковки книг")
+	p.ReportLocalized("presence", int64(len(archives)), int64(len(archives)), "Наличие файлов проверено без распаковки книг", "File availability checked without unpacking books", "Кітаптарды ашпай файлдардың бар-жоғы тексерілді")
 	return nil
 }
 

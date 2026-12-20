@@ -1646,7 +1646,17 @@ test("browser-source-jobs-locale Источники, индексация и и�
   await page.getByText("Индекстеу басталды. Каталог қолжетімді.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Барлық тапсырма", exact: true }).click();
   await page.getByRole("heading", { name: "Кітапхана толығып жатыр", exact: true }).waitFor();
-  await page.locator(".job .pill").getByText("Аяқталды", { exact: true }).first().waitFor();
+  const scan = page.locator(".job").filter({ has: page.getByRole("heading", { name: `Индекстеу · ${name}`, exact: true }) });
+  await scan.getByText("Аяқталды", { exact: true }).waitFor();
+  await scan.getByText("Каталог", { exact: true }).waitFor();
+  await scan.getByText("Каталог сақталды", { exact: true }).waitFor();
+  const { items: tasks } = await (await page.request.get(`${origin}/api/v1/jobs`)).json();
+  const task = tasks.find((item) => item.title === `Индексация · ${name}`);
+  assert.equal(task.title_en, `Indexing · ${name}`);
+  assert.equal(task.title_kk, `Индекстеу · ${name}`);
+  assert.equal(task.phase, "catalog");
+  assert.equal(task.message, "Каталог сохранён");
+  assert.equal(task.message_en, "Catalog saved");
 
   await page.goto(`${origin}/#sources`);
   const imported = join(temp, "Отдельный импорт.txt");

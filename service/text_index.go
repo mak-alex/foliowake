@@ -87,7 +87,7 @@ func (a *App) IndexText(ctx context.Context, selection TextIndexSelection) (jobs
 			if err = p.Checkpoint(); err != nil {
 				return err
 			}
-			p.Report("text-index", int64(i), int64(len(targets)), "Извлечение текста книг")
+			p.ReportLocalized("text-index", int64(i), int64(len(targets)), "Извлечение текста книг", "Extracting book text", "Кітап мәтінін шығару")
 			err = a.Reader.InspectWithTextEncoding(ctx, target.Location, target.Format, target.TextEncoding, func(doc *book.Document) error {
 				if doc.TextError != nil {
 					return fmt.Errorf("текст документа не извлечён: %w", doc.TextError)
@@ -119,7 +119,10 @@ func (a *App) IndexText(ctx context.Context, selection TextIndexSelection) (jobs
 				}
 			}
 		}
-		p.Report("text-index", int64(len(targets)), int64(len(targets)), fmt.Sprintf("В индексе: %d, без текста: %d, пропущено: %d", indexed, noText, skipped))
+		p.ReportLocalized("text-index", int64(len(targets)), int64(len(targets)),
+			fmt.Sprintf("В индексе: %d, без текста: %d, пропущено: %d", indexed, noText, skipped),
+			fmt.Sprintf("Indexed: %d, without text: %d, skipped: %d", indexed, noText, skipped),
+			fmt.Sprintf("Индекстелді: %d, мәтіні жоқ: %d, өткізіп жіберілді: %d", indexed, noText, skipped))
 		return firstError
 	})
 }

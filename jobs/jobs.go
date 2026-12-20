@@ -21,12 +21,19 @@ type Snapshot struct {
 	ID                     string `json:"id"`
 	Kind                   string `json:"kind"`
 	Title                  string `json:"title"`
+	TitleEN                string `json:"title_en,omitempty"`
+	TitleKK                string `json:"title_kk,omitempty"`
 	SourceID               string `json:"source_id,omitempty"`
 	State                  string `json:"state"`
 	Phase                  string `json:"phase"`
+	PhaseRU                string `json:"phase_ru,omitempty"`
+	PhaseEN                string `json:"phase_en,omitempty"`
+	PhaseKK                string `json:"phase_kk,omitempty"`
 	Processed              int64  `json:"processed"`
 	Total                  int64  `json:"total"`
 	Message                string `json:"message"`
+	MessageEN              string `json:"message_en,omitempty"`
+	MessageKK              string `json:"message_kk,omitempty"`
 	Error                  string `json:"error,omitempty"`
 	CreatedAt              int64  `json:"created_at"`
 	UpdatedAt              int64  `json:"updated_at"`
@@ -76,12 +83,19 @@ func (p *Progress) CheckpointContext(ctx context.Context) error {
 
 // Report атомарно заменяет текущую фазу и счётчики без очереди событий на каждую книгу.
 func (p *Progress) Report(phase string, processed, total int64, message string) {
+	p.ReportLocalized(phase, processed, total, message, "", "")
+}
+
+// ReportLocalized keeps the original message and translates only generated progress text.
+func (p *Progress) ReportLocalized(phase string, processed, total int64, message, english, kazakh string) {
 	p.e.mu.Lock()
 	defer p.e.mu.Unlock()
 	p.e.snapshot.Phase = phase
 	p.e.snapshot.Processed = processed
 	p.e.snapshot.Total = total
 	p.e.snapshot.Message = message
+	p.e.snapshot.MessageEN = english
+	p.e.snapshot.MessageKK = kazakh
 	p.e.snapshot.UpdatedAt = time.Now().UnixMilli()
 }
 
@@ -166,6 +180,8 @@ func (e *entry) copy() Snapshot {
 	if e.archive != nil {
 		e.archive.snapshot(&result)
 	}
+	_, result.TitleEN, result.TitleKK = TitleLabels(result)
+	result.PhaseRU, result.PhaseEN, result.PhaseKK = PhaseLabels(result.Phase)
 	return result
 }
 
@@ -287,9 +303,9 @@ func (s *Scheduler) Control(id, action string) error {
 			e.snapshot.State = "cancelled"
 			e.finishArchive()
 			e.doneOnce.Do(func() { close(e.done) })
-			e.snapshot.Message = "Задание отменено до запуска"
+			e.snapshot.Message, e.snapshot.MessageEN, e.snapshot.MessageKK = "Задание отменено до запуска", "Task cancelled before starting", "Тапсырма басталмай тұрып тоқтатылды"
 		} else {
-			e.snapshot.Message = "Остановка после текущей операции"
+			e.snapshot.Message, e.snapshot.MessageEN, e.snapshot.MessageKK = "Остановка после текущей операции", "Stopping after the current operation", "Ағымдағы әрекеттен кейін тоқтатылады"
 		}
 	case "pause":
 		if e.resume == nil {

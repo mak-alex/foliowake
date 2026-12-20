@@ -118,7 +118,7 @@ func (a *App) EnrichBook(id string) (jobs.Snapshot, error) {
 		}
 		err := a.enrichOne(ctx, id)
 		if err == nil {
-			p.Report("metadata", 1, 1, "Встроенные сведения проверены")
+			p.ReportLocalized("metadata", 1, 1, "Встроенные сведения проверены", "Embedded metadata checked", "Кірістірілген метадеректер тексерілді")
 		}
 		return err
 	})
@@ -198,7 +198,7 @@ func (a *App) runEnrich(ctx context.Context, p *jobs.Progress, lanes [][]string,
 	for _, lane := range lanes {
 		total += int64(len(lane))
 	}
-	p.Report("metadata", 0, total, "Чтение встроенных сведений")
+	p.ReportLocalized("metadata", 0, total, "Чтение встроенных сведений", "Reading embedded metadata", "Кірістірілген метадеректерді оқу")
 	var group sync.WaitGroup
 	var progressMu sync.Mutex
 	for _, lane := range lanes {
@@ -230,7 +230,7 @@ func (a *App) runEnrich(ctx context.Context, p *jobs.Progress, lanes [][]string,
 				} else if err != nil {
 					failures++
 				}
-				p.Report("metadata", processed, total, "Чтение встроенных сведений")
+				p.ReportLocalized("metadata", processed, total, "Чтение встроенных сведений", "Reading embedded metadata", "Кірістірілген метадеректерді оқу")
 				progressMu.Unlock()
 			}
 		})
@@ -240,10 +240,14 @@ func (a *App) runEnrich(ctx context.Context, p *jobs.Progress, lanes [][]string,
 		return err
 	}
 	message := fmt.Sprintf("Обработано %d; недоступно или повреждено: %d", processed, failures)
+	english := fmt.Sprintf("Processed %d; unavailable or damaged: %d", processed, failures)
+	kazakh := fmt.Sprintf("Өңделді %d; қолжетімсіз немесе зақымдалған: %d", processed, failures)
 	if skipped > 0 {
 		message += fmt.Sprintf("; пропущено: %d", skipped)
+		english += fmt.Sprintf("; skipped: %d", skipped)
+		kazakh += fmt.Sprintf("; өткізіп жіберілді: %d", skipped)
 	}
-	p.Report("metadata", processed, total, message)
+	p.ReportLocalized("metadata", processed, total, message, english, kazakh)
 	return nil
 }
 

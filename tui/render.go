@@ -751,7 +751,7 @@ func (m *model) renderJobs() {
 		}
 		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(m.jobTitle(j)+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
 		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(m.jobPhase(j.Phase)+" · "+progress, r.w-4), style)
-		message := j.Message
+		message := m.jobMessage(j)
 		if j.Error != "" {
 			message = j.Error
 		}
