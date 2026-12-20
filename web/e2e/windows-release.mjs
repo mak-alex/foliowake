@@ -431,6 +431,55 @@ async function downloadOPDSBook(page, opds) {
   return { marker, note };
 }
 
+async function testLocaleMatrix(install, binary, root, source, title, passage) {
+  const data = join(root, "locale profile");
+  await run(binary, ["import", "--data", data, "--id", "locale-test", "--path", source]);
+  const settings = join(data, "settings.json");
+  const preferences = JSON.parse(await readFile(settings, "utf8"));
+  assert.equal(preferences.appearance.language, "system");
+  preferences.default_opds_disabled = true;
+  await writeFile(settings, JSON.stringify(preferences));
+  const labels = {
+    en: { language: "Interface language", search: "Title, author or series", save: "Save settings", saved: "Settings saved" },
+    ru: { language: "Язык интерфейса", search: "Название, автор или серия", save: "Сохранить настройки", saved: "Настройки сохранены" },
+    kk: { language: "Интерфейс тілі", search: "Атауы, авторы немесе сериясы", save: "Баптауларды сақтау", saved: "Баптаулар сақталды" },
+  };
+  let expected = "system";
+  for (const target of ["kk", "ru", "en", ""]) {
+    const { app, browser, page } = await openPackage(install, data);
+    try {
+      if (expected === "system") {
+        const system = await page.evaluate(() => navigator.languages.map(tag => tag.toLowerCase().split(/[-_]/)[0]));
+        expected = system.find(language => Object.hasOwn(labels, language)) || "ru";
+      }
+      const readLanguage = expected;
+      await page.goto(new URL("/#library", page.url()).href);
+      await page.waitForFunction(value => document.documentElement.lang === value, expected);
+      await page.getByRole("searchbox", { name: labels[expected].search, exact: true }).fill(title);
+      await openCatalogBook(page, title, passage);
+      await page.goto(new URL("/#settings", page.url()).href);
+      const selector = page.getByRole("combobox", { name: labels[expected].language, exact: true });
+      await selector.waitFor();
+      assert.equal(await selector.inputValue(), target === "kk" ? "system" : expected);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1),
+        `Settings overflow in ${expected}`);
+      if (target) {
+        await selector.selectOption(target);
+        await page.getByRole("button", { name: labels[expected].save, exact: true }).click();
+        await page.getByText(labels[target].saved, { exact: true }).waitFor();
+        await page.waitForFunction(value => document.documentElement.lang === value, target);
+        expected = target;
+      }
+      assert.equal(JSON.parse(await readFile(settings, "utf8")).appearance.language, target || expected);
+      console.log(`Windows ${arch} locale PASS: ${readLanguage} reading and window layout, ${expected} saved.`);
+    } finally {
+      await app.stop();
+      await browser.close().catch(() => {});
+    }
+  }
+  await run(binary, ["verify", "--data", data]);
+}
+
 const stem = `foliowake-${version}-windows-${arch}`;
 const zip = resolve(artifact, stem + ".zip");
 const sums = (await readFile(resolve(artifact, "SHA256SUMS"), "utf8")).split(/\r?\n/);
@@ -537,6 +586,11 @@ try {
   await assertOPDSAnnotations(reopenedCLI, profile);
   console.log(stem + ": OPDS скачивание, холодный запуск без каталога, прежняя закладка и заметка проверены.");
   assert.deepEqual(await readFile(book), original);
+  if (process.env.FOLIOWAKE_TEST_DESKTOP_LOCALES === "1") {
+    await browser.close().catch(() => {});
+    await testLocaleMatrix(reopenedInstall, reopenedCLI, temp, book, title, passage);
+    assert.deepEqual(await readFile(book), original);
+  }
   if (!updateTo) console.log(`${stem}: ${arch === "386" ? "Foliowake.cmd + Edge" : "Foliowake.exe + WebView2"}, чтение и сохранённая закладка проверены.`);
 } catch (error) {
   failure = error;
