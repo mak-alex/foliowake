@@ -73,7 +73,7 @@ func TestDesktopUpdateCancellationAndReadyFolder(t *testing.T) {
 	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := u.Reveal(); err != nil || state.Phase != "error" || state.Error == "" {
+	if state, err := u.Reveal(); err != nil || state.Phase != "error" || state.Error == "" || state.ErrorCode != "prepared_missing" {
 		t.Fatalf("не распознана исчезнувшая папка: %+v (%v)", state, err)
 	}
 }
@@ -112,5 +112,30 @@ func TestDesktopUpdateInstallRequiresReadyConfirmation(t *testing.T) {
 	}
 	if report := u.Outcome(); !report.Pending || report.Version != "1.0.0" || report.Prepared != "" {
 		t.Fatalf("неверный отчёт до завершения: %+v", report)
+	}
+	if err := writeDesktopInstallReport(profile, desktopInstallReport{Version: "1.0.0", Prepared: prepared, ErrorCode: "profile_busy", Error: "профиль занят"}); err != nil {
+		t.Fatal(err)
+	}
+	if state := u.Status(); state.Phase != "ready" || state.ErrorCode != "profile_busy" || state.Error != "профиль занят" {
+		t.Fatalf("причина не восстановлена из отчёта: %+v", state)
+	}
+}
+
+func TestDesktopPreparationRetainsFailedPhaseAndDiagnostic(t *testing.T) {
+	for _, phase := range []string{"checking", "downloading", "verifying", "unpacking"} {
+		t.Run(phase, func(t *testing.T) {
+			problem := errors.New("ошибка проверки")
+			u := &desktopUpdate{ctx: t.Context(), prepare: func(_ context.Context, _ string, progress func(service.PortablePreparationProgress)) (string, error) {
+				progress(service.PortablePreparationProgress{Phase: phase})
+				return "", problem
+			}}
+			if _, err := u.Prepare("1.0.0"); err != nil {
+				t.Fatal(err)
+			}
+			u.close()
+			if state := u.Status(); state.Phase != "error" || state.ErrorCode != phase || state.Error != problem.Error() {
+				t.Fatalf("неверный результат подготовки: %+v", state)
+			}
+		})
 	}
 }
