@@ -86,13 +86,26 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
             } else false
         }
         val lifecycle = (activity as? LifecycleOwner)?.lifecycle
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_DESTROY) dialog.dismiss()
-        }
-        dialog.setOnDismissListener {
+        lateinit var observer: LifecycleEventObserver
+        var completed = false
+        fun finish() {
+            if (completed) return
+            completed = true
             lifecycle?.removeObserver(observer)
             reply.success(result)
         }
+        observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                finish()
+                dialog.dismiss()
+            }
+        }
+        dialog.setOnDismissListener { finish() }
+        // Android can remove the old Activity's dialog window without delivering OnDismiss.
+        edit.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) = finish()
+        })
         lifecycle?.addObserver(observer)
         edit.requestFocus()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
