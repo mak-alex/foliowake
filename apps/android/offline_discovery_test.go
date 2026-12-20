@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -148,5 +149,33 @@ func TestOfflineSettingsSchemaIncludesAllGenreLanguages(t *testing.T) {
 	}
 	if !reflect.DeepEqual(schema.GenreLabels, config.GenreLabels()) || !reflect.DeepEqual(schema.GenreTranslations, config.GenreLabelTranslations()) {
 		t.Fatal("offline genre dictionary differs from the shared config dictionary")
+	}
+}
+
+func TestOfflineSettingsValidationKeepsRawAndLocalizedDiagnostics(t *testing.T) {
+	s, err := newOfflineSession(t.Context(), pairing{}, nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	settings := config.Default()
+	settings.Reader.FontSize = 100
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, s.androidOrigin()+"/api/v1/settings", bytes.NewReader(data)))
+	var body map[string]string
+	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		t.Fatalf("HTTP %d %s", rec.Code, rec.Body)
+	}
+	for field, want := range map[string]string{"code": "invalid_request", "error": "размер шрифта: 12–48", "error_en": "Font size: 12–48", "error_kk": "Қаріп өлшемі: 12–48"} {
+		if body[field] != want {
+			t.Fatalf("%s: %q, want %q", field, body[field], want)
+		}
+	}
+	if s.local.preferences.Snapshot().Reader.FontSize != config.Default().Reader.FontSize {
+		t.Fatal("invalid settings persisted")
 	}
 }

@@ -141,7 +141,11 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 			settings := config.Default()
 			settings.Appearance, settings.Reader, settings.Library = value.Appearance, value.Reader, value.Library
 			if err := l.preferences.Replace(settings); err != nil {
-				offlineError(w, 400, "invalid_request", err.Error())
+				if validation, ok := err.(*config.ValidationError); ok {
+					offlineJSON(w, 400, map[string]string{"code": "invalid_request", "error": validation.Error(), "error_en": validation.Text("en"), "error_kk": validation.Text("kk")})
+				} else {
+					offlineError(w, 400, "invalid_request", err.Error())
+				}
 				return true
 			}
 		}
