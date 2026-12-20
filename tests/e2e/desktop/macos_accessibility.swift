@@ -97,28 +97,35 @@ if mode == "locale" {
         _ = find("Foliowake — " + current[0], role: kAXWindowRole)
         click("Foliowake · " + current[3])
         click(current[4])
-        let picker = find(current[5], role: kAXPopUpButtonRole)
-        guard AXUIElementSetAttributeValue(picker, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-              AXUIElementPerformAction(picker, kAXPressAction as CFString) == .success else {
-            fail("Could not focus and open the language picker.")
-        }
-        // Select with real keyboard input: AXPress on WebKit menu items may leave the value unchanged.
+        let system = ["en": "System language", "ru": "Как в системе", "kk": "Жүйе тілі"][language]!
+        let options = [system, "English", "Русский", "Қазақша"]
         let down: CGKeyCode = 125, up: CGKeyCode = 126, enter: CGKeyCode = 36
-        let order = ["system": 0, "en": 1, "ru": 2, "kk": 3]
-        let offset = order[target]! - order[parameters[0]]!
-        for key in Array(repeating: offset > 0 ? down : up, count: abs(offset)) + [enter] {
-            for pressed in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: pressed) else {
-                    fail("Could not send a language selection key.")
-                }
-                event.postToPid(pid)
+        // A delayed native popup can miss an arrow event. Re-read the value before retrying.
+        for _ in 0..<3 {
+            let picker = find(current[5], role: kAXPopUpButtonRole)
+            guard let value = attribute(picker, kAXValueAttribute) as? String,
+                  let selected = options.firstIndex(of: value), let desired = options.firstIndex(of: choice) else {
+                fail("Cannot determine the selected language.")
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            if selected == desired { break }
+            guard AXUIElementSetAttributeValue(picker, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+                  AXUIElementPerformAction(picker, kAXPressAction as CFString) == .success else {
+                fail("Could not focus and open the language picker.")
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+            let offset = desired - selected
+            for key in Array(repeating: offset > 0 ? down : up, count: abs(offset)) + [enter] {
+                for pressed in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: pressed) else {
+                        fail("Could not send a language selection key.")
+                    }
+                    event.postToPid(pid)
+                }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            Thread.sleep(forTimeInterval: 0.3)
         }
-        let deadline = Date().addingTimeInterval(4)
-        while Date() < deadline && (attribute(picker, kAXValueAttribute) as? String) != choice {
-            Thread.sleep(forTimeInterval: 0.1)
-        }
+        let picker = find(current[5], role: kAXPopUpButtonRole)
         guard (attribute(picker, kAXValueAttribute) as? String) == choice else {
             fail("Language picker did not select \(choice): \(attribute(picker, kAXValueAttribute) as? String ?? "unavailable")")
         }
