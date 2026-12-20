@@ -32,7 +32,7 @@ func toggle(values []string, value string) []string {
 // facetPicker использует обнаруженные значения и сохраняет остальные условия запроса.
 func (m *model) facetPicker(kind string) {
 	if m.pending["facets"] && m.facets.Languages == nil {
-		m.toast("Фильтры каталога ещё загружаются", false)
+		m.toast(m.tr("Фильтры каталога ещё загружаются", "Catalog filters are still loading", "Каталог сүзгілері әлі жүктеліп жатыр"), false)
 		return
 	}
 	var facets []catalog.Facet
@@ -42,24 +42,24 @@ func (m *model) facetPicker(kind string) {
 	case "genres":
 		facets = m.facets.Genres
 		active = m.query.Genres
-		title = "Жанры"
+		title = m.tr("Жанры", "Genres", "Жанрлар")
 	case "formats":
 		facets = m.facets.Formats
 		active = m.query.Formats
-		title = "Форматы"
+		title = m.tr("Форматы", "Formats", "Пішімдер")
 	case "languages":
 		facets = m.facets.Languages
 		active = m.query.Languages
 		if len(active) == 0 && !m.allLanguages {
 			active = m.cfg.Library.Languages
 		}
-		title = "Языки коллекции"
+		title = m.tr("Языки коллекции", "Collection languages", "Жинақ тілдері")
 	case "sources":
 		facets = m.facets.Sources
 		active = []string{m.query.SourceID}
-		title = "Источники"
+		title = m.tr("Источники", "Sources", "Дереккөздер")
 	}
-	items := []choice{{label: "Снять ограничение", action: func() {
+	items := []choice{{label: m.tr("Снять ограничение", "Clear filter", "Сүзгіні алып тастау"), action: func() {
 		switch kind {
 		case "genres":
 			m.query.Genres = nil
@@ -85,7 +85,7 @@ func (m *model) facetPicker(kind string) {
 		if label == "" {
 			label = f.Value
 		}
-		items = append(items, choice{label: fmt.Sprintf("%s%s · %d", marker, label, f.Count), detail: "Исходное значение: " + f.Value, action: func() {
+		items = append(items, choice{label: fmt.Sprintf("%s%s · %d", marker, label, f.Count), detail: m.tr("Исходное значение: ", "Original value: ", "Бастапқы мән: ") + f.Value, action: func() {
 			switch kind {
 			case "genres":
 				m.query.Genres = toggle(m.query.Genres, f.Value)
@@ -112,5 +112,5 @@ func (m *model) facetPicker(kind string) {
 			}
 		}})
 	}
-	m.choices(title, "Enter отмечает значение · условия разных групп объединяются · Esc закрывает", items)
+	m.choices(title, m.tr("Enter отмечает значение · условия разных групп объединяются · Esc закрывает", "Enter selects a value · filters combine across groups · Esc closes", "Enter мәнді таңдайды · топтар сүзгілері біріктіріледі · Esc жабады"), items)
 }

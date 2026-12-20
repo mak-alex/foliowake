@@ -271,15 +271,7 @@ func (m *model) render() {
 	switch m.view {
 	case libraryView:
 		count := m.page.Total
-		englishUnit := "books"
-		if count == 1 {
-			englishUnit = "book"
-		}
-		title += fmt.Sprintf("  ·  %d %s", count, m.tr(
-			plural(m.page.Total, "книга", "книги", "книг"),
-			englishUnit,
-			"кітап",
-		))
+		title += fmt.Sprintf("  ·  %d %s", count, m.bookCountUnit(count))
 		if m.query.Author != "" {
 			title += m.tr("  ·  Автор: ", "  ·  Author: ", "  ·  Автор: ") + m.query.Author
 		}
@@ -470,10 +462,10 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	for i, value := range record.Metadata.Genres {
 		genres[i] = m.cfg.Library.GenreLabel(value)
 	}
-	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
-	lines = append(lines, fmt.Sprintf("Личная оценка: %d / 5 · v изменить", record.State.Rating))
+	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, m.availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
+	lines = append(lines, fmt.Sprintf(m.tr("Личная оценка: %d / 5 · v изменить", "Personal rating: %d / 5 · v edit", "Жеке баға: %d / 5 · v өңдеу"), record.State.Rating))
 	if record.IndexDeleted {
-		lines = append(lines, "Помечена удалённой в INPX")
+		lines = append(lines, m.tr("Помечена удалённой в INPX", "Marked deleted in INPX", "INPX ішінде жойылған деп белгіленді"))
 	}
 	if record.Metadata.Series != "" {
 		lines = append(lines, record.Metadata.Series+fmt.Sprintf(" · %g", record.Metadata.SeriesIndex))
@@ -481,11 +473,11 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	if len(genres) > 0 {
 		lines = append(lines, strings.Join(genres, ", "))
 	}
-	lines = append(lines, "", "АННОТАЦИЯ")
+	lines = append(lines, "", m.tr("АННОТАЦИЯ", "DESCRIPTION", "СИПАТТАМА"))
 	if record.Metadata.Description != "" {
 		lines = append(lines, record.Metadata.Description)
 	} else {
-		lines = append(lines, "Описание отсутствует. E извлекает встроенные сведения; M ищет предложения при разрешённой сети.")
+		lines = append(lines, m.tr("Описание отсутствует. E извлекает встроенные сведения; M ищет предложения при разрешённой сети.", "No description available. E extracts embedded metadata; M looks for suggestions if network access is allowed.", "Сипаттама жоқ. E кірістірілген метадеректерді шығарады; желіге рұқсат берілсе, M ұсыныстарды іздейді."))
 	}
 	path := record.Location.Path
 	if record.Location.Archive != "" {
@@ -494,7 +486,7 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	if path == "" {
 		path = record.Location.URL
 	}
-	lines = append(lines, "", "Источник: "+record.SourceID, path)
+	lines = append(lines, "", m.tr("Источник: ", "Source: ", "Дереккөз: ")+record.SourceID, path)
 	m.paragraph(r, strings.Join(lines, "\n"), p.base, offset)
 }
 func (m *model) renderReader() {
@@ -650,7 +642,7 @@ func (m *model) renderCollections() {
 	w, h := m.screen.Size()
 	p := m.colors()
 	r := rect{1, 5, w - 2, h - 8}
-	m.box(r, "Полки и сохранённые запросы", true)
+	m.box(r, m.tr("Полки и сохранённые запросы", "Shelves and saved searches", "Сөрелер мен сақталған сұраулар"), true)
 	rows := (r.h - 3) / 2
 	start := listStart(m.selection[collectionsView], rows)
 	for i := start; i < len(m.collections) && i < start+rows; i++ {
@@ -660,15 +652,15 @@ func (m *model) renderCollections() {
 			style = p.selected
 			m.fill(rect{r.x + 1, 7 + (i-start)*2, r.w - 2, 2}, style)
 		}
-		kind := fmt.Sprintf("%d книг", c.Count)
+		kind := fmt.Sprintf("%d %s", c.Count, m.bookCountUnit(c.Count))
 		if c.Query != "" {
-			kind = "умная подборка"
+			kind = m.tr("умная подборка", "smart selection", "ақылды топтама")
 		}
 		m.put(r.x+2, 7+(i-start)*2, r.w-4, truncate(c.Name+" · "+kind, r.w-4), style.Bold(true))
 		m.put(r.x+2, 8+(i-start)*2, r.w-4, truncate(c.Description+" "+c.Query, r.w-4), style.Dim(true))
 	}
 	if len(m.collections) == 0 {
-		m.paragraph(rect{4, 8, w - 8, h - 13}, "Создайте полку клавишей n.\nПустой запрос означает обычную коллекцию. Текстовый или JSON-запрос создаёт умную подборку.\nВ библиотеке клавиша a добавляет выбранную книгу на обычную полку.", p.muted, 0)
+		m.paragraph(rect{4, 8, w - 8, h - 13}, m.tr("Создайте полку клавишей n.\nПустой запрос означает обычную коллекцию. Текстовый или JSON-запрос создаёт умную подборку.\nВ библиотеке клавиша a добавляет выбранную книгу на обычную полку.", "Press n to create a shelf.\nAn empty query creates a regular collection. A text or JSON query creates a smart selection.\nIn the library, a adds the selected book to a regular shelf.", "Сөре жасау үшін n пернесін басыңыз.\nБос сұрау кәдімгі жинақ жасайды. Мәтіндік немесе JSON сұрауы ақылды топтама жасайды.\nКітапханада a пернесі таңдалған кітапты кәдімгі сөреге қосады."), p.muted, 0)
 	}
 }
 func (m *model) renderSources() {
@@ -743,7 +735,7 @@ func (m *model) renderJobs() {
 	w, h := m.screen.Size()
 	p := m.colors()
 	r := rect{1, 5, w - 2, h - 8}
-	m.box(r, "Фоновая обработка", true)
+	m.box(r, m.tr("Фоновая обработка", "Background tasks", "Фондық тапсырмалар"), true)
 	rows := (r.h - 3) / 3
 	start := listStart(m.selection[jobsView], rows)
 	for i := start; i < len(m.jobList) && i < start+rows; i++ {
@@ -753,11 +745,11 @@ func (m *model) renderJobs() {
 			style = p.selected
 			m.fill(rect{r.x + 1, 7 + (i-start)*3, r.w - 2, 3}, style)
 		}
-		progress := fmt.Sprintf("%d обработано", j.Processed)
+		progress := fmt.Sprintf(m.tr("%d обработано", "%d processed", "%d өңделді"), j.Processed)
 		if j.Total > 0 {
 			progress = fmt.Sprintf("%d / %d · %.1f%%", j.Processed, j.Total, float64(j.Processed)*100/float64(j.Total))
 		}
-		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(j.Title+" · "+jobState(j.State), r.w-4), style.Bold(true))
+		m.put(r.x+2, 7+(i-start)*3, r.w-4, truncate(j.Title+" · "+m.jobState(j.State), r.w-4), style.Bold(true))
 		m.put(r.x+2, 8+(i-start)*3, r.w-4, truncate(j.Phase+" · "+progress, r.w-4), style)
 		message := j.Message
 		if j.Error != "" {
@@ -766,23 +758,23 @@ func (m *model) renderJobs() {
 		m.put(r.x+2, 9+(i-start)*3, r.w-4, truncate(message, r.w-4), style.Dim(true))
 	}
 	if len(m.jobList) == 0 {
-		m.put(4, 8, w-8, "Задач пока нет. F6 → s запускает проверку источника.", p.muted)
+		m.put(4, 8, w-8, m.tr("Задач пока нет. F6 → s запускает проверку источника.", "No tasks yet. F6 → s starts a source scan.", "Тапсырмалар әлі жоқ. F6 → s дереккөзді тексеруді бастайды."), p.muted)
 	}
 }
-func jobState(state string) string {
+func (m *model) jobState(state string) string {
 	switch state {
 	case "queued":
-		return "В очереди"
+		return m.tr("В очереди", "Queued", "Кезекте")
 	case "running":
-		return "Выполняется"
+		return m.tr("Выполняется", "Running", "Орындалуда")
 	case "paused":
-		return "Приостановлено"
+		return m.tr("Приостановлено", "Paused", "Кідіртілген")
 	case "cancelled":
-		return "Отменено"
+		return m.tr("Отменено", "Cancelled", "Тоқтатылған")
 	case "completed":
-		return "Завершено"
+		return m.tr("Завершено", "Completed", "Аяқталған")
 	case "failed":
-		return "Ошибка"
+		return m.tr("Ошибка", "Failed", "Қате")
 	}
 	return state
 }
@@ -1057,6 +1049,14 @@ func (m *model) renderDialog() {
 	} else {
 		m.put(body.x, r.y+r.h-2, body.w, truncate(bottom, body.w), p.accent)
 	}
+}
+
+func (m *model) bookCountUnit(count int64) string {
+	english := "books"
+	if count == 1 {
+		english = "book"
+	}
+	return m.tr(plural(count, "книга", "книги", "книг"), english, "кітап")
 }
 
 func plural(n int64, one, few, many string) string {
