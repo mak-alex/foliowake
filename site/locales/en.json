@@ -60,7 +60,7 @@
     },
     "offline": {
       "title": "Read and listen offline",
-      "description": "Save books on Android before going offline. With a Phonon-enabled ARM64 build, download Shtorm Slow Q8 or Fast Q8 once to listen offline in supported text formats."
+      "description": "Save books on Android before going offline. With a Phonon-enabled ARM64 build, download Shtorm Slow Q8 or Fast Q8 once to listen offline in supported text formats, or when a connected server has no compatible voice (0.3.7+)."
     },
     "server": {
       "title": "Connect to your home server",
