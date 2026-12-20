@@ -250,7 +250,7 @@ def run_smoke(args, report):
         assert activity.startswith(PACKAGE + "/"), activity
         # Android finishes the old Activity and creates a new task root without force-stopping the app.
         adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
-            "--activity-clear-task", "--activity-new-task", "-n", activity)
+            "-f", "0x10008000", "-n", activity)
         for _ in range(45):
             next_destroyed, next_created = activity_events()
             if next_destroyed > destroyed and next_created > created:
