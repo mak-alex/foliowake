@@ -413,6 +413,8 @@ async function downloadOPDSBook(page, opds) {
   const marker = await bookmark(page);
   assert.ok(marker.id && marker.book_id && opds.visits.includes("/search?q=" + opdsQuery) && opds.visits.includes("/book.txt"),
     "Книга и её закладка должны прийти из тестового каталога OPDS.");
+  const notesPanel = page.getByRole("button", { name: "Закладки и заметки", exact: true });
+  if (await notesPanel.getAttribute("aria-expanded") !== "true") await notesPanel.click();
   const aside = page.locator(".reader-aside");
   await aside.getByRole("button", { name: "Заметки", exact: true }).click();
   await aside.getByRole("button", { name: "Новая заметка", exact: true }).click();
