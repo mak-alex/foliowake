@@ -183,6 +183,61 @@ def run_smoke(args, report):
         tap("Действия каталога", "Catalog actions")
         tap("На устройстве", "On this device", class_name="android.view.MenuItem")
 
+    def set_interface_language(target):
+        tap("Foliowake · Фильтры и навигация", "Foliowake · Filters and navigation", "Foliowake · Сүзгілер мен навигация")
+        tap("Настройки", "Settings", "Баптаулар", class_name="android.widget.Button")
+        tap("Поиск настроек", "Search settings", "Баптаулардан іздеу", class_name="android.widget.EditText")
+        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * len("appearance.language")))
+        adb("shell", "input", "text", "appearance.language")
+        input_method = adb("shell", "dumpsys", "input_method").decode()
+        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        try:
+            tap("Язык интерфейса", "Interface language", "Интерфейс тілі", part=True, class_name="android.widget.Spinner", wait=5)
+        except AssertionError:
+            tap("Как в системе", "System language", "Жүйе тілі", "Русский", "English", "Қазақша")
+        tap(target)
+        tap("Сохранить настройки", "Save settings", "Баптауларды сақтау", class_name="android.widget.Button")
+        find("Баптаулар сақталды" if target == "Қазақша" else "Settings saved")
+        tap("Библиотека", "Library", "Кітапхана", class_name="android.widget.Button")
+
+    def check_share_chooser():
+        def wait_chooser(name):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                activities = adb("shell", "dumpsys", "activity", "activities").decode()
+                if re.search(r"(?:topResumedActivity|mResumedActivity).*ChooserActivity", activities):
+                    adb("shell", "uiautomator", "dump", UI_DUMP, timeout=7)
+                    (args.artifacts / f"share-{name}-chooser.xml").write_bytes(adb("exec-out", "cat", UI_DUMP))
+                    (args.artifacts / f"share-{name}-chooser.png").write_bytes(adb("exec-out", "screencap", "-p"))
+                    return
+                time.sleep(.3)
+            raise AssertionError(f"Android did not open the {name} chooser")
+
+        set_interface_language("Қазақша")
+        tap("Каталог әрекеттері")
+        tap("Осы құрылғыда", class_name="android.view.MenuItem")
+        tap("Кітап әрекеттері", "Әрекеттер", class_name="android.widget.Button", book_title=TITLE)
+        tap("Кітаппен бөлісу", class_name="android.view.MenuItem")
+        wait_chooser("book")
+        # Android may show a file preview or only grant its content URI to the chooser.
+        preview = (args.artifacts / "share-book-chooser.xml").read_text(encoding="utf-8")
+        if FIXTURE not in preview:
+            grants = adb("shell", "dumpsys", "uri_grants").decode()
+            assert FIXTURE in grants, "The chooser lost the original book filename"
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        find("Каталог әрекеттері")
+        tap("Каталог әрекеттері")
+        tap("Foliowake қолданбасын бөлісу", class_name="android.view.MenuItem")
+        tap("Сілтемені жіберу", class_name="android.widget.Button")
+        wait_chooser("link")
+        find("mak-alex.github.io", part=True)
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        find("Каталог әрекеттері")
+        set_interface_language("English")
+        find("Catalog actions")
+        check_airplane_mode()
+
     def open_shelf_rule_select(*labels, tabs):
         try:
             tap(*labels, wait=5)
@@ -310,6 +365,9 @@ def run_smoke(args, report):
         tap("Поставить закладку", "Add bookmark")
         find("Закладка добавлена", "Bookmark added")
         tap("Вернуться в библиотеку", "Back to library")
+        report["stage"] = "native_share_chooser"
+        check_share_chooser()
+        report["native_share_chooser"] = True
         create_shelf(MANUAL_SHELF)
         tap("Библиотека", "Library", class_name="android.widget.Button")
         show_device_books()
