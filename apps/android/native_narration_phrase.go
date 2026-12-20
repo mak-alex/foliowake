@@ -7,12 +7,19 @@ import (
 
 	"github.com/rivo/uniseg"
 	"libreshelf/book"
+	"libreshelf/narration"
 )
 
 type nativePhrase struct {
-	position book.Position
-	end      int
-	text     string
+	position       book.Position
+	end            int
+	text           string
+	before, after  string
+	pronunciations []book.Pronunciation
+}
+
+func (p nativePhrase) passage() narration.Passage {
+	return narration.Passage{Text: p.text, Before: p.before, After: p.after, ContentID: p.position.ContentID, Pronunciations: p.pronunciations}
 }
 
 func nextNativePhrase(doc *book.Document, pos book.Position) (nativePhrase, bool) {
@@ -38,7 +45,9 @@ func nextNativePhraseBefore(doc *book.Document, pos book.Position, endChapter in
 				runes := []rune(phrase)
 				position := book.Position{ContentID: doc.ContentID, Chapter: chapterIndex, Block: blockIndex, Offset: start,
 					Fraction: (float64(chapterIndex) + chapterFraction) / float64(len(doc.Chapters)), Quote: string(runes[:min(80, len(runes))])}
-				return nativePhrase{position, end, phrase}, true
+				all := []rune(block.Text)
+				return nativePhrase{position: position, end: end, text: phrase,
+					before: string(all[max(0, start-120):start]), after: string(all[end:min(len(all), end+120)])}, true
 			}
 		}
 	}

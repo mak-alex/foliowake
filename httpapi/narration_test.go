@@ -94,3 +94,25 @@ func TestNarrationSynthesizesImportedBook(t *testing.T) {
 		})
 	}
 }
+
+func TestNarrationRangeKeepsYoContextAcrossSplitButNotParagraphs(t *testing.T) {
+	doc := &book.Document{Capabilities: book.Capabilities{Text: true}, Chapters: []book.Chapter{
+		{Blocks: []book.Block{{Text: "Обо всем."}, {Text: "Обо"}, {Text: "Всем спасибо."}, {Text: "Все готово."}}},
+	}}
+	for _, tc := range []struct {
+		fragment        narrationRange
+		visible, spoken string
+	}{
+		{narrationRange{Start: 3, End: 9}, "всем.", "всём."},
+		{narrationRange{Block: 2, Start: 0, End: 12}, "Всем спасибо", "Всем спасибо"},
+		{narrationRange{Block: 3, Start: 0, End: 4}, "Все", "Всё"},
+	} {
+		text, err := tc.fragment.text(doc)
+		if err != nil || text != tc.visible {
+			t.Fatalf("изменён исходный текст: %q, %v", text, err)
+		}
+		if got := narration.ContextPronunciation(tc.fragment.context(doc, text)); got != tc.spoken {
+			t.Errorf("неверное произношение %q: %q, ожидалось %q", tc.visible, got, tc.spoken)
+		}
+	}
+}

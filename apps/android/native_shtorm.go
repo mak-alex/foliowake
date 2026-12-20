@@ -27,7 +27,7 @@ func (s *readerSession) deviceShtormVoice(id string, russian bool) (string, stri
 	return s.localShtormModel(id)
 }
 
-func (p *nativePlayback) synthesizeOnDevice(phrase nativePhrase, text, model, dictionary string) nativeClip {
+func (p *nativePlayback) synthesizeOnDevice(phrase nativePhrase, model, dictionary string) nativeClip {
 	ctx, cancel := context.WithTimeout(p.ctx, 90*time.Second)
 	defer cancel()
 	chapter := phrase.position.Chapter
@@ -46,7 +46,7 @@ func (p *nativePlayback) synthesizeOnDevice(phrase nativePhrase, text, model, di
 		p.words, p.wordsChapter = words, chapter
 	}
 	path := filepath.Join(p.dir, rand.Text()+".wav")
-	if err := phononandroid.Synthesize(ctx, model, p.words.Fragments(text), path); err != nil {
+	if err := phononandroid.Synthesize(ctx, model, p.words.PassageFragments(phrase.passage()), path); err != nil {
 		return nativeClip{phrase: phrase, err: err}
 	}
 	return nativeClip{path: path, phrase: phrase, onDevice: true}

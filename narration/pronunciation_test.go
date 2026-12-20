@@ -48,3 +48,36 @@ func TestPronunciationRejectsTextChangesAndAmbiguousRules(t *testing.T) {
 		}
 	}
 }
+
+func TestRussianContextUsesNeighborsWithoutChangingExplicitOrUserPronunciation(t *testing.T) {
+	cases := []struct {
+		passage Passage
+		want    string
+	}{
+		{Passage{Text: "всем.", Before: "Они договорились обо "}, "всём."},
+		{Passage{Text: "Все", After: " готово."}, "Всё"},
+		{Passage{Text: "Всем спасибо.", Before: "Говорили обо. "}, "Всем спасибо."},
+		{Passage{Text: "Всем спасибо.", Before: "Говорили обо\n"}, "Всем спасибо."},
+		{Passage{Text: "Во\nвсем спасибо."}, "Во всем спасибо."},
+		{Passage{Text: "Всем спасибо.", Before: "Со "}, "Всем спасибо."},
+		{Passage{Text: "Все́ готово."}, "Все́ готово."},
+		{Passage{Text: "Всё готовы."}, "Всё готовы."},
+		{Passage{Text: "Все готово.", Pronunciations: []book.Pronunciation{{Word: "все", Spoken: "все́"}}}, "Все́ готово."},
+		{Passage{Text: "Всё готово.", Pronunciations: []book.Pronunciation{{Word: "всё", Spoken: "все"}}}, "Все готово."},
+		{Passage{Text: "При всем этом.", Pronunciations: []book.Pronunciation{{Word: "всем", Spoken: "все́м"}}}, "При все́м этом."},
+		{Passage{Text: "Все новые книги."}, "Все новые книги."},
+	}
+	const mixed = "Xвсе готово, все2 готово, все хорошо работают."
+	if got := ContextPronunciation(Passage{Text: mixed}); got != mixed {
+		t.Errorf("изменены границы слов: %q", got)
+	}
+	for _, tc := range cases {
+		plan := narrationPlan(tc.passage, "ru")
+		if len(plan) != 1 || plan[0].Text != tc.want {
+			t.Errorf("server %q: %+v, want %q", tc.passage.Text, plan, tc.want)
+		}
+		if got := (&ShtormWords{}).PassageFragments(tc.passage); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("device %q: %q, want %q", tc.passage.Text, got, tc.want)
+		}
+	}
+}

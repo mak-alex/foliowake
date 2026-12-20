@@ -156,10 +156,11 @@ func smallNumber(value int) string {
 }
 
 func narrationPlan(passage Passage, language string) []utterance {
-	text := strings.Join(strings.Fields(passage.Text), " ")
 	if language != "ru" {
+		text := strings.Join(strings.Fields(passage.Text), " ")
 		return []utterance{{Text: text, PauseMS: boundaryPause(text, passage.ParagraphEnd)}}
 	}
+	text := strings.TrimSpace(passage.Text)
 	// Тире является границей реплики в начале фразы или после знака препинания.
 	parts := []string{}
 	dialogue := []bool{}
@@ -181,10 +182,15 @@ func narrationPlan(passage Passage, language string) []utterance {
 		parts, dialogue = append(parts, tail), append(dialogue, inDialogue)
 	}
 	result := make([]utterance, 0, len(parts))
+	cursor := 0
 	for i, part := range parts {
+		start := cursor + strings.Index(text[cursor:], part)
+		cursor = start + len(part)
+		context := Passage{Text: part, Before: passage.Before + text[:start], After: text[cursor:] + passage.After,
+			ContentID: passage.ContentID, Pronunciations: passage.Pronunciations}
 		end := i == len(parts)-1
 		pause := boundaryPause(part, end && passage.ParagraphEnd)
-		spoken := utterance{Text: normalizeRussian(WithPronunciation(part, passage.ContentID, passage.Pronunciations)), PauseMS: pause}
+		spoken := utterance{Text: normalizeRussian(strings.Join(strings.Fields(ContextPronunciation(context)), " ")), PauseMS: pause}
 		if dialogue[i] {
 			cue := ""
 			if !end && !dialogue[i+1] {

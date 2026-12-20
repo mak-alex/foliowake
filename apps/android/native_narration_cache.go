@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/unicode/norm"
 	"libreshelf/narration"
 )
 
@@ -71,7 +72,12 @@ func (l *localLibrary) nativeAudioChapter(content string, chapter int) string {
 
 func (l *localLibrary) nativeAudioPath(voice string, phrase nativePhrase) string {
 	p := phrase.position
-	name := strconv.Itoa(p.Block) + "-" + strconv.Itoa(p.Offset) + "-" + strconv.Itoa(phrase.end) + ".ogg"
+	name := strconv.Itoa(p.Block) + "-" + strconv.Itoa(p.Offset) + "-" + strconv.Itoa(phrase.end)
+	spoken := narration.ContextPronunciation(phrase.passage())
+	if spoken != norm.NFC.String(phrase.text) {
+		name += "-" + cacheDigest("context-v1\n"+spoken)
+	}
+	name += ".ogg"
 	return filepath.Join(l.nativeAudioChapter(p.ContentID, p.Chapter), cacheDigest(voice), name)
 }
 

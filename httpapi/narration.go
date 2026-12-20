@@ -9,6 +9,7 @@ import (
 	"libreshelf/narration"
 	"net/http"
 	"strings"
+	"unicode"
 )
 
 type narrationRange struct {
@@ -74,15 +75,21 @@ func (fragment narrationRange) context(document *book.Document, text string) nar
 	blocks := document.Chapters[fragment.Chapter].Blocks
 	block := []rune(blocks[fragment.Block].Text)
 	start, end := fragment.Start, fragment.End
+	for start < end && unicode.IsSpace(block[start]) {
+		start++
+	}
+	for end > start && unicode.IsSpace(block[end-1]) {
+		end--
+	}
 	passage := narration.Passage{Text: text, Before: string(block[max(0, start-120):start]), After: string(block[end:min(len(block), end+120)])}
 	passage.ParagraphEnd = strings.TrimSpace(passage.After) == "" && end+120 >= len(block)
 	if passage.ParagraphEnd && fragment.Block+1 < len(blocks) {
 		next := []rune(blocks[fragment.Block+1].Text)
-		passage.After = string(next[:min(120, len(next))])
+		passage.After = "\n" + string(next[:min(120, len(next))])
 	}
 	if strings.TrimSpace(passage.Before) == "" && fragment.Block > 0 {
 		previous := []rune(blocks[fragment.Block-1].Text)
-		passage.Before = string(previous[max(0, len(previous)-120):])
+		passage.Before = string(previous[max(0, len(previous)-120):]) + "\n"
 	}
 	return passage
 }

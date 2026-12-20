@@ -11,6 +11,11 @@ class ShtormTest(unittest.TestCase):
         self.assertEqual(normalize(text, accents, {"дождем": "дождём"}, {"замок"}),
                          "Звоно́к, дождём и замок. Ма́рина!")
 
+    def test_respects_contextual_yo_in_prepared_text(self):
+        text = "Все готовы, всё готово. Всем спасибо, обо всём."
+        yo = {"все": "всё", "всё": "все", "всем": "всём", "всём": "всем"}
+        self.assertEqual(normalize(text, {}, yo, {}), text)
+
     def test_prefers_punctuation_and_preserves_text_between_segments(self):
         prefix = "Снова " * 20 + "раздался звонок."
         rest = "Потом " + "очень " * 20 + "тихо."
