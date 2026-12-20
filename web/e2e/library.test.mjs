@@ -4367,6 +4367,7 @@ test("browser-home-widgets Виджеты можно скрыть и верну�
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.locator("#home-recent").waitFor();
+  assert.deepEqual((await page.request.get(origin + "/api/v1/settings").then((r) => r.json())).library.hidden_discovery, []);
   for (const [language, title, widget] of [["en", "Customize widgets", "New in OPDS"], ["kk", "Виджеттерді баптау", "OPDS жаңалықтары"]]) {
     const settings = await page.request.get(origin + "/api/v1/settings").then((r) => r.json());
     settings.appearance.language = language;
@@ -4379,6 +4380,37 @@ test("browser-home-widgets Виджеты можно скрыть и верну�
     await page.keyboard.press("Escape");
     await translated.waitFor({ state: "hidden" });
   }
+});
+
+test("browser-home-widgets Скрытие OPDS с главной отменяет незавершённую загрузку подборки", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let requests = 0;
+  const rootFeed = `http://127.0.0.1:${defaultOPDS.address().port}/opds`;
+  await page.route(/\/api\/v1\/sources\/[^/]+\/browse\?/, async (route) => {
+    if (++requests === 1) {
+      started.resolve();
+      await release.promise;
+      return route.fulfill({ json: { url: rootFeed, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: rootFeed + "/new/0" }] } }).catch(() => {});
+    }
+    return route.fulfill({ json: { url: rootFeed + "/new/0", entries: [] } });
+  });
+  await page.reload();
+  await started.promise;
+  await page.getByRole("button", { name: "Главная", exact: true }).click();
+  await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
+  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  release.resolve();
+  await page.waitForTimeout(300);
+  assert.equal(requests, 1, "скрытый OPDS продолжил переход по ссылкам каталога");
+  await page.getByRole("button", { name: "Библиотека", exact: true }).click();
+  await page.locator('[data-discovery-lane="genres"]').waitFor();
+  assert.equal(await page.locator('[data-discovery-lane="opds"]').count(), 0);
 });
 
 test("browser-android-home-local На главной сохранённые книги видны до ответа сервера", { timeout: 25000 }, async (t) => {

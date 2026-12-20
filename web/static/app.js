@@ -1506,6 +1506,7 @@ function focusRestore(before) {
   }
 }
 function render({ keepCatalog = false, animateCatalog = false, keepScroll = false } = {}) {
+  cancelHiddenWidgets();
   if (S.view !== "library" && androidLibrarySearch) {
     stopAndroidSearch();
     stopLibraryOPDS();
@@ -3441,17 +3442,14 @@ async function loadHome(section, scope) {
   const filters = homeFilters();
   if (section && scope) return loadAndroidHomeBooks(section, filters, scope);
   const home = S.home;
-  const signal = abort("home");
   home.errors = {};
   if (S.view === "home") render();
   const pins = S.config.library.pinned_shelves || [];
   const sections = S.config.library.home_sections || [];
-  if (androidClient) for (const key of ["reading", "recent"]) {
-    if (!sections.includes(key)) for (const scope of ["device", "server"]) controllers.get(`home-${key}-${scope}`)?.abort();
-  }
   const version = collectionsVersion, auth = collectionsAccount();
   await Promise.all(sections.map(async (key) => {
     if (androidClient && key !== "collections") return loadAndroidHomeBooks(key, filters);
+    const signal = abort(`home-${key}`);
     const current = () => !signal.aborted && (key !== "collections" || version === collectionsVersion && auth === collectionsAccount());
     try {
       let items = [];
@@ -5718,6 +5716,20 @@ let onlineDiscoverySources = null, offlineDiscoverySources = null, discoverySour
 const discoveryAccount = () => JSON.stringify([authToken, S.profile?.id]);
 const discoveryRemoteAvailable = () => serverVisible() && (androidClient || !S.offline && navigator.onLine !== false);
 
+function cancelHiddenWidgets() {
+  for (const name of S.config.library.hidden_discovery || []) {
+    const lane = discoveryLanes.get(name);
+    lane?.controller.abort();
+    lane?.device?.controller.abort();
+    discoveryLanes.delete(name);
+  }
+  for (const name of ["reading", "recent", "collections"]) {
+    if (S.config.library.home_sections?.includes(name)) continue;
+    controllers.get(`home-${name}`)?.abort();
+    if (androidClient) for (const scope of ["device", "server"]) controllers.get(`home-${name}-${scope}`)?.abort();
+  }
+}
+
 function clearLibraryDiscovery() {
   for (const lane of discoveryLanes.values()) {
     lane.controller.abort();
@@ -6109,9 +6121,6 @@ function mountLibraryDiscovery() {
   for (const name of Object.keys(discoveryLabels)) {
     let lane = discoveryLanes.get(name);
     if (S.config.library.hidden_discovery?.includes(name)) {
-      lane?.controller.abort();
-      lane?.device?.controller.abort();
-      discoveryLanes.delete(name);
       root.querySelector(`[data-discovery-lane="${name}"]`)?.remove();
       continue;
     }

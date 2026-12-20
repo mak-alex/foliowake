@@ -226,7 +226,31 @@ func openLocalLibrary(dataDir, key string, claimedOnly bool) (*localLibrary, err
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	prefs, err := config.Open(filepath.Join(dataDir, "reading-settings.json"))
+	prefsPath := filepath.Join(dataDir, "reading-settings.json")
+	if key != "local" {
+		profilePath := filepath.Join(dir, "reading-settings.json")
+		if _, err := os.Stat(profilePath); errors.Is(err, os.ErrNotExist) {
+			// При первом входе переносим пользовательские предпочтения из старого общего файла.
+			previous, err := config.Open(prefsPath)
+			if err != nil {
+				return nil, err
+			}
+			old := previous.Snapshot()
+			settings := config.Default()
+			settings.Appearance, settings.Reader, settings.Library = old.Appearance, old.Reader, old.Library
+			data, err := json.Marshal(settings)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := atomicOfflineFile(dir, filepath.Base(profilePath), strings.NewReader(string(data)), maxRequestBody); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		}
+		prefsPath = profilePath
+	}
+	prefs, err := config.Open(prefsPath)
 	if err != nil {
 		return nil, err
 	}
