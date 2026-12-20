@@ -139,7 +139,12 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request, pattern s
 		authError(w, http.StatusForbidden, "opds_publication_owner", errors.New("каталогом OPDS управляет владелец в защищённом подключении"))
 		return r, false
 	}
-	if h.mobile && !isAuth && pattern != releaseCheckRoute && !lanPolicy && !opdsPolicy && !mobileRoute(pattern) {
+	voiceInstall := pattern == shtormInstallGet || pattern == shtormInstallPost || pattern == shtormInstallDelete
+	if voiceInstall && (!identity.owner || !secure || h.mobile && r.TLS == nil) {
+		authError(w, http.StatusForbidden, "narration_install_owner", errors.New("установка голосов доступна владельцу в защищённом подключении"))
+		return r, false
+	}
+	if h.mobile && !isAuth && pattern != releaseCheckRoute && !lanPolicy && !opdsPolicy && !voiceInstall && !mobileRoute(pattern) {
 		http.Error(w, "Это действие доступно на компьютере", http.StatusForbidden)
 		return r, false
 	}

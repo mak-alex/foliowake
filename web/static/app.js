@@ -78,6 +78,7 @@ const S = {
   audiobookFolder: "",
   lanReader: false,
   releaseVersion: "",
+  shtormInstall: false,
   automaticReleaseCheck: false,
   opdsPublication: false,
   lanReaderPolicy: false,
@@ -741,6 +742,7 @@ async function api(path, options = {}) {
     S.metadataEdit = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Metadata-Edit") === "1";
     S.audiobookFolder = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Audiobook-Folder") || "";
     S.releaseVersion = androidClient || S.lanReader ? "" : response.headers.get("X-LibreShelf-Release-Check") || "";
+    S.shtormInstall = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Narration-Install") === "1";
     if (!androidClient && !canManageLocalServer()) browserServerVersion ||= S.releaseVersion;
     S.automaticReleaseCheck = Boolean(S.releaseVersion) && response.headers.get("X-LibreShelf-Release-Automatic") === "1";
     scheduleDesktopReleaseCheck();
@@ -1153,6 +1155,93 @@ async function notifyDesktopInstall() {
       `<p>${esc(tr("Для следующих запусков используйте установленный выпуск из указанной папки.", "Use the installed release in the folder shown for future launches."))}</p>` : ""}`, null, "",
     { cancelText: tr("Закрыть", "Close", "Жабу") });
   toast(title, problem ? "error" : "success", details, tr("Подробнее", "Details"));
+}
+
+function showShtormInstall() {
+  if (!S.shtormInstall) return;
+  let timer, pending = false, status;
+  showModal(tr("Серверные голоса", "Server voices", "Сервер дауыстары"),
+    tr("Выберите голос Shtorm для озвучки на сервере. Для загрузки моделей и Python-зависимостей нужен интернет.", "Select a Shtorm voice for narration on the server. Downloading models and Python dependencies requires internet access.", "Серверде дыбыстау үшін Shtorm дауысын таңдаңыз. Модельдер мен Python тәуелділіктерін жүктеу үшін интернет қажет."),
+    `<div class="stack"><div role="status" id="shtorm-installed"></div>${field(tr("Модель", "Model", "Модель"), `<select id="shtorm-model"><option value="slow">Shtorm Slow Q8</option><option value="fast">Shtorm Fast Q8</option></select>`)}
+    <p id="shtorm-download-size" class="muted"></p><label class="check"><input id="shtorm-confirm" type="checkbox"><span>${esc(tr("Подтверждаю загрузку модели и установку Python-зависимостей на сервере", "I confirm downloading the model and installing Python dependencies on the server", "Серверге модельді жүктеуді және Python тәуелділіктерін орнатуды растаймын"))}</span></label>
+    <p id="shtorm-status" role="status"></p><progress id="shtorm-progress" hidden></progress>
+    <div class="row wrap"><button class="btn primary" type="button" id="shtorm-start" disabled>${esc(tr("Установить голос", "Install voice", "Дауысты орнату"))}</button><button class="btn outline" type="button" id="shtorm-refresh">${esc(tr("Проверить снова", "Check again", "Қайта тексеру"))}</button><button class="btn outline" type="button" id="shtorm-cancel" hidden>${esc(tr("Отменить установку", "Cancel installation", "Орнатудан бас тарту"))}</button></div></div>`,
+    null, "", { cancelText: tr("Готово", "Done", "Дайын"), onCancel: () => clearTimeout(timer) });
+  const section = document.getElementById("shtorm-status");
+  const form = section.closest("form"), model = form.querySelector("#shtorm-model"), confirm = form.querySelector("#shtorm-confirm");
+  const start = form.querySelector("#shtorm-start"), cancel = form.querySelector("#shtorm-cancel"), refresh = form.querySelector("#shtorm-refresh");
+  const progress = form.querySelector("#shtorm-progress"), installed = form.querySelector("#shtorm-installed"), downloadSize = form.querySelector("#shtorm-download-size");
+  const active = () => ["queued", "running", "paused"].includes(status?.job?.state);
+  const controls = () => {
+    const busy = active();
+    model.disabled = confirm.disabled = pending || busy;
+    start.disabled = pending || busy || status?.state !== "ready" || !confirm.checked;
+    cancel.hidden = !busy;
+    cancel.disabled = refresh.disabled = pending;
+  };
+  const unavailable = {
+    unsupported: tr("Установщик доступен в поддерживаемой серверной сборке DSM.", "The installer is available in a supported DSM server build.", "Орнатушы қолдау көрсетілетін DSM сервер жинағында қолжетімді."),
+    missing_installer: tr("В этой сборке сервера нет установщика Shtorm.", "This server build has no Shtorm installer.", "Бұл сервер жинағында Shtorm орнатушысы жоқ."),
+    missing_python: tr("На сервере требуется Python 3.9 или новее с venv и ensurepip. Установите его через Центр пакетов DSM и проверьте снова.", "The server requires Python 3.9 or later with venv and ensurepip. Install it through DSM Package Center and check again.", "Серверге venv және ensurepip бар Python 3.9 не жаңарақ нұсқасы қажет. Оны DSM пакет орталығынан орнатып, қайта тексеріңіз."),
+    custom_directory: tr("Для отдельного каталога озвучки используйте ручную установку.", "Use manual installation for a custom narration directory.", "Озвучканың бөлек каталогы үшін қолмен орнатуды пайдаланыңыз."),
+  };
+  const phases = {
+    space: tr("Проверяем свободное место", "Checking free space", "Бос орын тексерілуде"),
+    runtime: tr("Подготовка Python и среды Phonon", "Preparing Python and Phonon", "Python және Phonon ортасы дайындалуда"),
+    download: tr("Загрузка и проверка файлов", "Downloading and verifying files", "Файлдар жүктеліп, тексерілуде"),
+    verify: tr("Проверяем синтез", "Checking synthesis", "Синтез тексерілуде"),
+    done: tr("Голос проверен", "Voice verified", "Дауыс тексерілді"),
+  };
+  const paint = () => {
+    const options = ["slow", "fast"].map((mode) => `Shtorm ${mode === "slow" ? "Slow" : "Fast"} Q8 · ${status.installed.includes(mode) ? tr("Установлен", "Installed", "Орнатылған") : tr("Не установлен", "Not installed", "Орнатылмаған")}`);
+    installed.textContent = options.join(" · ");
+    downloadSize.textContent = status.download_bytes > 0 ? `${tr("До", "Up to", "Шамамен")} ${fileSize(status.download_bytes)} · ${tr("модель и словари, дополнительно возможна загрузка Python-зависимостей. Уже проверенные файлы используются повторно.", "model and dictionaries, plus Python dependencies if needed. Verified files are reused.", "модель және сөздіктер, қажет болса Python тәуелділіктері қосымша жүктеледі. Тексерілген файлдар қайта пайдаланылады.")}` : "";
+    const job = status.job;
+    progress.hidden = !active();
+    progress.removeAttribute("value");
+    if (active() && job.phase === "download" && job.total > 0) {
+      progress.max = job.total;
+      progress.value = Math.min(job.processed, job.total);
+    }
+    const phase = phases[job?.phase] || tr("В очереди", "Queued", "Кезекте");
+    const space = job?.phase === "space" ? `${tr("Нужно", "Required", "Қажет")} ${fileSize(job.total)} · ${tr("Свободно", "Free", "Бос орын")} ${fileSize(job.processed)}` : "";
+    section.textContent = job?.state === "failed" ? [job.error, space].filter(Boolean).join(" · ") :
+      job?.state === "completed" ? `${job.title} · ${tr("Голос установлен и проверен", "Voice installed and verified", "Дауыс орнатылып, тексерілді")}` :
+      job?.state === "cancelled" ? tr("Установка отменена. Можно повторить.", "Installation cancelled. You can retry.", "Орнату тоқтатылды. Қайталауға болады.") :
+      active() ? [job.title, phase, job.phase === "download" ? job.message : "", job.total > 0 && job.phase === "download" ? `${fileSize(job.processed)} / ${fileSize(job.total)}` : ""].filter(Boolean).join(" · ") :
+      unavailable[status.state] || tr("Готов к установке", "Ready to install", "Орнатуға дайын");
+    controls();
+  };
+  const update = async (method = "GET", body) => {
+    if (pending || !section.isConnected) return;
+    clearTimeout(timer);
+    pending = true;
+    controls();
+    try {
+      if (method !== "GET") {
+        await api("/narration/install", { method, body, reauthenticate: false });
+        confirm.checked = false;
+      }
+      const previous = status?.job;
+      status = await api("/narration/install", { reauthenticate: false });
+      if (!section.isConnected) return;
+      if (status.job?.state === "completed" && (previous?.id !== status.job.id || previous.state !== "completed")) void loadNarrationVoices();
+      paint();
+    } catch (error) {
+      if (section.isConnected) section.textContent = error.message;
+    } finally {
+      pending = false;
+      if (section.isConnected) {
+        controls();
+        if (active()) timer = setTimeout(() => void update(), 1200);
+      }
+    }
+  };
+  confirm.addEventListener("change", controls);
+  refresh.addEventListener("click", () => void update());
+  start.addEventListener("click", () => void update("POST", { model: model.value, confirm: confirm.checked }));
+  cancel.addEventListener("click", () => void update("DELETE"));
+  void update();
 }
 
 function showReleaseCheck() {
@@ -3846,6 +3935,7 @@ function settingsHTML() {
     <select id="settings-group-picker" aria-label="${esc(tr("Разделы настроек", "Settings sections", "Баптаулар бөлімдері"))}">${groups.map((id) => option(id, label(id), S.settingsGroup)).join("")}</select>
     <div class="settings-groups">${groups.map((id) => `<button class="navitem ${S.settingsGroup === id ? "active" : ""}" data-action="settings-group" data-group="${esc(id)}" title="${esc(label(id))}">${icon(groupIcons[id] || "settings")}<span>${esc(label(id))}</span></button>`).join("")}${shortcutsEnabled() ? btn("shortcuts", tr("Горячие клавиши", "Keyboard shortcuts", "Пернетақта тіркесімдері"), "key", "small ghost wide") : ""}</div>
     ${S.releaseVersion ? btn("release-check", tr("Обновления", "Updates", "Жаңартулар"), "refresh", "small ghost wide") : ""}
+    ${S.shtormInstall ? btn("shtorm-install", tr("Серверные голоса", "Server voices", "Сервер дауыстары"), "headphones", "small ghost wide") : ""}
     ${S.lanReaderPolicy ? btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP", "HTTP арқылы оқуға арналған дереккөздер"), "folder", "small ghost wide") : ""}
     ${S.opdsPublication && S.mobileAccess ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "small ghost wide") : ""}
   </aside><section class="page" id="settings-page"><div class="page-inner">${sectionTitle(S.settingsSearch ? tr("Результаты поиска", "Search results", "Іздеу нәтижелері") : S.settingsGroup === "appearance" ? tr("Сделайте библиотеку своей", "Make your library your own", "Кітапханаңызды өзіңізге ыңғайлаңыз") : label(S.settingsGroup), tr("Ваши предпочтения доступны и в графическом, и в терминальном интерфейсе.", "Your preferences are shared by the graphical and terminal interfaces.", "Баптауларыңыз графикалық интерфейсте де, терминалда да қолжетімді."))}<div class="settings-layout"><div>${settingsContent(draft)}</div><aside class="settings-preview"><div class="panel"><h3>${esc(tr("Предварительный просмотр", "Live preview", "Алдын ала қарау"))}</h3><div class="theme-preview ${esc(draft.appearance.theme)}" style="height:150px"><div class="mini-sidebar"><i></i><i></i><i></i><i></i></div><div class="mini-content"><i class="mini-book" style="height:95px"></i><i class="mini-book" style="height:107px"></i><i class="mini-book" style="height:90px"></i></div></div><div class="preview-book" id="settings-type-preview"><h3>${esc(tr("Глава первая", "Chapter one", "Бірінші тарау"))}</h3><p>${esc(tr("Был тихий летний вечер. Воздух пах нагретой за день землёй, а над полями медленно гас золотистый свет.", "It was a quiet summer evening. Warm earth scented the air as golden light slowly faded over the fields.", "Жаздың тынық кеші еді. Күндіз қызған жердің иісі аңқып, дала үстіндегі алтын сәуле біртіндеп сөніп бара жатты."))}</p></div></div></aside></div>${S.settingsError ? `<div id="settings-error" class="error-box">${esc(S.settingsError)}</div>` : ""}${S.settingsGroup !== "account" || S.settingsDirty ? `<footer class="settings-footer"><small>${esc(S.settingsDirty ? tr("Есть несохранённые изменения", "You have unsaved changes", "Сақталмаған өзгерістер бар") : tr("Изменения применяются после сохранения", "Changes take effect when saved", "Өзгерістер сақтағаннан кейін қолданылады"))}</small>${btn("settings-discard", tr("Отменить изменения", "Discard changes", "Өзгерістерден бас тарту"), "undo", "ghost")}${btn("settings-save", tr("Сохранить настройки", "Save settings", "Баптауларды сақтау"), "check", "primary")}</footer>` : ""}</div></section>`;
@@ -4337,7 +4427,7 @@ function jobHTML(j, controls = !S.mobileAccess) {
   const active = ["queued", "running", "paused"].includes(j.state),
     pct =
       j.total > 0 ? Math.round(clamp(j.processed / j.total, 0, 1) * 100) : 0;
-  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume", "Жалғастыру") : tr("Пауза", "Pause", "Кідірту"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`) + ib("cancel-job", tr("Отменить задачу", "Cancel task", "Тапсырманы тоқтату"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
+  return `<article class="job"><div class="row"><span class="source-icon" style="width:34px;height:34px">${icon(j.state === "completed" ? "check" : j.state === "failed" ? "warning" : j.state === "paused" ? "pause" : "refresh")}</span><div class="grow"><h3>${esc(j.title || j.kind)}</h3><div class="job-message">${esc(j.phase || labels[j.state])}</div></div><span class="pill ${j.state === "failed" ? "warn" : ""}">${esc(labels[j.state] || j.state)}</span><div class="job-controls">${active && controls ? (j.kind === "narration-install" ? "" : ib(j.state === "paused" ? "resume-job" : "pause-job", j.state === "paused" ? tr("Продолжить", "Resume", "Жалғастыру") : tr("Пауза", "Pause", "Кідірту"), j.state === "paused" ? "play" : "pause", "", `data-id="${esc(j.id)}"`)) + ib("cancel-job", tr("Отменить задачу", "Cancel task", "Тапсырманы тоқтату"), "close", "", `data-id="${esc(j.id)}"`) : ""}</div></div>${active ? `<div class="progress-track ${!j.total ? "indeterminate" : ""}"><span style="width:${j.total ? pct : 35}%"></span></div>` : ""}<div class="row between" style="margin-top:9px"><span class="job-message">${esc(j.error || j.message || "")}</span><small>${j.total ? `${n(j.processed)} / ${n(j.total)}` : j.processed ? n(j.processed) : ""}</small></div></article>`;
 }
 function jobsHTML() {
   return `<section class="page"><div class="page-inner">${sectionTitle(tr("Библиотека становится лучше", "Your library is taking shape", "Кітапхана толығып жатыр"), tr("Фоновые задачи продолжаются, пока вы ищете книги и читаете.", "Background tasks continue while you browse and read.", "Кітап іздеу мен оқу кезінде тапсырмалар фондық режимде орындала береді."), btn("refresh-jobs", tr("Обновить", "Refresh", "Жаңарту"), "refresh") + btn("navigate", tr("Источники", "Sources", "Дереккөздер"), "folder", "outline", 'data-view="sources"'))}${S.jobs.length ? S.jobs.map((job) => jobHTML(job)).join("") : noData("check", tr("Всё спокойно", "All caught up", "Барлық тапсырма аяқталды"), tr("Сейчас нет задач. Вы можете обновить источники или извлечь недостающие обложки.", "No tasks yet. Scan a source or extract missing covers.", "Қазір тапсырма жоқ. Дереккөздерді жаңартуға немесе жетіспейтін мұқабаларды алуға болады."), S.mobileAccess ? "" : btn("scan-all", tr("Обновить источники", "Scan sources", "Дереккөздерді жаңарту"), "refresh", "primary"))}</div></section>`;
@@ -11200,6 +11290,8 @@ async function action(name, el, event) {
       return showAndroidUpdate();
     case "release-check":
       return showReleaseCheck();
+    case "shtorm-install":
+      return showShtormInstall();
     case "refresh-browser-interface":
       return refreshBrowserInterface();
     case "lan-reader-policy":

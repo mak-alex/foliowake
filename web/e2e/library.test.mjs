@@ -84,6 +84,71 @@ test("browser-release-check Владелец проверяет стабильн
   assert.equal(checks, 3);
 });
 
+test("browser-shtorm-owner-install Установка серверной модели требует подтверждения и показывает ход, отмену и повтор", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t);
+  const origin = new URL(page.url()).origin;
+  let state = { state: "missing_python", installed: [], download_bytes: 238897008 }, requests = [];
+  await page.route("**/api/v1/narration/install", async (route) => {
+    const method = route.request().method();
+    if (method === "POST") {
+      const data = route.request().postDataJSON();
+      requests.push(data);
+      state = { ...state, job: { id: String(requests.length), title: "Shtorm Fast Q8", state: "running", phase: "download", processed: 1024, total: 4096, message: "model.q8.gguf" } };
+      return route.fulfill({ json: state.job });
+    }
+    if (method === "DELETE") {
+      state = { ...state, job: { ...state.job, state: "cancelled" } };
+      return route.fulfill({ json: state.job });
+    }
+    return route.fulfill({ json: state });
+  });
+  await page.route("**/api/v1/narration/voices", route => route.fulfill({ json: { voices: state.installed.includes("fast") ? [{id: "shtorm-fast-q8:default", language: "ru", label: "Диктор", model: "Shtorm Fast Q8"}] : [] } }));
+  await page.goto(origin + "/#settings");
+  await page.getByRole("button", { name: "Серверные голоса", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Серверные голоса" });
+  const install = dialog.getByRole("button", { name: "Установить голос" });
+  const refresh = dialog.getByRole("button", { name: "Проверить снова" });
+  const confirm = dialog.getByRole("checkbox", { name: /Подтверждаю загрузку/ });
+  await dialog.getByText(/Требуется Python|требуется Python/).waitFor();
+  assert.ok(await install.isDisabled());
+  state = { state: "ready", installed: ["slow"], download_bytes: 238897008 };
+  await refresh.click();
+  await dialog.getByText(/Shtorm Slow Q8 · Установлен/).waitFor();
+  await dialog.getByText(/До .*MB · модель и словари/).waitFor();
+  assert.equal(await confirm.isChecked(), false);
+  await dialog.getByRole("combobox", { name: "Модель" }).selectOption("fast");
+  assert.ok(await install.isDisabled());
+  await confirm.check();
+  await install.click();
+  await dialog.getByText(/Загрузка и проверка файлов · model.q8.gguf/).waitFor();
+  assert.equal(await dialog.locator("progress").getAttribute("max"), "4096");
+  assert.equal(await dialog.locator("progress").getAttribute("value"), "1024");
+  await dialog.getByRole("button", { name: "Отменить установку" }).click();
+  await dialog.getByText("Установка отменена. Можно повторить.", { exact: true }).waitFor();
+  assert.ok(await install.isDisabled());
+  await confirm.check();
+  await install.click();
+  await dialog.getByText(/Загрузка и проверка файлов · model.q8.gguf/).waitFor();
+  state = { ...state, job: { ...state.job, state: "failed", phase: "space", processed: 100, total: 238897008, error: "недостаточно свободного места для загрузки модели Shtorm" } };
+  await dialog.getByText(/недостаточно свободного места для загрузки модели Shtorm · Нужно .*MB · Свободно/).waitFor();
+  await confirm.check();
+  await install.click();
+  await dialog.getByText(/Загрузка и проверка файлов · model.q8.gguf/).waitFor();
+  state = { ...state, installed: ["slow", "fast"], job: { ...state.job, state: "completed" } };
+  await dialog.getByText(/Голос установлен и проверен/).waitFor();
+  await dialog.getByText(/Shtorm Fast Q8 · Установлен/).waitFor();
+  assert.deepEqual(requests, Array.from({ length: 3 }, () => ({ model: "fast", confirm: true })));
+  await dialog.getByRole("button", { name: "Готово" }).click();
+  await page.route("**/api/v1/settings", async route => {
+    const response = await route.fetch(), headers = {...response.headers()};
+    delete headers["x-libreshelf-narration-install"];
+    await route.fulfill({ response, headers });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Сохранить настройки", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Серверные голоса", exact: true }).count(), 0);
+});
+
 test("browser-startup-locales Начальный экран и повторное подключение EN, RU и KK", { timeout: 30000 }, async (t) => {
   const { page: owner } = await openLibrary(t);
   const origin = new URL(owner.url()).origin;
