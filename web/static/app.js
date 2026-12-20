@@ -1686,7 +1686,7 @@ function navItem(section, label, ic, count) {
   return `<button class="navitem ${S.librarySection === section ? "active" : ""}" data-action="library-section" data-section="${section}">${icon(ic)}<span>${esc(label)}</span>${count == null ? "" : `<span class="count">${n(Math.max(0, count))}</span>`}</button>`;
 }
 function drawerHTML() {
-  return `<div id="catalog-drawer" class="catalog-drawer" ${S.sidebar ? "" : "hidden"}><button type="button" class="sidebar-backdrop" data-action="toggle-sidebar" tabindex="-1" aria-label="${esc(tr("Закрыть навигацию и фильтры", "Close navigation and filters"))}"></button>${sidebar()}</div>`;
+  return `<div id="catalog-drawer" class="catalog-drawer" ${S.sidebar ? "" : "hidden"}><button type="button" class="sidebar-backdrop" data-action="toggle-sidebar" tabindex="-1" aria-label="${esc(tr("Закрыть навигацию и фильтры", "Close navigation and filters", "Навигация мен сүзгілерді жабу"))}"></button>${sidebar()}</div>`;
 }
 function setSidebar(open, focus = true) {
   S.sidebar = open;
@@ -1714,7 +1714,7 @@ function genreLabel(value, supplied) {
 }
 function facetLabel(kind, facet) {
   return (kind === "genre" ? genreLabel(facet.value, facet.label) : facet.label || facet.value) ||
-    tr("Не определён", "Unknown");
+    tr("Не определён", "Unknown", "Анықталмаған");
 }
 function genreChoices() {
   return S.facets.genres.filter(({ value }) => value).map(({ value, label }) => [value, genreLabel(value, label)]);
@@ -1797,13 +1797,13 @@ function activeChips() {
       if (k === "collection_id")
         label = S.collections.find((x) => x.id === label)?.name || label;
       if (k === "availability")
-        label = tr("Доступность: ", "Availability: ") + label;
+        label = tr("Доступность: ", "Availability: ", "Қолжетімділігі: ") + label;
       chips.push(
         `<button class="chip" data-action="remove-filter" data-key="${k}"><span>${esc(label)}</span>${icon("close")}</button>`,
       );
     }
   if (S.filter.rules)
-    chips.push(btn("remove-filter", tr("Сложное условие", "Advanced rules"), "close", "chip", 'data-key="rules"'));
+    chips.push(btn("remove-filter", tr("Сложное условие", "Advanced rules", "Күрделі шарт"), "close", "chip", 'data-key="rules"'));
   if (S.filter.hidden_copies)
     chips.push(btn("remove-filter", tr("Скрытые копии", "Hidden copies", "Жасырын көшірмелер"), "close", "chip", 'data-key="hidden_copies"'));
   return chips.join("");
@@ -1812,7 +1812,7 @@ function catalogCoverSize() {
   return clamp(Number(localStorage.getItem("libreshelf.coverSize")) || 145, 125, 230);
 }
 function catalogScaleHTML() {
-  const label = tr("Размер обложек", "Cover size");
+  const label = tr("Размер обложек", "Cover size", "Мұқаба өлшемі");
   return `<div class="cover-scale">${ib("catalog-scale", label, "grid", "catalog-scale-toggle", 'aria-controls="catalog-scale-panel" aria-expanded="false"')}<label class="catalog-scale-panel" id="catalog-scale-panel">${icon("grid")}<span>${esc(label)}</span><input id="cover-size" type="range" min="125" max="230" value="${catalogCoverSize()}" aria-label="${esc(label)}"></label></div>`;
 }
 function setCatalogScaleOpen(open, focus = false) {
@@ -1903,7 +1903,7 @@ function catalogEmptyHTML() {
         tr("Пока ничего не нашлось", "No matching books", "Сұрауға сай кітаптар табылмады"),
         tr(
           "Попробуйте другой запрос или снимите часть фильтров. Книги на остальных языках остаются в каталоге.",
-          "Try another query or remove a filter. Books in other languages remain in your catalog.",
+          "Try another query or remove a filter. Books in other languages remain in your catalog.", "Басқа сұрау енгізіңіз немесе кейбір сүзгілерді алып тастаңыз. Басқа тілдердегі кітаптар каталогта сақталады.",
         ),
         btn(
           "clear-search",
@@ -1922,7 +1922,7 @@ function catalogEmptyHTML() {
         tr("Здесь начинается ваша библиотека", "Your library begins here", "Кітапханаңыз осы жерден басталады"),
         tr(
           "Подключите папку с книгами или коллекцию ZIP + INPX. Искать и читать можно уже во время индексации.",
-          "Connect a book folder or a ZIP + INPX collection. Search and read while indexing continues.",
+          "Connect a book folder or a ZIP + INPX collection. Search and read while indexing continues.", "Кітаптар қалтасын немесе ZIP + INPX жинағын қосыңыз. Индекстеу кезінде де іздеуге және оқуға болады.",
         ),
         btn(
           "add-source",
@@ -1950,7 +1950,7 @@ function recommendationCards(items, local = false) {
 }
 function recommendationsHTML(content = recommendations.length ? recommendationCards(recommendations) : "") {
   if (!content) return "";
-  const heading = tr("Что почитать дальше", "What to read next");
+  const heading = tr("Что почитать дальше", "What to read next", "Әрі қарай не оқуға болады");
   return `<section class="reading-recommendations" aria-label="${esc(heading)}"><h2>${esc(heading)}</h2>${content}</section>`;
 }
 function recommendationAnchors(books) {
@@ -1979,11 +1979,11 @@ async function findReadingRecommendations(reading, anchors, languages, signal, s
   const authors = [...new Set(anchors.map((book) => book.metadata?.authors?.[0]).filter(Boolean))].slice(0, 2);
   const genres = [...new Set(anchors.flatMap((book) => book.metadata?.genres || []))].slice(0, 2);
   for (const author of authors) {
-    await same({ author }, tr("Тот же автор", "Same author"));
+    await same({ author }, tr("Тот же автор", "Same author", "Сол автор"));
     if (signal.aborted || items.length >= 4) break;
   }
   if (!signal.aborted && items.length < 4 && genres.length)
-    await same({ genre: genres }, tr("Похожий жанр", "Related genre"));
+    await same({ genre: genres }, tr("Похожий жанр", "Related genre", "Ұқсас жанр"));
   if (!signal.aborted) publish(items);
 }
 async function loadRecommendations() {
@@ -2029,9 +2029,9 @@ function paintAndroidRecommendations() {
       ? [] : (lane?.items || []).filter(({ book }) => local || !ids.has(book.id));
     const retry = btn("reading-recommendations-retry", tr("Повторить", "Retry", "Қайталау"), "", "small outline", `data-scope="${scope}"`);
     const status = unavailable ? tr("Сервер недоступен", "Server unavailable", "Сервер қолжетімсіз")
-      : lane?.loading ? tr("Загрузка…", "Loading…") : "";
+      : lane?.loading ? tr("Загрузка…", "Loading…", "Жүктелуде…") : "";
     if (!items.length && !status && !lane?.error) return "";
-    return `<div class="stack"><h3>${esc(local ? tr("На устройстве", "On this device") : tr("На сервере", "On the server"))}</h3>
+    return `<div class="stack"><h3>${esc(local ? tr("На устройстве", "On this device", "Осы құрылғыда") : tr("На сервере", "On the server", "Серверде"))}</h3>
       ${items.length ? recommendationCards(items, local) : ""}${status ? `<p role="status">${esc(status)}</p>` : ""}
       ${lane?.error && !unavailable ? `<p role="alert" class="error-box">${esc(lane.error)} ${retry}</p>` : ""}</div>`;
   };
@@ -2133,7 +2133,7 @@ function catalogBooksHTML(books, device) {
     const { series, series_volume, publisher } = first.metadata;
     const title = [series, comicVolumeLabel(series_volume), publisher].filter(Boolean).join(" · ");
     return `<section class="stack comic-search-group"><h3>${btn("open-series-order", title, "layers", "small ghost", seriesOrderAttrs(first, device))}</h3>${renderBooks(items)}</section>`;
-  }).join("")}${other.length ? `<section class="stack"><h3>${esc(tr("Другие результаты", "Other results"))}</h3>${renderBooks(other)}</section>` : ""}</div>`;
+  }).join("")}${other.length ? `<section class="stack"><h3>${esc(tr("Другие результаты", "Other results", "Басқа нәтижелер"))}</h3>${renderBooks(other)}</section>` : ""}</div>`;
 }
 function audiobookDuration(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -2145,7 +2145,7 @@ function audiobookDuration(ms) {
 }
 function audiobookDetails(book) {
   const { narrator, duration_ms } = book.metadata || {};
-  return [narrator && `${tr("Читает", "Narrated by")} ${narrator}`, audiobookDuration(duration_ms)].filter(Boolean).join(" · ");
+  return [narrator && `${tr("Читает", "Narrated by", "Диктор:")} ${narrator}`, audiobookDuration(duration_ms)].filter(Boolean).join(" · ");
 }
 function bookCard(b) {
   const p = progress(b),
@@ -2539,15 +2539,15 @@ function androidSearchHTML() {
   const groupHTML = search.groups.map((group, index) => {
     const books = rows[index].map(visibleBookState).filter((book) => stateMatchesCatalog(book.state));
     const available = group.id === "device" || search.online && serverVisible();
-    const title = group.id === "device" ? tr("На устройстве", "On this device") : tr("На сервере", "On the server");
+    const title = group.id === "device" ? tr("На устройстве", "On this device", "Осы құрылғыда") : tr("На сервере", "On the server", "Серверде");
     const attrs = `data-search-target="${group.id}"`;
     const waitingForDevice = group.id === "server" && !search.groups[0].ready;
     const loading = group.pending || waitingForDevice;
     const status = !available ? search.shelfStatus || tr("Сервер недоступен", "Server unavailable", "Сервер қолжетімсіз")
       : group.error ? group.error
       : waitingForDevice && !group.pending ? tr("Ждём книги на устройстве…", "Waiting for books on this device…", "Құрылғыдағы кітаптарды күтіп тұрмыз…")
-      : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…") : tr("Ищем…", "Searching…"))
-      : books.length ? "" : tr("Совпадений нет", "No matches");
+      : loading ? (search.collectionID ? tr("Загружаем книги…", "Loading books…", "Кітаптар жүктеліп жатыр…") : tr("Ищем…", "Searching…", "Ізделуде…"))
+      : books.length ? "" : tr("Совпадений нет", "No matches", "Сәйкестік табылмады");
     const cards = books.length && catalogBooksHTML(books, group.id === "device");
     const pager = available && (group.offset > 0 || group.offset + group.limit < group.total)
       ? `<div class="pagination">
@@ -2743,12 +2743,12 @@ async function loadBooks({ reset = false, background = false, interactive = fals
     } else if (catalogPageKey === catalogScope(filter)) {
       if (S.view === "library" && !background) render({ keepScroll: true });
       if (S.view === "library" && interactive)
-        toast(tr("Каталог не обновился. Показан последний загруженный список.", "Could not refresh the catalog. Showing the last loaded page."), "error");
+        toast(tr("Каталог не обновился. Показан последний загруженный список.", "Could not refresh the catalog. Showing the last loaded page.", "Каталог жаңартылмады. Соңғы жүктелген тізім көрсетілуде."), "error");
       return;
     }
     catalogDirty = true;
     S.error = folderUnavailable
-      ? tr("Папка больше недоступна. Снимите фильтр или выберите другую папку.", "This folder is no longer available. Clear the filter or choose another folder.")
+      ? tr("Папка больше недоступна. Снимите фильтр или выберите другую папку.", "This folder is no longer available. Clear the filter or choose another folder.", "Қалта енді қолжетімсіз. Сүзгіні алып тастаңыз немесе басқа қалтаны таңдаңыз.")
       : e.message;
     emptyCatalogFilter = "";
     searchLibraryOPDS();
@@ -3132,7 +3132,7 @@ async function changeBookState(id, patch, undoable = true) {
   try {
     const saved = await writeBookState(id, patch);
     if (saved && patch.status && saved.updated.state.status !== "reading") closeReadingInspector([id]);
-    if (saved && undoable) toast(tr("Сохранено", "Saved"), "success", () => changeBookState(id, saved.previous, false));
+    if (saved && undoable) toast(tr("Сохранено", "Saved", "Сақталды"), "success", () => changeBookState(id, saved.previous, false));
     return saved?.updated;
   } finally {
     refreshBookState();
@@ -3183,10 +3183,10 @@ async function changeReadingList(ids, status) {
   if (ids.length === 1 && failures.length) throw failures[0];
   const count = n(updated.length);
   const message = failures.length
-    ? `${tr("Обновлено книг", "Books updated")}: ${count}. ${tr("Часть изменений не применена.", "Some changes could not be applied.")}`
+    ? `${tr("Обновлено книг", "Books updated", "Жаңартылған кітаптар")}: ${count}. ${tr("Часть изменений не применена.", "Some changes could not be applied.", "Кейбір өзгерістер қолданылмады.")}`
     : status === "unread"
-      ? `${tr("Убрано из «Читаю»", "Removed from Reading")}: ${count}`
-      : `${tr("Возвращено в «Читаю»", "Restored to Reading")}: ${count}`;
+      ? `${tr("Убрано из «Читаю»", "Removed from Reading", "«Оқып жүрмін» тізімінен алынды")}: ${count}`
+      : `${tr("Возвращено в «Читаю»", "Restored to Reading", "«Оқып жүрмін» тізіміне қайтарылды")}: ${count}`;
   const undo = status === "unread" && updated.length ? () => changeReadingList(updated, "reading") : undefined;
   toast(message, failures.length ? "error" : "success", undo);
 }
@@ -3196,10 +3196,10 @@ function clearReadingList() {
   const local = androidClient && !S.android?.online;
   const detail = local
     ? tr("Книги на этом устройстве получат статус «Не начато». Продолжить с сохранённого места можно из библиотеки.",
-      "Books on this device will be marked as unread. You can resume from the saved position in your library.")
+      "Books on this device will be marked as unread. You can resume from the saved position in your library.", "Осы құрылғыдағы кітаптарға «Басталмаған» күйі беріледі. Кітапханадағы сақталған жерден оқуды жалғастыруға болады.")
     : tr("Книги из раздела получат статус «Не начато». Продолжить с сохранённого места можно из библиотеки.",
-      "Books in Reading will be marked as unread. You can resume from the saved position in your library.");
-  showModal(tr("Очистить список «Читаю»?", "Clear the reading list?"), detail, "", async () => {
+      "Books in Reading will be marked as unread. You can resume from the saved position in your library.", "Бөлімдегі кітаптарға «Басталмаған» күйі беріледі. Кітапханадағы сақталған жерден оқуды жалғастыруға болады.");
+  showModal(tr("Очистить список «Читаю»?", "Clear the reading list?", "«Оқып жүрмін» тізімі тазартылсын ба?"), detail, "", async () => {
     if (readingListBusy) return;
     readingListBusy = true;
     try {
@@ -3210,7 +3210,7 @@ function clearReadingList() {
     } finally {
       readingListBusy = false;
     }
-  }, tr("Очистить список", "Clear list"));
+  }, tr("Очистить список", "Clear list", "Тізімді тазарту"));
 }
 function rememberLibrary(bookID) {
   if (S.view !== "library") return;
@@ -3253,12 +3253,12 @@ async function navigate(view, record = true) {
   }
   if (S.view === "settings" && S.settingsDirty && view !== "settings") {
     showModal(
-      tr("Есть несохранённые изменения", "Unsaved changes"),
+      tr("Есть несохранённые изменения", "Unsaved changes", "Сақталмаған өзгерістер бар"),
       tr(
         "Сохранить настройки перед переходом?",
-        "Save settings before leaving?",
+        "Save settings before leaving?", "Басқа бөлімге өтпес бұрын баптаулар сақталсын ба?",
       ),
-      `<p class="muted">${esc(tr("Можно сохранить изменения или остаться в настройках.", "Save your changes or stay in settings."))}</p>`,
+      `<p class="muted">${esc(tr("Можно сохранить изменения или остаться в настройках.", "Save your changes or stay in settings.", "Өзгерістерді сақтауға немесе баптауларда қалуға болады."))}</p>`,
       async () => {
         await saveSettings();
         S.view = view;
@@ -3267,7 +3267,7 @@ async function navigate(view, record = true) {
         render();
         fire(enterView(view));
       },
-      tr("Сохранить и перейти", "Save and continue"),
+      tr("Сохранить и перейти", "Save and continue", "Сақтау және өту"),
     );
     return;
   }
@@ -3348,9 +3348,9 @@ function androidHomeBooksHTML(key) {
     const actions = books?.map((book) => btn("open-book", bookTitle(book), "book", "outline",
       `data-id="${esc(book.id)}" ${local ? 'data-device-copy="true"' : ""}`)).join("");
     const status = !available ? tr("Сервер недоступен", "Server unavailable", "Сервер қолжетімсіз")
-      : loading ? tr("Загрузка…", "Loading…")
-      : error ? "" : actions ? "" : tr("Пока нет книг.", "No books yet.");
-    return `<section aria-busy="${loading}"><h3>${esc(local ? tr("На устройстве", "On this device") : tr("На сервере", "On the server"))}</h3>
+      : loading ? tr("Загрузка…", "Loading…", "Жүктелуде…")
+      : error ? "" : actions ? "" : tr("Пока нет книг.", "No books yet.", "Әзірге кітаптар жоқ.");
+    return `<section aria-busy="${loading}"><h3>${esc(local ? tr("На устройстве", "On this device", "Осы құрылғыда") : tr("На сервере", "On the server", "Серверде"))}</h3>
       ${actions ? `<div class="home-books row wrap">${actions}</div>` : ""}
       ${status ? `<p role="status" class="muted">${esc(status)}</p>` : ""}
       ${error ? `<p role="alert" class="error-box">${esc(error)} ${btn("refresh-home", tr("Повторить", "Retry", "Қайталау"), "", "",
@@ -5117,16 +5117,16 @@ async function addToCollection(ids) {
     toast(
       tr(
         "Сначала создайте обычную полку, затем добавьте книги.",
-        "Create a regular shelf first, then add your books.",
+        "Create a regular shelf first, then add your books.", "Алдымен кәдімгі сөре жасап, содан кейін кітаптарды қосыңыз.",
       ),
     );
     return;
   }
   showModal(
-    tr("Добавить в коллекцию", "Add to collection"),
+    tr("Добавить в коллекцию", "Add to collection", "Жинаққа қосу"),
     bookCountLabel(ids.length),
     field(
-      tr("Выберите полку", "Choose a shelf"),
+      tr("Выберите полку", "Choose a shelf", "Сөрені таңдаңыз"),
       `<select name="collection_id">${shelves.map((c) => option(c.id, c.name, shelves[0].id)).join("")}</select>`,
     ),
     async (data) => {
@@ -5138,10 +5138,10 @@ async function addToCollection(ids) {
       });
       if (auth !== collectionsAccount()) return;
       collectionsVersion++;
-      toast(tr("Книги добавлены на полку", "Books added to your shelf"));
+      toast(tr("Книги добавлены на полку", "Books added to your shelf", "Кітаптар сөреге қосылды"));
       await refreshOverview();
     },
-    tr("Добавить", "Add"),
+    tr("Добавить", "Add", "Қосу"),
   );
 }
 function annotationFilters() {
@@ -6521,9 +6521,9 @@ async function openBook(id, annotation, record = true, startPage = 0, { linkedAn
     if (unresolved && (annotation?.position?.region || annotation?.position?.ink)) unavailablePDFMark();
     else if (geometry && !canRenderPages) unavailablePDFMark("page_rendering");
     else if (unresolved && !annotation?.id)
-      toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again."), "error");
+      toast(tr("Результат поиска устарел. Повторите поиск.", "This search result is out of date. Search again.", "Іздеу нәтижесі ескірді. Қайта іздеңіз."), "error");
     else if (unresolved && linkedAnnotation)
-      toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition"), "error");
+      toast(tr("Не удалось однозначно найти место записи в этой версии книги", "Could not find a unique location for this annotation in this edition", "Кітаптың осы нұсқасындағы жазбаның нақты орнын табу мүмкін болмады"), "error");
     localStorage.setItem("libreshelf.lastBook", id);
     render();
     if (opening.mode !== "audio") {
@@ -10083,17 +10083,17 @@ function sourceMenu(id, anchor) {
 function collectionMenu(id, anchor) {
   showMenu(
     [
-      ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
+      ...(viewAvailable("text-search") ? [{ action: "search-collection", label: tr("Искать в текстах и заметках полки", "Search shelf text and notes", "Сөредегі мәтіндер мен жазбалардан іздеу"), icon: "search", attrs: `data-id="${esc(id)}"` }] : []),
       ...(studyNotesAvailable() && !S.collections.find((c) => c.id === id)?.query ? [{ action: "study-notes", label: tr("Учебные конспекты", "Study notes", "Оқу конспектілері"), icon: "notes", attrs: `data-id="${esc(id)}"` }] : []),
       {
         action: "edit-collection",
-        label: tr("Изменить коллекцию", "Edit collection"),
+        label: tr("Изменить коллекцию", "Edit collection", "Жинақты өзгерту"),
         icon: "edit",
         attrs: `data-id="${esc(id)}"`,
       },
       {
         action: "delete-collection",
-        label: tr("Удалить полку", "Delete shelf"),
+        label: tr("Удалить полку", "Delete shelf", "Сөрені жою"),
         icon: "trash",
         danger: true,
         attrs: `data-id="${esc(id)}"`,
@@ -10190,12 +10190,12 @@ function commandPalette() {
       action: "import-files",
     }] : []),
     {
-      label: tr("Создать полку", "Create a shelf"),
+      label: tr("Создать полку", "Create a shelf", "Сөре жасау"),
       icon: "collections",
       action: "new-collection",
     },
     ...(!S.filter.folder_id ? [{
-      label: tr("Сохранить поиск в коллекцию", "Save search as collection"),
+      label: tr("Сохранить поиск в коллекцию", "Save search as collection", "Іздеуді жинақ ретінде сақтау"),
       icon: "filter",
       action: "save-search",
     }] : []),
@@ -10206,9 +10206,9 @@ function commandPalette() {
     },
   ];
   showModal(
-    tr("Куда отправимся?", "Where would you like to go?"),
+    tr("Куда отправимся?", "Where would you like to go?", "Қай бөлімге өтеміз?"),
     "",
-    `<div class="searchbox" style="max-width:none;margin:0 0 12px">${icon("search")}<input id="command-search" type="search" placeholder="${esc(tr("Найти действие…", "Find an action…"))}" aria-label="${esc(tr("Поиск действий", "Search commands"))}"><kbd class="keyhint">Esc</kbd></div><div class="command-list" id="command-list">${actions.map((a, i) => `<button class="command-item" type="button" data-command-index="${i}" data-action="${a.action}" ${a.attrs || ""}>${icon(a.icon)}<span>${esc(a.label)}</span></button>`).join("")}</div>`,
+    `<div class="searchbox" style="max-width:none;margin:0 0 12px">${icon("search")}<input id="command-search" type="search" placeholder="${esc(tr("Найти действие…", "Find an action…", "Әрекетті табу…"))}" aria-label="${esc(tr("Поиск действий", "Search commands", "Әрекеттерді іздеу"))}"><kbd class="keyhint">Esc</kbd></div><div class="command-list" id="command-list">${actions.map((a, i) => `<button class="command-item" type="button" data-command-index="${i}" data-action="${a.action}" ${a.attrs || ""}>${icon(a.icon)}<span>${esc(a.label)}</span></button>`).join("")}</div>`,
     null,
   );
   const inputEl = document.getElementById("command-search");
@@ -10227,23 +10227,23 @@ function commandPalette() {
 }
 function shortcutModal() {
   showModal(
-    tr("Все действия под рукой", "Everything within reach"),
+    tr("Все действия под рукой", "Everything within reach", "Барлық әрекет қолжетімді"),
     tr(
       "На macOS используйте ⌘ вместо Ctrl.",
-      "Use ⌘ instead of Ctrl on macOS.",
+      "Use ⌘ instead of Ctrl on macOS.", "macOS жүйесінде Ctrl орнына ⌘ пайдаланыңыз.",
     ),
     `<div class="shortcuts">${[
       [tr("Командная палитра", "Command palette", "Пәрмендер тақтасы"), "Ctrl + K"],
-      [tr("Поиск в текущем разделе", "Search this section"), "Ctrl + F"],
-      [tr("Глобальный поиск", "Search library"), "Ctrl + Shift + F"],
-      [tr("Переключить рабочую область", "Next workspace region"), "F6"],
-      [tr("Открыть выбранную книгу", "Read selected book"), "Enter"],
-      [tr("Следующая / предыдущая глава", "Next / previous chapter"), "→ / ←"],
+      [tr("Поиск в текущем разделе", "Search this section", "Ағымдағы бөлімнен іздеу"), "Ctrl + F"],
+      [tr("Глобальный поиск", "Search library", "Кітапханадан іздеу"), "Ctrl + Shift + F"],
+      [tr("Переключить рабочую область", "Next workspace region", "Жұмыс аймағын ауыстыру"), "F6"],
+      [tr("Открыть выбранную книгу", "Read selected book", "Таңдалған кітапты ашу"), "Enter"],
+      [tr("Следующая / предыдущая глава", "Next / previous chapter", "Келесі / алдыңғы тарау"), "→ / ←"],
       [tr("Поставить закладку", "Add bookmark", "Бетбелгі қою"), "Ctrl + B"],
-      [tr("Режим погружения", "Reading focus"), "F11"],
-      [tr("Закрыть меню или диалог", "Close menu or dialog"), "Esc"],
+      [tr("Режим погружения", "Reading focus", "Оқуға ден қою режимі"), "F11"],
+      [tr("Закрыть меню или диалог", "Close menu or dialog", "Мәзірді немесе диалогты жабу"), "Esc"],
       [
-        tr("Множественный выбор книг", "Select multiple books"),
+        tr("Множественный выбор книг", "Select multiple books", "Бірнеше кітап таңдау"),
         "Shift + click",
       ],
     ]
@@ -11075,16 +11075,16 @@ async function action(name, el, event) {
       return selectTextSearchScope("", id);
     case "delete-collection":
       return confirmAction(
-        tr("Удалить полку?", "Delete this shelf?"),
+        tr("Удалить полку?", "Delete this shelf?", "Сөре жойылсын ба?"),
         tr(
           "Книги останутся в библиотеке. Конспекты этой полки будут удалены вместе с ней.",
-          "Your books stay in the library. Study notes on this shelf are removed with it.",
+          "Your books stay in the library. Study notes on this shelf are removed with it.", "Кітаптар кітапханада қалады. Осы сөренің конспектілері сөремен бірге жойылады.",
         ),
         () => {
           closeModal(false);
           fire(removeCollection(id));
         },
-        tr("Удалить полку", "Delete shelf"),
+        tr("Удалить полку", "Delete shelf", "Сөрені жою"),
       );
     case "add-to-collection":
       return addToCollection([id || S.selected?.id].filter(Boolean));
@@ -11096,8 +11096,8 @@ async function action(name, el, event) {
     case "bulk-favorite": {
       const ids = [...S.selectedIDs];
       return confirmAction(
-        tr("Добавить выбранные книги в избранное?", "Add selected books to favorites?"),
-        `${tr("Будет изменён признак избранного у выбранных книг", "The favorite flag will be updated on selected books")} (${n(ids.length)}).`,
+        tr("Добавить выбранные книги в избранное?", "Add selected books to favorites?", "Таңдалған кітаптар таңдаулыларға қосылсын ба?"),
+        `${tr("Будет изменён признак избранного у выбранных книг", "The favorite flag will be updated on selected books", "Таңдалған кітаптардың таңдаулылар белгісі өзгереді")} (${n(ids.length)}).`,
         async () => {
           const failures = [];
           for (const bookID of ids) {
@@ -11110,11 +11110,11 @@ async function action(name, el, event) {
           render();
           refreshBookState();
           toast(
-            `${tr("Добавлено в избранное: ", "Added to favorites: ")}${ids.length - failures.length}/${ids.length}${failures.length ? " · " + failures[0] : ""}`,
+            `${tr("Добавлено в избранное: ", "Added to favorites: ", "Таңдаулыларға қосылды: ")}${ids.length - failures.length}/${ids.length}${failures.length ? " · " + failures[0] : ""}`,
             failures.length ? "error" : "success",
           );
         },
-        tr("Добавить в избранное", "Add to favorites"),
+        tr("Добавить в избранное", "Add to favorites", "Таңдаулыларға қосу"),
       );
     }
     case "reload-device-notes":
@@ -11594,7 +11594,7 @@ async function action(name, el, event) {
     case "selection-copy":
       await navigator.clipboard.writeText(S.reader.selection?.quote || "");
       removeSelectionBar();
-      return toast(tr("Цитата скопирована", "Quote copied"));
+      return toast(tr("Цитата скопирована", "Quote copied", "Дәйексөз көшірілді"));
     case "highlight":
       return createAnnotation("highlight", {
         position: S.reader.selection?.position,

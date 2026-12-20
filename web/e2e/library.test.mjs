@@ -1684,13 +1684,34 @@ test("browser-backup-form-kazakh Режимы, проверка и восста�
   await runCLI(binary, ["verify", "--data", target], { timeout: 10000 });
 });
 
-test("browser-collection-form-kazakh Создание умной коллекции и предпросмотр на казахском", { timeout: 30000 }, async (t) => {
+test("browser-collection-form-kazakh Создание полки, умной коллекции и предпросмотр на казахском", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t, { locale: "kk-KZ" });
   await page.getByRole("button", { name: "Үлгі жинақты көру", exact: true }).click();
-  await page.locator(".book-card").first().waitFor();
-  await page.goto(new URL("/#collections", page.url()).href);
+  const book = page.locator(".book-card").filter({ hasText: fixture }).first();
+  await book.waitFor();
+  const origin = new URL(page.url()).origin;
+  await page.goto(`${origin}/#collections`);
   await page.getByRole("button", { name: "Жинақ жасау", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Жаңа жинақ" });
+  await dialog.getByRole("textbox", { name: "Атауы", exact: true }).fill("Менің сөрем");
+  await dialog.getByRole("button", { name: "Сақтау", exact: true }).click();
+  const shelf = page.locator(".collection-card").filter({ hasText: "Менің сөрем" });
+  await shelf.getByRole("button", { name: "Жинақ әрекеттері" }).click();
+  await page.getByRole("menuitem", { name: "Жинақты өзгерту", exact: true }).waitFor();
+  await page.getByRole("menuitem", { name: "Сөрені жою", exact: true }).click();
+  const remove = page.getByRole("dialog", { name: "Сөре жойылсын ба?" });
+  await remove.getByText(/Кітаптар кітапханада қалады/).waitFor();
+  await remove.getByRole("button", { name: "Бас тарту" }).click();
+  await page.goto(`${origin}/#library`);
+  await book.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Сөреге қосу", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Жинаққа қосу" });
+  assert.equal(await add.getByRole("combobox", { name: "Сөрені таңдаңыз" }).locator("option:checked").textContent(), "Менің сөрем");
+  await add.getByRole("button", { name: "Қосу", exact: true }).click();
+  await page.getByText("Кітаптар сөреге қосылды", { exact: true }).waitFor();
+  await page.goto(`${origin}/#collections`);
+  await shelf.getByText("1 кітап", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Жинақ жасау", exact: true }).click();
   await dialog.getByRole("textbox", { name: "Атауы", exact: true }).fill("Сынақ жинағы");
   await dialog.getByRole("textbox", { name: "Сипаттамасы", exact: true }).fill("Тек FB2 кітаптары");
   await dialog.getByRole("radio", { name: "Ақылды жинақ", exact: true }).check();
