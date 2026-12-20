@@ -474,12 +474,18 @@ func (p *nativePlayback) synthesize(phrase nativePhrase) nativeClip {
 	}
 	err := errOfflineNarrationMissing
 	if p.serverBook && p.s.online.Load() {
+		if p.request.VoiceInfo.ID == p.voice.ID && p.request.VoiceInfo.OnDevice {
+			if model, dictionary, available := p.s.deviceShtormVoice(p.voice.ID, p.russian); available {
+				return p.synthesizeOnDevice(phrase, phrase.text, model, dictionary)
+			}
+		}
 		var path string
 		path, err = p.s.nativeAudio(p.ctx, p.request.Session, p.voice, phrase, p.dir)
 		if err == nil {
 			p.releaseShtorm()
 		}
-		if err == nil || p.ctx.Err() != nil || p.s.online.Load() && !errors.Is(err, errNarrationServerUnreachable) {
+		serverUnavailable := errors.Is(err, errNarrationServerUnreachable) || errors.Is(err, narration.ErrUnavailable)
+		if err == nil || p.ctx.Err() != nil || p.s.online.Load() && !serverUnavailable {
 			return nativeClip{path: path, phrase: phrase, err: err}
 		}
 	}
