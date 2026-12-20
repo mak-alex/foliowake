@@ -303,9 +303,9 @@ func (s *Scheduler) Control(id, action string) error {
 			e.snapshot.State = "cancelled"
 			e.finishArchive()
 			e.doneOnce.Do(func() { close(e.done) })
-			e.snapshot.Message = "Задание отменено до запуска"
+			e.snapshot.Message, e.snapshot.MessageEN, e.snapshot.MessageKK = "Задание отменено до запуска", "Task cancelled before starting", "Тапсырма басталмай тұрып тоқтатылды"
 		} else {
-			e.snapshot.Message = "Остановка после текущей операции"
+			e.snapshot.Message, e.snapshot.MessageEN, e.snapshot.MessageKK = "Остановка после текущей операции", "Stopping after the current operation", "Ағымдағы әрекеттен кейін тоқтатылады"
 		}
 	case "pause":
 		if e.resume == nil {

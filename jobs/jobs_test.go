@@ -47,6 +47,28 @@ func TestLocalizedProgressPreservesRawMessages(t *testing.T) {
 	if ru, en, kk := jobs.TitleLabels(custom); ru != custom.Title || en != custom.Title || kk != custom.Title {
 		t.Fatalf("custom title changed: %q %q %q", ru, en, kk)
 	}
+	localStarted := make(chan struct{})
+	active, err := s.Submit("scan", "Индексация", "", func(ctx context.Context, progress *jobs.Progress) error {
+		progress.ReportLocalized("catalog", 0, 1, "Чтение каталога", "Reading the catalog", "Каталогты оқу")
+		close(localStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-localStarted:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := s.Control(active.ID, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := s.Wait(ctx, active.ID)
+	if err != nil || cancelled.State != "cancelled" || cancelled.Message != "Остановка после текущей операции" || cancelled.MessageEN != "Stopping after the current operation" || cancelled.MessageKK != "Ағымдағы әрекеттен кейін тоқтатылады" {
+		t.Fatalf("cancelled localized progress: %+v, %v", cancelled, err)
+	}
 }
 
 // Проверка отмены ожидающей задачи важна при занятом исполнителе и заполненной очереди.
@@ -80,6 +102,9 @@ func TestQueuedCancellationDoesNotWaitForWorker(t *testing.T) {
 	}
 	if snapshot.State != "cancelled" {
 		t.Fatalf("неожиданное состояние: %s", snapshot.State)
+	}
+	if snapshot.Message != "Задание отменено до запуска" || snapshot.MessageEN != "Task cancelled before starting" || snapshot.MessageKK != "Тапсырма басталмай тұрып тоқтатылды" {
+		t.Fatalf("queued cancellation messages: %+v", snapshot)
 	}
 	replacement, err := s.Submit("scan", "Замена отменённой работы", "", func(context.Context, *jobs.Progress) error { return nil })
 	if err != nil {
