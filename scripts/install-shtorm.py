@@ -157,7 +157,9 @@ def install_runtime(assets):
         directories.append(runtime + "-links")
     # Отдельная среда не меняет уже опубликованные манифесты голосов.
     pinned = f"{runtime}-numpy-{requirements['numpy']}-docopt-0.6.2-py{python_version[0]}.{python_version[1]}"
-    directories.append(pinned + ("-links" if symlinks else ""))
+    pinned += "-links" if symlinks else ""
+    directories.append(pinned)
+    directories.extend(path.name for path in sorted(assets.glob(pinned + "-*")))
     for directory in directories:
         python = assets / directory / relative
         if not python.is_file():
@@ -167,12 +169,19 @@ def install_runtime(assets):
                 return python
         except OSError:
             continue
-    path = assets / directories[-1]
+    path = assets / pinned
+    if path.exists() or path.is_symlink():
+        # Не переустанавливать зависимости среды, на которую может ссылаться голос.
+        path = Path(tempfile.mkdtemp(prefix=pinned + "-", dir=assets))
     python = path / relative
-    venv.EnvBuilder(symlinks=symlinks, with_pip=False).create(path)
-    subprocess.run([python, "-Im", "ensurepip", "--upgrade", "--default-pip"], check=True, stdout=sys.stderr)
-    subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
-                    *(f"{name}=={version}" for name, version in requirements.items())], check=True, stdout=sys.stderr)
+    try:
+        venv.EnvBuilder(symlinks=symlinks, with_pip=False).create(path)
+        subprocess.run([python, "-Im", "ensurepip", "--upgrade", "--default-pip"], check=True, stdout=sys.stderr)
+        subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "--force-reinstall",
+                        *(f"{name}=={version}" for name, version in requirements.items())], check=True, stdout=sys.stderr)
+    except Exception:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
     return python
 
 

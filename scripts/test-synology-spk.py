@@ -219,6 +219,31 @@ class SynologyPackageTest(unittest.TestCase):
                                         check=True, stdout=sys.stderr)
             self.assertEqual(old.read_bytes(), b"previous runtime")
 
+    @unittest.skipIf(sys.platform == "win32", "DSM uses the Unix venv layout")
+    def test_shtorm_runtime_retry_does_not_reinstall_in_published_pinned_venv(self):
+        install_runtime = runpy.run_path(str(Path(__file__).with_name("install-shtorm.py")))["install_runtime"]
+        with TemporaryDirectory() as temporary, patch("sys.version_info", (3, 9)):
+            assets = Path(temporary)
+            pinned = assets / "shtorm-runtime-ptts-0.8.4-num2words-0.5.14-numpy-2.0.2-docopt-0.6.2-py3.9-links"
+            published = pinned / "bin/python"
+            published.parent.mkdir(parents=True)
+            published.write_bytes(b"published voice runtime")
+            with patch("subprocess.run", side_effect=[SimpleNamespace(returncode=1),
+                       SimpleNamespace(returncode=0), subprocess.CalledProcessError(1, "pip")]), \
+                    patch("venv.EnvBuilder") as builder, self.assertRaises(subprocess.CalledProcessError):
+                install_runtime(assets)
+            fresh = builder.return_value.create.call_args.args[0]
+            self.assertNotEqual(fresh, pinned)
+            self.assertFalse(fresh.exists())
+            self.assertEqual(published.read_bytes(), b"published voice runtime")
+            sibling = pinned.with_name(pinned.name + "-verified") / "bin/python"
+            sibling.parent.mkdir(parents=True)
+            sibling.write_bytes(b"working replacement")
+            with patch("subprocess.run", side_effect=[SimpleNamespace(returncode=1),
+                       SimpleNamespace(returncode=0)]), patch("venv.EnvBuilder") as builder:
+                self.assertEqual(install_runtime(assets), sibling)
+                builder.assert_not_called()
+
     def test_shtorm_installer_streams_model_hash(self):
         script = Path(__file__).with_name("install-shtorm.py")
         digest = runpy.run_path(str(script))["sha256"]
