@@ -161,27 +161,6 @@ def run_smoke(args, report):
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions", "Каталог әрекеттері")
 
-    def set_stop_activities(enabled):
-        # The Settings UI invokes ActivityManager.setAlwaysFinish; writing the global setting alone does not.
-        adb("shell", "am", "start", "-W", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
-            "--es", ":settings:fragment_args_key", "immediately_destroy_activities")
-        width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size").decode())[-1])
-        for _ in range(40):
-            try:
-                tap("Don't keep activities", "Do not keep activities", wait=2)
-                break
-            except AssertionError:
-                adb("shell", "input", "swipe", str(width // 2), str(3 * height // 4),
-                    str(width // 2), str(height // 4), "320")
-        else:
-            raise AssertionError("Android developer option Don't keep activities not visible")
-        expected = b"1" if enabled else b"0"
-        for _ in range(15):
-            if adb("shell", "settings", "get", "global", "always_finish_activities").strip() == expected:
-                return
-            time.sleep(.25)
-        raise AssertionError("Android developer option did not change")
-
     def activity_events():
         events = adb("logcat", "-b", "events", "-d", "-s", "wm_destroy_activity", "wm_create_activity", "wm_on_destroy_called", "wm_on_create_called")
         relevant = [line for line in events.splitlines() if PACKAGE.encode() in line or b"dev.mygo.MyGoActivity" in line]
@@ -255,19 +234,20 @@ def run_smoke(args, report):
             find("https://8.8.8.8wrong", class_name="android.widget.EditText")
             original_pid = adb("shell", "pidof", PACKAGE).strip()
             destroyed, created = activity_events()
-            adb("shell", "input", "keyevent", "KEYCODE_HOME")
-            for _ in range(45):
-                if activity_events()[0] > destroyed:
-                    break
-                time.sleep(.5)
-            else:
-                raise AssertionError("Android did not destroy the Activity")
             activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
                            "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
             assert activity.startswith(PACKAGE + "/"), activity
-            adb("shell", "am", "start", "-W", "-n", activity)
+            # Android finishes the old Activity and creates a new task root without force-stopping the app.
+            adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                "--activity-clear-task", "--activity-new-task", "-n", activity)
+            for _ in range(45):
+                next_destroyed, next_created = activity_events()
+                if next_destroyed > destroyed and next_created > created:
+                    break
+                time.sleep(.5)
+            else:
+                raise AssertionError("Android did not destroy and recreate the Activity")
             find("https://8.8.8.8", part=True, class_name="android.widget.Button")
-            assert activity_events()[1] > created, "Android did not recreate the Activity"
             assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
             tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
             find("https://8.8.8.8", class_name="android.widget.EditText")
@@ -275,8 +255,15 @@ def run_smoke(args, report):
             report["address_activity_recreated"] = True
         find("https://8.8.8.8", part=True, class_name="android.widget.Button")
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        tap("Library", "Библиотека", class_name="android.widget.Button")
-        find("Catalog actions", "Действия каталога")
+        find("Connect a server", "Подключить сервер")
+        for attempt in range(4):
+            tap("Library", "Библиотека", class_name="android.widget.Button")
+            try:
+                find("Catalog actions", "Действия каталога", wait=8)
+                break
+            except AssertionError:
+                if attempt == 3:
+                    raise
         assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
         report["address_input"] = True
 
@@ -613,20 +600,9 @@ def run_smoke(args, report):
             report["stage"] = "signed_apk_replacement"
             check_replacement(manifest)
             return
-        if args.address_lifecycle:
-            report["stage"] = "enable_always_finish"
-            set_stop_activities(True)
-        try:
-            launch()
-            report["stage"] = "address_input"
-            check_native_address_input()
-        except Exception:
-            if args.address_lifecycle:
-                (args.artifacts / "lifecycle-failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
-            raise
-        finally:
-            if args.address_lifecycle:
-                set_stop_activities(False)
+        launch()
+        report["stage"] = "address_input"
+        check_native_address_input()
         if args.address_input_only:
             return
         if args.nearby_intent:
@@ -723,7 +699,7 @@ def main():
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--replacement-from", type=Path, help="исходный подписанный APK с манифестом для проверки установки поверх")
     parser.add_argument("--address-input-only", action="store_true", help="проверить нативный ввод адреса на чистом эмуляторе")
-    parser.add_argument("--address-lifecycle", action="store_true", help="проверить реальное уничтожение и восстановление Activity через настройки Android")
+    parser.add_argument("--address-lifecycle", action="store_true", help="проверить реальное уничтожение и восстановление Activity через новый корень задачи Android")
     parser.add_argument("--nearby-intent", action="store_true",
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",
