@@ -8062,7 +8062,7 @@ test("browser-android-nearby QR, подтверждённые байты и от
   await page.goto(android + "/?nearby=send#library");
   await transfer.getByText(/Приглашение получено. Выберите скачанную книгу/).waitFor();
   await transfer.getByRole("button", { name: "Готово" }).tap();
-  await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
+  await page.locator(`.book-card[data-book="${id}"]`).getByRole("button", { name: "Действия с книгой" }).tap();
   await page.getByRole("menuitem", { name: "Передать в Foliowake рядом" }).tap();
   const scan = transfer.getByRole("link", { name: "Сканировать QR-код" });
   assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
