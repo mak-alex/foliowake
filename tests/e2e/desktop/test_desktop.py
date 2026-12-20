@@ -373,10 +373,14 @@ def test_native_locales(cli, desktop, driver, platform_name):
         settings.write_text(json.dumps(config), encoding="utf-8")
         book_id = json.loads(run_cli(cli, "list", "--data", profile))["items"][0]["id"]
         for language, next_language, from_catalog in [(first_language, "kk", True), ("kk", "ru", False), ("ru", "en", False), ("en", "", False)]:
-            run_desktop(desktop, profile, stage / f"{language}-{next_language}.log",
-                        lambda pid, _pdf: driver(pid, False, locale_case=(language, next_language, from_catalog)),
-                        *([] if from_catalog else ["--book-id", book_id]), env=env)
-            assert json.loads(settings.read_text(encoding="utf-8"))["appearance"]["language"] == (next_language or language)
+            try:
+                run_desktop(desktop, profile, stage / f"{language}-{next_language}.log",
+                            lambda pid, _pdf: driver(pid, False, locale_case=(language, next_language, from_catalog)),
+                            *([] if from_catalog else ["--book-id", book_id]), env=env)
+            finally:
+                saved_language = json.loads(settings.read_text(encoding="utf-8"))["appearance"]["language"]
+                print(f"Persisted interface language: {saved_language}")
+            assert saved_language == (next_language or language)
             print(f"Native {platform_name} locale PASS: {language} reading, {next_language or language} persisted.")
         assert book.read_bytes() == original
         run_cli(cli, "verify", "--data", profile)

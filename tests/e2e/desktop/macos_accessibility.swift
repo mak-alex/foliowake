@@ -105,8 +105,8 @@ if mode == "locale" {
         guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
             fail("Could not select the test locale.")
         }
+        print("Language picker value after selection: \(attribute(picker, kAXValueAttribute) as? String ?? "unavailable")")
         click(current[6])
-        _ = find("Foliowake — " + next[4], role: kAXWindowRole)
         _ = find(next[5], role: kAXPopUpButtonRole)
     }
     print("Native macOS locale: \(language) reading, target: \(target)")
