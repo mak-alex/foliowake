@@ -28,7 +28,7 @@ def run_cli(binary, *args):
     ).stdout
 
 
-def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame="", narration_position=None):
+def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame="", narration_position=None, locale_case=None):
     import pyatspi
 
     def wait_for(pattern, text=False, expected_role=None):
@@ -86,6 +86,41 @@ def linux_driver(pid, pdf, *, search_opds=False, reopen_opds=False, crash_frame=
             time.sleep(0.05)
         pyatspi.Registry.generateKeyboardEvent(0, value, pyatspi.KEY_STRING)
 
+    if locale_case is not None:
+        language, next_language, from_catalog = locale_case
+        labels = {
+            "en": ("Library", "Reading", "Start reading", "Back to library", "Filters and navigation", "Settings", "Interface language", "Save settings"),
+            "kk": ("Кітапхана", "Оқу", "Оқуды бастау", "Кітапханаға оралу", "Сүзгілер мен навигация", "Баптаулар", "Интерфейс тілі", "Баптауларды сақтау"),
+            "ru": ("Библиотека", "Чтение", "Начать чтение", "Вернуться в библиотеку", "Фильтры и навигация", "Настройки", "Язык интерфейса", "Сохранить настройки"),
+        }
+        library, reading, start, back, drawer, settings, selector, save = labels[language]
+        if from_catalog:
+            wait_for("Foliowake — " + library)
+            wait_for(BOOK_TITLE)
+            click(wait_for(start, expected_role="push button"))
+        wait_for("Foliowake — " + reading)
+        wait_for(BOOK_TEXT, text=True)
+        if next_language:
+            click(wait_for(back, expected_role="push button"))
+            wait_for("Foliowake — " + library)
+            click(wait_for("Foliowake · " + drawer, expected_role="push button"))
+            click(wait_for(settings, expected_role="push button"))
+            combo = wait_for(selector, expected_role="combo box")
+            assert combo.queryComponent().grabFocus(), "Language selector could not receive focus."
+            end = time.monotonic() + 5
+            while not combo.getState().contains(pyatspi.STATE_FOCUSED):
+                assert time.monotonic() < end, "Language selector did not receive focus."
+                time.sleep(0.05)
+            # AT-SPI KEY_SYM uses numeric X keysyms for Home, Down and Tab.
+            home, down, tab = 0xff50, 0xff54, 0xff09
+            pyatspi.Registry.generateKeyboardEvent(home, None, pyatspi.KEY_SYM)
+            for _ in range({"en": 1, "ru": 2, "kk": 3}[next_language]):
+                pyatspi.Registry.generateKeyboardEvent(down, None, pyatspi.KEY_SYM)
+            pyatspi.Registry.generateKeyboardEvent(tab, None, pyatspi.KEY_SYM)
+            click(wait_for(save, expected_role="push button"))
+            wait_for("Foliowake — " + labels[next_language][5])
+            wait_for(labels[next_language][6], expected_role="combo box")
+        return
     if narration_position is not None:
         wait_for("Foliowake — Чтение")
         wait_for("Параметры озвучки")
@@ -317,8 +352,35 @@ def test_linux_narration(cli, desktop, stage, profile):
     print("Native narration PASS (Linux): Shtorm дошёл до второго фрагмента, пауза и сохранённая позиция подтверждены.")
 
 
+def test_linux_locales(cli, desktop):
+    # The Linux package gate runs WebKit with LC_ALL=C.UTF-8 (English).
+    with tempfile.TemporaryDirectory(prefix="foliowake-native-locales-") as directory:
+        stage = Path(directory)
+        profile = stage / "profile"
+        book = stage / f"{BOOK_TITLE}.txt"
+        original = f"{BOOK_TITLE}\n\n{BOOK_TEXT}\n".encode()
+        book.write_bytes(original)
+        run_cli(cli, "import", "--data", profile, "--id", "locale-test", "--path", book)
+        settings = profile / "settings.json"
+        config = json.loads(settings.read_text(encoding="utf-8"))
+        assert config["appearance"]["language"] == "system"
+        config["default_opds_disabled"] = True
+        settings.write_text(json.dumps(config), encoding="utf-8")
+        book_id = json.loads(run_cli(cli, "list", "--data", profile))["items"][0]["id"]
+        for language, next_language, from_catalog in [("en", "kk", True), ("kk", "ru", False), ("ru", "en", False), ("en", "", False)]:
+            run_desktop(desktop, profile, stage / f"{language}-{next_language}.log",
+                        lambda pid, _pdf: linux_driver(pid, False, locale_case=(language, next_language, from_catalog)),
+                        *([] if from_catalog else ["--book-id", book_id]))
+            assert json.loads(settings.read_text(encoding="utf-8"))["appearance"]["language"] == (next_language or language)
+            print(f"Native Linux locale PASS: {language} reading, {next_language or language} persisted.")
+        assert book.read_bytes() == original
+        run_cli(cli, "verify", "--data", profile)
+
+
 def test_native(cli, desktop):
     platform_name = platform.system()
+    if platform_name == "Linux":
+        test_linux_locales(cli, desktop)
     driver = macos_driver() if platform_name == "Darwin" else linux_driver
     with tempfile.TemporaryDirectory(prefix="libreshelf-native-") as directory:
         stage = Path(directory)
