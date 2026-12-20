@@ -161,6 +161,34 @@ def run_smoke(args, report):
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions", "Каталог әрекеттері")
 
+    def set_stop_activities(enabled):
+        # The Settings UI invokes ActivityManager.setAlwaysFinish; writing the global setting alone does not.
+        adb("shell", "am", "start", "-W", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
+            "--es", ":settings:fragment_args_key", "immediately_destroy_activities")
+        width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size").decode())[-1])
+        for _ in range(40):
+            try:
+                tap("Don't keep activities", "Do not keep activities", wait=2)
+                break
+            except AssertionError:
+                adb("shell", "input", "swipe", str(width // 2), str(3 * height // 4),
+                    str(width // 2), str(height // 4), "320")
+        else:
+            raise AssertionError("Android developer option Don't keep activities not visible")
+        expected = b"1" if enabled else b"0"
+        for _ in range(15):
+            if adb("shell", "settings", "get", "global", "always_finish_activities").strip() == expected:
+                return
+            time.sleep(.25)
+        raise AssertionError("Android developer option did not change")
+
+    def activity_events():
+        events = adb("logcat", "-b", "events", "-d", "-s", "wm_destroy_activity", "wm_create_activity", "wm_on_destroy_called", "wm_on_create_called")
+        relevant = [line for line in events.splitlines() if PACKAGE.encode() in line or b"dev.mygo.MyGoActivity" in line]
+        (args.artifacts / "lifecycle-events.txt").write_bytes(b"\n".join(relevant) + b"\n")
+        return (sum(b"wm_destroy_activity" in line or b"wm_on_destroy_called" in line for line in relevant),
+                sum(b"wm_create_activity" in line or b"wm_on_create_called" in line for line in relevant))
+
     def check_native_address_input():
         # Use Android keyboard events and the real EditText clipboard, without setting app state through adb.
         tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
@@ -220,27 +248,35 @@ def run_smoke(args, report):
         find("private IPv4", "частный IPv4", part=True)
         find("https://8.8.8.8", part=True, class_name="android.widget.Button")
         report["address_explicit_submit"] = True
-        tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
-        find("https://8.8.8.8", class_name="android.widget.EditText")
-        adb("shell", "input", "text", "wrong")
-        find("https://8.8.8.8wrong", class_name="android.widget.EditText")
-        original_pid = adb("shell", "pidof", PACKAGE).strip()
-        adb("shell", "settings", "put", "global", "always_finish_activities", "1")
-        try:
+        if args.address_lifecycle:
+            tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
+            find("https://8.8.8.8", class_name="android.widget.EditText")
+            adb("shell", "input", "text", "wrong")
+            find("https://8.8.8.8wrong", class_name="android.widget.EditText")
+            original_pid = adb("shell", "pidof", PACKAGE).strip()
+            destroyed, created = activity_events()
             adb("shell", "input", "keyevent", "KEYCODE_HOME")
-            time.sleep(2)
+            for _ in range(45):
+                if activity_events()[0] > destroyed:
+                    break
+                time.sleep(.5)
+            else:
+                raise AssertionError("Android did not destroy the Activity")
             activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
                            "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
             assert activity.startswith(PACKAGE + "/"), activity
             adb("shell", "am", "start", "-W", "-n", activity)
             find("https://8.8.8.8", part=True, class_name="android.widget.Button")
+            assert activity_events()[1] > created, "Android did not recreate the Activity"
             assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
             tap("https://8.8.8.8", part=True, class_name="android.widget.Button")
             find("https://8.8.8.8", class_name="android.widget.EditText")
             tap("Cancel", "Отмена", class_name="android.widget.Button")
-        finally:
-            adb("shell", "settings", "put", "global", "always_finish_activities", "0")
-        report["address_activity_recreated"] = True
+            report["address_activity_recreated"] = True
+        find("https://8.8.8.8", part=True, class_name="android.widget.Button")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("Library", "Библиотека", class_name="android.widget.Button")
+        find("Catalog actions", "Действия каталога")
         assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
         report["address_input"] = True
 
@@ -309,6 +345,29 @@ def run_smoke(args, report):
         tap("Сохранить настройки", "Save settings", "Баптауларды сақтау", class_name="android.widget.Button")
         find({"Қазақша": "Баптаулар сақталды", "Русский": "Настройки сохранены", "English": "Settings saved"}[target])
         tap("Библиотека", "Library", "Кітапхана", class_name="android.widget.Button")
+
+    def check_replacement(manifest):
+        launch()
+        import_book(FIXTURE)
+        tap("Начать чтение", "Start reading")
+        find(MARKERS[0], part=True)
+        tap("Следующая", "Next")
+        find(MARKERS[1], part=True)
+        tap("Вернуться в библиотеку", "Back to library")
+        set_interface_language("Қазақша")
+        find("Каталог әрекеттері")
+        adb("shell", "am", "force-stop", PACKAGE)
+        assert b"Success" in adb("install", "-r", str(args.apk), timeout=90)
+        check_installed(manifest)
+        launch()
+        find("Каталог әрекеттері")
+        show_device_books()
+        tap(TITLE, book_title=TITLE)
+        tap("Оқуды жалғастыру", "Оқуды бастау", class_name="android.widget.Button")
+        find(MARKERS[1], part=True)
+        check_airplane_mode()
+        report["replacement_locale"] = "kk"
+        report["replacement_book_restored"] = True
 
     def check_share_chooser():
         def wait_chooser(name):
@@ -500,12 +559,27 @@ def run_smoke(args, report):
     if args.narration_idle_start and adb("shell", "id", "-u").strip() != b"0":
         raise ValueError("Для проверки сервиса озвучки нужен adb root на одноразовом эмуляторе")
 
-    manifest = json.loads(Path(str(args.apk) + ".json").read_text())
-    with args.apk.open("rb") as apk:
-        digest = hashlib.file_digest(apk, "sha256").hexdigest()
-    if args.apk.stat().st_size != manifest["size"] or digest != manifest["sha256"]:
-        raise ValueError("Размер или SHA-256 APK не соответствует манифесту")
-    report.update(sha256=digest, version=manifest["version"],
+    def checked_manifest(path):
+        manifest = json.loads(Path(str(path) + ".json").read_text())
+        with path.open("rb") as apk:
+            digest = hashlib.file_digest(apk, "sha256").hexdigest()
+        if path.stat().st_size != manifest["size"] or digest != manifest["sha256"]:
+            raise ValueError("Размер или SHA-256 APK не соответствует манифесту")
+        return manifest
+
+    def check_installed(manifest):
+        installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
+        assert f"versionName={manifest['version']}\n" in installed
+        assert re.search(rf"\bversionCode={int(manifest['version_code'])}\b", installed)
+        assert not re.search(r"^\s*(?:pkgFlags|flags)=\[[^\]\n]*\bDEBUGGABLE\b", installed, re.MULTILINE)
+
+    manifest = checked_manifest(args.apk)
+    initial = checked_manifest(args.replacement_from) if args.replacement_from else manifest
+    if args.replacement_from:
+        assert initial["sha256"] != manifest["sha256"], "APK replacement requires distinct signed files"
+        report["replacement_baseline_sha256"] = initial["sha256"]
+        report["replacement_baseline_version"] = initial["version"]
+    report.update(sha256=manifest["sha256"], version=manifest["version"],
                   abi=adb("shell", "getprop", "ro.product.cpu.abi").decode().strip(),
                   sdk=adb("shell", "getprop", "ro.build.version.sdk").decode().strip(),
                   webview=next((line.strip() for line in adb("shell", "dumpsys", "webviewupdate").decode().splitlines()
@@ -515,11 +589,8 @@ def run_smoke(args, report):
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
         check_airplane_mode()
-        adb("install", str(args.apk), timeout=60)
-        installed = adb("shell", "dumpsys", "package", PACKAGE).decode()
-        assert f"versionName={manifest['version']}\n" in installed
-        assert re.search(rf"\bversionCode={int(manifest['version_code'])}\b", installed)
-        assert not re.search(r"^\s*(?:pkgFlags|flags)=\[[^\]\n]*\bDEBUGGABLE\b", installed, re.MULTILINE)
+        adb("install", str(args.replacement_from or args.apk), timeout=60)
+        check_installed(initial)
         report["stage"] = "installed"
         with tempfile.TemporaryDirectory(prefix="foliowake-android-book-") as directory:
             fixture = Path(directory) / FIXTURE
@@ -531,10 +602,25 @@ def run_smoke(args, report):
             adb("push", str(other), f"/sdcard/Download/{other.name}")
             pdf = Path(__file__).resolve().parents[2] / "testdata" / PDF_FIXTURE
             adb("push", str(pdf), f"/sdcard/Download/{PDF_FIXTURE}")
-        launch()
-        if args.address_input_only:
+        if args.replacement_from:
+            report["stage"] = "signed_apk_replacement"
+            check_replacement(manifest)
+            return
+        if args.address_lifecycle:
+            report["stage"] = "enable_always_finish"
+            set_stop_activities(True)
+        try:
+            launch()
             report["stage"] = "address_input"
             check_native_address_input()
+        except Exception:
+            if args.address_lifecycle:
+                (args.artifacts / "lifecycle-failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            raise
+        finally:
+            if args.address_lifecycle:
+                set_stop_activities(False)
+        if args.address_input_only:
             return
         if args.nearby_intent:
             report["stage"] = "nearby_external_intent"
@@ -628,7 +714,9 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--replacement-from", type=Path, help="исходный подписанный APK с манифестом для проверки установки поверх")
     parser.add_argument("--address-input-only", action="store_true", help="проверить нативный ввод адреса на чистом эмуляторе")
+    parser.add_argument("--address-lifecycle", action="store_true", help="проверить реальное уничтожение и восстановление Activity через настройки Android")
     parser.add_argument("--nearby-intent", action="store_true",
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",
@@ -636,6 +724,10 @@ def main():
     parser.add_argument("--reconnect-server", help="HTTPS-адрес отдельного тестового serve-mobile для восстановления связи")
     parser.add_argument("--reconnect-profile", type=Path, help="временный каталог профиля этого тестового сервера")
     args = parser.parse_args()
+    if args.replacement_from and (args.address_input_only or args.address_lifecycle or args.reconnect_server or args.narration_idle_start):
+        parser.error("--replacement-from runs a separate offline replacement check")
+    if args.address_lifecycle and not args.address_input_only:
+        parser.error("--address-lifecycle requires --address-input-only on a disposable emulator")
     if bool(args.reconnect_server) != bool(args.reconnect_profile):
         parser.error("--reconnect-server and --reconnect-profile must be provided together")
     args.artifacts.mkdir(parents=True, exist_ok=True)
