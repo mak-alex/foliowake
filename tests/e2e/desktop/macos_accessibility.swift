@@ -98,14 +98,30 @@ if mode == "locale" {
         click("Foliowake · " + current[3])
         click(current[4])
         let picker = find(current[5], role: kAXPopUpButtonRole)
-        guard AXUIElementPerformAction(picker, kAXPressAction as CFString) == .success else {
-            fail("Could not open the language picker.")
+        guard AXUIElementSetAttributeValue(picker, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+              AXUIElementPerformAction(picker, kAXPressAction as CFString) == .success else {
+            fail("Could not focus and open the language picker.")
         }
-        let item = find(choice, role: kAXMenuItemRole)
-        guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
-            fail("Could not select the test locale.")
+        // Select with real keyboard input: AXPress on WebKit menu items may leave the value unchanged.
+        let down: CGKeyCode = 125, up: CGKeyCode = 126, enter: CGKeyCode = 36
+        let order = ["system": 0, "en": 1, "ru": 2, "kk": 3]
+        let offset = order[target]! - order[parameters[0]]!
+        for key in Array(repeating: offset > 0 ? down : up, count: abs(offset)) + [enter] {
+            for pressed in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: pressed) else {
+                    fail("Could not send a language selection key.")
+                }
+                event.postToPid(pid)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
         }
-        print("Language picker value after selection: \(attribute(picker, kAXValueAttribute) as? String ?? "unavailable")")
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline && (attribute(picker, kAXValueAttribute) as? String) != choice {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        guard (attribute(picker, kAXValueAttribute) as? String) == choice else {
+            fail("Language picker did not select \(choice): \(attribute(picker, kAXValueAttribute) as? String ?? "unavailable")")
+        }
         click(current[6])
         _ = find(next[5], role: kAXPopUpButtonRole)
     }
