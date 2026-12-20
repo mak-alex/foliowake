@@ -2,15 +2,37 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"libreshelf-android/internal/pdfandroid"
 	"libreshelf/book"
 	"libreshelf/reader"
 )
+
+func pdfReadError(w http.ResponseWriter, err error) {
+	code := "pdf_text"
+	if native, ok := errors.AsType[*mygo.NativeError](err); ok {
+		switch native.Code {
+		case "Deadline":
+			code = "pdf_timeout"
+		case "Busy":
+			code = "pdf_busy"
+		case "Limit":
+			code = "pdf_memory"
+		case "NoMethod":
+			code = "pdf_operation"
+		}
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		code = "pdf_timeout"
+	}
+	offlineError(w, http.StatusUnprocessableEntity, code, err.Error())
+}
 
 func pdfTextChapter(page book.PageText) book.Chapter {
 	id := fmt.Sprintf("page-%d", page.Page)
