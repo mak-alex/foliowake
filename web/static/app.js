@@ -6666,48 +6666,48 @@ function narrationStatus(r) {
   if (r?.narrationPreparationPending || preparation?.state === "running") {
     const progress = preparation?.state === "running" && preparation.total > 0
       ? ` (${n(preparation.completed)} / ${n(preparation.total)})` : "";
-    return { busy: true, text: tr("Сохраняем озвучку главы…", "Saving chapter narration…") + progress };
+    return { busy: true, text: tr("Сохраняем озвучку главы…", "Saving chapter narration…", "Тараудың дыбысталуын сақтап жатырмыз…") + progress };
   }
   if (r?.narrationStarting || player?.wanted && player.loading)
-    return { busy: true, text: tr("Готовим фрагмент озвучки…", "Preparing a narration clip…") };
+    return { busy: true, text: tr("Готовим фрагмент озвучки…", "Preparing a narration clip…", "Дыбыстау үзіндісі дайындалып жатыр…") };
   if (player?.error) return { text: player.error };
-  if (player?.finished) return { text: r.spokenPhrase ? tr("Конец книги", "End of the book") : tr("Дальше нет текста для озвучки", "No more text to narrate") };
-  if (player) return { text: player.wanted ? (player.onDevice ? tr("Озвучка на устройстве", "Narrating on this device") : tr("Идёт озвучка", "Narration is playing")) : tr("Озвучка на паузе", "Narration is paused") };
+  if (player?.finished) return { text: r.spokenPhrase ? tr("Конец книги", "End of the book", "Кітаптың соңы") : tr("Дальше нет текста для озвучки", "No more text to narrate", "Дыбысталатын мәтін қалмады") };
+  if (player) return { text: player.wanted ? (player.onDevice ? tr("Озвучка на устройстве", "Narrating on this device", "Құрылғыда дыбыстау") : tr("Идёт озвучка", "Narration is playing", "Мәтін дыбысталып жатыр")) : tr("Озвучка на паузе", "Narration is paused", "Дыбыстау кідіртілді") };
   if (r?.narrationPreparationError || preparation?.state === "error")
-    return { text: r.narrationPreparationError || preparation.error || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.") };
+    return { text: r.narrationPreparationError || preparation.error || tr("Не удалось сохранить озвучку главы.", "Could not save chapter narration.", "Тараудың дыбысталуын сақтау мүмкін болмады.") };
   if (androidClient && !narrationOnline()) {
     const cache = chapterNarrationCache(r);
-    if (r.narrationCacheRequest) return { busy: true, text: tr("Проверяем сохранённую озвучку…", "Checking saved narration…") };
+    if (r.narrationCacheRequest) return { busy: true, text: tr("Проверяем сохранённую озвучку…", "Checking saved narration…", "Сақталған дыбыстау тексеріліп жатыр…") };
     if (r.narrationCacheError && !cache)
-      return { retry: true, text: tr("Не удалось проверить сохранённую озвучку.", "Could not check saved narration.") };
+      return { retry: true, text: tr("Не удалось проверить сохранённую озвучку.", "Could not check saved narration.", "Сақталған дыбыстауды тексеру мүмкін болмады.") };
     if (voicesFor(r).some((voice) => voice.on_device))
-      return { text: tr("Диктор готов озвучивать книгу без сети.", "The narrator is ready to read this book offline.") };
+      return { text: tr("Диктор готов озвучивать книгу без сети.", "The narrator is ready to read this book offline.", "Дыбыстау жүйесі кітапты желісіз оқуға дайын.") };
     if (cache?.available && voicesFor(r).length)
-      return { text: tr("Сохранённые фрагменты этой главы доступны без сети.", "Saved clips for this chapter are available offline.") };
+      return { text: tr("Сохранённые фрагменты этой главы доступны без сети.", "Saved clips for this chapter are available offline.", "Осы тараудың сақталған үзінділері желісіз қолжетімді.") };
     if (offlineVoiceModels.length)
-      return { text: tr("Загрузите голос Shtorm один раз, чтобы слушать книгу без сервера.", "Download a Shtorm voice once to listen without a server.") };
-    return { text: tr("Для этой главы нет сохранённой озвучки. Сохраните её при подключении к серверу.", "This chapter has no saved narration. Save it while connected to the server.") };
+      return { text: tr("Загрузите голос Shtorm один раз, чтобы слушать книгу без сервера.", "Download a Shtorm voice once to listen without a server.", "Кітапты серверсіз тыңдау үшін Shtorm дауысын бір рет жүктеп алыңыз.") };
+    return { text: tr("Для этой главы нет сохранённой озвучки. Сохраните её при подключении к серверу.", "This chapter has no saved narration. Save it while connected to the server.", "Осы тараудың сақталған дыбысталуы жоқ. Серверге қосылғанда оны сақтаңыз.") };
   }
   if (!narrationOnline())
-    return { retry: serverVisible(), text: tr("Для озвучки нужна связь с сервером Foliowake.", "Narration needs a connection to the Foliowake server.") };
+    return { retry: serverVisible(), text: tr("Для озвучки нужна связь с сервером Foliowake.", "Narration needs a connection to the Foliowake server.", "Дыбыстау үшін Foliowake серверіне қосылу қажет.") };
   if (voiceLookup === "loading" || voiceLookup === "idle")
-    return { busy: voiceLookup === "loading", text: tr("Проверяем список голосов на сервере…", "Checking the server’s voice list…") };
+    return { busy: voiceLookup === "loading", text: tr("Проверяем список голосов на сервере…", "Checking the server’s voice list…", "Сервердегі дауыстар тізімі тексеріліп жатыр…") };
   if (androidClient && selectedNarrationVoice(r)?.on_device)
     return { retry: true, text: tr("Диктор готов озвучивать книгу на устройстве.", "The narrator is ready to read this book on the device.", "Диктор кітапты құрылғыда оқуға дайын.") };
   if (voiceLookup === "error")
     return { retry: true, text: voicesFor(r).length
-      ? tr("Список голосов не обновился. Доступен предыдущий список.", "Could not refresh voices. The previous list is still available.")
-      : tr("Не удалось получить список голосов.", "Could not load the voice list.") };
-  if (!narrationVoices.length) return { retry: true, text: tr("На сервере пока нет установленных голосов.", "The server has no installed voices yet.") };
+      ? tr("Список голосов не обновился. Доступен предыдущий список.", "Could not refresh voices. The previous list is still available.", "Дауыстар тізімі жаңартылмады. Алдыңғы тізім қолжетімді.")
+      : tr("Не удалось получить список голосов.", "Could not load the voice list.", "Дауыстар тізімін алу мүмкін болмады.") };
+  if (!narrationVoices.length) return { retry: true, text: tr("На сервере пока нет установленных голосов.", "The server has no installed voices yet.", "Серверде әзірге орнатылған дауыстар жоқ.") };
   if (!voicesFor(r).length)
-    return { text: tr("Для языка этой книги нет установленного голоса.", "There is no installed voice for this book’s language.") };
+    return { text: tr("Для языка этой книги нет установленного голоса.", "There is no installed voice for this book’s language.", "Осы кітаптың тіліне арналған дауыс орнатылмаған.") };
   if (!r.chapterData)
-    return { text: r.chapterError ? tr("Откройте главу, чтобы начать озвучку.", "Open a chapter to start narration.") : tr("Загружаем текст главы…", "Loading chapter text…") };
+    return { text: r.chapterError ? tr("Откройте главу, чтобы начать озвучку.", "Open a chapter to start narration.", "Дыбыстауды бастау үшін тарауды ашыңыз.") : tr("Загружаем текст главы…", "Loading chapter text…", "Тарау мәтіні жүктеліп жатыр…") };
   if (preparation?.state === "done" && preparation.chapter === r.chapter)
-    return { text: tr("Озвучка главы сохранена для прослушивания без сети.", "Chapter narration is saved for offline listening.") };
+    return { text: tr("Озвучка главы сохранена для прослушивания без сети.", "Chapter narration is saved for offline listening.", "Тараудың дыбысталуы желісіз тыңдау үшін сақталды.") };
   if (preparation?.state === "cancelled" && preparation.chapter === r.chapter)
-    return { text: tr("Сохранение озвучки отменено.", "Saving narration was cancelled.") };
-  return { text: tr("Озвучка готова к запуску.", "Narration is ready to start.") };
+    return { text: tr("Сохранение озвучки отменено.", "Saving narration was cancelled.", "Дыбыстауды сақтау тоқтатылды.") };
+  return { text: tr("Озвучка готова к запуску.", "Narration is ready to start.", "Дыбыстауды бастауға болады.") };
 }
 
 const narrationInView = () => S.view === "reader" && supportsNarration(S.reader);
@@ -6716,10 +6716,10 @@ const downloadingOfflineVoice = () => offlineVoiceModels.find((model) => model.s
 const offlineVoiceProgress = (model) => model.total ? Math.min(100, Math.round(100 * model.bytes / model.total)) : 0;
 const offlineVoiceActivity = () => {
   const model = downloadingOfflineVoice();
-  return model ? { busy: true, text: `${tr("Загружаем", "Downloading")} ${model.label} · ${offlineVoiceProgress(model)}%` } : null;
+  return model ? { busy: true, text: `${tr("Загружаем", "Downloading", "Жүктеліп жатыр")} ${model.label} · ${offlineVoiceProgress(model)}%` } : null;
 };
 const backgroundJobsActive = () => S.jobs.some((job) => ["running", "queued", "paused"].includes(job.state));
-const activityLabel = () => tr("Фоновые задачи", "Background tasks");
+const activityLabel = () => tr("Фоновые задачи", "Background tasks", "Фондық тапсырмалар");
 function androidImportActivity() {
   const status = androidClient ? S.android : null;
   const imports = status?.imports;
@@ -6728,7 +6728,7 @@ function androidImportActivity() {
     busy: !!imports.active,
     text: imports.active ? importStage(status.import_progress)
       : imports.pending ? `${tr("Книг ждут отправки", "Books waiting to upload", "Жіберуді күтіп тұрған кітаптар")} · ${n(imports.pending)}`
-        : `${tr("Книг отправлено", "Books uploaded")} · ${n(imports.sent)}`,
+        : `${tr("Книг отправлено", "Books uploaded", "Жіберілген кітаптар")} · ${n(imports.sent)}`,
   };
 }
 function paintAndroidImports() {
@@ -6738,12 +6738,12 @@ function paintAndroidImports() {
   const active = imports?.active && progress?.total > 0;
   const value = active ? Math.max(0, Math.min(progress.bytes, progress.total)) : 0;
   const lines = androidImportStatusLines(status).map((line) => `<p class="muted">${esc(line)}</p>`).join("");
-  const markup = `<h3>${esc(tr("Синхронизация книг", "Book sync"))}</h3>
+  const markup = `<h3>${esc(tr("Синхронизация книг", "Book sync", "Кітаптарды синхрондау"))}</h3>
     ${active ? `<strong>${esc(progress.title || tr("Книга", "Book", "Кітап"))}</strong>
-      <progress class="android-import-progress" max="${progress.total}" value="${value}" aria-label="${esc(tr("Отправка файла", "File upload"))}"></progress>
+      <progress class="android-import-progress" max="${progress.total}" value="${value}" aria-label="${esc(tr("Отправка файла", "File upload", "Файл жіберу"))}"></progress>
       <p class="muted">${Math.floor(100 * value / progress.total)}% · ${fileSize(value)} / ${fileSize(progress.total)}</p>` : ""}
     ${lines}
-    ${imports?.sent ? `<p>${esc(tr("Книг отправлено", "Books uploaded"))} · ${n(imports.sent)}</p>` : ""}
+    ${imports?.sent ? `<p>${esc(tr("Книг отправлено", "Books uploaded", "Жіберілген кітаптар"))} · ${n(imports.sent)}</p>` : ""}
     ${imports?.pending && (imports.auth || imports.access || !status.connected)
       ? `<a class="btn outline small" href="/android/connect">${esc(tr("Настроить подключение", "Manage connection", "Қосылымды басқару"))}</a>` : ""}`;
   const visible = !!androidImportActivity();
@@ -6797,10 +6797,10 @@ function paintActivityBell() {
 function paintOfflineVoices() {
   const section = document.getElementById("activity-offline-voices");
   if (!section || !offlineVoiceModels.length) return;
-  const markup = `<h3>${esc(tr("Голоса для офлайна", "Offline voices"))}</h3>
+  const markup = `<h3>${esc(tr("Голоса для офлайна", "Offline voices", "Офлайн дауыстар"))}</h3>
     <p class="muted">${esc(tr("Загрузите голос один раз. Если подходящий голос сервера недоступен, сохранённую книгу озвучивает телефон.", "Download a voice once. If a compatible server voice is unavailable, this device narrates the saved book.", "Дауысты бір рет жүктеп алыңыз. Серверде үйлесімді дауыс қолжетімсіз болса, сақталған кітапты құрылғы оқиды."))}</p>
     ${offlineVoiceModels.map((model) => `<div class="row wrap"><strong>${esc(model.label)}</strong>
-      ${model.state === "ready" ? `<span class="muted">${esc(tr("На устройстве", "On this device"))}</span>`
+      ${model.state === "ready" ? `<span class="muted">${esc(tr("На устройстве", "On this device", "Құрылғыда"))}</span>`
         : model.state === "downloading" ? `<progress max="100" value="${offlineVoiceProgress(model)}" aria-label="${esc(model.label)}"></progress><span>${offlineVoiceProgress(model)}%</span>`
           : `${btn("narration-download-model", `${tr("Скачать", "Download", "Жүктеп алу")} ${model.label}`, "download", "small outline", `data-voice="${esc(model.voice)}" ${downloadingOfflineVoice() ? "disabled" : ""}`)}<small class="muted">${fileSize(model.total - model.bytes)}</small>`}
       ${model.error ? `<small class="muted">${esc(model.error)}</small>` : ""}</div>`).join("")}`;
@@ -6835,9 +6835,9 @@ function showNarrationActivity() {
   const reader = activityNarrationReader();
   const voice = offlineVoiceActivity();
   const status = reader ? narrationStatus(reader) : voice || { text: "" };
-  const retry = androidClient && !narrationOnline() ? tr("Проверить сохранённую озвучку", "Check saved narration") : tr("Проверить голоса снова", "Check voices again");
-  showModal(activityLabel(), androidImportActivity() || !reader && !voice ? "" : tr("Озвучка книги", "Book narration"),
-    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}${androidNearbyAvailable() ? '<section id="activity-nearby-transfer" class="panel stack"></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
+  const retry = androidClient && !narrationOnline() ? tr("Проверить сохранённую озвучку", "Check saved narration", "Сақталған дыбыстауды тексеру") : tr("Проверить голоса снова", "Check voices again", "Дауыстарды қайта тексеру");
+  showModal(activityLabel(), androidImportActivity() || !reader && !voice ? "" : tr("Озвучка книги", "Book narration", "Кітапты дыбыстау"),
+    `<div class="stack">${androidClient ? '<section id="activity-android-imports" class="panel stack" hidden></section>' : ""}${androidNearbyAvailable() ? '<section id="activity-nearby-transfer" class="panel stack"></section>' : ""}<p id="activity-narration-status" role="status" ${status.text ? "" : "hidden"}>${esc(status.text)}</p><div class="row wrap">${btn("narration-refresh-voices", retry, "refresh", "outline", `id="activity-narration-retry" ${status.retry ? "" : "hidden"}`)}${btn("narration-prepare", tr("Сохранить озвучку главы", "Save chapter narration", "Тараудың дыбысталуын сақтау"), "download", "outline", 'id="activity-narration-prepare" hidden')}${btn("narration-cancel-prepare", tr("Отменить сохранение озвучки", "Cancel saving narration", "Дыбыстауды сақтаудан бас тарту"), "close", "ghost", 'id="activity-narration-cancel" hidden')}${serverVisible() ? btn("activity-jobs", tr("Задачи библиотеки", "Library jobs", "Кітапхана тапсырмалары"), "bell", "ghost") : ""}</div>${androidClient && (reader || voice) ? '<div id="activity-offline-voices" class="panel stack" hidden></div>' : ""}</div>`,
     null, undefined, { cancelText: tr("Готово", "Done", "Дайын") });
   document.getElementById("activity-narration-status").narrationReader = reader;
   if (reader || voice) {
@@ -6855,18 +6855,18 @@ function selectedNarrationVoice(r) {
 
 function narrationVoiceOptions(r, voices) {
   const selected = selectedNarrationVoice(r)?.id;
-  return voices.map((voice) => option(voice.id, [voice.model, voice.label || voice.id, voice.on_device ? tr("на устройстве", "on device") : ""].filter(Boolean).join(" · "), selected)).join("");
+  return voices.map((voice) => option(voice.id, [voice.model, voice.label || voice.id, voice.on_device ? tr("на устройстве", "on device", "құрылғыда") : ""].filter(Boolean).join(" · "), selected)).join("");
 }
 function narrationEntry(r) {
   if (!r.narration && !supportsNarration(r)) return { play: "", options: "" };
   const voiceOptions = narrationVoiceOptions(r, voicesFor(r));
   const speedOptions = [0.75, 1, 1.25, 1.5, 1.75, 2].map((speed) => option(speed, `${speed}×`, r.narration?.speed || r.narrationSpeed || 1)).join("");
-  const listen = tr("Слушать", "Listen");
-  const label = tr("Параметры озвучки", "Narration options");
+  const listen = tr("Слушать", "Listen", "Тыңдау");
+  const label = tr("Параметры озвучки", "Narration options", "Дыбыстау параметрлері");
   const title = narrationAvailable(r) ? listen : narrationStatus(r).text;
   const optionsAvailable = r.narration || (voiceOptions && (androidClient || narrationOnline()));
   const play = `${btn("reader-listen", listen, "headphones", "outline reader-listen", `id="narration-play" aria-label="${esc(listen)}" title="${esc(title)}"`)}<output id="narration-status" role="status"></output>`;
-  const options = `<details class="narration-options" ${optionsAvailable ? "" : "hidden"}><summary class="icon-btn" aria-label="${esc(label)}" title="${esc(label)}">${icon(mobileReader() ? "headphones" : "more")}${mobileReader() ? `<span>${esc(label)}</span>` : ""}</summary><div class="panel narration-options-panel">${field(tr("Модель и голос", "Model and voice"), `<select id="narration-voice">${voiceOptions}</select>`)}${field(tr("Скорость", "Speed"), `<select id="narration-speed">${speedOptions}</select>`)}${btn("reader-stop-listening", tr("Остановить озвучку", "Stop narration"), "stop", "ghost", 'id="narration-stop" hidden')}</div></details>`;
+  const options = `<details class="narration-options" ${optionsAvailable ? "" : "hidden"}><summary class="icon-btn" aria-label="${esc(label)}" title="${esc(label)}">${icon(mobileReader() ? "headphones" : "more")}${mobileReader() ? `<span>${esc(label)}</span>` : ""}</summary><div class="panel narration-options-panel">${field(tr("Модель и голос", "Model and voice", "Модель және дауыс"), `<select id="narration-voice">${voiceOptions}</select>`)}${field(tr("Скорость", "Speed", "Жылдамдық"), `<select id="narration-speed">${speedOptions}</select>`)}${btn("reader-stop-listening", tr("Остановить озвучку", "Stop narration", "Дыбыстауды тоқтату"), "stop", "ghost", 'id="narration-stop" hidden')}</div></details>`;
   return { play, options };
 }
 
@@ -6980,7 +6980,7 @@ function paintNarration(r) {
   const player = r.narration;
   const button = document.getElementById("narration-play");
   if (!button || S.view !== "reader" || S.reader !== r) return;
-  const label = player?.wanted ? tr("Пауза", "Pause") : player ? tr("Продолжить озвучку", "Resume narration") : tr("Слушать", "Listen");
+  const label = player?.wanted ? tr("Пауза", "Pause", "Кідірту") : player ? tr("Продолжить озвучку", "Resume narration", "Дыбыстауды жалғастыру") : tr("Слушать", "Listen", "Тыңдау");
   if (button.getAttribute("aria-label") !== label) {
     button.setAttribute("aria-label", label);
     button.title = label;
@@ -7171,8 +7171,8 @@ const isComicFormat = (format) => format === "cbr" || format === "cbz";
 const continuousPages = (r) => r.comicMode ? r.comicMode === "webtoon" : mobileReader();
 
 function comicModeSelect(r, classes) {
-  const label = esc(tr("Режим комикса", "Comic reading mode"));
-  return `<select id="comic-mode" class="${classes}" aria-label="${label}" title="${label}" ${r.comicModeSaving ? "disabled" : ""}>${option("ltr", tr("Слева направо", "Left to right"), r.comicMode)}${option("rtl", tr("Справа налево", "Right to left"), r.comicMode)}${option("webtoon", tr("Вебтун · прокрутка", "Webtoon · scrolling"), r.comicMode)}</select>`;
+  const label = esc(tr("Режим комикса", "Comic reading mode", "Комикс режимі"));
+  return `<select id="comic-mode" class="${classes}" aria-label="${label}" title="${label}" ${r.comicModeSaving ? "disabled" : ""}>${option("ltr", tr("Слева направо", "Left to right", "Солдан оңға"), r.comicMode)}${option("rtl", tr("Справа налево", "Right to left", "Оңнан солға"), r.comicMode)}${option("webtoon", tr("Вебтун · прокрутка", "Webtoon · scrolling", "Вебтун · айналдыру"), r.comicMode)}</select>`;
 }
 
 async function changeComicMode(r, mode) {
@@ -7202,7 +7202,7 @@ function audiobookHTML(r) {
     <div class="row wrap">
       <label for="audiobook-chapter">${esc(tr("Глава", "Chapter", "Тарау"))}</label>
       <select id="audiobook-chapter">${options}</select>
-      <label for="audiobook-speed">${esc(tr("Скорость", "Playback speed"))}</label>
+      <label for="audiobook-speed">${esc(tr("Скорость", "Playback speed", "Жылдамдық"))}</label>
       <select id="audiobook-speed"><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select>
     </div>
     <p id="audiobook-error" role="status"></p><p id="reader-save-state" role="status">${esc(r.saveState)}</p>
@@ -7242,7 +7242,7 @@ function mountAudiobook() {
     const audio = r.audioPlayer = document.createElement("audio");
     audio.controls = true;
     audio.preload = "metadata";
-    audio.setAttribute("aria-label", tr("Воспроизведение аудиокниги", "Audiobook playback"));
+    audio.setAttribute("aria-label", tr("Воспроизведение аудиокниги", "Audiobook playback", "Аудиокітапты ойнату"));
     audio.addEventListener("loadedmetadata", () => {
       if (r.audioSeek !== null) {
         audio.currentTime = Number.isFinite(audio.duration) ? clamp(r.audioSeek, 0, audio.duration) : r.audioSeek;
@@ -7251,7 +7251,7 @@ function mountAudiobook() {
     });
     audio.addEventListener("error", () => setError(tr(
       "Не удалось воспроизвести файл. Проверьте доступ и поддержку аудиоформата.",
-      "Could not play the file. Check access and audio format support.",
+      "Could not play the file. Check access and audio format support.", "Файлды ойнату мүмкін болмады. Қолжетімділігін және аудио пішімінің қолдауын тексеріңіз.",
     )));
     audio.addEventListener("timeupdate", () => {
       if (!active() || !readAudiobookPosition(r)) return;
@@ -7471,7 +7471,7 @@ function pdfRegionLayerHTML(r, page) {
   if (r.book.format !== "pdf" || S.lanReader) return "";
   const regions = r.annotations.filter(({ position }) => position?.page === page && position.content_id === r.session.content_id && position.region);
   const target = r.pdfTarget?.page === page ? r.pdfTarget.region : null;
-  const keyboard = r.selectPDFRegion ? `tabindex="0" role="group" aria-label="${esc(tr("Область на странице", "Page area"))} ${page}" aria-describedby="pdf-region-help"` : 'aria-hidden="true"';
+  const keyboard = r.selectPDFRegion ? `tabindex="0" role="group" aria-label="${esc(tr("Область на странице", "Page area", "Беттегі аймақ"))} ${page}" aria-describedby="pdf-region-help"` : 'aria-hidden="true"';
   return `<div class="pdf-region-layer${r.selectPDFRegion ? " selecting" : ""}" ${keyboard}>${regions.map(({ position }) =>
     `<span class="pdf-region-mark" style="${pdfRegionStyle(position.region)}"></span>`).join("")}${target ?
     `<span class="pdf-region-target" style="${pdfRegionStyle(target)}"></span>` : ""}</div>`;
@@ -7514,7 +7514,7 @@ function pdfSheetHTML(r, page, id = "", width = "") {
   const aspect = continuous && r.pdfSizes?.get(page);
   const lines = r.book.format === "pdf" && !S.lanReader ? pdfInkOnPage(r, page).map(pdfInkLine).join("") : "";
   const ink = lines || r.drawPDFInk ? `<svg class="pdf-ink-layer${r.drawPDFInk && r.erasePDFInk ? " erasing" : ""}" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>` : "";
-  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page", "Бет"))} ${page}">${readerSearchAvailable(r) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${pdfRegionLayerHTML(r, page)}${ink}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page"))} ${page}</div>` : ""}</div>`;
+  return `<div class="pdf-sheet" data-sheet-page="${page}" style="${width}transform:rotate(${r.rotation}deg)${aspect ? `;--pdf-aspect:${aspect}` : ""}"><img class="pdf-sheet-image"${id ? ` id="${id}"` : ""} src="${protectedImage(`/api/v1/reader/${encodeURIComponent(r.session.id)}/pages/${page}?dpi=${dpi}`)}" alt="${esc(tr("Страница", "Page", "Бет"))} ${page}">${readerSearchAvailable(r) ? `<div class="pdf-text-layer" data-pdf-page="${page}"></div>` : ""}${pdfRegionLayerHTML(r, page)}${ink}${continuous ? `<div hidden class="pdf-sheet-error error-box">${esc(tr("Не удалось открыть страницу", "Could not open this page", "Бетті ашу мүмкін болмады"))} ${page}</div>` : ""}</div>`;
 }
 function pdfWindow(r, active = r.page) {
   const first = Math.max(1, active - 1);
@@ -7531,7 +7531,7 @@ function pdfHTML() {
   const pages = spread
     ? `<div class="pdf-page-pair" style="width:${r.zoom}%">${r.comicMode === "rtl" ? pdfSheetHTML(r, r.page + 1, "pdf-facing-page-image") + first : first + pdfSheetHTML(r, r.page + 1, "pdf-facing-page-image")}</div>`
     : first;
-  return `<div class="pdf-viewport${r.comicMode ? " comic-paged" : ""}${r.comicMode && r.zoom > 100 ? " comic-zoomed" : ""}" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(r.comicMode ? tr("Не удалось открыть изображение комикса.", "Could not open this comic page.") : tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry."))}</div></div>`;
+  return `<div class="pdf-viewport${r.comicMode ? " comic-paged" : ""}${r.comicMode && r.zoom > 100 ? " comic-zoomed" : ""}" id="pdf-viewport">${pages}<div id="pdf-error" hidden class="error-box">${esc(r.comicMode ? tr("Не удалось открыть изображение комикса.", "Could not open this comic page.", "Комикс суретін ашу мүмкін болмады.") : tr("Страница не отрисована. Проверьте обработчик PDF в настройках и повторите.", "Page rendering failed. Check the PDF renderer in settings and retry.", "Бет көрсетілмеді. Баптаулардағы PDF өңдегішін тексеріп, қайталап көріңіз."))}</div></div>`;
 }
 
 function rememberPDFScroll(r) {
@@ -7625,7 +7625,7 @@ function mountPDFInk(viewport, r) {
       method: "POST",
       body: {
         kind: "note",
-        title: `${tr("Рукописный штрих", "Pen stroke")} · ${tr("Страница", "Page", "Бет")} ${page}`,
+        title: `${tr("Рукописный штрих", "Pen stroke", "Қолжазба сызығы")} · ${tr("Страница", "Page", "Бет")} ${page}`,
         position: { content_id: r.session.content_id, page, chapter: page - 1, fraction: page / r.session.pages, ink: points.join(" ") },
       },
     }).then((note) => {
@@ -7715,8 +7715,8 @@ function mountPDFRegionSelection(viewport, r) {
 
 function unavailablePDFMark(reason) {
   const message = reason === "page_rendering"
-    ? tr("Просмотр страниц PDF недоступен", "PDF page rendering is unavailable")
-    : tr("Пометка относится к другой версии PDF", "This mark belongs to a different PDF version");
+    ? tr("Просмотр страниц PDF недоступен", "PDF page rendering is unavailable", "PDF беттерін қарау қолжетімсіз")
+    : tr("Пометка относится к другой версии PDF", "This mark belongs to a different PDF version", "Белгі PDF файлының басқа нұсқасына тиесілі");
   toast(message, "error");
 }
 
@@ -8804,23 +8804,23 @@ function readerOCRHTML(r) {
   const saved = readLocalJSON(readerOCRPreferenceKey(r));
   const selected = r.ocrLanguage || (saved?.content_id === r.session.content_id ? saved.language : "");
   const labels = {
-    ru: tr("Русский", "Russian"), en: tr("Английский", "English"),
-    "ru+en": tr("Русский и английский", "Russian and English"),
+    ru: tr("Русский", "Russian", "Орыс тілі"), en: tr("Английский", "English", "Ағылшын тілі"),
+    "ru+en": tr("Русский и английский", "Russian and English", "Орыс және ағылшын тілдері"),
   };
   const busy = r.ocrChanging ? "disabled" : "";
   const active = readerOCRActive(r);
-  const status = job?.state === "queued" ? tr("Распознавание в очереди", "Recognition queued")
-    : job?.state === "paused" ? tr("Распознавание приостановлено", "Recognition paused")
-    : active ? tr("Распознаём страницы…", "Recognizing pages…")
-    : job?.state === "cancelled" ? tr("Распознавание отменено", "Recognition canceled")
-    : job?.phase === "pdf-ocr-no-text" ? tr("Распознано 0 слов", "No words recognized")
-    : ready ? tr("Распознанный текст доступен в поиске", "Recognized text is searchable") : "";
-  const progress = active && job.total > 0 ? `<progress value="${Number(job.processed)}" max="${Number(job.total)}" aria-label="${esc(tr("Распознанные страницы", "Recognized pages"))}"></progress><small>${n(job.processed)} / ${n(job.total)}</small>` : "";
+  const status = job?.state === "queued" ? tr("Распознавание в очереди", "Recognition queued", "Мәтінді тану кезекте тұр")
+    : job?.state === "paused" ? tr("Распознавание приостановлено", "Recognition paused", "Мәтінді тану кідіртілді")
+    : active ? tr("Распознаём страницы…", "Recognizing pages…", "Беттердегі мәтін танылып жатыр…")
+    : job?.state === "cancelled" ? tr("Распознавание отменено", "Recognition canceled", "Мәтінді тану тоқтатылды")
+    : job?.phase === "pdf-ocr-no-text" ? tr("Распознано 0 слов", "No words recognized", "Ешбір сөз танылмады")
+    : ready ? tr("Распознанный текст доступен в поиске", "Recognized text is searchable", "Танылған мәтінді іздеуге болады") : "";
+  const progress = active && job.total > 0 ? `<progress value="${Number(job.processed)}" max="${Number(job.total)}" aria-label="${esc(tr("Распознанные страницы", "Recognized pages", "Танылған беттер"))}"></progress><small>${n(job.processed)} / ${n(job.total)}</small>` : "";
   return `<section id="reader-ocr" class="panel stack">
     ${status ? `<p role="status">${esc(status)}</p>` : ""}${progress}${job?.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}
-    ${active ? btn("reader-ocr-cancel", tr("Отменить распознавание", "Cancel recognition"), "close", "small ghost", busy)
-      : field(tr("Язык распознавания", "Recognition language"), `<select id="reader-ocr-language" ${busy}>${languages.filter((value) => Object.hasOwn(labels, value)).map((value) => option(value, labels[value], selected)).join("")}</select>`) +
-        btn("reader-ocr-start", job && job.state !== "completed" ? tr("Продолжить распознавание", "Resume recognition") : tr("Распознать скан", "Recognize scanned pages", "Скандағы мәтінді тану"), "file", "small outline", busy)}
+    ${active ? btn("reader-ocr-cancel", tr("Отменить распознавание", "Cancel recognition", "Мәтінді танудан бас тарту"), "close", "small ghost", busy)
+      : field(tr("Язык распознавания", "Recognition language", "Мәтінді тану тілі"), `<select id="reader-ocr-language" ${busy}>${languages.filter((value) => Object.hasOwn(labels, value)).map((value) => option(value, labels[value], selected)).join("")}</select>`) +
+        btn("reader-ocr-start", job && job.state !== "completed" ? tr("Продолжить распознавание", "Resume recognition", "Мәтінді тануды жалғастыру") : tr("Распознать скан", "Recognize scanned pages", "Скандағы мәтінді тану"), "file", "small outline", busy)}
   </section>`;
 }
 
@@ -8979,7 +8979,7 @@ function pronunciationForm(r, selected) {
   const scope = (key, name, title) => {
     const current = rules.find((entry) => (entry.content_id || "") === key && entry.word === word)?.spoken || "";
     const values = [...new Set(current ? [...variants, current] : variants)];
-    return field(title, `<select name="${name}" aria-label="${esc(title)}">${option("", tr("Без поправки", "No correction"), current)}${values.map((value) => option(value, value, current)).join("")}</select>`);
+    return field(title, `<select name="${name}" aria-label="${esc(title)}">${option("", tr("Без поправки", "No correction", "Түзетусіз"), current)}${values.map((value) => option(value, value, current)).join("")}</select>`);
   };
   const voice = selectedNarrationVoice(r);
   const localVoice = androidClient && chapterNarrationCache(r)?.voices.some((candidate) => candidate.id === voice?.id && candidate.on_device);
@@ -8987,10 +8987,10 @@ function pronunciationForm(r, selected) {
     selected.position.chapter === r.chapter;
   showModal(tr("Ударение", "Word stress", "Екпін"), word, `
     <div class="stack">
-      ${scope(id, "book", tr("В этой книге", "In this book"))}
-      ${scope("", "general", tr("Во всех книгах", "In all books"))}
-      ${androidClient && !localVoice ? `<p class="muted">${esc(tr("Чтобы услышать поправку на Android, сохраните книгу и выберите установленный голос Shtorm.", "To hear the correction on Android, save the book and choose an installed Shtorm voice."))}</p>` : ""}
-      ${preview ? `<label class="check"><input type="checkbox" name="listen"><span>${esc(tr("После сохранения начать озвучку с выделения", "After saving, narrate from the selection"))}</span></label>` : ""}
+      ${scope(id, "book", tr("В этой книге", "In this book", "Осы кітапта"))}
+      ${scope("", "general", tr("Во всех книгах", "In all books", "Барлық кітапта"))}
+      ${androidClient && !localVoice ? `<p class="muted">${esc(tr("Чтобы услышать поправку на Android, сохраните книгу и выберите установленный голос Shtorm.", "To hear the correction on Android, save the book and choose an installed Shtorm voice.", "Android жүйесінде түзетілген айтылымды тыңдау үшін кітапты сақтап, орнатылған Shtorm дауысын таңдаңыз."))}</p>` : ""}
+      ${preview ? `<label class="check"><input type="checkbox" name="listen"><span>${esc(tr("После сохранения начать озвучку с выделения", "After saving, narrate from the selection", "Сақтағаннан кейін бөлектелген мәтіннен дыбыстауды бастау"))}</span></label>` : ""}
     </div>`,
     async (data) => {
       const saved = await updateReadingPreferences((settings) => {
@@ -9007,7 +9007,7 @@ function pronunciationForm(r, selected) {
         await stopNarration(r);
         if (preview && data.has("listen")) await toggleNarration(r, selected.position);
       }
-      toast(tr("Словарь ударений сохранён", "Word stress dictionary saved"));
+      toast(tr("Словарь ударений сохранён", "Word stress dictionary saved", "Екпін сөздігі сақталды"));
     });
 }
 
@@ -9379,15 +9379,15 @@ function bindRulePreview(buttonID, resultID, editor, readQuery, local = false) {
 async function textEncodingForm(id) {
   const book = S.reader?.book.id === id ? S.reader.book : S.selected?.id === id ? S.selected : await api(`/books/${encodeURIComponent(id)}`);
   if (!isPlainText(book)) return;
-  const choices = [["", tr("Настройка профиля", "Profile default")], ["auto", tr("Определить автоматически", "Detect automatically")], ["utf-8", "UTF-8"], ["windows-1251", "Windows-1251"], ["utf-16le", "UTF-16 LE"], ["utf-16be", "UTF-16 BE"]];
+  const choices = [["", tr("Настройка профиля", "Profile default", "Профиль баптауы")], ["auto", tr("Определить автоматически", "Detect automatically", "Автоматты түрде анықтау")], ["utf-8", "UTF-8"], ["windows-1251", "Windows-1251"], ["utf-16le", "UTF-16 LE"], ["utf-16be", "UTF-16 BE"]];
   const path = `/books/${encodeURIComponent(id)}/text-encoding`;
-  showModal(tr("Кодировка TXT", "TXT encoding", "TXT кодтауы"), bookTitle(book), `<div class="stack">${field(tr("Кодировка", "Encoding"), `<select id="txt-encoding" name="encoding">${choices.map(([value, label]) => option(value, label, book.text_encoding || "")).join("")}</select>`)}<button type="button" class="btn outline" id="txt-preview">${esc(tr("Предпросмотр текста", "Preview text"))}</button><span id="txt-preview-status" role="status"></span><pre id="txt-sample" class="text-encoding-sample" hidden></pre></div>`, async (data) => {
+  showModal(tr("Кодировка TXT", "TXT encoding", "TXT кодтауы"), bookTitle(book), `<div class="stack">${field(tr("Кодировка", "Encoding", "Кодтау"), `<select id="txt-encoding" name="encoding">${choices.map(([value, label]) => option(value, label, book.text_encoding || "")).join("")}</select>`)}<button type="button" class="btn outline" id="txt-preview">${esc(tr("Предпросмотр текста", "Preview text", "Мәтінді алдын ала қарау"))}</button><span id="txt-preview-status" role="status"></span><pre id="txt-sample" class="text-encoding-sample" hidden></pre></div>`, async (data) => {
     const reopen = S.view === "reader" && S.reader?.book.id === id;
     if (reopen && S.reader.session) await saveReaderPosition();
     replaceBook(await api(path, { method: "PUT", body: { encoding: String(data.get("encoding")) } }));
     if (reopen) await openBook(id, null, false);
     else render();
-  }, tr("Сохранить кодировку", "Save encoding"), { onCancel: () => controllers.get("txt-preview")?.abort() });
+  }, tr("Сохранить кодировку", "Save encoding", "Кодтауды сақтау"), { onCancel: () => controllers.get("txt-preview")?.abort() });
   const select = document.getElementById("txt-encoding");
   const sample = document.getElementById("txt-sample");
   const status = document.getElementById("txt-preview-status");
@@ -9398,14 +9398,14 @@ async function textEncodingForm(id) {
   });
   document.getElementById("txt-preview").addEventListener("click", async () => {
     const signal = abort("txt-preview");
-    status.textContent = tr("Декодируем текст…", "Decoding text…");
+    status.textContent = tr("Декодируем текст…", "Decoding text…", "Мәтін декодталып жатыр…");
     sample.hidden = true;
     try {
       const result = await api(`${path}/preview`, { method: "POST", body: { encoding: select.value }, signal });
       if (signal.aborted) return;
       sample.textContent = result.sample;
       sample.hidden = false;
-      status.textContent = result.resolved_encoding + (result.limited ? ` · ${tr("начало файла", "start of file")}` : "");
+      status.textContent = result.resolved_encoding + (result.limited ? ` · ${tr("начало файла", "start of file", "файлдың басы")}` : "");
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
     }
@@ -9441,9 +9441,9 @@ async function findMetadata(id) {
     (await api("/books/" + encodeURIComponent(id)));
   if (!S.config.network.allow_remote_metadata) {
     showModal(
-      tr("Поиск сведений в сети", "Find metadata online"),
+      tr("Поиск сведений в сети", "Find metadata online", "Желіден мәлімет іздеу"),
       bookTitle(book),
-      `<div class="info-box">${icon("globe")}<span>${esc(tr("Разрешите внешние метаданные в настройках сети. После включения можно будет сравнить найденное издание с вашей книгой и выбрать поля для замены.", "Enable external metadata in network settings. You will be able to compare the proposed edition and choose which fields to replace."))}</span></div><div style="margin-top:20px">${btn("metadata-network", tr("Открыть настройки сети", "Open network settings"), "settings", "primary")}</div>`,
+      `<div class="info-box">${icon("globe")}<span>${esc(tr("Разрешите внешние метаданные в настройках сети. После включения можно будет сравнить найденное издание с вашей книгой и выбрать поля для замены.", "Enable external metadata in network settings. You will be able to compare the proposed edition and choose which fields to replace.", "Желі баптауларында сыртқы метадеректерге рұқсат беріңіз. Содан кейін табылған басылымды өз кітабыңызбен салыстырып, ауыстырылатын өрістерді таңдауға болады."))}</span></div><div style="margin-top:20px">${btn("metadata-network", tr("Открыть настройки сети", "Open network settings", "Желі баптауларын ашу"), "settings", "primary")}</div>`,
       null,
     );
     return;
@@ -9484,24 +9484,24 @@ async function requestMetadataCandidates(data, criteria) {
 }
 function candidateKind(candidate) {
   const labels = {
-    work: tr("Аннотация произведения", "Work description"),
-    collection: tr("Обложка сборника", "Collection cover"),
-    related_edition: tr("Издание с совпавшим ISBN", "Edition with matching ISBN"),
+    work: tr("Аннотация произведения", "Work description", "Шығарма сипаттамасы"),
+    collection: tr("Обложка сборника", "Collection cover", "Жинақ мұқабасы"),
+    related_edition: tr("Издание с совпавшим ISBN", "Edition with matching ISBN", "ISBN сәйкес келетін басылым"),
   };
   return labels[candidate.kind] || "";
 }
 function candidateReasons(candidate) {
-  return `<div class="candidate-reasons"><span class="pill ${candidate.exact_isbn ? "blue" : ""}">${esc(candidateKind(candidate) || (candidate.exact_isbn ? tr("Точный ISBN", "Exact ISBN") : tr("Нужно сравнить издание", "Compare the edition")))}</span><span class="muted">${esc(tr("Баллы сопоставления: ", "Match score: "))}${Math.round(clamp(candidate.confidence, 0, 1) * 100)}/100</span>${(candidate.reasons || []).map((reason) => `<small>${esc(reason)}</small>`).join("")}</div>`;
+  return `<div class="candidate-reasons"><span class="pill ${candidate.exact_isbn ? "blue" : ""}">${esc(candidateKind(candidate) || (candidate.exact_isbn ? tr("Точный ISBN", "Exact ISBN", "Дәл сәйкес ISBN") : tr("Нужно сравнить издание", "Compare the edition", "Басылымды салыстыру қажет")))}</span><span class="muted">${esc(tr("Баллы сопоставления: ", "Match score: ", "Сәйкестік ұпайы: "))}${Math.round(clamp(candidate.confidence, 0, 1) * 100)}/100</span>${(candidate.reasons || []).map((reason) => `<small>${esc(reason)}</small>`).join("")}</div>`;
 }
 function metadataCandidatesHTML(data) {
   const book = data.book;
   const warnings = data.warnings.map((warning) => `<p class="muted" role="status">${esc(warning)}</p>`).join("");
   return warnings + (data.loading
-    ? `<div class="center" style="padding:50px"><span class="spinner"></span><p>${esc(tr("Ищем издания и сверяем сведения…", "Finding editions and matching metadata…"))}</p></div>`
+    ? `<div class="center" style="padding:50px"><span class="spinner"></span><p>${esc(tr("Ищем издания и сверяем сведения…", "Finding editions and matching metadata…", "Басылымдар ізделіп, мәліметтер салыстырылып жатыр…"))}</p></div>`
     : data.error
       ? noData(
           "warning",
-          tr("Не удалось получить сведения", "Could not retrieve metadata"),
+          tr("Не удалось получить сведения", "Could not retrieve metadata", "Мәлімет алу мүмкін болмады"),
           data.error,
         )
       : data.items.length
@@ -9509,19 +9509,19 @@ function metadataCandidatesHTML(data) {
           const source = safeURL(candidate.source_url);
           const action = candidate.kind === "related_edition"
             ? source ? `<a class="btn small outline" href="${esc(source)}" target="_blank" rel="noopener noreferrer">${esc(tr("Открыть источник", "Open source", "Дереккөзді ашу"))}</a>` : ""
-            : btn("metadata-candidate", tr("Сравнить и выбрать", "Compare and select"), "right", "small outline", `data-index="${i}"`);
-          return `<article class="candidate-card"><div class="candidate-cover">${candidate.cover_url && candidate.kind !== "related_edition" ? `<img src="${protectedImage(`/api/v1/books/${encodeURIComponent(book.id)}/metadata/candidates/${encodeURIComponent(candidate.id)}/cover`)}" alt="${esc(candidateKind(candidate) || tr("Обложка предлагаемого издания", "Proposed edition cover"))}" loading="lazy">` : icon("book")}</div><div class="grow"><h3>${esc(candidate.metadata?.title || tr("Название не указано", "Untitled"))}</h3><p class="muted">${esc((candidate.metadata?.authors || []).join(", "))}</p><small>${esc([candidate.provider, candidate.metadata?.language, candidate.metadata?.year, candidate.metadata?.isbn].filter(Boolean).join(" · "))}</small>${candidateReasons(candidate)}${action}</div></article>`;
+            : btn("metadata-candidate", tr("Сравнить и выбрать", "Compare and select", "Салыстыру және таңдау"), "right", "small outline", `data-index="${i}"`);
+          return `<article class="candidate-card"><div class="candidate-cover">${candidate.cover_url && candidate.kind !== "related_edition" ? `<img src="${protectedImage(`/api/v1/books/${encodeURIComponent(book.id)}/metadata/candidates/${encodeURIComponent(candidate.id)}/cover`)}" alt="${esc(candidateKind(candidate) || tr("Обложка предлагаемого издания", "Proposed edition cover", "Ұсынылған басылымның мұқабасы"))}" loading="lazy">` : icon("book")}</div><div class="grow"><h3>${esc(candidate.metadata?.title || tr("Название не указано", "Untitled", "Атауы көрсетілмеген"))}</h3><p class="muted">${esc((candidate.metadata?.authors || []).join(", "))}</p><small>${esc([candidate.provider, candidate.metadata?.language, candidate.metadata?.year, candidate.metadata?.isbn].filter(Boolean).join(" · "))}</small>${candidateReasons(candidate)}${action}</div></article>`;
         }).join("")}</div>`
         : noData(
             "search",
-            tr("Подходящих изданий не найдено", "No matching editions found"),
+            tr("Подходящих изданий не найдено", "No matching editions found", "Сәйкес басылым табылмады"),
             tr(
               "Попробуйте другое написание названия, уточните автора или укажите ISBN.",
-              "Try an alternate title spelling, specify the author, or enter an ISBN.",
+              "Try an alternate title spelling, specify the author, or enter an ISBN.", "Атаудың басқа жазылуын қолданып көріңіз, авторды нақтылаңыз немесе ISBN енгізіңіз.",
             ),
             btn(
               "edit-book-metadata",
-              tr("Изменить сведения", "Edit metadata"),
+              tr("Изменить сведения", "Edit metadata", "Мәліметтерді өзгерту"),
               "edit",
               "outline",
               `data-id="${esc(book.id)}"`,
@@ -9532,23 +9532,23 @@ function showMetadataCandidates() {
   const data = metadataSearch;
   if (!data) return;
   const fields = [
-    ["title", tr("Название для поиска", "Search title"), 240],
-    ["author", tr("Автор для поиска", "Search author"), 180],
-    ["isbn", tr("ISBN для поиска", "Search ISBN"), 40],
+    ["title", tr("Название для поиска", "Search title", "Ізделетін атау"), 240],
+    ["author", tr("Автор для поиска", "Search author", "Ізделетін автор"), 180],
+    ["isbn", tr("ISBN для поиска", "Search ISBN", "Ізделетін ISBN"), 40],
   ];
   showModal(
-    tr("Найти обложку и описание", "Find cover & description"),
+    tr("Найти обложку и описание", "Find cover & description", "Мұқаба мен сипаттаманы табу"),
     bookTitle(data.book),
     `<div class="form-grid">${fields.map(([key, label, limit]) =>
       field(label, input(key, data.criteria[key], "text", `maxlength="${limit}"`))
     ).join("")}</div><div id="metadata-candidates" style="margin-top:18px" aria-live="polite">${metadataCandidatesHTML(data)}</div>`,
     async (form) => {
       const criteria = Object.fromEntries(fields.map(([key]) => [key, String(form.get(key) || "").trim()]));
-      if (!Object.values(criteria).some(Boolean)) throw new Error(tr("Введите данные для поиска", "Enter search details"));
+      if (!Object.values(criteria).some(Boolean)) throw new Error(tr("Введите данные для поиска", "Enter search details", "Іздеу деректерін енгізіңіз"));
       data.criteria = criteria;
       await requestMetadataCandidates(data, criteria);
     },
-    tr("Искать", "Search"),
+    tr("Искать", "Search", "Іздеу"),
     {
       wide: true,
       keepOpen: true,
@@ -9565,23 +9565,23 @@ function previewCandidate(index) {
   const display = (value) =>
     Array.isArray(value) ? value.join(", ") : String(value || "");
   const fields = [
-    ["cover", tr("Обложка", "Cover")],
-    ["description", tr("Описание", "Description")],
-    ["title", tr("Название", "Title")],
+    ["cover", tr("Обложка", "Cover", "Мұқаба")],
+    ["description", tr("Описание", "Description", "Сипаттама")],
+    ["title", tr("Название", "Title", "Атауы")],
     ["authors", tr("Авторы", "Authors", "Авторлар")],
     ["language", tr("Язык", "Language", "Тіл")],
     ["isbn", "ISBN"],
-    ["publisher", tr("Издательство", "Publisher")],
+    ["publisher", tr("Издательство", "Publisher", "Баспасы")],
     ["year", tr("Год", "Year", "Жыл")],
   ].filter(([key]) => candidate.kind === "work" ? key === "description"
     : candidate.kind === "collection" ? key === "cover" : true);
   showModal(
-    tr("Какие сведения сохранить?", "Choose metadata to keep"),
+    tr("Какие сведения сохранить?", "Choose metadata to keep", "Қандай мәліметтерді сақтау керек?"),
     tr(
       "Проверьте издание и выберите поля. Исходный файл книги остаётся прежним.",
-      "Review the edition and select fields. The original book file is preserved.",
+      "Review the edition and select fields. The original book file is preserved.", "Басылымды тексеріп, өрістерді таңдаңыз. Кітаптың бастапқы файлы сақталады.",
     ),
-    `<div class="row between wrap" style="margin-bottom:16px">${btn("metadata-results", tr("К результатам", "Back to results"), "left", "ghost small")}${sourceURL ? `<a class="btn ghost small" href="${esc(sourceURL)}" target="_blank" rel="noopener noreferrer">${icon("external")}${esc(candidate.provider || new URL(sourceURL).hostname)}</a>` : esc(candidate.provider || "")}</div>${candidateReasons(candidate)}<div class="metadata-comparison"><div class="comparison-heading"><span>${esc(tr("Поле", "Field"))}</span><span>${esc(tr("В вашей библиотеке", "Your library"))}</span><span>${esc(tr("Предложенное издание", "Proposed edition"))}</span></div>${fields
+    `<div class="row between wrap" style="margin-bottom:16px">${btn("metadata-results", tr("К результатам", "Back to results", "Нәтижелерге оралу"), "left", "ghost small")}${sourceURL ? `<a class="btn ghost small" href="${esc(sourceURL)}" target="_blank" rel="noopener noreferrer">${icon("external")}${esc(candidate.provider || new URL(sourceURL).hostname)}</a>` : esc(candidate.provider || "")}</div>${candidateReasons(candidate)}<div class="metadata-comparison"><div class="comparison-heading"><span>${esc(tr("Поле", "Field", "Өріс"))}</span><span>${esc(tr("В вашей библиотеке", "Your library", "Кітапханаңызда"))}</span><span>${esc(tr("Предложенное издание", "Proposed edition", "Ұсынылған басылым"))}</span></div>${fields
       .map(([key, label]) => {
         const proposed =
             key === "cover"
@@ -9592,14 +9592,14 @@ function previewCandidate(index) {
               ? book.metadata?.cover_id
               : display(book.metadata?.[key]),
           enabled = !!proposed;
-        return `<div class="comparison-row ${key === "cover" ? "comparison-cover" : ""}"><label class="check"><input type="checkbox" name="fields" value="${key}" ${enabled && candidate.kind !== "collection" && ["cover", "description"].includes(key) ? "checked" : ""} ${!enabled ? "disabled" : ""}><span>${esc(label)}</span></label><div class="comparison-value">${key === "cover" ? `<img src="${cover(book)}" alt="${esc(tr("Текущая обложка", "Current cover"))}">` : esc(current || tr("Не заполнено", "Not set"))}</div><div class="comparison-value">${key === "cover" ? (enabled ? `<img src="${protectedImage(`/api/v1/books/${encodeURIComponent(book.id)}/metadata/candidates/${encodeURIComponent(candidate.id)}/cover`)}" alt="${esc(tr("Новая обложка", "New cover"))}">` : `<span class="muted">${esc(tr("Нет обложки", "No cover"))}</span>`) : esc(proposed || tr("Нет сведений", "Unavailable"))}</div></div>`;
+        return `<div class="comparison-row ${key === "cover" ? "comparison-cover" : ""}"><label class="check"><input type="checkbox" name="fields" value="${key}" ${enabled && candidate.kind !== "collection" && ["cover", "description"].includes(key) ? "checked" : ""} ${!enabled ? "disabled" : ""}><span>${esc(label)}</span></label><div class="comparison-value">${key === "cover" ? `<img src="${cover(book)}" alt="${esc(tr("Текущая обложка", "Current cover", "Қазіргі мұқаба"))}">` : esc(current || tr("Не заполнено", "Not set", "Толтырылмаған"))}</div><div class="comparison-value">${key === "cover" ? (enabled ? `<img src="${protectedImage(`/api/v1/books/${encodeURIComponent(book.id)}/metadata/candidates/${encodeURIComponent(candidate.id)}/cover`)}" alt="${esc(tr("Новая обложка", "New cover", "Жаңа мұқаба"))}">` : `<span class="muted">${esc(tr("Нет обложки", "No cover", "Мұқаба жоқ"))}</span>`) : esc(proposed || tr("Нет сведений", "Unavailable", "Мәлімет жоқ"))}</div></div>`;
       })
       .join("")}</div>`,
     async (form) => {
       const selected = form.getAll("fields");
       if (!selected.length)
         throw new Error(
-          tr("Выберите хотя бы одно поле.", "Select at least one field."),
+          tr("Выберите хотя бы одно поле.", "Select at least one field.", "Кемінде бір өрісті таңдаңыз."),
         );
       const result = await api(
         `/books/${encodeURIComponent(book.id)}/metadata/apply`,
@@ -9622,10 +9622,10 @@ function previewCandidate(index) {
       if (S.view === "metadata") await loadMetadataBooks();
       else render();
       if (S.view === "library") fire(loadBooks({ background: true }));
-      toast(tr("Выбранные сведения сохранены", "Selected metadata saved"));
+      toast(tr("Выбранные сведения сохранены", "Selected metadata saved", "Таңдалған мәліметтер сақталды"));
       fire(refreshOverview());
     },
-    tr("Сохранить выбранное", "Save selected fields"),
+    tr("Сохранить выбранное", "Save selected fields", "Таңдалғанын сақтау"),
     { wide: true },
   );
 }

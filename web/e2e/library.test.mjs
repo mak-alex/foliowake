@@ -9317,13 +9317,16 @@ async function expectNarrationHighlight(page, text) {
   }, text);
 }
 
-test("browser-narration-activity Колокольчик показывает проверку голосов, подготовку фрагмента и паузу", { timeout: 25000 }, async (t) => {
+for (const [locale, labels] of [
+  ["ru-RU", {"listen": "Слушать", "tasks": "Фоновые задачи", "done": "Готово", "checking": "Проверяем список голосов на сервере…", "failed": "Не удалось получить список голосов.", "retry": "Проверить голоса снова", "ready": "Озвучка готова к запуску.", "preparing": "Готовим фрагмент озвучки…", "pause": "Пауза", "paused": "Озвучка на паузе", "resume": "Продолжить озвучку"}],
+  ["kk-KZ", {"listen": "Тыңдау", "tasks": "Фондық тапсырмалар", "done": "Дайын", "checking": "Сервердегі дауыстар тізімі тексеріліп жатыр…", "failed": "Дауыстар тізімін алу мүмкін болмады.", "retry": "Дауыстарды қайта тексеру", "ready": "Дыбыстауды бастауға болады.", "preparing": "Дыбыстау үзіндісі дайындалып жатыр…", "pause": "Кідірту", "paused": "Дыбыстау кідіртілді", "resume": "Дыбыстауды жалғастыру"}]
+]) test(`browser-narration-activity ${locale} Колокольчик показывает проверку голосов, подготовку фрагмента и паузу`, { timeout: 25000 }, async (t) => {
   let releaseVoices;
   const voiceGate = new Promise((resolve) => { releaseVoices = resolve; });
   let releaseAudio;
   const audioGate = new Promise((resolve) => { releaseAudio = resolve; });
   t.after(() => { releaseVoices(); releaseAudio(); });
-  const { page } = await openLibrary(t, { viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
+  const { page } = await openLibrary(t, { locale, viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true });
   const title = "Фоновая подготовка озвучки";
   const phrase = "У окна лежала новая книга.";
   const imported = await page.request.post(new URL("/api/v1/imports/books", page.url()).href, {
@@ -9345,37 +9348,38 @@ test("browser-narration-activity Колокольчик показывает п�
     await audioGate;
     return route.fulfill({ status: 200, contentType: "audio/wav", body: narrationWave() });
   });
-  await (await findBook(page, title)).press("Enter");
+  await page.locator("#catalog-search").fill(title);
+  await page.locator(".book-card").filter({ has: page.getByText(title, { exact: true }) }).press("Enter");
   await readText(page);
-  const listen = page.getByRole("button", { name: "Слушать", exact: true });
-  const bell = page.getByRole("button", { name: "Фоновые задачи", exact: true });
+  const listen = page.getByRole("button", { name: labels.listen, exact: true });
+  const bell = page.getByRole("button", { name: labels.tasks, exact: true });
   const busy = bell.locator(".dot");
-  const dialog = page.getByRole("dialog", { name: "Фоновые задачи", exact: true });
+  const dialog = page.getByRole("dialog", { name: labels.tasks, exact: true });
   const message = dialog.getByRole("status");
-  const close = dialog.getByRole("button", { name: "Готово", exact: true });
+  const close = dialog.getByRole("button", { name: labels.done, exact: true });
   assert.ok(await listen.isVisible());
   await busy.waitFor();
   await bell.tap();
-  await message.getByText("Проверяем список голосов на сервере…").waitFor();
+  await message.getByText(labels.checking).waitFor();
   releaseVoices();
-  await message.getByText("Не удалось получить список голосов.").waitFor();
+  await message.getByText(labels.failed).waitFor();
   await busy.waitFor({ state: "hidden" });
-  await dialog.getByRole("button", { name: "Проверить голоса снова" }).tap();
-  await message.getByText("Озвучка готова к запуску.").waitFor();
+  await dialog.getByRole("button", { name: labels.retry }).tap();
+  await message.getByText(labels.ready).waitFor();
   await close.tap();
   await listen.tap();
   await busy.waitFor();
   await bell.tap();
-  await message.getByText("Готовим фрагмент озвучки…").waitFor();
+  await message.getByText(labels.preparing).waitFor();
   await close.tap();
-  await page.getByRole("button", { name: "Пауза", exact: true }).tap();
+  await page.getByRole("button", { name: labels.pause, exact: true }).tap();
   await bell.tap();
-  await message.getByText("Озвучка на паузе").waitFor();
+  await message.getByText(labels.paused).waitFor();
   await busy.waitFor({ state: "hidden" });
   assert.match(page.url(), /#reader$/);
   releaseAudio();
   await close.tap();
-  await page.getByRole("button", { name: "Продолжить озвучку", exact: true }).tap();
+  await page.getByRole("button", { name: labels.resume, exact: true }).tap();
   await expectNarrationHighlight(page, phrase);
 });
 
