@@ -41,7 +41,7 @@ for (const [locale, labels] of [
 ]) test(`browser-settings-schema-locale ${locale} Настройки и схема переведены`, { timeout: 25000 }, async (t) => {
   const { page } = await openLibrary(t, { locale });
   const origin = new URL(page.url()).origin;
-  await page.goto(origin + "/#settings");
+  await page.goto(origin + "/?preview=settings-schema#settings");
   const search = page.locator("#settings-search");
   await search.waitFor();
   for (const [query, label] of [["reader.font_family", labels.font], ["storage.cache_mb", labels.storage], ["network.allow_remote_metadata", labels.network], ["library.view", labels.view]]) {

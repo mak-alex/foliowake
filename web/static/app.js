@@ -12575,7 +12575,7 @@ async function bootstrap() {
     }
     if (!historyBook) history.replaceState({ view: S.view }, "", location.href);
     lastLocation = location.hash;
-    S.settingsDraft = null;
+    S.settingsDraft = S.view === "settings" ? structuredClone(S.config) : null;
     applyAppearance();
     render();
     const initial = historyBook
