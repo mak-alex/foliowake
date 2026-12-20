@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        resolution: [native, compact]
+        resolution: [native, compact, replacement]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -21,6 +21,13 @@ jobs:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-probe-apk
           run-id: 50635131478
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: matrix.resolution == 'replacement'
+        with:
+          name: foliowake-android
+          path: ${{ runner.temp }}/foliowake-probe-baseline
+          run-id: 50621780779
           github-token: ${{ github.token }}
       - name: Install Android tools and verify APK
         shell: bash
@@ -37,6 +44,12 @@ jobs:
           apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
           test "${#apks[@]}" -eq 1
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+          if [[ -d "$RUNNER_TEMP/foliowake-probe-baseline" ]]; then
+            baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
+            test "${#baseline[@]}" -eq 1
+            printf '%s  %s\n' c3679bbdb8752a7535669a6fe7a39fa119cec89d2f37db3844913ec22cddf80a "${baseline[0]}" | sha256sum -c
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${baseline[0]}"
+          fi
       - name: Verify native address input on fresh emulator
         env:
           PROBE_RESOLUTION: ${{ matrix.resolution }}
@@ -63,7 +76,12 @@ jobs:
             "$adb" -s "$serial" shell wm density 280
           fi
           apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
-          python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --address-input-only "${apks[0]}"
+          if [[ "$PROBE_RESOLUTION" == replacement ]]; then
+            baseline=("$RUNNER_TEMP/foliowake-probe-baseline/"*.apk)
+            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --replacement-from "${baseline[0]}" "${apks[0]}"
+          else
+            python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" --artifacts "$artifacts" --address-input-only --address-lifecycle "${apks[0]}"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
