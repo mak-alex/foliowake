@@ -286,8 +286,15 @@ def run_smoke(args, report):
         tap("Connect a server")
         find("Server address or link")
         tap(class_name="android.widget.EditText")
-        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * 80))
+        field = next(node for node in ET.parse(args.artifacts / "last-window.xml").iter("node")
+                     if node.get("class") == "android.widget.EditText")
+        current = field.get("text", "")
+        if current and current not in ("192.168.1.12:7410", "Server address or link"):
+            adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+            adb("shell", "input", "keyevent", "KEYCODE_DEL")
         adb("shell", "input", "text", server)
+        find(server, part=True, class_name="android.widget.EditText")
+        (args.artifacts / "reconnect-address.xml").write_bytes((args.artifacts / "last-window.xml").read_bytes())
         input_method = adb("shell", "dumpsys", "input_method").decode()
         if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
@@ -494,6 +501,9 @@ def run_smoke(args, report):
         for filename, command in (
             ("screenshot.png", ("exec-out", "screencap", "-p")),
             ("logcat.txt", ("logcat", "-d", "-t", "200", "AndroidRuntime:E", "ActivityManager:I", "*:S")),
+            ("anr.txt", ("shell", "dumpsys", "activity", "lastanr")),
+            ("anr-events.txt", ("logcat", "-b", "events", "-d", "-s", "am_anr")),
+            ("activity-system.txt", ("logcat", "-b", "system", "-d", "-s", "ActivityManager")),
         ):
             try:
                 (args.artifacts / filename).write_bytes(adb(*command))
