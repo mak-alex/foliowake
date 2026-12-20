@@ -3396,14 +3396,14 @@ function homeSectionHTML(key) {
   const error = S.home.errors?.[key];
   const status = error ? `<p role="alert" class="error-box">${esc(error)} ${btn("refresh-home", tr("Повторить", "Retry", "Қайталау"))}</p>` : "";
   const content = actions ? `<div class="home-books row wrap">${actions}</div>` : items
-    ? `<p class="muted">${esc(key === "collections" ? tr("Закрепите полку в разделе коллекций.", "Pin a shelf from Collections.") : tr("Пока нет книг.", "No books yet."))}</p>`
-    : error ? "" : `<p role="status" class="muted">${esc(tr("Загрузка…", "Loading…"))}</p>`;
+    ? `<p class="muted">${esc(key === "collections" ? tr("Закрепите полку в разделе коллекций.", "Pin a shelf from Collections.", "Сөрені жинақтар бөлімінде бекітіңіз.") : tr("Пока нет книг.", "No books yet.", "Әзірге кітаптар жоқ."))}</p>`
+    : error ? "" : `<p role="status" class="muted">${esc(tr("Загрузка…", "Loading…", "Жүктеліп жатыр…"))}</p>`;
   return `<section class="panel" id="home-${esc(key)}"><h2>${esc(labels[key])}</h2>${content}${status}</section>`;
 }
 
 function homeHTML() {
   const sections = (S.config.library.home_sections || []).map(homeSectionHTML).join("");
-  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("home"), "", (!S.lanReader ? btn("widgets", widgetsLabel(), "settings", "outline") : "") + btn("navigate", tr("Открыть библиотеку", "Open library"), "book", "primary", 'data-view="library"'))}<div class="stack">${sections}</div></div></section>`;
+  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("home"), "", (!S.lanReader ? btn("widgets", widgetsLabel(), "settings", "outline") : "") + btn("navigate", tr("Открыть библиотеку", "Open library", "Кітапхананы ашу"), "book", "primary", 'data-view="library"'))}<div class="stack">${sections}</div></div></section>`;
 }
 
 function paintHomeSection(key) {
@@ -5877,28 +5877,28 @@ function opdsErrorMessage(error, fallback = error) {
 }
 function discoveryPlaceholder(lane, attrs, loading, error) {
   if (error) return ["warning", lane.name === "opds"
-    ? opdsErrorMessage(error, tr("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "Could not load new OPDS releases. Check your internet connection."))
-    : tr("Не удалось загрузить подборку", "Could not load this selection"),
+    ? opdsErrorMessage(error, tr("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "Could not load new OPDS releases. Check your internet connection.", "OPDS жаңалықтарын жүктеу мүмкін болмады. Интернет қосылымын тексеріңіз."))
+    : tr("Не удалось загрузить подборку", "Could not load this selection", "Топтаманы жүктеу мүмкін болмады"),
     btn("discovery-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", attrs) + (lane.name === "opds" ? btn("widgets", widgetsLabel(), "settings", "small ghost") : "")];
-  if (loading) return ["clock", lane.name === "opds" ? tr("Загружаем новинки OPDS…", "Loading new OPDS releases…")
-    : tr("Загружаем подборку…", "Loading selection…")];
+  if (loading) return ["clock", lane.name === "opds" ? tr("Загружаем новинки OPDS…", "Loading new OPDS releases…", "OPDS жаңалықтары жүктеліп жатыр…")
+    : tr("Загружаем подборку…", "Loading selection…", "Топтама жүктеліп жатыр…")];
   if (lane.name === "opds") {
     const mayLoad = androidClient && opdsAvailable() || discoveryRemoteAvailable();
-    if (!mayLoad) return ["globe", tr("Новинки OPDS появятся, когда каталог будет доступен", "OPDS releases appear when a catalog is reachable")];
-    if (!lane.source && discoverySourcesFailed) return ["warning", tr("Не удалось открыть список каталогов OPDS", "Could not open the OPDS catalog list"),
+    if (!mayLoad) return ["globe", tr("Новинки OPDS появятся, когда каталог будет доступен", "OPDS releases appear when a catalog is reachable", "Каталог қолжетімді болғанда OPDS жаңалықтары көрсетіледі")];
+    if (!lane.source && discoverySourcesFailed) return ["warning", tr("Не удалось открыть список каталогов OPDS", "Could not open the OPDS catalog list", "OPDS каталогтар тізімін ашу мүмкін болмады"),
       btn("discovery-sources-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline")];
-    if (!lane.source && !(serverVisible() ? onlineDiscoverySources : offlineDiscoverySources)) return ["clock", tr("Проверяем каталоги OPDS…", "Checking OPDS catalogs…")];
-    if (!lane.source) return ["globe", tr("Подключите каталог OPDS, чтобы увидеть новинки", "Connect an OPDS catalog to see new releases"),
+    if (!lane.source && !(serverVisible() ? onlineDiscoverySources : offlineDiscoverySources)) return ["clock", tr("Проверяем каталоги OPDS…", "Checking OPDS catalogs…", "OPDS каталогтары тексеріліп жатыр…")];
+    if (!lane.source) return ["globe", tr("Подключите каталог OPDS, чтобы увидеть новинки", "Connect an OPDS catalog to see new releases", "Жаңалықтарды көру үшін OPDS каталогын қосыңыз"),
       discoveryRemoteAvailable() ? btn("navigate", tr("Источники", "Sources", "Дереккөздер"), "folder", "small outline", 'data-view="sources"') : ""];
-    return ["book", tr("В этом каталоге пока нет ленты новинок", "This catalog has no new releases feed yet")];
+    return ["book", tr("В этом каталоге пока нет ленты новинок", "This catalog has no new releases feed yet", "Бұл каталогта әзірге жаңалықтар таспасы жоқ")];
   }
   if (!lane.available && !lane.device?.items.length && lane.device) return ["book", lane.name === "next"
-    ? tr("На устройстве нет следующих томов", "There are no upcoming volumes on this device")
-    : tr("На устройстве пока нет новых книг по вашим жанрам", "No new on-device books match your genres yet")];
-  if (!lane.available) return ["clock", tr("Подборка появится при подключении к серверу", "This selection will be available when the server is connected")];
+    ? tr("На устройстве нет следующих томов", "There are no upcoming volumes on this device", "Құрылғыда келесі томдар жоқ")
+    : tr("На устройстве пока нет новых книг по вашим жанрам", "No new on-device books match your genres yet", "Құрылғыда жанрларыңызға сай жаңа кітаптар әзірге жоқ")];
+  if (!lane.available) return ["clock", tr("Подборка появится при подключении к серверу", "This selection will be available when the server is connected", "Серверге қосылғанда топтама көрсетіледі")];
   return ["book", lane.name === "next"
-    ? tr("Пока нет доступных продолжений серий", "No upcoming volumes are available yet")
-    : tr("Пока нет новых книг по жанрам из вашей истории чтения", "No new books match the genres in your reading history yet")];
+    ? tr("Пока нет доступных продолжений серий", "No upcoming volumes are available yet", "Сериялардың қолжетімді жалғасы әзірге жоқ")
+    : tr("Пока нет новых книг по жанрам из вашей истории чтения", "No new books match the genres in your reading history yet", "Оқу тарихыңыздағы жанрларға сай жаңа кітаптар әзірге жоқ")];
 }
 
 function paintDiscoveryLane(lane) {
@@ -5910,7 +5910,7 @@ function paintDiscoveryLane(lane) {
   if (!section) {
     const html = `<section class="discovery-lane" data-discovery-lane="${lane.name}" aria-labelledby="discovery-title-${lane.name}">
       <div class="discovery-heading"><h2 id="discovery-title-${lane.name}">${esc(title)}</h2>
-        <div class="discovery-arrows">${ib("discovery-scroll", tr("Прокрутить влево", "Scroll left"), "left", "", `${attrs} data-delta="-1" disabled`)}${ib("discovery-scroll", tr("Прокрутить вправо", "Scroll right"), "right", "", `${attrs} data-delta="1"`)}</div></div>
+        <div class="discovery-arrows">${ib("discovery-scroll", tr("Прокрутить влево", "Scroll left", "Солға айналдыру"), "left", "", `${attrs} data-delta="-1" disabled`)}${ib("discovery-scroll", tr("Прокрутить вправо", "Scroll right", "Оңға айналдыру"), "right", "", `${attrs} data-delta="1"`)}</div></div>
       <div class="discovery-body"><div class="discovery-track" aria-label="${esc(title)}"></div>
         <div class="discovery-placeholder" aria-live="polite" hidden></div></div>
       <div class="discovery-message" aria-live="polite"></div></section>`;
@@ -5951,7 +5951,7 @@ function paintDiscoveryLane(lane) {
       const list = JSON.stringify(sources.map(({ id, name }) => [id, name]));
       if (select?.dataset.sources !== list) {
         select?.remove();
-        section.querySelector("h2").insertAdjacentHTML("afterend", `<select id="discovery-opds-source" data-sources="${esc(list)}" aria-label="${esc(tr("Источник новинок OPDS", "OPDS source for new books"))}">${sources.map((source) => option(source.id, source.name, lane.source.id)).join("")}</select>`);
+        section.querySelector("h2").insertAdjacentHTML("afterend", `<select id="discovery-opds-source" data-sources="${esc(list)}" aria-label="${esc(tr("Источник новинок OPDS", "OPDS source for new books", "OPDS жаңалықтарының дереккөзі"))}">${sources.map((source) => option(source.id, source.name, lane.source.id)).join("")}</select>`);
       } else select.disabled = false;
     }
   }
@@ -5973,11 +5973,11 @@ function paintDiscoveryLane(lane) {
   if (lane.name === "opds") for (const button of layer.querySelectorAll("[data-opds-discovery]"))
     button.setAttribute("aria-disabled", String(!lane.available || button.dataset.opdsDiscovery !== lane.seed));
   const status = section.querySelector(".discovery-message");
-  const message = empty ? "" : error ? `<span>${esc(tr("Не удалось обновить подборку", "Could not refresh this selection"))}</span>${btn("discovery-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", attrs)}`
+  const message = empty ? "" : error ? `<span>${esc(tr("Не удалось обновить подборку", "Could not refresh this selection", "Топтаманы жаңарту мүмкін болмады"))}</span>${btn("discovery-retry", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", attrs)}`
     : loading ? esc(tr("Загружаем…", "Loading…", "Жүктелуде…"))
-      : !lane.available && lane.items.length ? esc(tr("Книги с сервера недоступны офлайн", "Server books are unavailable offline"))
-        : lane.name === "opds" && lane.catalogURL ? btn("discovery-opds-catalog", tr("Открыть каталог новинок", "Open new releases catalog"), "right", "small ghost")
-        : lane.name === "genres" || lane.name === "series" ? esc(tr("По жанрам книг, которые вы читаете или уже прочитали", "Based on the genres of books you are reading or have finished")) : "";
+      : !lane.available && lane.items.length ? esc(tr("Книги с сервера недоступны офлайн", "Server books are unavailable offline", "Сервердегі кітаптар офлайн қолжетімсіз"))
+        : lane.name === "opds" && lane.catalogURL ? btn("discovery-opds-catalog", tr("Открыть каталог новинок", "Open new releases catalog", "Жаңалықтар каталогын ашу"), "right", "small ghost")
+        : lane.name === "genres" || lane.name === "series" ? esc(tr("По жанрам книг, которые вы читаете или уже прочитали", "Based on the genres of books you are reading or have finished", "Оқып жатқан немесе оқып болған кітаптарыңыздың жанрлары бойынша")) : "";
   if (status.innerHTML !== message) status.innerHTML = message;
   syncDiscoveryArrows(track, lane);
 }
@@ -5992,7 +5992,7 @@ function syncDiscoveryArrows(track, lane) {
 async function discoveryDeviceRequest(path, signal) {
   const response = await fetch(path, { signal, cache: "no-store", headers: { Accept: "application/json" } });
   const data = await response.json();
-  if (!response.ok) throw new Error(data?.error || tr("Не удалось открыть подборку на устройстве", "Could not open the on-device selection"));
+  if (!response.ok) throw new Error(data?.error || tr("Не удалось открыть подборку на устройстве", "Could not open the on-device selection", "Құрылғыдағы топтаманы ашу мүмкін болмады"));
   return data;
 }
 
@@ -6062,7 +6062,7 @@ async function loadDiscoveryFeed(lane, feed) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   parent.signal.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(new DOMException(tr("Каталог не ответил вовремя", "The catalog took too long to respond"), "TimeoutError")), feed === lane ? 12_000 : 2500);
+  const timer = setTimeout(() => controller.abort(new DOMException(tr("Каталог не ответил вовремя", "The catalog took too long to respond", "Каталог уақытында жауап бермеді"), "TimeoutError")), feed === lane ? 12_000 : 2500);
   const signal = controller.signal;
   const isCurrent = () => !parent.signal.aborted && feed.controller === parent && discoveryLanes.get(lane.name) === lane;
   const replace = feed.replacing;

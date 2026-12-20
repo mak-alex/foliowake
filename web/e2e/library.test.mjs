@@ -7157,8 +7157,11 @@ test("browser-mobile-apk-opds OPDS остаётся доступен без до
   await download.waitFor();
 });
 
-test("browser-discovery-opds Новинки появляются первыми в APK без подключения к домашнему серверу", { timeout: 30000 }, async (t) => {
-  const { page } = await openLibrary(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+for (const [locale, labels] of [
+  ["ru-RU", {"unavailable": "Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", "opds": "Новинки OPDS", "retry": "Повторить", "catalog": "Действия каталога", "widgets": "Настроить виджеты", "save": "Сохранить"}],
+  ["kk-KZ", {"unavailable": "OPDS жаңалықтарын жүктеу мүмкін болмады. Интернет қосылымын тексеріңіз.", "opds": "OPDS жаңалықтары", "retry": "Қайталау", "catalog": "Каталог әрекеттері", "widgets": "Виджеттерді баптау", "save": "Сақтау"}]
+]) test(`browser-discovery-opds ${locale} Новинки появляются первыми в APK без подключения к домашнему серверу`, { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
   const source = { id: "flibusta-opds", name: "Flibusta OPDS", kind: "opds", enabled: true, url: "https://flibusta.is/opds" };
   const independentReads = Promise.withResolvers();
@@ -7187,22 +7190,22 @@ test("browser-discovery-opds Новинки появляются первыми 
   });
   await page.goto(android);
   const shelf = page.locator('[data-discovery-lane="opds"]');
-  await shelf.getByText("Не удалось загрузить новинки OPDS. Проверьте подключение к интернету.", { exact: true }).waitFor();
-  assert.equal(await page.locator(".library-discovery h2").first().innerText(), "Новинки OPDS");
+  await shelf.getByText(labels.unavailable, { exact: true }).waitFor();
+  assert.equal(await page.locator(".library-discovery h2").first().innerText(), labels.opds);
   const before = await shelf.evaluate((element) => element.offsetHeight);
   unavailable = false;
-  await shelf.getByRole("button", { name: "Повторить", exact: true }).tap();
+  await shelf.getByRole("button", { name: labels.retry, exact: true }).tap();
   const publication = shelf.getByRole("button", { name: "Новинка без домашнего сервера", exact: true });
   await publication.waitFor();
   assert.equal(await publication.getAttribute("aria-disabled"), "false");
   assert.equal(await shelf.evaluate((element) => element.offsetHeight), before);
   assert.equal(remoteRecommendations, 0);
   independentReads.resolve();
-  await page.getByRole("button", { name: "Действия каталога", exact: true }).tap();
-  await page.getByText("Настроить виджеты", { exact: true }).tap();
-  const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
-  await dialog.getByRole("checkbox", { name: "Новинки OPDS" }).uncheck();
-  await dialog.getByRole("button", { name: "Сохранить", exact: true }).tap();
+  await page.getByRole("button", { name: labels.catalog, exact: true }).tap();
+  await page.getByText(labels.widgets, { exact: true }).tap();
+  const dialog = page.getByRole("dialog", { name: labels.widgets });
+  await dialog.getByRole("checkbox", { name: labels.opds }).uncheck();
+  await dialog.getByRole("button", { name: labels.save, exact: true }).tap();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await shelf.count(), 0);
   const requests = browseRequests;
