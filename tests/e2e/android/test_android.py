@@ -334,14 +334,21 @@ def run_smoke(args, report):
         width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size").decode())[-1])
         for attempt in range(5):
             try:
-                tap("Как в системе", "System language", "Жүйе тілі", "Русский", "English", "Қазақша", wait=3)
-                break
+                tap("Как в системе", "System language", "Жүйе тілі", "Русский", "English", "Қазақша", wait=3,
+                    class_name="android.view.View")
             except AssertionError:
                 if attempt == 4:
                     raise
                 adb("shell", "input", "swipe", str(width // 2), str(height * 4 // 5),
                     str(width // 2), str(height * 2 // 5), "350")
-        tap(target)
+                continue
+            try:
+                tap(target, wait=5)
+                break
+            except AssertionError:
+                # Opening the system select can be interrupted by an asynchronous settings refresh.
+                if attempt == 4:
+                    raise
         tap("Сохранить настройки", "Save settings", "Баптауларды сақтау", class_name="android.widget.Button")
         find({"Қазақша": "Баптаулар сақталды", "Русский": "Настройки сохранены", "English": "Settings saved"}[target])
         tap("Библиотека", "Library", "Кітапхана", class_name="android.widget.Button")
