@@ -41,8 +41,43 @@ type nearbyJob struct {
 }
 
 type nearbyJobState struct {
-	mu      sync.Mutex
-	current *nearbyJob
+	mu       sync.Mutex
+	current  *nearbyJob
+	incoming *nearbyBookInvite
+}
+
+// storeInvitation не запускает передачу до явного подключения из её диалога.
+func (s *nearbyJobState) storeInvitation(raw string, now time.Time) (string, error) {
+	invite, err := parseNearbyBookInvite(raw, now)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current != nil && s.current.view.active() {
+		return "", errNearbyBusy
+	}
+	s.incoming = &invite
+	if invite.role == nearbySend {
+		return "receive", nil
+	}
+	return "send", nil
+}
+
+func (s *nearbyJobState) invitation(sending bool, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.incoming == nil {
+		return ""
+	}
+	if !now.Before(s.incoming.expires) {
+		s.incoming = nil
+		return ""
+	}
+	if sending == (s.incoming.role == nearbySend) {
+		return ""
+	}
+	return s.incoming.link()
 }
 
 func (s *nearbyJobState) snapshot() *nearbyJobView {
@@ -129,6 +164,7 @@ func (s *readerSession) startNearbyJob(bookID string, address netip.Addr, invite
 	ctx, cancel := context.WithCancel(s.ctx)
 	job := &nearbyJob{view: view, cancel: cancel, decision: make(chan bool, 1), done: make(chan struct{})}
 	state.current = job
+	state.incoming = nil
 	state.mu.Unlock()
 	go s.runNearbyJob(ctx, job, bookID, address, invite)
 	return nil
@@ -260,7 +296,16 @@ func (s *nearbyJobState) control(id, action string) bool {
 func (s *readerSession) nearbyHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet {
-		offlineJSON(w, http.StatusOK, map[string][]netip.Addr{"addresses": nearbyAddresses(r.Context())})
+		response := struct {
+			Addresses  []netip.Addr `json:"addresses"`
+			Invitation string       `json:"invitation,omitempty"`
+		}{Addresses: nearbyAddresses(r.Context())}
+		if clients := r.Header.Values("X-LibreShelf-Client"); len(clients) == 1 && clients[0] == "android" {
+			if bookID, ok := nearbyScanBook(r.URL.RawQuery); ok {
+				response.Invitation = s.nearbyJobs.invitation(bookID != "", time.Now())
+			}
+		}
+		offlineJSON(w, http.StatusOK, response)
 		return
 	}
 	if clients := r.Header.Values("X-LibreShelf-Client"); len(clients) != 1 || clients[0] != "android" {

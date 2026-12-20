@@ -2,7 +2,7 @@
   "name": "Foliowake",
   "displayName": "Foliowake",
   "identifier": "org.libreshelf.android",
-  "urlSchemes": ["libreshelf"],
+  "urlSchemes": ["libreshelf", "foliowake"],
   "icon": "icon.png",
   "version": "0.3.7",
   "android": { "extractNativeLibs": true }

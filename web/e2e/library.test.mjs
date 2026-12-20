@@ -8009,17 +8009,23 @@ test("browser-android-nearby QR, подтверждённые байты и от
   const opened = [];
   const total = 65536;
   let job = null;
+  let incoming = null;
   await page.route(`${android}/**`, async (route) => {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/android/status") {
       return route.fulfill({ json: { connected: true, online: false, downloaded: 1, nearby_transfer: job } });
     }
     if (url.pathname === "/android/nearby") {
-      if (request.method() === "GET") return route.fulfill({ json: { addresses: [address] } });
+      if (request.method() === "GET") {
+        assert.equal(request.headers()["x-libreshelf-client"], "android");
+        const match = incoming && !!url.searchParams.get("book") === incoming.sending;
+        return route.fulfill({ json: { addresses: [address], invitation: match ? incoming.link : undefined } });
+      }
       assert.equal(request.headers()["x-libreshelf-client"], "android");
       const command = request.postDataJSON();
       commands.push(command);
       if (command.action === "host") {
+        incoming = null;
         const retry = job?.phase === "failed";
         job = command.book ? { id: retry ? "sender-retry" : "sender", phase: "waiting", sending: true,
           source_book_id: command.book, title, qr, link: retry ? retryLink : link, bytes: 0, total }
@@ -8042,14 +8048,31 @@ test("browser-android-nearby QR, подтверждённые байты и от
       opened.push([request.method(), url.pathname]);
     return route.fulfill({ response });
   });
-  await page.goto(android);
+  const transfer = page.getByRole("dialog", { name: "Передача книги рядом" });
+  incoming = { sending: false, link };
+  // Системный ACTION_VIEW открывает локальный экран с приглашением в памяти, без автоматического join.
+  await page.goto(android + "/?nearby=receive#library");
+  await transfer.getByRole("textbox", { name: "Вставить приглашение" }).waitFor();
+  await page.waitForFunction((expected) => document.querySelector("[data-nearby-link]")?.value === expected, link, { timeout: 3000 });
+  assert.equal(commands.length, 0);
+  assert.equal(await transfer.getByRole("link", { name: "Сканировать QR-код" }).getAttribute("href"), "/android/nearby-scan");
+  assert.equal(new URL(page.url()).search, "");
+  await transfer.getByRole("button", { name: "Готово" }).tap();
+  incoming = { sending: true, link: retryLink };
+  await page.goto(android + "/?nearby=send#library");
+  await transfer.getByText(/Приглашение получено. Выберите скачанную книгу/).waitFor();
+  await transfer.getByRole("button", { name: "Готово" }).tap();
   await (await findBook(page, title)).getByRole("button", { name: "Действия с книгой" }).tap();
   await page.getByRole("menuitem", { name: "Передать в Foliowake рядом" }).tap();
-  const transfer = page.getByRole("dialog", { name: "Передача книги рядом" });
   const scan = transfer.getByRole("link", { name: "Сканировать QR-код" });
   assert.equal(await scan.getAttribute("href"), `/android/nearby-scan?book=${id}`);
+  await page.waitForFunction((expected) => document.querySelector("[data-nearby-link]")?.value === expected, retryLink, { timeout: 3000 });
+  assert.equal(commands.length, 0);
+  await transfer.getByText(/Интернет не нужен/).waitFor();
   await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
   assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).getAttribute("src"), qr);
+  await transfer.getByText(/Фоновые задачи.*Получить рядом.*Сканировать QR-код/).waitFor();
+  await transfer.getByText(/Не отправляйте одноразовое приглашение в Google Lens или поиск/).waitFor();
   assert.equal(await transfer.getByRole("textbox", { name: "Одноразовое приглашение" }).inputValue(), link);
   job = { ...job, phase: "awaiting_consent", qr: "", link: "" };
   await transfer.getByText("Ждём согласия получателя", { exact: true }).waitFor({ timeout: 3500 });
@@ -8086,6 +8109,8 @@ test("browser-android-nearby QR, подтверждённые байты и от
 
   await transfer.getByRole("button", { name: "Показать QR-код" }).tap();
   assert.equal(await transfer.getByRole("img", { name: "QR-код передачи книги" }).getAttribute("src"), qr);
+  await transfer.getByText(/выберите скачанную книгу.*Передать в Foliowake рядом.*Сканировать QR-код/).waitFor();
+  await transfer.getByText(/точке доступа телефона/).waitFor();
   job = { id: "recipient", phase: "offered", sending: false, title, format: "epub", bytes: 0, total };
   await transfer.getByText(title, { exact: true }).waitFor();
   await transfer.getByText(/^EPUB · /).waitFor();

@@ -3660,33 +3660,36 @@ async function shareAndroidBook(id, archive = false) {
 const androidNearbyAvailable = () => androidClient && S.android && Object.prototype.hasOwnProperty.call(S.android, "nearby_transfer");
 const nearbyJob = () => S.android?.nearby_transfer;
 const nearbyActive = (job = nearbyJob()) => !!job && !["done", "failed", "cancelled"].includes(job.phase);
-const nearbyTitle = () => tr("Передача книги рядом", "Nearby book transfer");
+const nearbyTitle = () => tr("Передача книги рядом", "Nearby book transfer", "Кітапты жақын маңда тасымалдау");
 function nearbyStatus(job) {
   if (!job) return "";
   return {
-    starting: tr("Устанавливаем связь…", "Connecting…"),
-    waiting: tr("Ждём второе устройство", "Waiting for the other device"),
-    awaiting_consent: tr("Ждём согласия получателя", "Waiting for the recipient to accept"),
-    offered: tr("Книга готова к получению", "A book is ready to receive"),
-    transferring: job.sending ? tr("Отправляем книгу", "Sending book") : tr("Получаем книгу", "Receiving book"),
-    saving: job.sending ? tr("Получатель проверяет и сохраняет книгу", "The recipient is verifying and saving the book") : tr("Проверяем и сохраняем книгу", "Verifying and saving book"),
-    stopping: tr("Останавливаем передачу…", "Stopping transfer…"),
-    done: job.sending ? tr("Получатель сохранил книгу", "The recipient saved the book") : tr("Книга сохранена", "Book saved"),
-    cancelled: tr("Передача отменена", "Transfer cancelled"),
-    failed: tr("Передача не завершена", "Transfer did not finish"),
+    starting: tr("Устанавливаем связь…", "Connecting…", "Байланыс орнатылуда…"),
+    waiting: tr("Ждём второе устройство", "Waiting for the other device", "Екінші құрылғыны күтеміз"),
+    awaiting_consent: tr("Ждём согласия получателя", "Waiting for the recipient to accept", "Алушының келісімін күтеміз"),
+    offered: tr("Книга готова к получению", "A book is ready to receive", "Кітап алуға дайын"),
+    transferring: job.sending ? tr("Отправляем книгу", "Sending book", "Кітап жіберілуде") : tr("Получаем книгу", "Receiving book", "Кітап алынуда"),
+    saving: job.sending ? tr("Получатель проверяет и сохраняет книгу", "The recipient is verifying and saving the book", "Алушы кітапты тексеріп, сақтауда") : tr("Проверяем и сохраняем книгу", "Verifying and saving book", "Кітап тексеріліп, сақталуда"),
+    stopping: tr("Останавливаем передачу…", "Stopping transfer…", "Тасымалдау тоқтатылуда…"),
+    done: job.sending ? tr("Получатель сохранил книгу", "The recipient saved the book", "Алушы кітапты сақтады") : tr("Книга сохранена", "Book saved", "Кітап сақталды"),
+    cancelled: tr("Передача отменена", "Transfer cancelled", "Тасымалдау тоқтатылды"),
+    failed: tr("Передача не завершена", "Transfer did not finish", "Тасымалдау аяқталмады"),
   }[job.phase] || "";
 }
 function nearbyProgressHTML(job) {
   if (!job || !["awaiting_consent", "transferring", "saving", "stopping", "done"].includes(job.phase) ||
       !Number.isSafeInteger(job.total) || job.total <= 0 || !Number.isSafeInteger(job.bytes)) return "";
-  return `<progress class="android-import-progress" data-nearby-progress max="${job.total}" value="0" aria-label="${esc(tr("Подтверждённые байты", "Confirmed bytes"))}"></progress><p class="muted" data-nearby-bytes></p>`;
+  return `<progress class="android-import-progress" data-nearby-progress max="${job.total}" value="0" aria-label="${esc(tr("Подтверждённые байты", "Confirmed bytes", "Расталған байттар"))}"></progress><p class="muted" data-nearby-bytes></p>`;
 }
 function paintNearbyProgress(section, job) {
   const meter = section.querySelector("[data-nearby-progress]");
   if (!meter) return;
   const bytes = clamp(job.bytes, 0, job.total);
   meter.value = bytes;
-  section.querySelector("[data-nearby-bytes]").textContent = `${Math.floor(100 * bytes / job.total)}% · ${n(bytes)} / ${n(job.total)} ${tr("байт", "bytes")}`;
+  section.querySelector("[data-nearby-bytes]").textContent = `${Math.floor(100 * bytes / job.total)}% · ${n(bytes)} / ${n(job.total)} ${tr("байт", "bytes", "байт")}`;
+}
+function nearbyGuideHTML(instruction) {
+  return `<p>${esc(tr("Подключите оба устройства к одной сети Wi-Fi или к точке доступа телефона. Интернет не нужен.", "Connect both devices to the same Wi-Fi network or a phone hotspot. Internet access is not required.", "Екі құрылғыны бір Wi-Fi желісіне немесе телефонның кіру нүктесіне қосыңыз. Интернет қажет емес."))}</p><p>${esc(instruction)}</p><p class="muted">${esc(tr("Если системная камера не открывает Foliowake, используйте встроенный сканер. Не отправляйте одноразовое приглашение в Google Lens или поиск.", "If the system camera does not open Foliowake, use the built-in scanner. Do not send the one-time invitation to Google Lens or search.", "Жүйелік камера Foliowake қолданбасын ашпаса, кірістірілген сканерді пайдаланыңыз. Бір реттік шақыруды Google Lens немесе іздеу қызметіне жібермеңіз."))}</p>`;
 }
 function paintNearbyTransfer() {
   const job = nearbyJob();
@@ -3695,9 +3698,9 @@ function paintNearbyTransfer() {
   const activity = document.getElementById("activity-nearby-transfer");
   if (activity) {
     const retry = job?.phase === "failed" && job.sending && job.source_book_id
-      ? btn("android-nearby", tr("Повторить отправку", "Retry sending"), "share", "outline small", `data-id="${esc(job.source_book_id)}"`)
+      ? btn("android-nearby", tr("Повторить отправку", "Retry sending", "Жіберуді қайталау"), "share", "outline small", `data-id="${esc(job.source_book_id)}"`)
       : "";
-    const open = btn("android-nearby", active ? tr("Открыть передачу", "Open transfer") : tr("Получить рядом", "Receive nearby"), "share", "outline small");
+    const open = btn("android-nearby", active ? tr("Открыть передачу", "Open transfer", "Тасымалдауды ашу") : tr("Получить рядом", "Receive nearby", "Жақын маңнан алу"), "share", "outline small");
     const markup = `<h3>${esc(nearbyTitle())}</h3>${summary}${nearbyProgressHTML(job)}<div class="row wrap">${retry}${open}</div>`;
     if (activity.nearbyMarkup !== markup) {
       activity.nearbyMarkup = markup;
@@ -3714,24 +3717,26 @@ function paintNearbyTransfer() {
       `data-command="${name}"${active ? ` data-job="${esc(job.id)}"` : ""}`);
     if (active) {
       const qr = job.phase === "waiting" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(job.qr || "")
-        ? `<img class="share-qr" src="${esc(job.qr)}" width="224" height="224" alt="${esc(tr("QR-код передачи книги", "Book transfer QR code"))}">
-          ${field(tr("Одноразовое приглашение", "One-time invitation"), input("nearby", job.link, "text", 'id="nearby-invitation" readonly spellcheck="false"'))}
-          ${btn("mobile-server-copy", tr("Копировать приглашение", "Copy invitation"), "", "outline", 'data-target="nearby-invitation"')}` : "";
+        ? `${nearbyGuideHTML(job.sending
+          ? tr("На втором устройстве откройте Foliowake → «Фоновые задачи» → «Получить рядом» → «Сканировать QR-код».", "On the other device, open Foliowake → Background tasks → Receive nearby → Scan QR code.", "Екінші құрылғыда Foliowake → «Фондық тапсырмалар» → «Жақын маңнан алу» → «QR кодын сканерлеу» тармағын ашыңыз.")
+          : tr("На втором устройстве откройте Foliowake, выберите скачанную книгу → «Передать в Foliowake рядом» → «Сканировать QR-код».", "On the other device, open Foliowake, select a downloaded book → Send to nearby Foliowake → Scan QR code.", "Екінші құрылғыда Foliowake қолданбасын ашып, жүктеп алынған кітапты таңдаңыз → «Жақын маңдағы Foliowake қолданбасына жіберу» → «QR кодын сканерлеу»."))}<img class="share-qr" src="${esc(job.qr)}" width="224" height="224" alt="${esc(tr("QR-код передачи книги", "Book transfer QR code", "Кітап тасымалдау QR коды"))}">
+          ${field(tr("Одноразовое приглашение", "One-time invitation", "Бір реттік шақыру"), input("nearby", job.link, "text", 'id="nearby-invitation" readonly spellcheck="false"'))}
+          ${btn("mobile-server-copy", tr("Копировать приглашение", "Copy invitation", "Шақыруды көшіру"), "", "outline", 'data-target="nearby-invitation"')}` : "";
       const offer = job.phase === "offered" && !job.sending;
       panel.innerHTML = `${job.title ? `<strong>${esc(job.title)}</strong>` : ""}${offer ? `<p class="muted">${esc((job.format || "").toUpperCase())} · ${fileSize(job.total)}</p>` : ""}${summary}${qr}${nearbyProgressHTML(job)}
-        <div class="row wrap">${offer ? command("accept", tr("Принять", "Accept"), "primary") + command("decline", tr("Отклонить", "Decline"))
-          : job.phase !== "stopping" ? command("cancel", tr("Отменить передачу", "Cancel transfer")) : ""}</div>`;
+        <div class="row wrap">${offer ? command("accept", tr("Принять", "Accept", "Қабылдау"), "primary") + command("decline", tr("Отклонить", "Decline", "Қабылдамау"))
+          : job.phase !== "stopping" ? command("cancel", tr("Отменить передачу", "Cancel transfer", "Тасымалдаудан бас тарту")) : ""}</div>`;
     } else {
       const addresses = panel.nearbyAddresses;
       const pasted = panel.querySelector("[data-nearby-link]")?.value || "";
       const address = addresses?.length > 1
-        ? field(tr("Адрес в локальной сети", "Local network address"), `<select data-nearby-address>${addresses.map(ip => option(ip, ip, "")).join("")}</select>`) : "";
+        ? field(tr("Адрес в локальной сети", "Local network address", "Жергілікті желідегі мекенжай"), `<select data-nearby-address>${addresses.map(ip => option(ip, ip, "")).join("")}</select>`) : "";
       const scan = "/android/nearby-scan" + (panel.dataset.sourceBook ? "?book=" + encodeURIComponent(panel.dataset.sourceBook) : "");
-      panel.innerHTML = `${summary}<p>${esc(tr("Подключите оба устройства к одной сети Wi-Fi. Покажите QR-код или отсканируйте код второго устройства.", "Connect both devices to the same Wi-Fi network. Show your QR code or scan the other device’s code."))}</p>
-        ${address}<div class="row wrap">${addresses?.length ? command("host", tr("Показать QR-код", "Show QR code"), "primary") : ""}<a class="btn outline" href="${esc(scan)}">${esc(tr("Сканировать QR-код", "Scan QR code"))}</a></div>
-        ${addresses && !addresses.length ? `<p class="muted">${esc(tr("Подключитесь к Wi-Fi, чтобы показать QR-код.", "Connect to Wi-Fi to show a QR code."))}</p>` : ""}
-        ${field(tr("Вставить приглашение", "Paste invitation"), input("nearby", pasted, "text", 'data-nearby-link maxlength="512" spellcheck="false" autocomplete="off"'))}
-        ${command("join", tr("Подключиться по приглашению", "Connect with invitation"))}`;
+      panel.innerHTML = `${summary}${nearbyGuideHTML(tr("Покажите свой QR-код или нажмите «Сканировать QR-код» прямо в Foliowake.", "Show your QR code or tap Scan QR code directly in Foliowake.", "Өз QR кодыңызды көрсетіңіз немесе QR кодын тікелей Foliowake ішінде сканерлеңіз."))}
+        ${address}<div class="row wrap">${addresses?.length ? command("host", tr("Показать QR-код", "Show QR code", "QR кодын көрсету"), "primary") : ""}<a class="btn outline" href="${esc(scan)}">${esc(tr("Сканировать QR-код", "Scan QR code", "QR кодын сканерлеу"))}</a></div>
+        ${addresses && !addresses.length ? `<p class="muted">${esc(tr("Подключитесь к Wi-Fi, чтобы показать QR-код.", "Connect to Wi-Fi to show a QR code.", "QR кодын көрсету үшін Wi-Fi желісіне қосылыңыз."))}</p>` : ""}
+        ${field(tr("Вставить приглашение", "Paste invitation", "Шақыруды енгізу"), input("nearby", pasted, "text", 'data-nearby-link maxlength="512" spellcheck="false" autocomplete="off"'))}
+        ${command("join", tr("Подключиться по приглашению", "Connect with invitation", "Шақыру арқылы қосылу"))}`;
     }
   }
   paintNearbyProgress(panel, job);
@@ -3739,15 +3744,19 @@ function paintNearbyTransfer() {
 function showNearbyTransfer(id = "") {
   if (!androidNearbyAvailable()) return;
   if (nearbyActive()) id = nearbyJob().source_book_id || "";
-  showModal(nearbyTitle(), id ? tr("Отправить книгу", "Send a book") : tr("Получить книгу", "Receive a book"),
+  showModal(nearbyTitle(), id ? tr("Отправить книгу", "Send a book", "Кітап жіберу") : tr("Получить книгу", "Receive a book", "Кітап алу"),
     `<section id="nearby-transfer" class="stack" data-source-book="${esc(id)}"></section>`, null, undefined, { cancelText: tr("Готово", "Done", "Дайын") });
   const panel = document.getElementById("nearby-transfer");
   paintNearbyTransfer();
   fire(withRequestTimeout(3000, async (signal) => {
-    const result = await fetch("/android/nearby", { cache: "no-store", signal });
+    const query = id ? "?book=" + encodeURIComponent(id) : "";
+    const result = await fetch("/android/nearby" + query, { cache: "no-store", signal, headers: { "X-LibreShelf-Client": "android" } });
     if (!result.ok || !panel.isConnected) return;
-    panel.nearbyAddresses = (await result.json()).addresses;
+    const { addresses, invitation } = await result.json();
+    panel.nearbyAddresses = addresses;
     paintNearbyTransfer();
+    const field = panel.querySelector("[data-nearby-link]");
+    if (invitation && field && !field.value) field.value = invitation;
   }));
 }
 async function controlNearbyTransfer(element) {
@@ -3759,7 +3768,7 @@ async function controlNearbyTransfer(element) {
     Object.assign(body, { book: panel.dataset.sourceBook, address: panel.querySelector("[data-nearby-address]")?.value || panel.nearbyAddresses?.[0] });
   } else if (action === "join") {
     const link = panel.querySelector("[data-nearby-link]").value.trim();
-    if (!link) throw new Error(tr("Вставьте приглашение второго устройства.", "Paste the invitation from the other device."));
+    if (!link) throw new Error(tr("Вставьте приглашение второго устройства.", "Paste the invitation from the other device.", "Екінші құрылғының шақыруын енгізіңіз."));
     Object.assign(body, { book: panel.dataset.sourceBook, link });
   } else {
     body.job = element.dataset.job;
@@ -6719,7 +6728,7 @@ const offlineVoiceActivity = () => {
   return model ? { busy: true, text: `${tr("Загружаем", "Downloading")} ${model.label} · ${offlineVoiceProgress(model)}%` } : null;
 };
 const backgroundJobsActive = () => S.jobs.some((job) => ["running", "queued", "paused"].includes(job.state));
-const activityLabel = () => tr("Фоновые задачи", "Background tasks");
+const activityLabel = () => tr("Фоновые задачи", "Background tasks", "Фондық тапсырмалар");
 function androidImportActivity() {
   const status = androidClient ? S.android : null;
   const imports = status?.imports;
@@ -12456,6 +12465,11 @@ async function bootstrap() {
     const linkedAnnotation = takeAnnotationLink();
     const launchURL = new URL(location.href);
     const details = androidClient && launchURL.searchParams.get("details");
+    const nearby = androidClient && launchURL.searchParams.get("nearby");
+    if (nearby) {
+      launchURL.searchParams.delete("nearby");
+      history.replaceState(history.state, "", launchURL);
+    }
     const linkedBook = launchURL.searchParams.get("book");
     const linkedPage = launchURL.searchParams.get("page");
     let startPage = 0;
@@ -12515,6 +12529,8 @@ async function bootstrap() {
     await Promise.all([initial, annotation]);
     if (!S.error) void notifyDesktopInstall();
     if (details && /^[a-f0-9]{32}$/i.test(details)) await selectBook(details.toLowerCase());
+    if (nearby === "receive") showNearbyTransfer();
+    if (nearby === "send") showModal(nearbyTitle(), null, `<p>${esc(tr("Приглашение получено. Выберите скачанную книгу и откройте «Передать в Foliowake рядом». Приглашение уже будет в поле подключения.", "Invitation received. Select a downloaded book and open Send to nearby Foliowake. The invitation will be filled in for you.", "Шақыру алынды. Жүктеп алынған кітапты таңдап, «Жақын маңдағы Foliowake қолданбасына жіберу» тармағын ашыңыз. Шақыру өрісі алдын ала толтырылады."))}</p>`, null, undefined, { cancelText: tr("Готово", "Done", "Дайын") });
   } catch (e) {
     S.loading = false;
     S.error = e.message;

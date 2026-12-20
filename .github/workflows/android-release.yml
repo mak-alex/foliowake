@@ -200,7 +200,7 @@ jobs:
             "$adb" -s "$serial" shell settings put global "$setting" 0
           done
           python3 -B tests/e2e/android/test_android.py --adb "$adb" --serial "$serial" \
-            --artifacts "$artifacts" \
+            --artifacts "$artifacts" --nearby-intent \
             "$RUNNER_TEMP/foliowake-android-release/foliowake-$RELEASE_VERSION-android.apk"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()

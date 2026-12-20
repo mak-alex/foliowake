@@ -93,9 +93,34 @@ func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 	if !invite.Sending || !strings.HasPrefix(invite.QR, "data:image/png;base64,") || invite.Link == "" {
 		t.Fatalf("нет QR отправителя: %+v", invite)
 	}
-	join := map[string]string{"action": "join", "link": invite.Link}
+	var launched mobileApp
+	launched.openAppURL(invite.Link)
+	if launched.nearbyIncoming != invite.Link {
+		t.Fatal("ссылка системного сканера не сохранена до открытия библиотеки")
+	}
+	mode, err := receiver.nearbyJobs.storeInvitation(launched.nearbyIncoming, time.Now())
+	if err != nil || mode != "receive" || receiver.nearbyJobs.snapshot() != nil {
+		t.Fatalf("внешнее приглашение не должно автоматически подключаться: %q, %v", mode, err)
+	}
+	getInvitation := func(path string, client bool) string {
+		t.Helper()
+		w := request(receiver, http.MethodGet, path, nil, client)
+		var response struct{ Invitation string }
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatalf("приглашение: %d %s", w.Code, w.Body)
+		}
+		return response.Invitation
+	}
+	if getInvitation("/android/nearby", false) != "" || getInvitation("/android/nearby?book="+bookID, true) != "" ||
+		getInvitation("/android/nearby?unknown=true", true) != "" || getInvitation("/android/nearby", true) != invite.Link {
+		t.Fatal("приглашение должно быть доступно только доверенному диалогу своей роли")
+	}
+	join := map[string]string{"action": "join", "link": getInvitation("/android/nearby", true)}
 	post(receiver, join, false, http.StatusForbidden)
 	post(receiver, join, true, http.StatusNoContent)
+	if getInvitation("/android/nearby", true) != "" {
+		t.Fatal("использованное приглашение осталось в поле")
+	}
 	offer := wait(receiver, "offered")
 	receiver.local.mu.Lock()
 	savedBeforeApproval := len(receiver.local.books)
@@ -130,6 +155,25 @@ func TestNearbyAndroidJobApprovalAndOpen(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), received.BookID) {
 			t.Fatalf("чтение локальной копии по %s: %d %s", r.path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestNearbyExternalInvitationKeepsRolesAndExpiry(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	invite := nearbyBookInvite{address: netip.MustParseAddrPort("192.168.1.2:43210"), role: nearbyReceive, expires: now.Add(nearbyInviteTTL)}
+	var state nearbyJobState
+	mode, err := state.storeInvitation(invite.link(), now)
+	if err != nil || mode != "send" || state.snapshot() != nil || state.invitation(false, now) != "" || state.invitation(true, now) != invite.link() {
+		t.Fatalf("приглашение получателя не стало доступно исключительно отправителю: %s, %v", mode, err)
+	}
+	if _, err := state.storeInvitation("https://example.com", now); !errors.Is(err, errNearbyInvite) || state.invitation(true, now) != invite.link() {
+		t.Fatal("посторонняя ссылка не должна заменять приглашение")
+	}
+	if state.invitation(true, invite.expires) != "" || state.invitation(true, now) != "" {
+		t.Fatal("истёкшее приглашение удаляется из памяти")
+	}
+	if _, err := state.storeInvitation(invite.link(), invite.expires); !errors.Is(err, errNearbyInvite) {
+		t.Fatal("истёкшее приглашение не принято из системного сканера")
 	}
 }
 
