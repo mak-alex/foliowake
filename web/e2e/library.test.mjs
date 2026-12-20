@@ -4468,6 +4468,70 @@ test("browser-19 История метаданных показывает пра
   await modal.getByText("Отменено", { exact: true }).waitFor();
 });
 
+test("browser-book-details-kazakh Карточка, копии, метаданные и порядок серии на казахском", { timeout: 45000 }, async (t) => {
+  const { page, temp, whileStopped } = await openLibrary(t, { locale: "kk-KZ" });
+  const directory = join(temp, "book-details-kk");
+  const first = "Первый остров", second = "Второй остров", series = "Янтарный архипелаг";
+  await mkdir(directory);
+  const book = (title, number, text) => fb2Book(title, [[text]])
+    .replace("<title-info>", "<title-info><author><last-name>Север</last-name></author>")
+    .replace("</title-info>", `<sequence name="${series}" number="${number}"/></title-info>`);
+  const firstFile = join(directory, "a.fb2");
+  const firstText = book(first, 1, "Исходный текст.");
+  await Promise.all([
+    writeFile(firstFile, firstText),
+    writeFile(join(directory, "b.fb2"), firstText),
+    writeFile(join(directory, "c.fb2"), book(second, 2, "Текст второго тома.")),
+  ]);
+  await whileStopped((data) => runCLI(binary, ["import", "--data", data, "--kind", "files", "--path", directory]));
+  const origin = new URL(page.url()).origin;
+  const { items } = await (await page.request.get(origin + "/api/v1/books")).json();
+  const record = items.find((item) => item.location.path === firstFile);
+  assert.ok(record);
+  await page.goto(origin + "/#library");
+  const card = page.locator(`[data-book="${record.id}"]`);
+  await card.click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await menu.getByRole("menuitem", { name: "Кітап туралы мәліметтер", exact: true }).click();
+  const inspector = page.getByRole("complementary", { name: "Кітап туралы мәліметтер" });
+  await inspector.getByRole("heading", { name: first, exact: true }).waitFor();
+  await inspector.getByRole("heading", { name: "Файл туралы", exact: true }).waitFor();
+  const file = inspector.locator(".meta-line").filter({ hasText: "Файл атауы" });
+  await file.getByText("a.fb2", { exact: true }).waitFor();
+  await inspector.getByText(series, { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Үзіндіні көрсету", exact: true }).click();
+  const excerpt = page.getByRole("dialog", { name: "Кітаптан үзінді" });
+  await excerpt.getByText(/Исходный текст\./).waitFor();
+  await excerpt.getByRole("button", { name: "Жабу", exact: true }).last().click();
+  await inspector.getByRole("button", { name: "Көшірмелерді табу", exact: true }).click();
+  const copies = page.getByRole("dialog", { name: "Кітап көшірмелері" });
+  await copies.getByText("Файлдар байт бойынша дәл сәйкес келеді", { exact: true }).waitFor();
+  await copies.getByRole("region", { name: "Дәл көшірмелер" }).getByRole("button", { name: "b.fb2", exact: true }).waitFor();
+  await copies.getByRole("button", { name: "Жабу", exact: true }).last().click();
+  await inspector.getByRole("button", { name: "Мәліметтерді өзгерту", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Кітап туралы мәліметтер" });
+  const title = edit.getByRole("textbox", { name: "Атауы", exact: true });
+  assert.equal(await title.inputValue(), first);
+  assert.equal(await edit.getByRole("textbox", { name: "Серия", exact: true }).inputValue(), series);
+  await title.fill("Исправленное название");
+  await edit.getByRole("button", { name: "Сақтау", exact: true }).click();
+  await inspector.getByRole("heading", { name: "Исправленное название", exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Метадеректер тарихы", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "Метадеректер тарихы" });
+  await history.getByText("Бұрынғысы", { exact: false }).first().waitFor();
+  await history.getByRole("button", { name: "Өзгерісті болдырмау", exact: true }).click();
+  await inspector.getByRole("heading", { name: first, exact: true }).waitFor();
+  await history.getByText("Болдырылмады", { exact: true }).waitFor();
+  await history.getByRole("button", { name: "Жабу", exact: true }).last().click();
+  await inspector.getByRole("button", { name: "Сериядағы рет", exact: true }).click();
+  await page.getByRole("heading", { name: "Каталог бойынша реті", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Неден бастау керек", exact: true }).waitFor();
+  const rows = page.locator(".series-order-book");
+  await rows.filter({ hasText: second }).getByText("Том 2", { exact: true }).waitFor();
+  assert.equal(await rows.first().locator("h3").textContent(), first);
+  assert.equal(await readFile(firstFile, "utf8"), firstText);
+});
+
 test("browser-genre-labels Каталог читает названия жанров и отправляет исходные коды", { timeout: 35000 }, async (t) => {
   const { page } = await openLibrary(t);
   const origin = new URL(page.url()).origin;

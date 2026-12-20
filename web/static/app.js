@@ -2097,8 +2097,8 @@ function comicIssueNumber(metadata) {
 function comicSeriesParts(metadata) {
   const issue = comicIssueNumber(metadata);
   return [
-    metadata.series_volume ? `${tr("Том", "Volume")} ${metadata.series_volume}` : "",
-    issue ? `${tr("Выпуск", "Issue")} ${issue}` : "",
+    metadata.series_volume ? `${tr("Том", "Volume", "Том")} ${metadata.series_volume}` : "",
+    issue ? `${tr("Выпуск", "Issue", "Шығарылым")} ${issue}` : "",
   ].filter(Boolean);
 }
 function comicSeriesText(book) {
@@ -2233,37 +2233,37 @@ function localBookFile(book) {
 function bookExcerptButton(book) {
   if (!["fb2", "epub", "mobi", "pdf", "txt", "text"].includes(book.format) || book.location?.url ||
       ["missing", "error", "corrupt", "offline", "unavailable"].includes(book.availability)) return "";
-  return btn("book-excerpt", tr("Показать фрагмент", "Show excerpt"), "read", "small ghost", `data-id="${esc(book.id)}"`);
+  return btn("book-excerpt", tr("Показать фрагмент", "Show excerpt", "Үзіндіні көрсету"), "read", "small ghost", `data-id="${esc(book.id)}"`);
 }
 function descriptionCard(book) {
   const description = book.metadata?.description?.trim();
   const failed = book.metadata_state === "failed";
   const basic = book.metadata_state === "basic";
   const label = failed
-    ? tr("Не удалось извлечь аннотацию из файла", "Could not extract a description from the file")
-    : basic ? tr("Аннотация в файле ещё не проверена", "The file has not been checked for a description")
-      : tr("Аннотация отсутствует", "No description available");
+    ? tr("Не удалось извлечь аннотацию из файла", "Could not extract a description from the file", "Файлдан аңдатпаны алу мүмкін болмады")
+    : basic ? tr("Аннотация в файле ещё не проверена", "The file has not been checked for a description", "Файлдағы аңдатпа әлі тексерілген жоқ")
+      : tr("Аннотация отсутствует", "No description available", "Аңдатпа жоқ");
   const id = `data-id="${esc(book.id)}"`;
   const actions = bookExcerptButton(book) + (description || S.mobileAccess ? "" :
-    `${(basic || failed) && !book.location?.url ? btn("enrich-book", failed ? tr("Повторить извлечение", "Retry extraction") : tr("Найти в файле", "Extract from file"), "refresh", "small ghost", id) : ""}${btn("edit-book-metadata", tr("Добавить аннотацию", "Add a description"), "edit", "small ghost", id)}`);
-  return `<div class="info-card"><h3>${icon("layers")}${esc(tr("Аннотация", "Description"))}</h3><p class="description">${esc(description || label)}</p>${actions ? `<div class="row wrap">${actions}</div>` : ""}</div>`;
+    `${(basic || failed) && !book.location?.url ? btn("enrich-book", failed ? tr("Повторить извлечение", "Retry extraction", "Алу әрекетін қайталау") : tr("Найти в файле", "Extract from file", "Файлдан алу"), "refresh", "small ghost", id) : ""}${btn("edit-book-metadata", tr("Добавить аннотацию", "Add a description", "Аңдатпа қосу"), "edit", "small ghost", id)}`);
+  return `<div class="info-card"><h3>${icon("layers")}${esc(tr("Аннотация", "Description", "Аңдатпа"))}</h3><p class="description">${esc(description || label)}</p>${actions ? `<div class="row wrap">${actions}</div>` : ""}</div>`;
 }
 async function showBookExcerpt(id) {
-  showModal(tr("Фрагмент из книги", "Book excerpt"), null,
-    `<p id="book-excerpt-text" class="description" role="status">${esc(tr("Читаем начало книги…", "Reading the start of the book…"))}</p>`,
+  showModal(tr("Фрагмент из книги", "Book excerpt", "Кітаптан үзінді"), null,
+    `<p id="book-excerpt-text" class="description" role="status">${esc(tr("Читаем начало книги…", "Reading the start of the book…", "Кітаптың басы оқылуда…"))}</p>`,
     null, undefined, { onCancel: () => controllers.get("book-excerpt")?.abort() });
   const target = document.getElementById("book-excerpt-text");
   const signal = abort("book-excerpt");
   try {
     const result = await api(`/books/${encodeURIComponent(id)}/excerpt`, { signal });
-    if (!signal.aborted) target.textContent = result.text || tr("Текстовый фрагмент недоступен", "No text excerpt available");
+    if (!signal.aborted) target.textContent = result.text || tr("Текстовый фрагмент недоступен", "No text excerpt available", "Мәтін үзіндісі қолжетімсіз");
   } catch (error) {
-    if (!signal.aborted) target.textContent = `${tr("Не удалось открыть фрагмент", "Could not open the excerpt")}. ${error.message}`;
+    if (!signal.aborted) target.textContent = `${tr("Не удалось открыть фрагмент", "Could not open the excerpt", "Үзіндіні ашу мүмкін болмады")}. ${error.message}`;
   }
 }
 async function showBookCopies(id) {
-  showModal(tr("Копии книги", "Book copies"), null,
-    `<div id="book-copies" class="stack file-copies" role="status"><p class="description">${esc(tr("Ищем совпадения по файлам и метаданным…", "Looking for file and metadata matches…"))}</p></div>`,
+  showModal(tr("Копии книги", "Book copies", "Кітап көшірмелері"), null,
+    `<div id="book-copies" class="stack file-copies" role="status"><p class="description">${esc(tr("Ищем совпадения по файлам и метаданным…", "Looking for file and metadata matches…", "Файлдар мен метадеректер бойынша сәйкестіктер ізделуде…"))}</p></div>`,
     null, undefined, { onCancel: () => controllers.get("book-copies")?.abort() });
   const target = document.getElementById("book-copies");
   const signal = abort("book-copies");
@@ -2272,24 +2272,24 @@ async function showBookCopies(id) {
     if (signal.aborted) return;
     const items = result.items || [];
     const note = items.length
-      ? tr("Файлы совпадают побайтово", "The files match byte for byte")
-      : tr("Среди проверенных книг точных копий не найдено", "No exact copies among the checked books");
-    const incomplete = result.incomplete ? `<p class="description">${esc(tr("Проверена часть подходящих файлов", "Some candidate files could not be compared"))}</p>` : "";
+      ? tr("Файлы совпадают побайтово", "The files match byte for byte", "Файлдар байт бойынша дәл сәйкес келеді")
+      : tr("Среди проверенных книг точных копий не найдено", "No exact copies among the checked books", "Тексерілген кітаптар арасынан дәл көшірмелер табылмады");
+    const incomplete = result.incomplete ? `<p class="description">${esc(tr("Проверена часть подходящих файлов", "Some candidate files could not be compared", "Сәйкес файлдардың бір бөлігі тексерілді"))}</p>` : "";
     const possible = result.possible || [];
-    const possibleIncomplete = result.possible_incomplete ? `<p class="description">${esc(tr("Показана часть совпадений по метаданным", "Showing some of the metadata matches"))}</p>` : "";
+    const possibleIncomplete = result.possible_incomplete ? `<p class="description">${esc(tr("Показана часть совпадений по метаданным", "Showing some of the metadata matches", "Метадеректер бойынша сәйкестіктердің бір бөлігі көрсетілген"))}</p>` : "";
     const openCopy = (book) => {
       const attrs = `data-id="${esc(book.id)}"`;
       const hidden = result.hidden?.includes(book.id);
-      const change = androidClient ? "" : btn("copy-visibility", hidden ? tr("Вернуть в библиотеку", "Restore to library") : tr("Скрыть из библиотеки", "Hide from library"), hidden ? "refresh" : "close", "small ghost", `${attrs} data-origin="${esc(id)}" data-hidden="${!hidden}"`);
+      const change = androidClient ? "" : btn("copy-visibility", hidden ? tr("Вернуть в библиотеку", "Restore to library", "Кітапханаға қайтару") : tr("Скрыть из библиотеки", "Hide from library", "Кітапханада жасыру"), hidden ? "refresh" : "close", "small ghost", `${attrs} data-origin="${esc(id)}" data-hidden="${!hidden}"`);
       return `<div class="row wrap">${btn("inspect-copy", localBookFile(book) || bookTitle(book), "file", "outline", attrs)}${change}</div>`;
     };
-    target.innerHTML = `<section class="stack" aria-label="${esc(tr("Точные копии", "Exact copies"))}"><p class="description">${esc(note)}</p>${incomplete}${items.map(openCopy).join("")}</section>${possible.length || possibleIncomplete ? `<section class="stack" aria-label="${esc(tr("Совпадения по метаданным", "Metadata matches"))}"><h3>${esc(tr("Возможные копии", "Possible copies"))}</h3>${possibleIncomplete}${possible.map((book) => {
+    target.innerHTML = `<section class="stack" aria-label="${esc(tr("Точные копии", "Exact copies", "Дәл көшірмелер"))}"><p class="description">${esc(note)}</p>${incomplete}${items.map(openCopy).join("")}</section>${possible.length || possibleIncomplete ? `<section class="stack" aria-label="${esc(tr("Совпадения по метаданным", "Metadata matches", "Метадеректер бойынша сәйкестіктер"))}"><h3>${esc(tr("Возможные копии", "Possible copies", "Ықтимал көшірмелер"))}</h3>${possibleIncomplete}${possible.map((book) => {
       const metadata = book.metadata || {};
       const details = [S.sources.find((source) => source.id === book.source_id)?.name, book.format?.toUpperCase(), fileSize(book.size), metadata.series, metadata.series_number || metadata.series_index, metadata.publisher, metadata.year, metadata.isbn].filter(Boolean);
       return `<div class="stack">${openCopy(book)}<small>${esc(details.join(" · "))}</small></div>`;
     }).join("")}</section>` : ""}`;
   } catch (error) {
-    if (!signal.aborted) target.textContent = `${tr("Не удалось сравнить файлы", "Could not compare the files")}. ${error.message}`;
+    if (!signal.aborted) target.textContent = `${tr("Не удалось сравнить файлы", "Could not compare the files", "Файлдарды салыстыру мүмкін болмады")}. ${error.message}`;
   }
 }
 let androidInspection;
@@ -2385,15 +2385,15 @@ function showAudiobookDownload(book) {
 function inspectorHTML() {
   const b = visibleBookState(S.selected);
   if (!b)
-    return `<aside class="inspector"><div class="empty-state" style="min-height:80%;padding:20px"><div class="empty-icon">${icon("book")}</div><h2 style="font-size:18px">${esc(tr("История за каждой обложкой", "A story behind every cover"))}</h2><p>${esc(tr("Выберите книгу, чтобы узнать больше и начать читать.", "Select a book to learn more and start reading."))}</p><small>${esc(tr("Двойной щелчок открывает ридер", "Double-click opens the reader"))}</small></div></aside>`;
+    return `<aside class="inspector"><div class="empty-state" style="min-height:80%;padding:20px"><div class="empty-icon">${icon("book")}</div><h2 style="font-size:18px">${esc(tr("История за каждой обложкой", "A story behind every cover", "Әр мұқабаның өз тарихы бар"))}</h2><p>${esc(tr("Выберите книгу, чтобы узнать больше и начать читать.", "Select a book to learn more and start reading.", "Мәліметтерді білу және оқуды бастау үшін кітапты таңдаңыз."))}</p><small>${esc(tr("Двойной щелчок открывает ридер", "Double-click opens the reader", "Екі рет шерткенде оқу экраны ашылады"))}</small></div></aside>`;
   const m = b.metadata || {},
     p = progress(b);
   const isComic = isComicFormat(b.format);
   const seriesLabel = isComic ? comicSeriesParts(m).join(" · ") : m.series_index || m.series_number || "";
   const detailsEdit = !S.mobileAccess || S.metadataEdit
-    ? btn("edit-metadata", tr("Изменить сведения", "Edit metadata"), "edit", "small ghost") : "";
-  const metadataActions = S.mobileAccess ? detailsEdit : `${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "small ghost", `data-id="${esc(b.id)}"`)}${detailsEdit}${btn("metadata-history", tr("История метаданных", "Metadata history"), "clock", "small ghost", `data-id="${esc(b.id)}"`)}`;
-  return `<aside class="inspector ${S.inspector ? "drawer-open" : ""}" aria-label="${esc(tr("Сведения о книге", "Book information"))}"><div class="row between" style="margin-bottom:13px"><span class="caps">${esc(tr("В вашей библиотеке", "In your library"))}</span>${ib("close-inspector", tr("Закрыть сведения", "Close details"), "close", "drawer-close")}</div>${importPreview?.id === b.id ? `<section class="info-card" aria-label="${esc(tr("Предпросмотр импорта", "Import preview"))}">${importPreviewActions(b, importPreview)}</section>` : ""}<div class="inspect-hero"><img class="inspect-cover" src="${cover(b)}" alt="${esc(bookTitle(b))}"><div class="grow"><h2>${esc(bookTitle(b))}</h2><div class="inspect-author">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown", "Автор көрсетілмеген"))}</div><div class="inspect-formats">${(
+    ? btn("edit-metadata", tr("Изменить сведения", "Edit metadata", "Мәліметтерді өзгерту"), "edit", "small ghost") : "";
+  const metadataActions = S.mobileAccess ? detailsEdit : `${btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description", "Мұқаба мен сипаттаманы табу"), "search", "small ghost", `data-id="${esc(b.id)}"`)}${detailsEdit}${btn("metadata-history", tr("История метаданных", "Metadata history", "Метадеректер тарихы"), "clock", "small ghost", `data-id="${esc(b.id)}"`)}`;
+  return `<aside class="inspector ${S.inspector ? "drawer-open" : ""}" aria-label="${esc(tr("Сведения о книге", "Book information", "Кітап туралы мәліметтер"))}"><div class="row between" style="margin-bottom:13px"><span class="caps">${esc(tr("В вашей библиотеке", "In your library", "Кітапханаңызда"))}</span>${ib("close-inspector", tr("Закрыть сведения", "Close details", "Мәліметтерді жабу"), "close", "drawer-close")}</div>${importPreview?.id === b.id ? `<section class="info-card" aria-label="${esc(tr("Предпросмотр импорта", "Import preview", "Импортты алдын ала қарау"))}">${importPreviewActions(b, importPreview)}</section>` : ""}<div class="inspect-hero"><img class="inspect-cover" src="${cover(b)}" alt="${esc(bookTitle(b))}"><div class="grow"><h2>${esc(bookTitle(b))}</h2><div class="inspect-author">${esc(bookAuthors(b) || tr("Автор не указан", "Author unknown", "Автор көрсетілмеген"))}</div><div class="inspect-formats">${(
     m.genres || []
   )
     .slice(0, 3)
@@ -2403,7 +2403,7 @@ function inspectorHTML() {
     )
     .join(
       "",
-    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page", "Бет"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter", "Тарау"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру") : tr("Начать чтение", "Start reading", "Оқуды бастау"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions", "Кітап әрекеттері"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available."))}</span></div>` : ""}${descriptionCard(b)}${
+    )}</div><div class="row wrap"><span class="pill">${icon("book")}${esc((b.format || "").toUpperCase())}</span><small>${esc(m.language || "—")} · ${fileSize(b.size)}</small></div>${S.lanReader ? "" : `<div class="rating" aria-label="${esc(tr("Моя оценка", "My rating", "Менің бағам"))}">${[1, 2, 3, 4, 5].map((v) => `<button class="${Number(b.state?.rating) >= v ? "rated" : ""}" data-action="rate" data-rating="${v}" aria-label="${v} / 5" title="${v} / 5">${icon("star")}</button>`).join("")}</div>`}</div></div><div class="info-card"><div class="row between"><strong style="font-size:12px">${esc(tr("Прогресс чтения", "Reading progress", "Оқу барысы"))}</strong><small>${p}%</small></div><div class="progress-track"><span style="width:${p}%"></span></div><div class="row between"><small>${esc(stateLabel(b.state?.status))}</small>${b.state?.position?.page ? `<small>${esc(tr("Страница", "Page", "Бет"))} ${n(b.state.position.page)}</small>` : b.state?.position?.chapter != null ? `<small>${esc(tr("Глава", "Chapter", "Тарау"))} ${n(b.state.position.chapter + 1)}</small>` : ""}</div></div><div class="inspect-actions">${btn("open-book", p ? tr("Продолжить чтение", "Continue reading", "Оқуды жалғастыру") : tr("Начать чтение", "Start reading", "Оқуды бастау"), "play", "primary", `data-id="${esc(b.id)}"`)}${textEncodingButton(b, true)}${ib("add-to-collection", tr("В коллекцию", "Add to collection", "Жинаққа қосу"), "collections")}${ib("book-menu", tr("Действия с книгой", "Book actions", "Кітап әрекеттері"), "more", "", `data-id="${esc(b.id)}"`)}</div><div class="availability"><span class="dot ${["missing", "error", "corrupt"].includes(b.availability) ? "error" : ""}"></span>${esc(statusText(b))}</div>${audiobookOfflineAction(b)}${b.index_deleted ? `<div class="info-box">${icon("info")}<span>${esc(tr("Помечена удалённой в INPX. Это не означает удаления файла.", "Marked deleted in INPX. The physical file may still be available.", "INPX ішінде жойылған деп белгіленген. Файл дискіде әлі де болуы мүмкін."))}</span></div>` : ""}${descriptionCard(b)}${
     S.selectedAnnotations.length
       ? `<div class="info-card"><h3>${icon("bookmark")}${esc(tr("Закладки и заметки", "Bookmarks & notes", "Бетбелгілер мен жазбалар"))}<span class="badge">${n(S.selectedAnnotations.length)}</span></h3>${S.selectedAnnotations
           .slice(0, 4)
@@ -2413,25 +2413,25 @@ function inspectorHTML() {
           )
           .join("")}</div>`
       : ""
-  }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order", "Сериядағы рет"), "list", "small outline", seriesOrderAttrs(b)) + btn("search-series", tr("Все книги серии", "Find this series"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details"))}</h3>${[
-    ["Язык", "Language", m.language],
-    ["Длительность", "Duration", audiobookDuration(m.duration_ms)],
-    ["Диктор", "Narrator", m.narrator],
-    ["Издательство", "Publisher", m.publisher],
-    ["Год", "Year", m.year],
-    ["ISBN", "ISBN", m.isbn],
-    ["Имя файла", "File name", localBookFile(b)],
-    ["Номер INPX", "INPX number", b.library_id],
-    ["Добавлена", "Added", date(b.added_at)],
+  }${m.series || isComic && seriesLabel ? `<div class="info-card"><h3>${icon("layers")}${esc(tr("Серия", "Series", "Серия"))}</h3><div class="row wrap between">${m.series ? `<span>${esc(m.series)}</span>` : ""}${seriesLabel ? `<span class="pill">${esc(seriesLabel)}</span>` : ""}</div>${m.series ? btn("open-series-order", tr("Порядок серии", "Series reading order", "Сериядағы рет"), "list", "small outline", seriesOrderAttrs(b)) + btn("search-series", tr("Все книги серии", "Find this series", "Серияның барлық кітаптары"), "layers", "small ghost") + btn("series-next", tr("Следующая книга серии", "Next book in series", "Сериядағы келесі кітап"), "right", "small ghost", `data-id="${esc(b.id)}"`) : ""}</div>` : ""}<div class="info-card"><h3>${icon("file")}${esc(tr("О файле", "File details", "Файл туралы"))}</h3>${[
+    [tr("Язык", "Language", "Тіл"), m.language],
+    [tr("Длительность", "Duration", "Ұзақтығы"), audiobookDuration(m.duration_ms)],
+    [tr("Диктор", "Narrator", "Диктор"), m.narrator],
+    [tr("Издательство", "Publisher", "Баспа"), m.publisher],
+    [tr("Год", "Year", "Жыл"), m.year],
+    ["ISBN", m.isbn],
+    [tr("Имя файла", "File name", "Файл атауы"), localBookFile(b)],
+    [tr("Номер INPX", "INPX number", "INPX нөмірі"), b.library_id],
+    [tr("Добавлена", "Added", "Қосылған күні"), date(b.added_at)],
   ]
-    .filter((x) => x[2])
+    .filter(([, value]) => value)
     .map(
-      ([ru, en, v]) =>
-        `<div class="meta-line"><span>${esc(tr(ru, en))}</span><span>${esc(v)}</span></div>`,
+      ([label, value]) =>
+        `<div class="meta-line"><span>${esc(label)}</span><span>${esc(value)}</span></div>`,
     )
     .join(
       "",
-    )}<div class="meta-line"><span>${esc(tr("Источник", "Source", "Дереккөз"))}</span><span>${esc(S.sources.find((x) => x.id === b.source_id)?.name || b.source_id || "—")}</span></div>${metadataOrigin(b)}${!S.lanReader && localBookFile(b) && b.size > 0 ? btn("book-copies", tr("Найти копии", "Find copies"), "layers", "small ghost", `data-id="${esc(b.id)}"`) : ""}${metadataActions}</div></aside>`;
+    )}<div class="meta-line"><span>${esc(tr("Источник", "Source", "Дереккөз"))}</span><span>${esc(S.sources.find((x) => x.id === b.source_id)?.name || b.source_id || "—")}</span></div>${metadataOrigin(b)}${!S.lanReader && localBookFile(b) && b.size > 0 ? btn("book-copies", tr("Найти копии", "Find copies", "Көшірмелерді табу"), "layers", "small ghost", `data-id="${esc(b.id)}"`) : ""}${metadataActions}</div></aside>`;
 }
 let catalogRequests = 0;
 let catalogRefreshQueued = false;
@@ -4691,10 +4691,10 @@ async function loadSeriesOrder(offset = S.seriesOrder?.offset || 0) {
 function seriesEntryLabel(book) {
   const metadata = book.metadata || {};
   if (isComicFormat(book.format)) {
-    return comicSeriesParts(metadata).join(" · ") || tr("Номер выпуска не указан", "No issue number");
+    return comicSeriesParts(metadata).join(" · ") || tr("Номер выпуска не указан", "No issue number", "Шығарылым нөмірі көрсетілмеген");
   }
   const label = metadata.series_index > 0 ? n(metadata.series_index) : metadata.series_number;
-  return label ? `${tr("Том", "Volume")} ${label}` : tr("Номер не указан", "No volume number");
+  return label ? `${tr("Том", "Volume", "Том")} ${label}` : tr("Номер не указан", "No volume number", "Нөмірі көрсетілмеген");
 }
 
 function seriesOrderHTML() {
@@ -4702,49 +4702,49 @@ function seriesOrderHTML() {
   if (!order) return directoryHTML("series");
   const { scope, page } = order;
   const comic = isComicSeriesGroup(scope.group);
-  const back = order.back === "library" ? tr("К библиотеке", "Back to library") : tr("Все серии", "All series");
+  const back = order.back === "library" ? tr("К библиотеке", "Back to library", "Кітапханаға") : tr("Все серии", "All series", "Барлық сериялар");
   const links = btn("navigate", back, "left", "outline", `data-view="${order.back}"`) +
     (!comic && (scope.author || !scope.allAuthors) ? btn("series-order-authors", scope.allAuthors
-      ? tr("Выбранный автор", "Selected author") : tr("Все авторы серии", "All authors in this series"), "user", "outline",
+      ? tr("Выбранный автор", "Selected author", "Таңдалған автор") : tr("Все авторы серии", "All authors in this series", "Серияның барлық авторлары"), "user", "outline",
       `aria-pressed="${!!scope.allAuthors}"`) : "") +
-    btn("series-order-library", tr("Открыть в библиотеке", "Open in library"), "book", "ghost");
-  const scopeLabel = [scope.device ? tr("На устройстве", "On this device") : "", comic ? comicVolumeLabel(scope.volume) : scope.allAuthors ? tr("Все авторы", "All authors") : scope.author, comic ? scope.publisher : "",
+    btn("series-order-library", tr("Открыть в библиотеке", "Open in library", "Кітапханада ашу"), "book", "ghost");
+  const scopeLabel = [scope.device ? tr("На устройстве", "On this device", "Құрылғыда") : "", comic ? comicVolumeLabel(scope.volume) : scope.allAuthors ? tr("Все авторы", "All authors", "Барлық авторлар") : scope.author, comic ? scope.publisher : "",
     scope.language?.toUpperCase()].filter(Boolean).join(" · ");
   const header = sectionTitle(scope.name, scopeLabel, links);
   let body;
   if (order.error) {
     body = `<div class="error-box" role="alert">${esc(order.error)} ${btn("series-order-page", tr("Повторить", "Retry", "Қайталау"), "refresh", "small outline", 'data-delta="0"')}</div>`;
   } else if (order.loading || !page) {
-    body = `<p role="status">${esc(tr("Загрузка…", "Loading…"))}</p>`;
+    body = `<p role="status">${esc(tr("Загрузка…", "Loading…", "Жүктелуде…"))}</p>`;
   } else {
     const start = page.start;
     const repeated = new Set(page.repeated_numbers || []);
     const read = (book, startHere = false) => {
       if (book.index_deleted || book.index_present === false || ["missing", "corrupt", "error"].includes(book.availability))
         return `<span class="muted">${esc(statusText(book))}</span>`;
-      return btn("open-book", startHere ? tr("Начать с этой книги", "Start here")
+      return btn("open-book", startHere ? tr("Начать с этой книги", "Start here", "Осы кітаптан бастау")
         : progress(book) ? tr("Продолжить", "Continue", "Жалғастыру") : tr("Читать", "Read", "Оқу"), "play",
         startHere ? "primary" : "small outline", `data-id="${esc(book.id)}"`);
     };
     const startDescription = start?.availability === "unknown"
-      ? tr("Файл ещё не проверен.", "The file is unverified.")
+      ? tr("Файл ещё не проверен.", "The file is unverified.", "Файл әлі тексерілген жоқ.")
       : isComicFormat(start?.format)
-        ? tr("Первый доступный пронумерованный выпуск в этой выдаче.", "First available numbered issue in these results.")
-        : tr("Первый доступный пронумерованный том в этой выдаче.", "First available numbered volume in these results.");
+        ? tr("Первый доступный пронумерованный выпуск в этой выдаче.", "First available numbered issue in these results.", "Осы тізімдегі нөмірі бар алғашқы қолжетімді шығарылым.")
+        : tr("Первый доступный пронумерованный том в этой выдаче.", "First available numbered volume in these results.", "Осы тізімдегі нөмірі бар алғашқы қолжетімді том.");
     const suggestion = start ? `<section class="panel series-order-start">
       <img src="${cover(start)}" alt="" loading="lazy">
-      <div><h2>${esc(tr("С чего начать", "Where to start"))}</h2>
+      <div><h2>${esc(tr("С чего начать", "Where to start", "Неден бастау керек"))}</h2>
       <strong>${esc(bookTitle(start))}</strong>
       <p class="muted">${esc(seriesEntryLabel(start))} · ${esc(startDescription)}</p>
-      ${read(start, true)}</div></section>` : page.total ? `<p class="muted">${esc(tr("Каталожных номеров недостаточно, чтобы предложить, с чего начать.", "There are not enough catalog numbers to suggest where to start."))}</p>` : "";
+      ${read(start, true)}</div></section>` : page.total ? `<p class="muted">${esc(tr("Каталожных номеров недостаточно, чтобы предложить, с чего начать.", "There are not enough catalog numbers to suggest where to start.", "Неден бастау керегін ұсыну үшін каталогтағы нөмірлер жеткіліксіз."))}</p>` : "";
     const items = (page.items || []).map((book) => `<li class="series-order-book panel">
       <img src="${cover(book)}" alt="" loading="lazy" decoding="async">
       <div><span class="muted">${esc(seriesEntryLabel(book))}</span>
       <h3>${esc(bookTitle(book))}</h3><p>${esc(bookAuthors(book))}</p>
-      ${repeated.has(book.metadata?.series_index) ? `<small class="muted">${esc(tr("У этого номера несколько записей", "Several entries share this volume number"))}</small>` : ""}</div>
+      ${repeated.has(book.metadata?.series_index) ? `<small class="muted">${esc(tr("У этого номера несколько записей", "Several entries share this volume number", "Бұл нөмірге бірнеше жазба сәйкес келеді"))}</small>` : ""}</div>
       <div class="row wrap series-order-actions">${read(book)}${!S.mobileAccess ? ib("edit-book-metadata", isComicFormat(book.format)
-        ? tr("Изменить сведения о выпуске", "Edit issue details")
-        : tr("Изменить сведения о томе", "Edit volume details"),
+        ? tr("Изменить сведения о выпуске", "Edit issue details", "Шығарылым мәліметтерін өзгерту")
+        : tr("Изменить сведения о томе", "Edit volume details", "Том мәліметтерін өзгерту"),
         "edit", "", `data-id="${esc(book.id)}"`) : ""}</div></li>`).join("");
     const previous = order.offset > 0;
     const next = order.offset + seriesOrderPageSize < page.total;
@@ -4752,8 +4752,8 @@ function seriesOrderHTML() {
       ${btn("series-order-page", tr("Назад", "Previous", "Артқа"), "left", "small outline", previous ? 'data-delta="-1"' : "disabled")}
       <span>${n(order.offset + 1)}–${n(Math.min(order.offset + seriesOrderPageSize, page.total))} / ${n(page.total)}</span>
       ${btn("series-order-page", tr("Далее", "Next", "Келесі"), "right", "small outline", next ? 'data-delta="1"' : "disabled")}</div>` : "";
-    body = items ? `${suggestion}<section><h2>${esc(tr("Порядок по данным каталога", "Order in this catalog"))}</h2>
-      <ul class="series-order-list">${items}</ul>${pagination}</section>` : `<p>${esc(tr("Книги серии не найдены.", "This series has no matching books."))}</p>`;
+    body = items ? `${suggestion}<section><h2>${esc(tr("Порядок по данным каталога", "Order in this catalog", "Каталог бойынша реті"))}</h2>
+      <ul class="series-order-list">${items}</ul>${pagination}</section>` : `<p>${esc(tr("Книги серии не найдены.", "This series has no matching books.", "Серия кітаптары табылмады."))}</p>`;
   }
   return `<section class="page"><div class="page-inner stack series-order-view">${header}${body}</div></section>`;
 }
@@ -5613,13 +5613,13 @@ function metadataHTML() {
     const id = `data-id="${esc(b.id)}"`;
     const missingDescription = !b.metadata?.description?.trim();
     const localExtraction = !b.location?.url && b.metadata_state !== "enriched";
-    return `<div class="panel" style="padding:12px"><img src="${cover(b)}" alt="${esc(bookTitle(b))}" style="width:100%;aspect-ratio:2/3;object-fit:contain;border-radius:6px" loading="lazy"><h3 style="margin:10px 0 5px;font-size:12px">${esc(bookTitle(b))}</h3><small>${esc(bookAuthors(b))}</small><div class="stack" style="gap:6px;margin-top:10px">${!b.cover_source && !b.metadata?.cover_id ? `<small>${esc(tr("Обложка по шаблону", "Template cover"))}</small>` : ""}${missingDescription ? `<small>${esc(tr("Нет аннотации", "No description"))}</small>${bookExcerptButton(b)}` : ""}${localExtraction ? btn("enrich-book", tr("Извлечь из файла", "Extract from file"), "refresh", "small outline", id) : ""}${btn("metadata-candidates", tr("Найти в сети", "Find online"), "search", "small ghost", id)}${btn("edit-book-metadata", tr("Изменить", "Edit"), "edit", "small ghost", id)}</div></div>`;
+    return `<div class="panel" style="padding:12px"><img src="${cover(b)}" alt="${esc(bookTitle(b))}" style="width:100%;aspect-ratio:2/3;object-fit:contain;border-radius:6px" loading="lazy"><h3 style="margin:10px 0 5px;font-size:12px">${esc(bookTitle(b))}</h3><small>${esc(bookAuthors(b))}</small><div class="stack" style="gap:6px;margin-top:10px">${!b.cover_source && !b.metadata?.cover_id ? `<small>${esc(tr("Обложка по шаблону", "Template cover", "Үлгі бойынша мұқаба"))}</small>` : ""}${missingDescription ? `<small>${esc(tr("Нет аннотации", "No description", "Аңдатпа жоқ"))}</small>${bookExcerptButton(b)}` : ""}${localExtraction ? btn("enrich-book", tr("Извлечь из файла", "Extract from file", "Файлдан алу"), "refresh", "small outline", id) : ""}${btn("metadata-candidates", tr("Найти в сети", "Find online", "Интернеттен табу"), "search", "small ghost", id)}${btn("edit-book-metadata", tr("Изменить", "Edit", "Өзгерту"), "edit", "small ghost", id)}</div></div>`;
   }).join("");
-  const content = error ? noData("warning", tr("Не удалось проверить метаданные", "Could not check metadata"), error, btn("metadata-page", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"))
-    : loading ? `<p role="status">${esc(tr("Проверяем каталог…", "Checking the catalog…"))}</p>`
+  const content = error ? noData("warning", tr("Не удалось проверить метаданные", "Could not check metadata", "Метадеректерді тексеру мүмкін болмады"), error, btn("metadata-page", tr("Повторить", "Retry", "Қайталау"), "refresh", "primary"))
+    : loading ? `<p role="status">${esc(tr("Проверяем каталог…", "Checking the catalog…", "Каталог тексерілуде…"))}</p>`
       : cards ? `<div class="book-grid" style="--cover-width:155px">${cards}</div>`
-        : noData("check", tr("Пропусков нет", "No missing metadata"), tr("У всех книг в каталоге есть обложка и описание.", "All catalog books have a cover and description."));
-  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("metadata"), tr("Книги без обложки или описания. Извлечение работает с исходными файлами.", "Books without a cover or description. Extraction uses the source files."), btn("enrich-all", tr("Обработать до 100 книг", "Process up to 100 books"), "refresh", "primary"))}${pagination}${content}</div></section>`;
+        : noData("check", tr("Пропусков нет", "No missing metadata", "Жетіспейтін мәліметтер жоқ"), tr("У всех книг в каталоге есть обложка и описание.", "All catalog books have a cover and description.", "Каталогтағы барлық кітаптардың мұқабасы мен сипаттамасы бар."));
+  return `<section class="page"><div class="page-inner">${sectionTitle(viewLabel("metadata"), tr("Книги без обложки или описания. Извлечение работает с исходными файлами.", "Books without a cover or description. Extraction uses the source files.", "Мұқабасы немесе сипаттамасы жоқ кітаптар. Мәліметтер түпнұсқа файлдардан алынады."), btn("enrich-all", tr("Обработать до 100 книг", "Process up to 100 books", "100 кітапқа дейін өңдеу"), "refresh", "primary"))}${pagination}${content}</div></section>`;
 }
 async function browseOPDS(id, request = {}, history = [], firstPage) {
   if (!opdsAvailable()) return;
@@ -9414,15 +9414,15 @@ async function textEncodingForm(id) {
 // Происхождение хранится вместе с записью; пользователю доступны проверяемые ссылки.
 function metadataOrigin(book) {
   const labels = {
-    catalog: tr("Из каталога", "From catalog"),
-    inpx: tr("Из индекса INPX", "From the INPX index"),
-    embedded: tr("Из файла книги", "From book file"),
-    manual: tr("Ваши исправления", "Your corrections"),
-    template: tr("Обложка по шаблону", "Template cover"),
+    catalog: tr("Из каталога", "From catalog", "Каталогтан"),
+    inpx: tr("Из индекса INPX", "From the INPX index", "INPX индексінен"),
+    embedded: tr("Из файла книги", "From book file", "Кітап файлынан"),
+    manual: tr("Ваши исправления", "Your corrections", "Сіздің түзетулеріңіз"),
+    template: tr("Обложка по шаблону", "Template cover", "Үлгі бойынша мұқаба"),
   };
   return [
-    [book.metadata_source, tr("Сведения", "Metadata")],
-    [book.cover_source || (!book.metadata?.cover_id ? "template" : ""), tr("Обложка", "Cover")],
+    [book.metadata_source, tr("Сведения", "Metadata", "Мәліметтер")],
+    [book.cover_source || (!book.metadata?.cover_id ? "template" : ""), tr("Обложка", "Cover", "Мұқаба")],
   ]
     .filter(([origin]) => origin)
     .map(([source, label]) => {
@@ -9689,16 +9689,16 @@ async function editMetadata(id, sourcePreviewButton = null) {
   const m = b.metadata || {};
   const isComic = isComicFormat(b.format);
   const seriesFields = isComic
-    ? field(tr("Том", "Volume"), input("series_volume", m.series_volume ?? "", "number", 'min="0" max="2147483647" step="1"')) +
-      field(tr("Выпуск", "Issue"), input("series_number", comicIssueNumber(m)))
-    : field(tr("Номер в серии", "Series number"), input("series_index", m.series_index || 0, "number", 'step="any"'));
+    ? field(tr("Том", "Volume", "Том"), input("series_volume", m.series_volume ?? "", "number", 'min="0" max="2147483647" step="1"')) +
+      field(tr("Выпуск", "Issue", "Шығарылым"), input("series_number", comicIssueNumber(m)))
+    : field(tr("Номер в серии", "Series number", "Сериядағы нөмірі"), input("series_index", m.series_index || 0, "number", 'step="any"'));
   showModal(
-    tr("Сведения о книге", "Book details"),
+    tr("Сведения о книге", "Book details", "Кітап туралы мәліметтер"),
     tr(
       "Ручные исправления сохраняются при обновлении индекса. Исходный файл не меняется.",
-      "Manual corrections survive reindexing. The original file is not modified.",
+      "Manual corrections survive reindexing. The original file is not modified.", "Қолмен енгізілген түзетулер индекс жаңартылғанда сақталады. Түпнұсқа файл өзгермейді.",
     ),
-    `<div class="metadata-form-banner">${S.mobileAccess ? "" : btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language", "Тіл"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series"), input("series", m.series || ""))}${seriesFields}${field(tr("Издательство", "Publisher"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year", "Жыл"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
+    `<div class="metadata-form-banner">${S.mobileAccess ? "" : btn("metadata-candidates", tr("Найти обложку и описание", "Find cover & description", "Мұқаба мен сипаттаманы табу"), "search", "outline", `data-id="${esc(b.id)}"`)}${metadataOrigin(b)}</div><div class="form-grid"><div class="full">${field(tr("Название", "Title", "Атауы"), input("title", m.title || "", "text", "required"))}</div><div class="full">${field(tr("Авторы (каждый с новой строки)", "Authors (one per line)", "Авторлар (әрқайсысы жаңа жолдан)"), `<textarea name="authors" rows="2">${esc((m.authors || []).join("\n"))}</textarea>`)}</div>${field(tr("Язык", "Language", "Тіл"), input("language", m.language || "", "text", 'placeholder="ru"'))}${field(tr("Жанры (коды через запятую)", "Genres (comma-separated codes)", "Жанрлар (кодтарды үтірмен бөліңіз)"), input("genres", (m.genres || []).join(", ")))}${field(tr("Серия", "Series", "Серия"), input("series", m.series || ""))}${seriesFields}${field(tr("Издательство", "Publisher", "Баспа"), input("publisher", m.publisher || ""))}${field(tr("Год", "Year", "Жыл"), input("year", m.year || "", "text", 'maxlength="80" placeholder="2026"'))}${field("ISBN", input("isbn", m.isbn || ""))}<div class="full">${field(tr("Описание", "Description", "Сипаттамасы"), `<textarea name="description" rows="6">${esc(m.description || "")}</textarea>`)}</div></div>`,
     async (data) => {
       const payload = Object.fromEntries(data);
       payload.authors = String(data.get("authors") || "")
@@ -9727,7 +9727,7 @@ async function editMetadata(id, sourcePreviewButton = null) {
       }
       else render();
       if (S.view === "library") fire(loadBooks({ background: true }));
-      toast(tr("Сведения обновлены", "Book details updated"));
+      toast(tr("Сведения обновлены", "Book details updated", "Мәліметтер жаңартылды"));
       fire(refreshOverview());
     },
     tr("Сохранить", "Save", "Сақтау"),
@@ -9739,22 +9739,22 @@ async function showMetadataHistory(id) {
   const history = await api(`/books/${encodeURIComponent(id)}/metadata/history?limit=24`);
   const book = S.books.find((item) => item.id === id) || (S.selected?.id === id ? S.selected : undefined);
   const labels = {
-    title: tr("Название", "Title"), authors: tr("Авторы", "Authors", "Авторлар"), language: tr("Язык", "Language", "Тіл"),
-    genres: tr("Жанры", "Genres", "Жанрлар"), series: tr("Серия", "Series"), series_index: tr("Номер в серии", "Series number"),
-    series_volume: tr("Том", "Volume"), series_number: isComicFormat(book?.format) ? tr("Выпуск", "Issue") : tr("Номер в серии", "Series number"),
-    description: tr("Описание", "Description"), publisher: tr("Издательство", "Publisher"), year: tr("Год", "Year", "Жыл"),
-    isbn: "ISBN", cover_id: tr("Обложка", "Cover"),
+    title: tr("Название", "Title", "Атауы"), authors: tr("Авторы", "Authors", "Авторлар"), language: tr("Язык", "Language", "Тіл"),
+    genres: tr("Жанры", "Genres", "Жанрлар"), series: tr("Серия", "Series", "Серия"), series_index: tr("Номер в серии", "Series number", "Сериядағы нөмірі"),
+    series_volume: tr("Том", "Volume", "Том"), series_number: isComicFormat(book?.format) ? tr("Выпуск", "Issue", "Шығарылым") : tr("Номер в серии", "Series number", "Сериядағы нөмірі"),
+    description: tr("Описание", "Description", "Сипаттамасы"), publisher: tr("Издательство", "Publisher", "Баспа"), year: tr("Год", "Year", "Жыл"),
+    isbn: "ISBN", cover_id: tr("Обложка", "Cover", "Мұқаба"),
   };
   const value = (raw) => esc(Array.isArray(raw) ? raw.join(", ") : raw ?? "—");
   const rows = history.items.map((revision) => {
-    const fields = (revision.fields || []).map((field) => `<div class="stack"><strong>${esc(labels[field.name] || field.name)}</strong><div class="form-grid"><div><small>${esc(tr("Было", "Previous"))}</small><p>${value(field.before)}</p></div><div><small>${esc(tr("Стало", "New"))}</small><p>${value(field.after)}</p></div></div></div>`).join("");
-    const cover = revision.cover_changed ? `<p>${esc(tr("Обложка", "Cover"))} · ${value(revision.cover_source_before)} → ${value(revision.cover_source_after)}</p>` : "";
+    const fields = (revision.fields || []).map((field) => `<div class="stack"><strong>${esc(labels[field.name] || field.name)}</strong><div class="form-grid"><div><small>${esc(tr("Было", "Previous", "Бұрынғысы"))}</small><p>${value(field.before)}</p></div><div><small>${esc(tr("Стало", "New", "Жаңасы"))}</small><p>${value(field.after)}</p></div></div></div>`).join("");
+    const cover = revision.cover_changed ? `<p>${esc(tr("Обложка", "Cover", "Мұқаба"))} · ${value(revision.cover_source_before)} → ${value(revision.cover_source_after)}</p>` : "";
     const status = revision.undone_at
-      ? `<span class="pill">${esc(tr("Отменено", "Undone"))}</span>`
-      : btn("undo-metadata", tr("Отменить изменение", "Undo change"), "undo", "small outline", `data-id="${esc(id)}" data-revision="${esc(revision.id)}"`);
+      ? `<span class="pill">${esc(tr("Отменено", "Undone", "Болдырылмады"))}</span>`
+      : btn("undo-metadata", tr("Отменить изменение", "Undo change", "Өзгерісті болдырмау"), "undo", "small outline", `data-id="${esc(id)}" data-revision="${esc(revision.id)}"`);
     return `<article class="panel"><div class="row between"><time datetime="${esc(new Date(revision.created_at).toISOString())}">${esc(date(revision.created_at))}</time>${status}</div>${fields}${cover}<p class="muted">${value(revision.source_before)} → ${value(revision.source_after)}</p></article>`;
   }).join("");
-  showModal(tr("История метаданных", "Metadata history"), book ? bookTitle(book) : "", `<div class="stack">${rows || `<p>${esc(tr("Ручных правок ещё нет.", "There are no manual changes yet."))}</p>`}</div>`, null, undefined, { wide: true });
+  showModal(tr("История метаданных", "Metadata history", "Метадеректер тарихы"), book ? bookTitle(book) : "", `<div class="stack">${rows || `<p>${esc(tr("Ручных правок ещё нет.", "There are no manual changes yet.", "Қолмен енгізілген түзетулер әлі жоқ."))}</p>`}</div>`, null, undefined, { wide: true });
 }
 function showMenu(items, anchor) {
   closeMenu();
@@ -9839,7 +9839,7 @@ function bookMenu(id, anchor) {
   if (touchLayout()) window.getSelection()?.removeAllRanges();
   showMenu(
     [
-      { action: "inspect-book", icon: "info", label: tr("Сведения о книге", "Book information"), attrs: attr },
+      { action: "inspect-book", icon: "info", label: tr("Сведения о книге", "Book information", "Кітап туралы мәліметтер"), attrs: attr },
       {
         action: "open-book",
         icon: "read",
@@ -9852,34 +9852,34 @@ function bookMenu(id, anchor) {
         action: "favorite",
         icon: "star",
         label: b.state?.favorite
-          ? tr("Убрать из избранного", "Remove from favorites")
-          : tr("Добавить в избранное", "Add to favorites"),
+          ? tr("Убрать из избранного", "Remove from favorites", "Таңдаулыдан алып тастау")
+          : tr("Добавить в избранное", "Add to favorites", "Таңдаулыға қосу"),
         attrs: stateAttrs,
       },
       {
         action: "add-to-collection",
         icon: "collections",
-        label: tr("Добавить на полку", "Add to shelf"),
+        label: tr("Добавить на полку", "Add to shelf", "Сөреге қосу"),
         attrs: attr,
       },
       { action: "book-note", icon: "notes", label: tr("Добавить заметку", "Add note", "Жазба қосу"), attrs: attr },
-      ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book"), attrs: attr }] : []),
+      ...(androidClient && (b.downloaded || b.device_book || S.android?.online) ? [{ action: "android-share-book", icon: "share", label: tr("Поделиться книгой", "Share book", "Кітаппен бөлісу"), attrs: attr }] : []),
       ...(androidClient && (b.downloaded || b.device_book) && ["fb2", "epub", "mobi", "azw3", "cbr", "cbz"].includes(b.format)
-        ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP"), attrs: attr }] : []),
+        ? [{ action: "android-share-book-zip", icon: "share", label: tr("Поделиться в ZIP", "Share as ZIP", "ZIP түрінде бөлісу"), attrs: attr }] : []),
       ...(androidNearbyAvailable() && (b.downloaded || b.device_book)
-        ? [{ action: "android-nearby", icon: "share", label: tr("Передать в Foliowake рядом", "Send to nearby Foliowake"), attrs: attr }] : []),
+        ? [{ action: "android-nearby", icon: "share", label: tr("Передать в Foliowake рядом", "Send to nearby Foliowake", "Жақын маңдағы Foliowake қолданбасына жіберу"), attrs: attr }] : []),
       { separator: true },
       ...["unread", "reading", "planned", "finished"].map((status) => ({
         action: "set-book-status",
         icon: status === "finished" ? "check" : status === "unread" && b.state?.status === "reading" ? "close" : "book",
-        label: status === "unread" && b.state?.status === "reading" ? tr("Убрать из «Читаю»", "Remove from Reading") : stateLabel(status),
+        label: status === "unread" && b.state?.status === "reading" ? tr("Убрать из «Читаю»", "Remove from Reading", "«Оқып жатырмын» тізімінен алып тастау") : stateLabel(status),
         attrs: stateAttrs + ` data-status="${status}"`,
       })),
       { separator: true },
       {
         action: "edit-book-metadata",
         icon: "edit",
-        label: tr("Изменить сведения", "Edit details"),
+        label: tr("Изменить сведения", "Edit details", "Мәліметтерді өзгерту"),
         attrs: attr,
       },
       {
@@ -9887,23 +9887,23 @@ function bookMenu(id, anchor) {
         icon: "refresh",
         label: tr(
           "Извлечь обложку и описание",
-          "Extract cover and description",
+          "Extract cover and description", "Мұқаба мен сипаттаманы файлдан алу",
         ),
         attrs: attr,
       },
       {
         action: "download-book",
         icon: "download",
-        label: tr("Экспортировать файл", "Export original file"),
+        label: tr("Экспортировать файл", "Export original file", "Файлды экспорттау"),
         attrs: attr,
       },
       {
         action: "book-location",
         icon: "folder",
-        label: tr("Расположение файла", "File location"),
+        label: tr("Расположение файла", "File location", "Файлдың орналасқан жері"),
         attrs: attr,
       },
-      ...(!androidClient && !S.lanReader && S.filter.hidden_copies ? [{ action: "copy-visibility", icon: "refresh", label: tr("Вернуть в библиотеку", "Restore to library"), attrs: attr + ' data-hidden="false"' }] : []),
+      ...(!androidClient && !S.lanReader && S.filter.hidden_copies ? [{ action: "copy-visibility", icon: "refresh", label: tr("Вернуть в библиотеку", "Restore to library", "Кітапханаға қайтару"), attrs: attr + ' data-hidden="false"' }] : []),
     ].filter((item) => !S.mobileAccess || !["edit-book-metadata", "enrich-book", "book-location"].includes(item.action)),
     anchor,
   );
