@@ -227,6 +227,11 @@ func (s *readerSession) newRequest(ctx context.Context, method, requestPath, raw
 	return req, nil
 }
 
+func transportTimedOut(err error) bool {
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
 func (s *readerSession) forward(w http.ResponseWriter, r *http.Request) {
 	_ = s.forwardResponse(w, r)
 }
@@ -354,7 +359,7 @@ func (s *readerSession) forwardResponse(w http.ResponseWriter, r *http.Request) 
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		if ctx.Err() == context.DeadlineExceeded || transportTimedOut(err) {
 			if discovery {
 				offlineError(w, http.StatusGatewayTimeout, "discovery_timeout", "Сервер не успел подготовить подборку")
 			} else {

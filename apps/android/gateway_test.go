@@ -678,3 +678,101 @@ func TestGatewayEndpointFailurePreservesUsableServerConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidBackgroundFailureKeepsHomeAndNotesAvailable(t *testing.T) {
+	var status atomic.Int32
+	status.Store(http.StatusServiceUnavailable)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			offlineJSON(w, 200, map[string]any{"ready": true, "version": "0.3.7"})
+		case "/api/v1/collections":
+			if status.Load() == 0 {
+				<-r.Context().Done()
+				return
+			}
+			w.WriteHeader(int(status.Load()))
+		case "/api/v1/books", "/api/v1/reading/continue", "/api/v1/annotations":
+			if r.URL.Path == "/api/v1/annotations" && status.Load() == -1 {
+				<-r.Context().Done()
+				return
+			}
+			if r.URL.Query().Has("search_scope") || r.URL.Query().Has("notes_scope") {
+				t.Error("device scope leaked into upstream request")
+			}
+			if r.URL.Path == "/api/v1/annotations" {
+				offlineJSON(w, 200, annotationPage{Items: []localAnnotation{{ID: "remote", Kind: "note", Text: "Маяк на сервере"}}})
+			} else {
+				offlineJSON(w, 200, map[string]any{"items": []localRecord{discoveryFixture("b", "Remote book", "en", "", "", 0).Record}})
+			}
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+	}))
+	defer server.Close()
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newReaderSession(t.Context(), pairing{origin: origin, token: strings.Repeat("p", 40)}, server.Client())
+	defer s.close()
+	if s.local, err = openLocalLibrary(t.TempDir(), "test", false); err != nil {
+		t.Fatal(err)
+	}
+	defer s.local.reader.Close()
+	local := discoveryFixture("a", "Local book", "ru", "", "", 0)
+	local.Notes, err = json.Marshal(annotationPage{Items: []localAnnotation{{ID: "local", Kind: "note", Text: "Маяк на устройстве"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeDiscoveryFixture(t, s.local, local, true)
+	request := func(path string, want int, text string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, s.androidOrigin()+path, nil))
+		if w.Code != want || want == http.StatusOK && !strings.Contains(w.Body.String(), text) {
+			t.Fatalf("%s: HTTP %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		request("/api/v1/books?search_scope=server", want, "Remote book")
+		request("/api/v1/reading/continue?search_scope=server", want, "Remote book")
+		request("/api/v1/annotations?notes_scope=server&q=Маяк&kind=note", want, "Маяк на сервере")
+		request("/api/v1/annotations?notes_scope=device&q=Маяк&kind=note", http.StatusOK, "Маяк на устройстве")
+	}
+	if err := s.probe(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s.refreshShelves() || !s.online.Load() {
+		t.Fatal("collection failure incorrectly made the home server unavailable")
+	}
+	check(http.StatusOK)
+	// Client-level transport timeout while the enclosing request context is still active.
+	status.Store(0)
+	s.client.Timeout = 100 * time.Millisecond
+	if s.refreshShelves() || !s.online.Load() {
+		t.Fatal("collection timeout incorrectly made the home server unavailable")
+	}
+	status.Store(-1)
+	request("/api/v1/annotations?notes_scope=server", http.StatusGatewayTimeout, "")
+	if !s.online.Load() {
+		t.Fatal("notes timeout incorrectly made the home server unavailable")
+	}
+	s.client.Timeout = 0
+	status.Store(http.StatusServiceUnavailable)
+	if err := s.probe(t.Context()); err != nil || !s.online.Load() {
+		t.Fatalf("healthy server did not confirm connectivity after timeout: %v", err)
+	}
+	check(http.StatusOK)
+	// A rejected token still disables remote access, while device notes remain accessible.
+	status.Store(http.StatusUnauthorized)
+	if s.refreshShelves() || s.online.Load() {
+		t.Fatal("token rejection did not mark the connection unavailable")
+	}
+	check(http.StatusServiceUnavailable)
+	if err := s.probe(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusOK)
+}
