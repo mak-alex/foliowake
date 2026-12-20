@@ -28,7 +28,7 @@ func (m *model) backupForm() {
 	}, func(values map[string]string) error {
 		path := values["path"]
 		if strings.TrimSpace(path) == "" {
-			return errors.New("укажите новый файл резервной копии")
+			return errors.New(m.tr("укажите новый файл резервной копии", "enter a new backup filename", "жаңа сақтық көшірме файлын көрсетіңіз"))
 		}
 		form := m.dialog
 		m.mutate(func(ctx context.Context) (any, error) {
@@ -73,7 +73,7 @@ func (m *model) restoreForm(mode service.RestoreMode) {
 	}, func(values map[string]string) error {
 		path, target := values["source"], values["target"]
 		if strings.TrimSpace(path) == "" || strings.TrimSpace(target) == "" {
-			return errors.New("укажите файл копии и каталог назначения")
+			return errors.New(m.tr("укажите файл копии и каталог назначения", "enter the backup file and destination directory", "сақтық көшірме файлын және мақсатты қалтаны көрсетіңіз"))
 		}
 		form := m.dialog
 		m.mutate(func(ctx context.Context) (any, error) {

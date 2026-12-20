@@ -796,11 +796,11 @@ func (m *model) metadataForm(record catalog.Record) {
 	fields[6].multiline = true
 	m.openForm("Метаданные · ручная правка", fields, func(v map[string]string) error {
 		if strings.TrimSpace(v["title"]) == "" {
-			return errors.New("название не может быть пустым")
+			return errors.New(m.tr("название не может быть пустым", "the title cannot be empty", "атауы бос болмауы керек"))
 		}
 		number, e := strconv.ParseFloat(v["number"], 64)
 		if e != nil {
-			return errors.New("номер в серии должен быть числом")
+			return errors.New(m.tr("номер в серии должен быть числом", "the series number must be a number", "сериядағы нөмір сан болуы керек"))
 		}
 		meta.Title = v["title"]
 		meta.Authors = comma(v["authors"])
@@ -897,10 +897,10 @@ func (m *model) sourceForm(existing *source.Definition) {
 		value.MaxPages = pages
 		value.Extensions = comma(v["extensions"])
 		if value.Kind == "opds" && strings.TrimSpace(value.URL) == "" {
-			return errors.New("укажите URL OPDS")
+			return errors.New(m.tr("укажите URL OPDS", "enter the OPDS URL", "OPDS URL мекенжайын көрсетіңіз"))
 		}
 		if value.Kind != "opds" && strings.TrimSpace(value.Path) == "" && (value.Kind != "auto" || strings.TrimSpace(value.URL) == "") {
-			return errors.New("укажите путь источника")
+			return errors.New(m.tr("укажите путь источника", "enter the source path", "дереккөз жолын көрсетіңіз"))
 		}
 		if existing == nil {
 			m.previewSourceChange(value, m.dialog, "")
@@ -1002,7 +1002,7 @@ func (m *model) searchOPDS() {
 	m.openForm("Поиск в OPDS", []field{textField("q", "Запрос", "", "Поиск используется только по явному запросу")}, func(v map[string]string) error {
 		query := strings.TrimSpace(v["q"])
 		if query == "" {
-			return errors.New("введите запрос")
+			return errors.New(m.tr("введите запрос", "enter a search query", "іздеу сұрауын енгізіңіз"))
 		}
 		dlg := m.dialog
 		m.enqueue("opds", func(ctx context.Context) (any, error) {
@@ -1032,13 +1032,13 @@ func (m *model) exportNotesForm() {
 	m.openForm("Экспорт заметок и закладок", fields, func(v map[string]string) error {
 		filename := strings.TrimSpace(v["path"])
 		if filename == "" {
-			return errors.New("укажите имя файла")
+			return errors.New(m.tr("укажите имя файла", "enter a filename", "файл атауын көрсетіңіз"))
 		}
 		bookID := ""
 		if v["scope"] == "current" {
 			bookID = m.session.BookID
 			if bookID == "" {
-				return errors.New("сначала откройте книгу")
+				return errors.New(m.tr("сначала откройте книгу", "open a book first", "алдымен кітапты ашыңыз"))
 			}
 		}
 		dlg := m.dialog

@@ -27,7 +27,7 @@ func (m *model) openTextSearch(query string) {
 		}, func(values map[string]string) error {
 			q := strings.TrimSpace(values["q"])
 			if q == "" {
-				return errors.New("введите запрос для поиска по текстам библиотеки")
+				return errors.New(m.tr("введите запрос для поиска по текстам библиотеки", "enter a query to search the library texts", "кітапхана мәтіндері бойынша іздеу сұрауын енгізіңіз"))
 			}
 			m.findIndexedText(q, 0)
 			return nil
