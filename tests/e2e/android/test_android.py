@@ -19,6 +19,7 @@ MARKERS = ("The first offline page is visible.", "The second offline page is vis
 UI_DUMP = "/sdcard/foliowake-e2e-window.xml"
 FIXTURE = "foliowake-e2e-offline.epub"
 SHELF_CONTROL = "Foliowake Shelf Control"
+PDF_FIXTURE = "pdf-annotation-export.pdf"
 MANUAL_SHELF = "Offline Manual Shelf"
 SMART_SHELF = "Offline Smart Shelf"
 
@@ -115,7 +116,7 @@ def run_smoke(args, report):
                     if class_name and node.get("class") != class_name:
                         continue
                     values = (node.get("text", ""), node.get("content-desc", ""))
-                    if not field_in_dialog and not any(label in value if part else label == value for label in labels for value in values):
+                    if labels and not field_in_dialog and not any(label in value if part else label == value for label in labels for value in values):
                         continue
                     bounds = tuple(map(int, re.findall(r"\d+", node.get("bounds", ""))))
                     if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
@@ -134,7 +135,7 @@ def run_smoke(args, report):
                        "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE).decode().splitlines()[-1]
         assert activity.startswith(PACKAGE + "/"), activity
         adb("shell", "am", "start", "-W", "-n", activity)
-        find("Действия каталога", "Catalog actions")
+        find("Действия каталога", "Catalog actions", "Каталог әрекеттері")
 
     def check_nearby_intent():
         # Приглашение синтетическое; сетевое соединение не запускается.
@@ -170,8 +171,8 @@ def run_smoke(args, report):
         raise AssertionError("Эмулятор сохранил активное подключение к сети")
 
     def import_book(filename):
-        tap("Действия каталога", "Catalog actions")
-        tap("Выбрать файлы", "Choose files", "Добавить книгу", "Add book", class_name="android.view.MenuItem")
+        tap("Действия каталога", "Catalog actions", "Каталог әрекеттері")
+        tap("Выбрать файлы", "Choose files", "Файлдарды таңдау", "Добавить книгу", "Add book", "Кітап қосу", class_name="android.view.MenuItem")
         try:
             tap(filename, wait=8)
         except AssertionError:
@@ -180,8 +181,8 @@ def run_smoke(args, report):
             tap(filename)
 
     def show_device_books():
-        tap("Действия каталога", "Catalog actions")
-        tap("На устройстве", "On this device", class_name="android.view.MenuItem")
+        tap("Действия каталога", "Catalog actions", "Каталог әрекеттері")
+        tap("На устройстве", "On this device", "Осы құрылғыда", class_name="android.view.MenuItem")
 
     def set_interface_language(target):
         tap("Foliowake · Фильтры и навигация", "Foliowake · Filters and navigation", "Foliowake · Сүзгілер мен навигация")
@@ -199,7 +200,7 @@ def run_smoke(args, report):
                     str(width // 2), str(height * 2 // 5), "350")
         tap(target)
         tap("Сохранить настройки", "Save settings", "Баптауларды сақтау", class_name="android.widget.Button")
-        find("Баптаулар сақталды" if target == "Қазақша" else "Settings saved")
+        find({"Қазақша": "Баптаулар сақталды", "Русский": "Настройки сохранены", "English": "Settings saved"}[target])
         tap("Библиотека", "Library", "Кітапхана", class_name="android.widget.Button")
 
     def check_share_chooser():
@@ -235,8 +236,80 @@ def run_smoke(args, report):
         find("mak-alex.github.io", part=True)
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
         find("Каталог әрекеттері")
+        check_airplane_mode()
+
+    def check_offline_locales():
+        adb("shell", "am", "force-stop", PACKAGE)
+        launch()
+        find("Каталог әрекеттері")
+        show_device_books()
+        tap(TITLE, book_title=TITLE)
+        tap("Оқуды жалғастыру", "Оқуды бастау", class_name="android.widget.Button")
+        find(MARKERS[1], part=True)
+        tap("Кітапханаға оралу")
+        set_interface_language("Русский")
+        find("Действия каталога")
+        import_book(PDF_FIXTURE)
+        tap("Начать чтение")
+        find("Страница 1", part=True)
+        tap("Инструменты чтения")
+        tap("Текст", class_name="android.widget.Button")
+        find("Marked phrase stays selectable", part=True)
+        tap("Вернуться в библиотеку")
         set_interface_language("English")
         find("Catalog actions")
+        check_airplane_mode()
+
+    def check_reconnect(server):
+        def server_settings():
+            tap("Foliowake · Filters and navigation")
+            tap("Settings", class_name="android.widget.Button")
+            try:
+                find("Home server", wait=3)
+            except AssertionError:
+                tap("Appearance", class_name="android.view.View")
+                tap("Server")
+                find("Home server")
+
+        def enable_network():
+            adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
+            adb("shell", "svc", "wifi", "enable")
+            for _ in range(60):
+                state = adb("shell", "dumpsys", "connectivity").decode()
+                if re.search(r"^Active default network: \d+\s*$", state, re.MULTILINE):
+                    return
+                time.sleep(.5)
+            raise AssertionError("Android Wi-Fi did not reconnect")
+
+        enable_network()
+        server_settings()
+        tap("Connect a server")
+        find("Server address or link")
+        tap(class_name="android.widget.EditText")
+        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * 80))
+        adb("shell", "input", "text", server)
+        input_method = adb("shell", "dumpsys", "input_method").decode()
+        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        tap("Connect device")
+        find("Catalog actions", wait=60)
+        server_settings()
+        find("Server connected", wait=60)
+        adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+        adb("shell", "svc", "wifi", "disable")
+        adb("shell", "svc", "data", "disable")
+        check_airplane_mode()
+        find("Offline · server unavailable", wait=60)
+        enable_network()
+        find("Server connected", wait=60)
+        tap("Library", class_name="android.widget.Button")
+        show_device_books()
+        tap(TITLE, book_title=TITLE)
+        tap("Continue reading", "Start reading", class_name="android.widget.Button")
+        find(MARKERS[1], part=True)
+        adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+        adb("shell", "svc", "wifi", "disable")
+        adb("shell", "svc", "data", "disable")
         check_airplane_mode()
 
     def open_shelf_rule_select(*labels, tabs):
@@ -343,6 +416,8 @@ def run_smoke(args, report):
             other = Path(directory) / f"{SHELF_CONTROL}.txt"
             other.write_text("A separate book for the smart shelf.", encoding="utf-8")
             adb("push", str(other), f"/sdcard/Download/{other.name}")
+            pdf = Path(__file__).resolve().parents[2] / "testdata" / PDF_FIXTURE
+            adb("push", str(pdf), f"/sdcard/Download/{PDF_FIXTURE}")
         launch()
         if args.nearby_intent:
             report["stage"] = "nearby_external_intent"
@@ -369,6 +444,9 @@ def run_smoke(args, report):
         report["stage"] = "native_share_chooser"
         check_share_chooser()
         report["native_share_chooser"] = True
+        report["stage"] = "offline_locale_matrix"
+        check_offline_locales()
+        report["offline_locales"] = ["en", "kk", "ru"]
         create_shelf(MANUAL_SHELF)
         tap("Библиотека", "Library", class_name="android.widget.Button")
         show_device_books()
@@ -406,6 +484,12 @@ def run_smoke(args, report):
         check_crash_preview()
         check_airplane_mode()
         report["stage"] = "restored_offline_and_previewed_crash"
+        if args.reconnect_server:
+            tap("Close", class_name="android.widget.Button")
+            find("Catalog actions")
+            report["stage"] = "paired_reconnect"
+            check_reconnect(args.reconnect_server)
+            report["paired_reconnect"] = True
     except Exception:
         for filename, command in (
             ("screenshot.png", ("exec-out", "screencap", "-p")),
@@ -428,6 +512,7 @@ def main():
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",
                         help="проверить остановку сервиса озвучки без активного плеера")
+    parser.add_argument("--reconnect-server", help="HTTPS-адрес отдельного тестового serve-mobile для восстановления связи")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     report = {"result": "FAIL", "stage": "preflight"}
