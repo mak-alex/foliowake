@@ -53,6 +53,7 @@
 
 | What you can do | How it works |
 | --- | --- |
+| **Choose your interface language** | In Settings, find **Interface language** and select English, Русский, Қазақша, or System language. The language choice works offline and is independent of the language of your books. |
 | **Customize your home** | Choose which home widgets and library recommendations to show, including the optional OPDS new releases widget. |
 | **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
 | **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
