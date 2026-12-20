@@ -35,8 +35,11 @@ DICTIONARY_FILES = {
 
 
 def sha256(path):
+    digest = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def download(url, target, checksum):
@@ -94,9 +97,11 @@ def main():
     parser.add_argument("profile", type=Path, help="Каталог данных LibreShelf")
     parser.add_argument("--assets", required=True, type=Path, help="Локальный каталог для моделей и среды Phonon")
     args = parser.parse_args()
+    if sys.version_info < (3, 9):
+        parser.error("Требуется Python 3.9 или новее")
     assets = args.assets.resolve()
     providers = args.profile.resolve() / "narration" / "providers"
-    assets.mkdir(parents=True, exist_ok=True)
+    assets.mkdir(mode=0o700, parents=True, exist_ok=True)
     python = install_runtime(assets / "shtorm-runtime")
     downloads = [(DICTIONARY + name, assets / "ruaccent" / name, checksum)
                  for name, checksum in DICTIONARY_FILES.items()]
@@ -122,7 +127,7 @@ def main():
         verify(python, command_args, model_id)
         manifest = {"command": str(python), "args": command_args,
                     "voices": [{"id": "default", "label": "Диктор", "language": "ru"}]}
-        providers.mkdir(parents=True, exist_ok=True)
+        providers.mkdir(mode=0o700, parents=True, exist_ok=True)
         publish_file(providers / (model_id + ".json"), (json.dumps(manifest, ensure_ascii=False) + "\n").encode())
         print(f"Установлен и проверен {model_id}", flush=True)
 
