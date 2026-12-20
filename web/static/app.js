@@ -6552,17 +6552,23 @@ const narrationLanguage = (r) => {
 };
 const narrationOnline = () => serverVisible() && !S.offline;
 const chapterNarrationCache = (r) => r.narrationCache?.chapter === r.chapter ? r.narrationCache : null;
-function voicesFor(r) {
-  if (androidClient && !narrationOnline()) return chapterNarrationCache(r)?.voices || [];
+function serverVoicesFor(r) {
   const language = narrationLanguage(r);
   return narrationVoices.filter((voice) => !language || voice.language === language);
+}
+function voicesFor(r) {
+  const local = androidClient ? chapterNarrationCache(r)?.voices || [] : [];
+  if (androidClient && !narrationOnline()) return local;
+  const installed = local.filter((voice) => voice.on_device);
+  const server = voiceLookup === "error" && installed.length ? [] : serverVoicesFor(r);
+  return [...server, ...installed.filter((voice) => !server.some((item) => item.id === voice.id))];
 }
 const narrationAvailable = (r) => supportsNarration(r) && r.chapterData && voicesFor(r).length > 0 &&
   (narrationOnline() || androidClient && chapterNarrationCache(r)?.available);
 const canPrepareNarration = (r) => androidClient && r === S.reader && S.view === "reader" &&
   chapterNarrationCache(r)?.can_prepare && narrationOnline() && r.chapterData &&
   !r.narrationPreparationPending && r.narrationCache?.preparation?.state !== "running" &&
-  !!selectedNarrationVoice(r);
+  voiceLookup === "ready" && serverVoicesFor(r).some((voice) => voice.id === selectedNarrationVoice(r)?.id);
 
 function narrationStatus(r) {
   const player = r?.narration;
@@ -6596,6 +6602,8 @@ function narrationStatus(r) {
     return { retry: serverVisible(), text: tr("Для озвучки нужна связь с сервером Foliowake.", "Narration needs a connection to the Foliowake server.") };
   if (voiceLookup === "loading" || voiceLookup === "idle")
     return { busy: voiceLookup === "loading", text: tr("Проверяем список голосов на сервере…", "Checking the server’s voice list…") };
+  if (androidClient && selectedNarrationVoice(r)?.on_device)
+    return { retry: true, text: tr("Диктор готов озвучивать книгу на устройстве.", "The narrator is ready to read this book on the device.", "Диктор кітапты құрылғыда оқуға дайын.") };
   if (voiceLookup === "error")
     return { retry: true, text: voicesFor(r).length
       ? tr("Список голосов не обновился. Доступен предыдущий список.", "Could not refresh voices. The previous list is still available.")
@@ -6700,7 +6708,7 @@ function paintOfflineVoices() {
   const section = document.getElementById("activity-offline-voices");
   if (!section || !offlineVoiceModels.length) return;
   const markup = `<h3>${esc(tr("Голоса для офлайна", "Offline voices"))}</h3>
-    <p class="muted">${esc(tr("Загрузите голос один раз. Дома озвучивает сервер, без связи синтезирует телефон.", "Download a voice once. Foliowake uses the home server when reachable and synthesizes on this device offline."))}</p>
+    <p class="muted">${esc(tr("Загрузите голос один раз. Если подходящий голос сервера недоступен, сохранённую книгу озвучивает телефон.", "Download a voice once. If a compatible server voice is unavailable, this device narrates the saved book.", "Дауысты бір рет жүктеп алыңыз. Серверде үйлесімді дауыс қолжетімсіз болса, сақталған кітапты құрылғы оқиды."))}</p>
     ${offlineVoiceModels.map((model) => `<div class="row wrap"><strong>${esc(model.label)}</strong>
       ${model.state === "ready" ? `<span class="muted">${esc(tr("На устройстве", "On this device"))}</span>`
         : model.state === "downloading" ? `<progress max="100" value="${offlineVoiceProgress(model)}" aria-label="${esc(model.label)}"></progress><span>${offlineVoiceProgress(model)}%</span>`
@@ -6981,6 +6989,7 @@ async function toggleNarration(r, from = null) {
   readCurrentPosition();
   const voice = selectedNarrationVoice(r);
   if (!voice) return;
+  if (voice.on_device && !useNative) return showNarrationActivity();
   const position = from || r.position;
   const url = `/reader/${encodeURIComponent(r.session.id)}`;
   const player = r.narration = useNative ? new NativeNarration({
