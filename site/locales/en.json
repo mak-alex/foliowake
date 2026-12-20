@@ -53,7 +53,7 @@
   },
   "features": {
     "title": "Reading, offline access, and sync",
-    "description": "Open EPUB, FB2, MOBI, PDF, CBR, and CBZ. Add notes, adjust typography, and choose a layout for your screen.",
+    "description": "Open EPUB, FB2, MOBI, PDF, CBR, and CBZ. Add notes, adjust typography, and choose a layout for your screen. Choose English, Russian, Kazakh, or your system language in Settings.",
     "reading": {
       "title": "One position for reading and listening",
       "description": "Switch between text and narration at the same spot in supported text formats. Choose a voice and playback speed."
