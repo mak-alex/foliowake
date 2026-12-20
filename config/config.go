@@ -28,18 +28,19 @@ type Appearance struct {
 
 // Library задаёт начальные фильтры и пользовательское представление жанров.
 type Library struct {
-	Languages     []string             `json:"languages"`
-	StartScreen   string               `json:"start_screen,omitempty"`
-	HomeSections  []string             `json:"home_sections"`
-	PinnedShelves []string             `json:"pinned_shelves"`
-	HideStats     bool                 `json:"hide_stats"`
-	ShowDeleted   bool                 `json:"show_deleted"`
-	ShowMissing   bool                 `json:"show_missing"`
-	View          string               `json:"view"`
-	PageSize      int                  `json:"page_size"`
-	GenreMapping  map[string]string    `json:"genre_mapping"`
-	TableColumns  []TableColumn        `json:"table_columns,omitempty"`
-	Views         map[string]SavedView `json:"views,omitempty"`
+	Languages       []string             `json:"languages"`
+	StartScreen     string               `json:"start_screen,omitempty"`
+	HomeSections    []string             `json:"home_sections"`
+	HiddenDiscovery []string             `json:"hidden_discovery,omitempty"`
+	PinnedShelves   []string             `json:"pinned_shelves"`
+	HideStats       bool                 `json:"hide_stats"`
+	ShowDeleted     bool                 `json:"show_deleted"`
+	ShowMissing     bool                 `json:"show_missing"`
+	View            string               `json:"view"`
+	PageSize        int                  `json:"page_size"`
+	GenreMapping    map[string]string    `json:"genre_mapping"`
+	TableColumns    []TableColumn        `json:"table_columns,omitempty"`
+	Views           map[string]SavedView `json:"views,omitempty"`
 }
 
 // TableColumn определяет порядок и ширину одного видимого столбца каталога.
@@ -177,6 +178,10 @@ func (c Config) Validate() error {
 	check(len(c.Library.HomeSections) <= 3, "главная содержит до трёх разных разделов")
 	for _, section := range c.Library.HomeSections {
 		check(slices.Contains([]string{"reading", "recent", "collections"}, section), "неизвестный раздел главной")
+	}
+	check(len(c.Library.HiddenDiscovery) <= 4, "не более четырёх скрытых подборок")
+	for _, section := range c.Library.HiddenDiscovery {
+		check(slices.Contains([]string{"opds", "genres", "series", "next"}, section), "неизвестная подборка библиотеки")
 	}
 	check(len(c.Library.PinnedShelves) <= 100, "на главной допускается до 100 закреплённых коллекций")
 	for _, id := range c.Library.PinnedShelves {

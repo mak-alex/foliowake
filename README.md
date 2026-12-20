@@ -53,6 +53,7 @@
 
 | What you can do | How it works |
 | --- | --- |
+| **Customize your home** | Choose which home widgets and library recommendations to show, including the optional OPDS new releases widget. |
 | **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
 | **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
 | **Organize your shelves** | Create manual and smart collections. Recommendations use your reading history. Series show reading order and available sequels. |

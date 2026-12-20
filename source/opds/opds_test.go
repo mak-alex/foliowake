@@ -27,6 +27,21 @@ const sampleFeed = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Ato
 <link rel="http://opds-spec.org/image" href="covers/42.jpg" type="image/jpeg"/>
 </entry></feed>`
 
+func TestBrowseRejectsExpiredTLS(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, sampleFeed)
+	}))
+	defer server.Close()
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	transport.TLSClientConfig.Time = func() time.Time { return server.Certificate().NotAfter.Add(time.Hour) }
+	provider := New(Options{HTTPClient: &http.Client{Transport: transport}})
+	_, err := provider.Browse(context.Background(), source.Definition{ID: "expired", URL: server.URL}, "")
+	if err == nil || !strings.Contains(err.Error(), "certificate has expired or is not yet valid") {
+		t.Fatalf("ожидался отказ от просроченного сертификата: %v", err)
+	}
+}
+
 func TestBrowseNavigationAcquisitionAndRelativeURLs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/start" {
