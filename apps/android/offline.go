@@ -439,8 +439,9 @@ func (s *readerSession) upstreamWithClient(ctx context.Context, client *http.Cli
 		req.Header.Set("Content-Type", "application/json")
 	}
 	response, err := client.Do(req)
-	if s.local != nil && ctx.Err() == nil {
-		s.online.Store(err == nil && response.StatusCode != http.StatusUnauthorized && response.StatusCode < 500)
+	// An endpoint error does not establish that the authenticated home server is offline.
+	if s.local != nil && ctx.Err() == nil && (err != nil || response.StatusCode < 500) {
+		s.online.Store(err == nil && response.StatusCode != http.StatusUnauthorized)
 	}
 	return response, err
 }
