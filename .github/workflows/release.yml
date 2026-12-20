@@ -46,6 +46,9 @@ jobs:
           python3 -B scripts/test-synology-spk.py
 
   checks:
+    permissions:
+      contents: read
+      attestations: read
     uses: ./.github/workflows/release-check.yml
 
   desktop:
