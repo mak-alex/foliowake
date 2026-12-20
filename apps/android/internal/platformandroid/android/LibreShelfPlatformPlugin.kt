@@ -44,6 +44,7 @@ internal fun String.shareText(ru: String, en: String, kk: String): String = when
 @Suppress("DEPRECATION")
 class LibreShelfPlatformPlugin : MyGoPlugin {
     private var addressDialog: AlertDialog? = null
+    private var addressFinish: (() -> Unit)? = null
     private var addressEditID = 0L
 
     private val signatureFlags: Int
@@ -59,7 +60,9 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         val editID = args.optLong("id")
         if (editID <= addressEditID) return reply.success(JSONObject().put("accepted", false))
         addressEditID = editID
-        addressDialog?.let { previous -> runCatching { previous.dismiss() } }
+        val previous = addressDialog
+        addressFinish?.invoke()
+        previous?.let { runCatching { it.dismiss() } }
         val submit = args.optBoolean("submit")
         val edit = EditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -98,7 +101,10 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         fun finish() {
             if (completed) return
             completed = true
-            if (addressDialog === dialog) addressDialog = null
+            if (addressDialog === dialog) {
+                addressDialog = null
+                addressFinish = null
+            }
             lifecycle?.removeObserver(observer)
             reply.success(result)
         }
@@ -118,10 +124,14 @@ class LibreShelfPlatformPlugin : MyGoPlugin {
         edit.requestFocus()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         addressDialog = dialog
+        addressFinish = ::finish
         try {
             dialog.show()
         } catch (error: Exception) {
-            if (addressDialog === dialog) addressDialog = null
+            if (addressDialog === dialog) {
+                addressDialog = null
+                addressFinish = null
+            }
             lifecycle?.removeObserver(observer)
             throw error
         }
