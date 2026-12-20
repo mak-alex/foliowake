@@ -9,6 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from itertools import pairwise
 from pathlib import Path
+from urllib.parse import urlencode
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -139,8 +140,9 @@ def run_smoke(args, report):
         # Приглашение синтетическое; сетевое соединение не запускается.
         def open_invitation(role):
             expires = int(time.time()) + 90
-            link = ("foliowake://transfer?address=192.168.1.2%3A43210&pin=" + "0" * 64 +
-                    "&code=" + "A" * 43 + f"&role={role}&expires={expires}")
+            query = {"address": "192.168.1.2:43210", "pin": "0" * 64,
+                     "code": "A" * 43, "role": role, "expires": expires}
+            link = "foliowake://transfer?" + urlencode(sorted(query.items()))
             intent = ("-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", shlex.quote(link), PACKAGE)
             activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", *intent).decode().splitlines()[-1]
             assert activity.startswith(PACKAGE + "/"), "Android не зарегистрировал приглашение Foliowake"
