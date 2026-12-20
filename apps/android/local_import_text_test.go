@@ -28,6 +28,24 @@ func TestAndroidImportCountsUsePreferredLanguage(t *testing.T) {
 	}
 }
 
+func TestAndroidImportNativeRecoveryUsesScreenLanguage(t *testing.T) {
+	for _, test := range []struct {
+		code, ru, en, kk string
+	}{
+		{"Request", "Не удалось подготовить импорт. Попробуйте снова.", "Could not prepare the import. Try again.", "Импорттауды дайындау мүмкін болмады. Қайта көріңіз."},
+		{"NoMethod", "Неизвестный запрос импорта. Обновите приложение.", "Unknown import request. Update the app.", "Белгісіз импорттау сұрауы. Қолданбаны жаңартыңыз."},
+		{"Picker", "Не удалось открыть выбор книг. Попробуйте снова.", "Could not open the book picker. Try again.", "Кітап таңдау терезесін ашу мүмкін болмады. Қайта көріңіз."},
+		{"Read", "Не удалось прочитать выбранные файлы. Проверьте доступ и свободное место.", "Could not read the selected files. Check access and free space.", "Таңдалған файлдарды оқу мүмкін болмады. Рұқсаттар мен бос орынды тексеріңіз."},
+	} {
+		err := fmt.Errorf("plugin: %w", &mygo.NativeError{Code: test.code, Message: "raw diagnostic"})
+		for language, want := range map[androidLanguage]string{"ru": test.ru, "en": test.en, "kk": test.kk} {
+			if got := language.importError(err); got != want {
+				t.Errorf("%s %s: got %q, want %q", test.code, language, got, want)
+			}
+		}
+	}
+}
+
 func TestAndroidImportErrorLocalizesWrappedCauses(t *testing.T) {
 	permission := &mygo.NativeError{Code: "PermissionDenied", Message: "отказано"}
 	corrupt := fmt.Errorf("не удалось прочитать книгу: %w", format.ErrMalformed)

@@ -3508,6 +3508,28 @@ test("browser-pdf-export Выбранные пометки скачиваютс�
   }
 });
 
+test("browser-pdf-recovery PDF search recovers from a localized native timeout", { timeout: 30000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ" });
+  await page.getByRole("button", { name: "Үлгі жинақты көру" }).click();
+  await page.locator(".book-card").filter({ hasText: "The Geometry of Quiet" }).press("Enter");
+  const image = page.locator("#pdf-page-image");
+  await image.waitFor();
+  let fail = true;
+  await page.route("**/api/v1/reader/*/search?*", async (route) => {
+    if (fail) return route.fulfill({ status: 422, json: { code: "pdf_timeout", error: "Deadline: Истекло время обработки PDF" } });
+    return route.continue();
+  });
+  const search = page.locator("#reader-search");
+  await search.fill("independent");
+  await page.getByText("PDF өңдеу уақыты аяқталды. Қайта көріңіз", { exact: true }).waitFor();
+  fail = false;
+  await search.fill("");
+  await search.fill("independent");
+  await page.locator(".reader-search-result").filter({ hasText: "independent" }).click();
+  await page.locator(".pdf-word.pdf-search-hit").getByText("independent", { exact: true }).waitFor();
+  assert.equal(await image.getAttribute("alt"), "Бет 2");
+});
+
 test("browser-24 Поиск и выделение текста на PDF сохраняются на физической странице", { timeout: 45000 }, async (t) => {
   const { page, restart } = await openLibrary(t);
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();

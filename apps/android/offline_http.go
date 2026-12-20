@@ -686,7 +686,7 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 			if localText {
 				page, err := nativePDF.ExtractPageText(r.Context(), opened.Path, index+1)
 				if err != nil {
-					offlineError(w, 422, "pdf_text", err.Error())
+					pdfReadError(w, err)
 					return
 				}
 				offlineJSON(w, 200, pdfTextChapter(page))
@@ -725,7 +725,7 @@ func (s *readerSession) readLocal(w http.ResponseWriter, r *http.Request) {
 		if localText {
 			items, total, err := searchLocalPDF(r.Context(), nativePDF, opened.Path, opened.Document.Pages, r.URL.Query().Get("q"), limit)
 			if err != nil {
-				offlineError(w, 422, "pdf_text", err.Error())
+				pdfReadError(w, err)
 				return
 			}
 			offlineJSON(w, 200, map[string]any{"items": items, "total": total})
