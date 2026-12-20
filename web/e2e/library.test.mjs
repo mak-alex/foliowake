@@ -2517,6 +2517,32 @@ test("browser-09 Резервная копия восстанавливает з
   assert.equal(JSON.parse(stdout).filter((note) => note.kind === "bookmark" && note.book_title === fixture).length, 1);
 });
 
+test("browser-android-localized-errors Типизированная ошибка сервера и статус передачи на казахском", { timeout: 25000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 720 }, hasTouch: true, isMobile: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  const note = { id: "a".repeat(32), kind: "note", title: "Жеке жазба" };
+  let attempts = 0;
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search, searchParams } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { connected: true, online: true, downloaded: 1,
+      nearby_transfer: { id: "failed", phase: "failed", sending: false, error: "Соединение для передачи книги прервалось." } } });
+    if (pathname === "/android/update") return route.fulfill({ status: 204 });
+    if (pathname === "/api/v1/annotations") {
+      if (searchParams.get("notes_scope") === "device") return route.fulfill({ json: { items: [note] } });
+      if (++attempts === 1) return route.fulfill({ status: 503, json: { code: "server_unavailable", error: "Связь с сервером потеряна" } });
+      return route.fulfill({ json: { items: [{ ...note, id: "b".repeat(32), title: "Сервердегі жазба" }] } });
+    }
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search }) });
+  });
+  await page.goto(`${android}/#notes`);
+  await page.getByText("Жеке жазба", { exact: true }).waitFor();
+  await page.getByText("Сервермен байланыс үзілді", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Қайталау", exact: true }).click();
+  await page.getByText("Сервердегі жазба", { exact: true }).waitFor();
+  await page.locator(".notification-button").click();
+  await page.locator("#activity-nearby-transfer").getByRole("alert").getByText("Кітапты тасымалдау байланысы үзілді.", { exact: true }).waitFor();
+});
+
 test("browser-android-local-notes Заметки устройства видны до ответа сервера и после тайм-аута", { timeout: 25000 }, async (t) => {
   const received = Promise.withResolvers(), timeout = Promise.withResolvers();
   const searchingServer = Promise.withResolvers(), resumeServer = Promise.withResolvers();

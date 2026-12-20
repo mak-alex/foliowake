@@ -24,6 +24,8 @@ import {
   runeLength,
   utf16Offset,
   withRequestTimeout,
+  apiResponseError,
+  localizeAPIError,
 } from "./core.js";
 
 // Safari может оставить временный слой Dark Reader даже при darkreader-lock.
@@ -401,13 +403,7 @@ async function rawAPI(path, signal) {
     await requireToken();
     return rawAPI(path, signal);
   }
-  if (!response.ok) {
-    let message = response.statusText;
-    try {
-      message = (await response.json()).error || message;
-    } catch {}
-    throw new Error(message);
-  }
+  if (!response.ok) throw apiResponseError(response, await response.json().catch(() => null), tr);
   return response;
 }
 // Известная встроенная обложка может быть временно вытеснена дисковым LRU.
@@ -724,15 +720,7 @@ async function api(path, options = {}) {
   const value = type.includes("application/json")
     ? await response.json()
     : await response.text();
-  if (!response.ok) {
-    const e = new Error(
-      value?.error ||
-        `${response.status}: ${typeof value === "string" ? value.slice(0, 220) : response.statusText}`,
-    );
-    e.code = value?.code;
-    e.status = response.status;
-    throw e;
-  }
+  if (!response.ok) throw apiResponseError(response, value, tr);
   if (audio) throw new Error(tr("Сервер не вернул аудио", "The server did not return audio"));
   if (fileType) throw new Error(tr("Сервер не вернул запрошенный файл", "The server did not return the requested file"));
   if (method === "GET" && path === "/settings") {
@@ -1452,7 +1440,7 @@ function checkAndroidUpdate(force = false) {
   androidUpdateCheck = withRequestTimeout(6500, async (signal) => {
     const reply = await fetch("/android/update", { signal, cache: "no-store" });
     if (reply.status === 204) return null;
-    if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.error || String(reply.status));
+    if (!reply.ok) throw apiResponseError(reply, await reply.json().catch(() => null), tr);
     return await reply.json();
   }).then((build) => {
     androidUpdateFailures = 0;
@@ -3683,9 +3671,9 @@ async function shareAndroidBook(id, archive = false) {
     body: JSON.stringify({ kind: archive ? "book-zip" : "book-file", id }),
   }));
   if (response.ok) return;
-  const error = await response.json();
-  if (!archive && error.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
-  throw new Error(error.error);
+  const error = await response.json().catch(() => null);
+  if (!archive && error?.code === "book_not_local" && S.android?.online) return showAndroidShare("book", id);
+  throw apiResponseError(response, error, tr);
 }
 const androidNearbyAvailable = () => androidClient && S.android && Object.prototype.hasOwnProperty.call(S.android, "nearby_transfer");
 const nearbyJob = () => S.android?.nearby_transfer;
@@ -3724,7 +3712,7 @@ function nearbyGuideHTML(instruction) {
 function paintNearbyTransfer() {
   const job = nearbyJob();
   const active = nearbyActive(job);
-  const summary = job ? `<p role="status">${esc(nearbyStatus(job))}</p>${job.error ? `<div class="error-box" role="alert">${esc(job.error)}</div>` : ""}` : "";
+  const summary = job ? `<p role="status">${esc(nearbyStatus(job))}</p>${job.error ? `<div class="error-box" role="alert">${esc(localizeAPIError(job, tr))}</div>` : ""}` : "";
   const activity = document.getElementById("activity-nearby-transfer");
   if (activity) {
     const retry = job?.phase === "failed" && job.sending && job.source_book_id
@@ -3809,7 +3797,7 @@ async function controlNearbyTransfer(element) {
       method: "POST", cache: "no-store", signal, headers: { "Content-Type": "application/json", "X-LibreShelf-Client": "android" },
       body: JSON.stringify(body),
     }));
-    if (!result.ok) throw new Error((await result.json()).error);
+    if (!result.ok) throw apiResponseError(result, await result.json().catch(() => null), tr);
   } finally {
     element.disabled = false;
     await refreshAndroidStatus();
@@ -6865,7 +6853,7 @@ function paintOfflineVoices() {
       ${model.state === "ready" ? `<span class="muted">${esc(tr("На устройстве", "On this device"))}</span>`
         : model.state === "downloading" ? `<progress max="100" value="${offlineVoiceProgress(model)}" aria-label="${esc(model.label)}"></progress><span>${offlineVoiceProgress(model)}%</span>`
           : `${btn("narration-download-model", `${tr("Скачать", "Download", "Жүктеп алу")} ${model.label}`, "download", "small outline", `data-voice="${esc(model.voice)}" ${downloadingOfflineVoice() ? "disabled" : ""}`)}<small class="muted">${fileSize(model.total - model.bytes)}</small>`}
-      ${model.error ? `<small class="muted">${esc(model.error)}</small>` : ""}</div>`).join("")}`;
+      ${model.error ? `<small class="muted">${esc(localizeAPIError(model, tr))}</small>` : ""}</div>`).join("")}`;
   if (section.innerHTML !== markup) section.innerHTML = markup;
   section.hidden = false;
 }
@@ -6879,7 +6867,7 @@ function loadOfflineVoices(voice) {
     const response = await fetch("/android/narration-model", options);
     if (response.status === 404) return;
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
+    if (!response.ok) throw apiResponseError(response, result, tr);
     const finished = result.models.some((model) => model.state === "ready" && offlineVoiceModels.some((previous) => previous.voice === model.voice && previous.state !== "ready"));
     offlineVoiceModels = result.models;
     if (finished && supportsNarration(S.reader)) void loadNarrationCache(S.reader);
@@ -6974,7 +6962,7 @@ async function prepareNarrationChapter(cancel = false) {
     const state = await nativeNarrationCommand(r.session.id, cancel ? "cancel_prepare" : "prepare", cancel ? { position: { chapter } } : {
       book_id: r.book.id, position: { ...annotationPosition(r.position), chapter },
       voice: voice.id, voice_info: voice,
-    });
+    }, tr);
     if (chapter === r.chapter) updateNarrationCache(r, state, chapter);
     void loadNarrationCache(r);
   } catch (error) {
@@ -7145,7 +7133,7 @@ async function toggleNarration(r, from = null) {
   const position = from || r.position;
   const url = `/reader/${encodeURIComponent(r.session.id)}`;
   const player = r.narration = useNative ? new NativeNarration({
-    session: r.session.id, bookID: r.book.id,
+    session: r.session.id, bookID: r.book.id, tr,
     title: bookTitle(r.book), author: bookAuthors(r.book),
     position: annotationPosition(position), voice: voice.id, voiceInfo: voice,
     onChange: () => paintNarration(r),

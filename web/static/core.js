@@ -8,6 +8,128 @@ export function escapeHTML(value = "") {
       ],
   );
 }
+// Codes are shared by the HTTP API and the Android gateway. Unknown details remain visible.
+const apiErrorLabels = {
+  invalid_request: ["Invalid request", "Жарамсыз сұрау"],
+  not_found: ["Resource not found", "Ресурс табылмады"],
+  position_conflict: ["Reading position conflict", "Оқу орнының қайшылығы"],
+  annotation_conflict: ["Annotation conflict", "Жазба қайшылығы"],
+  collection_conflict: ["Collection conflict", "Жинақ қайшылығы"],
+  shelf_delete_study_notes: ["The shelf contains study notes", "Сөреде конспектілер бар"],
+  study_note_conflict: ["Study note conflict", "Конспект қайшылығы"],
+  study_quote_conflict: ["Quote conflict", "Дәйексөз қайшылығы"],
+  metadata_conflict: ["Metadata conflict", "Метадеректер қайшылығы"],
+  timeout: ["Request timed out", "Сұраудың күту уақыты аяқталды"],
+  cancelled: ["Operation cancelled", "Әрекет тоқтатылды"],
+  server_unavailable: ["Server unavailable", "Сервер қолжетімсіз"],
+  server_timeout: ["Server request timed out", "Сервер жауабын күту уақыты аяқталды"],
+  discovery_timeout: ["Selection request timed out", "Топтаманы күту уақыты аяқталды"],
+  offline: ["A server connection is required", "Серверге қосылу қажет"],
+  offline_book: ["Book unavailable offline", "Кітап офлайн қолжетімсіз"],
+  session_expired: ["Session expired", "Сеанс мерзімі аяқталды"],
+  session_closed: ["Session closed", "Сеанс жабылды"],
+  reader_not_found: ["Reading session unavailable", "Оқу сеансы қолжетімсіз"],
+  invalid_book: ["Invalid book", "Жарамсыз кітап"],
+  invalid_client: ["Invalid client", "Жарамсыз клиент"],
+  route_unavailable: ["Feature unavailable", "Функция қолжетімсіз"],
+  book_not_local: ["Book not saved on this device", "Кітап осы құрылғыда сақталмаған"],
+  storage: ["Could not save data", "Деректерді сақтау мүмкін болмады"],
+  review_cards_unavailable: ["Review cards unavailable", "Қайталау карточкалары қолжетімсіз"],
+  note_conflict: ["Note conflict", "Жазба қайшылығы"],
+  notes_changed: ["Notes changed", "Жазбалар өзгерді"],
+  invalid_notes_export_format: ["Invalid notes export format", "Жазба экспортының пішімі жарамсыз"],
+  notes_export_failed: ["Could not export notes", "Жазбаларды экспорттау мүмкін болмады"],
+  notes_export_in_progress: ["Notes export in progress", "Жазбалар экспортталып жатыр"],
+  notes_export_unavailable: ["Notes export unavailable", "Жазбаларды экспорттау қолжетімсіз"],
+  invalid_study_note: ["Invalid study note", "Конспект жарамсыз"],
+  study_quote_unavailable: ["Quote unavailable", "Дәйексөз қолжетімсіз"],
+  study_unavailable: ["Study notes unavailable", "Конспектілер қолжетімсіз"],
+  audio_download_busy: ["An audiobook download is in progress", "Аудиокітап жүктеліп жатыр"],
+  invalid_audio: ["Invalid audio response", "Аудио жауабы жарамсыз"],
+  narration_format: ["Narration unavailable for this format", "Бұл пішімде дыбыстау қолжетімсіз"],
+  narration_unavailable: ["Narration unavailable", "Дыбыстау қолжетімсіз"],
+  narration_busy: ["Narration service is busy", "Дыбыстау қызметі бос емес"],
+  narration_failed: ["Narration failed", "Дыбыстау сәтсіз аяқталды"],
+  model_busy: ["Voice model in use", "Дауыс моделі пайдаланылып жатыр"],
+  model_forbidden: ["Voice model access denied", "Дауыс моделіне қолжетімділік жоқ"],
+  model_invalid: ["Invalid voice model", "Дауыс моделі жарамсыз"],
+  model_unavailable: ["Voice model unavailable", "Дауыс моделі қолжетімсіз"],
+  ocr_book_changed: ["PDF version changed", "PDF нұсқасы өзгерді"],
+  ocr_unavailable: ["OCR unavailable", "Мәтінді тану қолжетімсіз"],
+  pdf_text: ["PDF text unavailable", "PDF мәтіні қолжетімсіз"],
+  opds_download_failed: ["OPDS download failed", "OPDS жүктеуі сәтсіз аяқталды"],
+  opds_unavailable: ["OPDS unavailable", "OPDS қолжетімсіз"],
+  diagnostics_unavailable: ["Diagnostics unavailable", "Диагностика қолжетімсіз"],
+  share_unavailable: ["Sharing unavailable", "Бөлісу қолжетімсіз"],
+  qr_unavailable: ["QR code unavailable", "QR коды қолжетімсіз"],
+  owner_required: ["Owner access required", "Иесінің рұқсаты қажет"],
+  nearby_address: ["Local network address unavailable", "Жергілікті желі мекенжайы қолжетімсіз"],
+  nearby_job: ["Transfer unavailable", "Тасымалдау қолжетімсіз"],
+  nearby_transfer: ["Transfer failed", "Тасымалдау сәтсіз аяқталды"],
+  update_unavailable: ["Update unavailable", "Жаңарту қолжетімсіз"],
+};
+
+// Translate exact firmware/server messages as well, including the same messages in status objects.
+const apiErrorDetails = {
+  "связь с сервером потеряна": ["Connection to the server was lost", "Сервермен байланыс үзілді"],
+  "сервер недоступен": ["Server unavailable", "Сервер қолжетімсіз"],
+  "домашний сервер недоступен": ["Home server unavailable", "Үй сервері қолжетімсіз"],
+  "сервер не успел обработать запрос. попробуйте ещё раз": ["The server took too long to respond. Try again", "Сервер сұрауды уақытында өңдей алмады. Қайта көріңіз"],
+  "сервер не успел подготовить подборку": ["The server took too long to prepare the selection", "Сервер топтаманы уақытында дайындай алмады"],
+  "это действие доступно после подключения к серверу": ["Connect to the server to use this action", "Бұл әрекетті орындау үшін серверге қосылыңыз"],
+  "книга ещё не сохранена на устройстве": ["The book is not saved on this device yet", "Кітап осы құрылғыда әлі сақталмаған"],
+  "файл книги ещё не сохранён на устройстве": ["The book file is not saved on this device yet", "Кітап файлы осы құрылғыда әлі сақталмаған"],
+  "сеанс доступа истёк. подключитесь к серверу заново": ["Session expired. Reconnect to the server", "Сеанс мерзімі аяқталды. Серверге қайта қосылыңыз"],
+  "сеанс доступа истёк. войдите снова в настройках сервера": ["Session expired. Sign in again in the server settings", "Сеанс мерзімі аяқталды. Сервер баптауларында қайта кіріңіз"],
+  "сеанс доступа истёк. вернитесь к подключению и введите актуальный токен": ["Session expired. Return to connection settings and enter the current token", "Сеанс мерзімі аяқталды. Қосылым баптауларына оралып, ағымдағы токенді енгізіңіз"],
+  "сеанс библиотеки закрыт": ["Library session closed", "Кітапхана сеансы жабылды"],
+  "сессия чтения завершена": ["Reading session ended", "Оқу сеансы аяқталды"],
+  "сессия чтения завершена; откройте книгу повторно": ["Reading session ended. Reopen the book", "Оқу сеансы аяқталды. Кітапты қайта ашыңыз"],
+  "позиция уже сохранена в другом сеансе": ["Reading position has already been saved in another session", "Оқу орны басқа сеанста сақталып қойған"],
+  "позиция уже изменена на этом устройстве": ["Reading position has already changed on this device", "Оқу орны осы құрылғыда өзгертілген"],
+  "статус чтения уже изменён на этом устройстве": ["Reading status has already changed on this device", "Оқу күйі осы құрылғыда өзгертілген"],
+  "заметка уже изменена в другом сеансе": ["The annotation has already changed in another session", "Жазба басқа сеанста өзгертілген"],
+  "коллекция изменилась на другом устройстве": ["The collection changed on another device", "Жинақ басқа құрылғыда өзгерді"],
+  "на полке есть конспекты. для удаления откройте полку в браузере": ["This shelf contains study notes. Open the shelf in a browser to delete it", "Сөреде конспектілер бар. Оны жою үшін сөрені браузерде ашыңыз"],
+  "конспект изменён в другом сеансе": ["The study note changed in another session", "Конспект басқа сеанста өзгертілген"],
+  "выбранная цитата изменилась или недоступна": ["The selected quote has changed or is unavailable", "Таңдалған дәйексөз өзгерді немесе қолжетімсіз"],
+  "подключитесь к серверу, чтобы сохранить аудиокнигу": ["Connect to the server to save the audiobook", "Аудиокітапты сақтау үшін серверге қосылыңыз"],
+  "сначала завершите сохранение другой аудиокниги": ["Finish saving the other audiobook first", "Алдымен басқа аудиокітапты сақтап аяқтаңыз"],
+  "для озвучки подключитесь к домашнему серверу": ["Connect to your home server for narration", "Дыбыстау үшін үй серверіне қосылыңыз"],
+  "озвучка доступна для текстовых книг": ["Narration is available for text books", "Дыбыстау мәтіні бар кітаптарға қолжетімді"],
+  "для фоновой озвучки нужна текстовая книга, сохранённая на устройстве": ["Background narration needs a text book saved on this device", "Фондық дыбыстау үшін құрылғыда сақталған мәтіні бар кітап қажет"],
+  "после этой позиции нет текста для озвучки": ["There is no more text to narrate after this position", "Осы орыннан кейін дыбысталатын мәтін жоқ"],
+  "распознавание pdf выполняется на подключённом сервере": ["PDF recognition runs on the connected server", "PDF мәтінін тану қосылған серверде орындалады"],
+  "на сервере нет соответствующего pdf": ["No matching PDF on the server", "Серверде сәйкес PDF жоқ"],
+  "не удалось сохранить выбор": ["Could not save the selection", "Таңдауды сақтау мүмкін болмады"],
+  "соединение для передачи книги прервалось.": ["The book transfer connection was interrupted.", "Кітапты тасымалдау байланысы үзілді."],
+  "приглашение передачи недействительно или истекло": ["The transfer invitation is invalid or has expired", "Тасымалдау шақыруы жарамсыз немесе мерзімі аяқталған"],
+  "на устройстве уже идёт передача книги": ["A book transfer is already in progress", "Құрылғыда кітап тасымалданып жатыр"],
+  "не удалось проверить ключ устройства из приглашения": ["Could not verify the device key from the invitation", "Шақырудағы құрылғы кілтін тексеру мүмкін болмады"],
+  "для передачи выберите отправителя и получателя": ["Choose a sender and a receiver for the transfer", "Тасымалдау үшін жіберуші мен алушыны таңдаңыз"],
+};
+
+export function localizeAPIError(value, tr) {
+  const detail = String(value?.error || "");
+  const normalized = detail.toLowerCase();
+  const exact = Object.prototype.hasOwnProperty.call(apiErrorDetails, normalized) && apiErrorDetails[normalized];
+  if (exact) return tr(detail, ...exact);
+  const label = Object.prototype.hasOwnProperty.call(apiErrorLabels, value?.code) && apiErrorLabels[value.code];
+  if (!label) return detail;
+  const [en, kk] = label;
+  // Preserve unexpected server details; a typed summary alone can hide the recovery instructions.
+  return tr(detail, detail === en ? en : `${en} · ${detail}`, detail === kk ? kk : `${kk} · ${detail}`);
+}
+
+export function apiResponseError(response, value, tr) {
+  const detail = String(value?.error || `${response.status}: ${typeof value === "string" ? value.slice(0, 220) : response.statusText}`);
+  const error = new Error(localizeAPIError({ code: value?.code, error: detail }, tr));
+  error.detail = detail;
+  error.code = value?.code;
+  error.status = response.status;
+  return error;
+}
+
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, Number(value) || 0));
 }

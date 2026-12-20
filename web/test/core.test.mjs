@@ -147,3 +147,25 @@ test("OPDS проверяет известную доступность и от�
   assert.deepEqual([...scoped.unsupported], []);
   assert.deepEqual([...missing], ["availability"]);
 });
+
+test("typed API errors are localized without dropping raw diagnostics", async () => {
+  const { apiResponseError, localizeAPIError } = await import("../static/core.js");
+  const en = (ru, english) => english;
+  const kk = (ru, english, kazakh) => kazakh;
+  const ru = (russian) => russian;
+  const response = { status: 503, statusText: "Service Unavailable" };
+  const value = { code: "server_unavailable", error: "Связь с сервером потеряна" };
+  const localized = apiResponseError(response, value, kk);
+  assert.equal(localized.message, "Сервермен байланыс үзілді");
+  assert.equal(localized.detail, value.error);
+  assert.equal(localized.code, value.code);
+  assert.equal(localized.status, response.status);
+  assert.equal(apiResponseError(response, value, en).message, "Connection to the server was lost");
+  assert.equal(apiResponseError(response, value, ru).message, value.error);
+  const raw = "connection refused: 10.0.0.1:1234";
+  assert.equal(apiResponseError(response, { ...value, error: raw }, en).message, `Server unavailable · ${raw}`);
+  assert.equal(apiResponseError(response, { code: "future_code", error: raw }, kk).message, raw);
+  assert.equal(apiResponseError(response, "proxy error", en).message, "503: proxy error");
+  assert.equal(localizeAPIError({ error: "Соединение для передачи книги прервалось." }, kk), "Кітапты тасымалдау байланысы үзілді.");
+  assert.equal(localizeAPIError({ error: "Произвольная диагностика" }, kk), "Произвольная диагностика");
+});
