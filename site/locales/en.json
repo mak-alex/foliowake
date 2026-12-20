@@ -26,7 +26,7 @@
     "desktop": {
       "label": "Desktop",
       "title": "Connect an existing collection",
-      "description": "Use your existing folders and ZIP + INPX archives as sources. Open books on demand and browse by author, genre, or series.",
+      "description": "Use your existing folders and ZIP + INPX archives as sources. Open books on demand and browse by author, genre, or series. In version 0.3.8, customize Home widgets and hide selections such as new OPDS releases.",
       "alt": "Desktop catalog with book covers, filters, and a book details panel",
       "play": "Play desktop demo",
       "stop": "Stop demo",
