@@ -19,7 +19,7 @@ jobs:
         with:
           name: foliowake-android
           path: ${{ runner.temp }}/foliowake-probe-apk
-          run-id: 50629948799
+          run-id: 50634410614
           github-token: ${{ github.token }}
       - name: Install Android tools and verify APK
         shell: bash
@@ -36,7 +36,7 @@ jobs:
           apks=("$RUNNER_TEMP/foliowake-probe-apk/"*.apk)
           test "${#apks[@]}" -eq 1
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
-      - name: Reproduce native address input on fresh emulator
+      - name: Verify native address input on fresh emulator
         env:
           PROBE_RESOLUTION: ${{ matrix.resolution }}
         shell: bash
@@ -53,8 +53,6 @@ jobs:
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 240 "$adb" -s "$serial" wait-for-device
           timeout 240 bash -c 'until [[ $("$1" -s "$2" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' _ "$adb" "$serial"
-          "$adb" -s "$serial" root
-          timeout 30 "$adb" -s "$serial" wait-for-device
           "$adb" -s "$serial" shell wm dismiss-keyguard
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             "$adb" -s "$serial" shell settings put global "$setting" 0
