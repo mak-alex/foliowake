@@ -49,7 +49,7 @@ func (m *model) exportBookForm(id string, record catalog.Record) {
 		}
 	}
 	destination := filepath.Join(m.app.DataDir, "exports", filename)
-	m.openForm("Экспорт исходной книги", []field{textField("path", "Файл назначения", destination, "Сохраняются исходные байты книги; формат не преобразуется")}, func(values map[string]string) error {
+	m.openForm(m.tr("Экспорт исходной книги", "Export the original book", "Кітаптың түпнұсқасын экспорттау"), []field{textField("path", m.tr("Файл назначения", "Destination file", "Мақсатты файл"), destination, m.tr("Сохраняются исходные байты книги; формат не преобразуется", "The original book bytes are saved without converting the format", "Кітаптың түпнұсқа байттары сақталады; пішім өзгермейді"))}, func(values map[string]string) error {
 		path := strings.TrimSpace(values["path"])
 		if path == "" {
 			return errors.New(m.tr("укажите файл назначения", "enter the destination file", "мақсатты файлды көрсетіңіз"))
@@ -64,7 +64,7 @@ func (m *model) startBookExport(id, path string, expected os.FileInfo, form *dia
 		var exists *exportExists
 		if errors.As(err, &exists) {
 			m.dialog = form
-			m.confirm("Заменить существующий файл?", fmt.Sprintf("%s\nРазмер: %d байт. Этот файл будет заменён исходными байтами выбранной книги.", exists.path, exists.info.Size()), func() {
+			m.confirm(m.tr("Заменить существующий файл?", "Replace the existing file?", "Бар файлды ауыстыру керек пе?"), fmt.Sprintf(m.tr("%s\nРазмер: %d байт. Этот файл будет заменён исходными байтами выбранной книги.", "%s\nSize: %d bytes. This file will be replaced with the original bytes of the selected book.", "%s\nӨлшемі: %d байт. Бұл файл таңдалған кітаптың түпнұсқа байттарымен ауыстырылады."), exists.path, exists.info.Size()), func() {
 				m.dialog = form
 				m.startBookExport(id, exists.path, exists.info, form)
 			})
@@ -77,7 +77,7 @@ func (m *model) startBookExport(id, path string, expected os.FileInfo, form *dia
 		if m.dialog == form {
 			m.dialog = nil
 		}
-		m.toast(fmt.Sprintf("Книга экспортирована: %d байт · %s", value.(int64), path), false)
+		m.toast(fmt.Sprintf(m.tr("Книга экспортирована: %d байт · %s", "Book exported: %d bytes · %s", "Кітап экспортталды: %d байт · %s"), value.(int64), path), false)
 	})
 }
 

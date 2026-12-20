@@ -176,7 +176,7 @@ func (m *model) addToChosenCollection(collection catalog.Collection) {
 
 func (m *model) highlightForm() {
 	if m.document == nil || !m.document.Capabilities.Text || m.pending["layout"] {
-		m.toast("Для выделения нужен готовый текстовый слой", true)
+		m.toast(m.tr("Для выделения нужен готовый текстовый слой", "Highlighting requires a prepared text layer", "Белгілеу үшін дайын мәтін қабаты қажет"), true)
 		return
 	}
 	position := m.position()
@@ -189,20 +189,20 @@ func (m *model) highlightForm() {
 	}
 	quote := chapter.Blocks[position.Block].Text
 	if strings.TrimSpace(quote) == "" {
-		m.toast("Текущий блок не содержит текста", false)
+		m.toast(m.tr("Текущий блок не содержит текста", "The current block has no text", "Ағымдағы блокта мәтін жоқ"), false)
 		return
 	}
 	if utf8.RuneCountInString(quote) > 64000 {
-		m.toast("Блок превышает предел выделения 64000 символов", true)
+		m.toast(m.tr("Блок превышает предел выделения 64000 символов", "The block exceeds the 64,000-character highlight limit", "Блок 64 000 таңбалық белгілеу шегінен асып кетті"), true)
 		return
 	}
 	position.Offset = 0
 	position.Quote = quote
 	id := m.session.BookID
-	fields := []field{m.choiceField("color", "Цвет", "blue", "blue", "yellow", "green", "pink"), textField("note", "Заметка", "", "Enter — многострочный комментарий, можно оставить пустым"), textField("title", "Название", chapter.Title, "Заголовок записи"), textField("quote", "Весь текущий блок", quote, "Выделяется семантический блок у верхней строки; произвольный диапазон не выбирается")}
+	fields := []field{m.choiceField("color", m.tr("Цвет", "Color", "Түс"), "blue", "blue", "yellow", "green", "pink"), textField("note", m.tr("Заметка", "Note", "Жазба"), "", m.tr("Enter — многострочный комментарий, можно оставить пустым", "Enter opens a multiline comment; may be left blank", "Enter көпжолды түсініктеме ашады; бос қалдыруға болады")), textField("title", m.tr("Название", "Title", "Атауы"), chapter.Title, m.tr("Заголовок записи", "Entry title", "Жазба атауы")), textField("quote", m.tr("Весь текущий блок", "Entire current block", "Ағымдағы блок толық"), quote, m.tr("Выделяется семантический блок у верхней строки; произвольный диапазон не выбирается", "Highlights the semantic block at the top line; arbitrary selections are unavailable", "Жоғарғы жолдағы мағыналық блок белгіленеді; еркін ауқымды таңдау қолжетімсіз"))}
 	fields[1].multiline = true
 	fields[3].readonly = true
-	m.openForm("Выделение текущего блока", fields, func(values map[string]string) error {
+	m.openForm(m.tr("Выделение текущего блока", "Highlight the current block", "Ағымдағы блокты белгілеу"), fields, func(values map[string]string) error {
 		color := values["color"]
 		if !contains([]string{"blue", "yellow", "green", "pink"}, color) {
 			return errors.New(m.tr("выберите blue, yellow, green или pink", "choose blue, yellow, green or pink", "blue, yellow, green немесе pink таңдаңыз"))
@@ -217,7 +217,7 @@ func (m *model) highlightForm() {
 			if m.dialog == dlg {
 				m.dialog = nil
 			}
-			m.toast("Выделение блока сохранено", false)
+			m.toast(m.tr("Выделение блока сохранено", "Block highlight saved", "Блок белгілеуі сақталды"), false)
 			m.refreshBookAnnotations()
 		})
 		return nil

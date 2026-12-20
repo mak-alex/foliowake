@@ -16,6 +16,8 @@ import (
 
 const splitReaderWidth = 140
 
+var errLayoutLimit = errors.New("раздел превышает предел терминальной вёрстки")
+
 type readerLine struct {
 	text   string
 	block  int
@@ -136,6 +138,9 @@ func (m *model) requestLayout() {
 		return laidOut{chapter, width, lines}, err
 	}, func(m *model, v any, err error) {
 		if err != nil {
+			if errors.Is(err, errLayoutLimit) {
+				err = errors.New(m.tr(errLayoutLimit.Error(), "The section exceeds the terminal layout limit", "Бөлім терминалда беттеу шегінен асып кетті"))
+			}
 			m.failure(err)
 			return
 		}
@@ -162,7 +167,7 @@ func layoutChapter(ctx context.Context, chapter book.Chapter, width int) ([]read
 		runes := []rune(block.Text)
 		for start := 0; start < len(runes); {
 			if len(lines) >= 1000000 {
-				return nil, errors.New("раздел превышает предел терминальной вёрстки")
+				return nil, errLayoutLimit
 			}
 			if len(lines)%256 == 0 {
 				if err := ctx.Err(); err != nil {
