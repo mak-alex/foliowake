@@ -1039,10 +1039,10 @@ function scheduleDesktopReleaseCheck(delay = 5000) {
 }
 
 const desktopPreparationStages = {
-  checking: ["Проверяем выпуск…", "Checking the release…"],
-  downloading: ["Скачиваем пакет…", "Downloading the package…"],
-  verifying: ["Проверяем целостность и происхождение…", "Checking integrity and provenance…"],
-  unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…"],
+  checking: ["Проверяем выпуск…", "Checking the release…", "Шығарылым тексеріліп жатыр…"],
+  downloading: ["Скачиваем пакет…", "Downloading the package…", "Пакет жүктеліп жатыр…"],
+  verifying: ["Проверяем целостность и происхождение…", "Checking integrity and provenance…", "Тұтастығы мен шығу тегі тексеріліп жатыр…"],
+  unpacking: ["Распаковываем проверенный пакет…", "Extracting the verified package…", "Тексерілген пакет ашылып жатыр…"],
 };
 
 function mountDesktopPreparation(scope) {
@@ -1293,10 +1293,10 @@ function showReleaseCheck() {
 }
 
 const androidInstallStages = {
-  checking: ["Проверяем обновление…", "Checking the update…"],
-  downloading: ["Загружаем APK…", "Downloading the APK…"],
-  verifying: ["Проверяем скачанный файл…", "Verifying the downloaded file…"],
-  installing: ["Открываем установщик Android…", "Opening the Android installer…"],
+  checking: ["Проверяем обновление…", "Checking the update…", "Жаңарту тексеріліп жатыр…"],
+  downloading: ["Загружаем APK…", "Downloading the APK…", "APK жүктеліп жатыр…"],
+  verifying: ["Проверяем скачанный файл…", "Verifying the downloaded file…", "Жүктелген файл тексеріліп жатыр…"],
+  installing: ["Открываем установщик Android…", "Opening the Android installer…", "Android орнатқышы ашылып жатыр…"],
 };
 
 function paintAndroidInstall(state) {
@@ -9147,14 +9147,14 @@ function showSelectionBar(frame = document.getElementById("book-frame"), chapter
     tr("Действия с выделенным текстом", "Selected text actions", "Белгіленген мәтін әрекеттері"),
   );
   el.innerHTML = `${selected.position && !S.lanReader ? [
-    ["yellow", "#e6b563", "Сары"],
-    ["green", "#76c9a3", "Жасыл"],
-    ["blue", "#2f8cff", "Көк"],
-    ["pink", "#db81b8", "Қызғылт"],
+    ["yellow", "#e6b563", "жёлтым", "Сары"],
+    ["green", "#76c9a3", "зелёным", "Жасыл"],
+    ["blue", "#2f8cff", "синим", "Көк"],
+    ["pink", "#db81b8", "розовым", "Қызғылт"],
   ]
     .map(
-      ([color, hex, kk]) =>
-        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить: " + color, "Highlight: " + color, kk + " түспен белгілеу"))}"></button>`,
+      ([color, hex, ru, kk]) =>
+        `<button type="button" class="swatch" style="background:${hex}" data-action="highlight" data-color="${color}" aria-label="${esc(tr("Выделить " + ru, "Highlight: " + color, kk + " түспен белгілеу"))}"></button>`,
     )
     .join("") + btn("selection-note", tr("Заметка", "Note", "Жазба"), "edit", "ghost small") : ""}${pronunciationSelection(S.reader, selected) ? btn("selection-pronunciation", tr("Ударение", "Word stress", "Екпін"), "headphones", "ghost small") : ""}${btn("selection-copy", tr("Копировать", "Copy", "Көшіру"), "copy", "ghost small")}`;
   document.body.append(el);

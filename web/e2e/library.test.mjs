@@ -3526,7 +3526,10 @@ test("browser-24 Поиск и выделение текста на PDF сохр
   assert.ok(word.x >= sheet.x && word.y >= sheet.y);
   assert.ok(word.x + word.width <= sheet.x + sheet.width && word.y + word.height <= sheet.y + sheet.height);
   await hit.dblclick();
-  await page.getByRole("button", { name: "Выделить: yellow", exact: true }).click();
+  for (const color of ["жёлтым", "зелёным", "синим", "розовым"]) {
+    await page.getByRole("button", { name: `Выделить ${color}`, exact: true }).waitFor();
+  }
+  await page.getByRole("button", { name: "Выделить жёлтым", exact: true }).click();
   const highlight = page.locator(".pdf-word.pdf-highlight-yellow").getByText("independent", { exact: true });
   await highlight.waitFor();
   const response = await page.request.get(new URL(`/api/v1/books/${encodeURIComponent(id)}/annotations`, page.url()).href);
@@ -9454,6 +9457,34 @@ test("browser-android-update Android показывает список изме�
   await progress.waitFor({ state: "hidden" });
   assert.equal(await prompt.getByRole("link", { name: "Повторить", exact: true }).getAttribute("aria-disabled"), "false");
   assert.equal(installs, 2);
+});
+
+test("browser-android-update-kk Этапы установки Android отображаются на казахском", { timeout: 20000 }, async (t) => {
+  const { page } = await openLibrary(t, { locale: "kk-KZ", viewport: { width: 360, height: 680 }, isMobile: true, hasTouch: true });
+  const backend = new URL(page.url()).origin, android = "http://reader.test.mygo.localhost";
+  let stage = "checking";
+  await page.route(`${android}/**`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/android/status") return route.fulfill({ json: { online: true, connected: true, update_source: true } });
+    if (pathname === "/android/update") return route.fulfill({ json: { version: "0.1.9", changes: [] } });
+    if (pathname === "/android/update-progress") return route.fulfill({ json: { stage, attempt: 1 } });
+    const headers = route.request().headers();
+    delete headers.origin;
+    return route.fulfill({ response: await route.fetch({ url: backend + pathname + search, headers }) });
+  });
+  await page.goto(android);
+  const prompt = page.getByRole("dialog", { name: "Foliowake жаңартуы 0.1.9", exact: true });
+  for (const [phase, message] of [
+    ["checking", "Жаңарту тексеріліп жатыр…"],
+    ["downloading", "APK жүктеліп жатыр…"],
+    ["verifying", "Жүктелген файл тексеріліп жатыр…"],
+    ["installing", "Android орнатқышы ашылып жатыр…"],
+  ]) {
+    stage = phase;
+    await prompt.getByText(message, { exact: true }).waitFor();
+  }
+  stage = "handed_off";
+  await prompt.getByText("APK Android жүйесіне берілді. Жүйелік терезеде орнатуды растаңыз.", { exact: true }).waitFor();
 });
 
 test("browser-android-update-legacy Обновление находится после временной ошибки без входа и новых API WebView", { timeout: 25000 }, async (t) => {

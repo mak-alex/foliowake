@@ -392,6 +392,22 @@ test("каталог, фильтры, чтение, настройки, заме
     await until(downloadProgress);
     assert.equal(downloadProgress().value, 1024);
     assert.equal(downloadProgress().max, 2048);
+    const previousLanguage = w.__test.S.config.appearance.language;
+    w.__test.S.config.appearance.language = "kk";
+    for (const [phase, message] of [
+      ["checking", "Шығарылым тексеріліп жатыр…"],
+      ["downloading", "Пакет жүктеліп жатыр…"],
+      ["verifying", "Тұтастығы мен шығу тегі тексеріліп жатыр…"],
+      ["unpacking", "Тексерілген пакет ашылып жатыр…"],
+    ]) {
+      const status = preparedSection().querySelector('[role="status"]');
+      const previousStatus = status.textContent;
+      preparation = { ...preparation, phase };
+      await releaseTimers.get(400)();
+      await until(() => status.textContent !== previousStatus);
+      assert.equal(status.textContent, message);
+    }
+    w.__test.S.config.appearance.language = previousLanguage;
     preparation = { phase: "error", error: "GitHub CLI не подтвердил происхождение архива.", version: "0.3.5" };
     await releaseTimers.get(400)();
     await until(() => /не подтвердил происхождение/.test(preparedSection().textContent));
