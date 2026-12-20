@@ -260,8 +260,24 @@ def run_smoke(args, report):
             raise AssertionError("Android did not destroy and recreate the Activity")
         find(placeholder, part=True, class_name="android.widget.Button")
         assert adb("shell", "pidof", PACKAGE).strip() == original_pid, "The test requires an Activity recreation in the same app process"
-        tap(placeholder, part=True, class_name="android.widget.Button")
-        find(placeholder, class_name="android.widget.EditText")
+        tree = ET.parse(args.artifacts / "last-window.xml")
+        assert any(node.get("class") == "android.widget.Button" and placeholder in (node.get("text", "") + node.get("content-desc", "")) and node.get("enabled") == "true" for node in tree.iter("node")), "The recreated address button stayed disabled"
+        report["address_after_activity_enabled"] = True
+        for attempt in range(4):
+            tap(placeholder, part=True, class_name="android.widget.Button")
+            try:
+                find(placeholder, class_name="android.widget.EditText", wait=6)
+                break
+            except AssertionError:
+                if attempt == 3:
+                    # Distinguish an address editor problem from the whole native surface losing input.
+                    tap("Account", "Учётная запись", class_name="android.widget.Button")
+                    try:
+                        find("Username or email", "Никнейм или почта", wait=6)
+                        report["other_native_control_responsive"] = True
+                    except AssertionError:
+                        report["other_native_control_responsive"] = False
+                    raise AssertionError("The recreated address button did not reopen the native dialog") from None
         tap("Cancel", "Отмена", class_name="android.widget.Button")
         report["address_activity_recreated"] = True
         return_from_native_setup(placeholder)
