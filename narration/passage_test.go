@@ -10,7 +10,7 @@ import (
 
 func TestRussianPronunciationCorpusPreparationMatchesOnlineAndOffline(t *testing.T) {
 	var cases []struct {
-		ID, Text, Prepared string
+		ID, Text, Prepared, Spoken string
 	}
 	raw, err := os.ReadFile("testdata/russian_utterances.json")
 	if err != nil {
@@ -30,8 +30,12 @@ func TestRussianPronunciationCorpusPreparationMatchesOnlineAndOffline(t *testing
 			if len(plan) != 1 || plan[0].Text != sample.Prepared {
 				t.Errorf("настольный план синтеза: %+v, ожидалось %q", plan, sample.Prepared)
 			}
-			if got := (&ShtormWords{}).Fragments(sample.Text); !reflect.DeepEqual(got, []string{sample.Prepared}) {
-				t.Errorf("офлайн-фрагменты Shtorm: %q, ожидалось %q", got, sample.Prepared)
+			spoken := sample.Prepared
+			if sample.Spoken != "" {
+				spoken = sample.Spoken
+			}
+			if got := (&ShtormWords{}).Fragments(sample.Text); !reflect.DeepEqual(got, []string{spoken}) {
+				t.Errorf("офлайн-фрагменты Shtorm: %q, ожидалось %q", got, spoken)
 			}
 		})
 	}

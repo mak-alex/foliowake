@@ -28,6 +28,13 @@ func (p nativePhrase) legacyCachePhrase() nativePhrase {
 	return p
 }
 
+func (p nativePhrase) cachePhraseForVoice(voice nativeNarrationVoice) nativePhrase {
+	if voice.Language != "" && voice.Language != "ru" {
+		return p.legacyCachePhrase()
+	}
+	return p
+}
+
 func nextNativePhrase(doc *book.Document, pos book.Position) (nativePhrase, bool) {
 	return nextNativePhraseBefore(doc, pos, len(doc.Chapters))
 }

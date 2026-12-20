@@ -331,3 +331,38 @@ func TestNativeShtormContextAcrossPhraseBoundaryAndCache(t *testing.T) {
 		t.Fatal("без необходимости изменён существующий ключ кеша")
 	}
 }
+
+func TestNativeDecimalCacheUsesRussianVoiceAndPreservesLegacy(t *testing.T) {
+	library := &localLibrary{dir: t.TempDir()}
+	voice := nativeNarrationVoice{ID: "shtorm-slow-q8:default", Language: "ru"}
+	english := nativeNarrationVoice{ID: "english", Language: "en"}
+	phrase := nativePhrase{position: book.Position{ContentID: "decimal-proof"}, end: 12, text: "Число -12,5."}
+	old := phrase.legacyCachePhrase()
+	corrected := phrase.cachePhraseForVoice(voice)
+	if library.nativeAudioPath(voice.ID, old) == library.nativeAudioPath(voice.ID, corrected) {
+		t.Fatal("исправленная дробь использует старый кеш")
+	}
+	if library.nativeAudioPath(english.ID, old) != library.nativeAudioPath(english.ID, phrase.cachePhraseForVoice(english)) {
+		t.Fatal("не изменившаяся нерусская озвучка потеряла кеш")
+	}
+	audio := append(append([]byte("OggS"), make([]byte, 24)...), []byte("OpusHead")...)
+	for _, v := range []nativeNarrationVoice{voice, english} {
+		if err := library.saveNativeAudio(t.Context(), v, old, audio); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, found := library.cachedNativeAudio(voice.ID, corrected, ""); found {
+		t.Fatal("новый ключ преждевременно вернул устаревший фрагмент")
+	}
+	if _, found := library.cachedNativeAudio(english.ID, phrase.cachePhraseForVoice(english), ""); !found {
+		t.Fatal("старый нерусский фрагмент недоступен")
+	}
+	if err := library.saveNativeAudio(t.Context(), voice, corrected, audio); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []nativePhrase{old, corrected} {
+		if _, found := library.cachedNativeAudio(voice.ID, p, ""); !found {
+			t.Fatal("исправление не сохранило оба поколения русского фрагмента")
+		}
+	}
+}

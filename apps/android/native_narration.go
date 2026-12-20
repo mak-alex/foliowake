@@ -196,6 +196,7 @@ func (s *readerSession) startNativeNarration(req nativeNarrationRequest) (*nativ
 			return nil, errors.New("после этой позиции нет текста для озвучки")
 		}
 		first.pronunciations = pronunciations
+		first = first.cachePhraseForVoice(req.cacheVoice())
 		_, _, installed := s.deviceShtormVoice(req.Voice, russian)
 		if _, cached := l.cachedNativeAudio(req.Voice, first, ""); !cached && !installed {
 			if _, legacy := l.cachedNativeAudio(req.Voice, first.legacyCachePhrase(), ""); !legacy {
@@ -464,6 +465,7 @@ func (p *nativePlayback) fail(err error) {
 
 func (p *nativePlayback) synthesize(phrase nativePhrase) nativeClip {
 	phrase.pronunciations = p.pronunciations
+	phrase = phrase.cachePhraseForVoice(p.voice)
 	if corrected := narration.WithPronunciation(phrase.text, p.doc.ContentID, p.pronunciations); corrected != phrase.text {
 		if model, dictionary, available := p.s.deviceShtormVoice(p.voice.ID, p.russian); available {
 			return p.synthesizeOnDevice(phrase, model, dictionary)

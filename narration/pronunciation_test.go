@@ -87,3 +87,42 @@ func TestRussianContextUsesNeighborsWithoutChangingExplicitOrUserPronunciation(t
 		}
 	}
 }
+
+func TestRussianCommaDecimalsUseSharedSpokenFormsAndPreserveOtherFormats(t *testing.T) {
+	cases := []struct {
+		passage Passage
+		want    string
+	}{
+		{Passage{Text: "12,5"}, "двенадцать целых пять десятых"},
+		{Passage{Text: "1,1; 2,02; 11,11; 21,21."}, "одна целая одна десятая; две целых две сотых; одиннадцать целых одиннадцать сотых; двадцать одна целая двадцать одна сотая."},
+		{Passage{Text: "0,00; 12,50; -3,5; +2,1; −0,001."}, "ноль целых ноль сотых; двенадцать целых пятьдесят сотых; минус три целых пять десятых; плюс две целых одна десятая; минус ноль целых одна тысячная."},
+		{Passage{Text: "1,234; 0,000001; 1001,2."}, "одна целая двести тридцать четыре тысячных; ноль целых одна миллионная; одна тысяча одна целая две десятых."},
+		{Passage{Text: "12.5, 31.02.2026, v12,5, 012,5, 1 234,56, 1 234,56, 12,345 678, 1.234,56, 1,234.56, 1,234,567, 12,5%, 12,5 %, 12,5.beta."}, "12.5, 31.02.2026, v12,5, 012,5, 1 234,56, 1 234,56, 12,345 678, 1.234,56, 1,234.56, 1,234,567, 12,5%, 12,5 %, 12,5.beta."},
+		{Passage{Text: "234,56", Before: "Сумма 1 "}, "234,56"},
+		{Passage{Text: "12,5", After: " %"}, "12,5"},
+		{Passage{Text: "12,5", After: ".3"}, "12,5"},
+		{Passage{Text: "12,5", Before: "№ "}, "12,5"},
+		{Passage{Text: "12,1234567"}, "12,1234567"},
+	}
+	for _, tc := range cases {
+		if got := ContextPronunciation(tc.passage); got != tc.want {
+			t.Errorf("context %q: got %q, want %q", tc.passage.Text, got, tc.want)
+		}
+		changed := tc.passage.Text != tc.want
+		if (ContextPronunciationKey(tc.passage) != "") != changed {
+			t.Errorf("cache revision %q: changed=%t", tc.passage.Text, changed)
+		}
+		if changed {
+			if got := narrationPlan(tc.passage, "ru"); len(got) != 1 || got[0].Text != tc.want {
+				t.Errorf("server %q: %+v, want %q", tc.passage.Text, got, tc.want)
+			}
+			if got := (&ShtormWords{}).PassageFragments(tc.passage); strings.Join(got, " ") != tc.want {
+				t.Errorf("offline %q: %q, want %q", tc.passage.Text, got, tc.want)
+			}
+		}
+	}
+	const english = "The value is 12,5 units."
+	if got := narrationPlan(Passage{Text: english}, "en"); len(got) != 1 || got[0].Text != english {
+		t.Fatalf("changed the source in a non-Russian voice: %+v", got)
+	}
+}

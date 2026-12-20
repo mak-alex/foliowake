@@ -139,7 +139,7 @@ func (p *nativePreparation) renderChapter(ctx context.Context, s *readerSession,
 			return errors.New("глава слишком длинная для подготовки целиком")
 		}
 		phrase.pronunciations = rules
-		phrases = append(phrases, phrase)
+		phrases = append(phrases, phrase.cachePhraseForVoice(voice))
 		pos = phrase.position
 		pos.Offset = phrase.end
 	}

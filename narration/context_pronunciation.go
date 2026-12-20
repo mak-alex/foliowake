@@ -51,7 +51,7 @@ func ContextPronunciation(passage Passage) string {
 		cursor = word[1]
 	}
 	result.WriteString(text[cursor:end])
-	return result.String()
+	return russianCommaDecimals(result.String(), before, after)
 }
 
 func contextualVariant(text string, words [][]int, index int) string {
