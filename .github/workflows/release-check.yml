@@ -20,10 +20,10 @@ on:
         type: boolean
         default: false
 
-# Коммиты одного PR делят ключ. Ручные и релизные запуски используют уникальный run_id.
+# Прямые проверки PR и main отменяют устаревшие прогоны; ручные и вызванные релизом имеют уникальный run_id.
 concurrency:
-  group: release-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-check-${{ github.workflow == 'Release checks' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.workflow == 'Release checks' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
 
 permissions:
   contents: read
