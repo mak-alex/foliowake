@@ -136,6 +136,59 @@ def run_smoke(args, report):
         adb("shell", "am", "start", "-W", "-n", activity)
         find("Действия каталога", "Catalog actions")
 
+    def check_native_address_input():
+        # Use Android keyboard events and the real EditText clipboard, without setting app state through adb.
+        tap("Foliowake · Filters and navigation", "Foliowake · Фильтры и навигация")
+        tap("Settings", "Настройки", class_name="android.widget.Button")
+        tap("Appearance", "Внешний вид", class_name="android.view.View")
+        tap("Server", "Сервер")
+        tap("Connect a server", "Подключить сервер")
+        find("Server address or link", "Адрес сервера или ссылка")
+        placeholder = "192.168.1.12:7410"
+        tap(placeholder, class_name="android.widget.Button")
+        find(placeholder, class_name="android.widget.EditText")
+        address = "https://192.168.2.123:7411"
+        report["address_input_progress"] = 0
+        for index, char in enumerate(address):
+            adb("shell", "input", "text", char)
+            time.sleep(.15)
+            if (index + 1) % 4 == 0 or index + 1 == len(address):
+                find(address[:index+1], class_name="android.widget.EditText", wait=8)
+                report["address_input_progress"] = index + 1
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_C")
+        adb("shell", "input", "keyevent", "KEYCODE_FORWARD_DEL")
+        find(placeholder, class_name="android.widget.EditText")
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_V")
+        find(address, class_name="android.widget.EditText")
+        report["address_paste"] = True
+        tap("Done", "Готово", class_name="android.widget.Button")
+        find(address, class_name="android.widget.Button")
+        tap(address, class_name="android.widget.Button")
+        find(address, class_name="android.widget.EditText")
+        adb("shell", "input", "text", "wrong")
+        find(address + "wrong", class_name="android.widget.EditText")
+        tap("Cancel", "Отмена", class_name="android.widget.Button")
+        find(address, class_name="android.widget.Button")
+        tap(address, class_name="android.widget.Button")
+        find(address, class_name="android.widget.EditText")
+        adb("shell", "input", "text", "wrong")
+        find(address + "wrong", class_name="android.widget.EditText")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        find(address, class_name="android.widget.Button")
+        report["address_cancel_back"] = True
+        tap(address, class_name="android.widget.Button")
+        find(address, class_name="android.widget.EditText")
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "text", "https://8.8.8.8")
+        find("https://8.8.8.8", class_name="android.widget.EditText")
+        tap("Done", "Готово", class_name="android.widget.Button")
+        tap("Connect device", "Подключить устройство", class_name="android.widget.Button")
+        find("private IPv4", "частный IPv4", part=True)
+        assert PACKAGE.encode() not in adb("logcat", "-b", "events", "-d", "-s", "am_anr"), "Native address input triggered an ANR"
+        report["address_input"] = True
+
     def check_nearby_intent():
         # Приглашение синтетическое; сетевое соединение не запускается.
         def open_invitation(role):
@@ -344,6 +397,10 @@ def run_smoke(args, report):
             other.write_text("A separate book for the smart shelf.", encoding="utf-8")
             adb("push", str(other), f"/sdcard/Download/{other.name}")
         launch()
+        if args.address_input_only:
+            report["stage"] = "address_input"
+            check_native_address_input()
+            return
         if args.nearby_intent:
             report["stage"] = "nearby_external_intent"
             check_nearby_intent()
@@ -424,6 +481,7 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--address-input-only", action="store_true", help="проверить нативный ввод адреса на чистом эмуляторе")
     parser.add_argument("--nearby-intent", action="store_true",
                         help="проверить системное открытие ссылки передачи книги в холодном и тёплом запуске")
     parser.add_argument("--narration-idle-start", action="store_true",

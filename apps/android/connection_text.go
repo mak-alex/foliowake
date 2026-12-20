@@ -69,6 +69,7 @@ func (language androidLanguage) connectionStatus(message string) string {
 
 // Ошибки протокола и тесты сохраняют исходные сообщения. Перевод нужен только при показе на экране.
 var connectionStatusByMessage = map[string][2]string{
+	serverAddressEditorError: {"Could not open the server address field.", "Сервер мекенжайы өрісін ашу мүмкін болмады."},
 	"Проверьте сохранённое подключение в настройках.":                                                  {"Check your saved connection in Settings.", "Баптауларда сақталған қосылымды тексеріңіз."},
 	"Введите адрес сервера из настроек LibreShelf":                                                     {"Enter the server address from Foliowake settings.", "Foliowake баптауларындағы сервер мекенжайын енгізіңіз."},
 	"Нужен адрес LibreShelf в локальной сети, например 192.168.1.12:19560":                             {"Enter a local Foliowake address, such as 192.168.1.12:19560.", "Foliowake жергілікті мекенжайын енгізіңіз. Мысалы, 192.168.1.12:19560."},

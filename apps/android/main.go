@@ -38,6 +38,7 @@ type mobileApp struct {
 	showPassword     bool
 	updating         bool
 	address          string
+	addressEditing   bool
 	token            string
 	message          string
 	connecting       bool
@@ -230,6 +231,7 @@ func (a *mobileApp) showConnection(account bool) {
 	a.setup = mygo.NewWindow(mygo.WindowOptions{Title: title, Hidden: true, Content: ui.View(a.setupView)})
 	a.setup.OnClosed(func() {
 		a.setup = nil
+		a.addressEditing = false
 		a.connecting = false
 		a.token = ""
 		a.credentials, a.needsCode, a.showPassword = accountForm{}, false, false
@@ -264,13 +266,9 @@ func (a *mobileApp) setupView(c *ui.Context) {
 				if a.mode != "account" {
 					example = "192.168.1.12:7410"
 				}
-				ui.Field(c, addressLabel, func() {
-					addressInput := ui.TextInput(c, &a.address).FillWidth().Placeholder(example).Disabled(a.connecting).
-						Keyboard(ui.KeyboardURL).Capitalize(ui.CapitalizeNone).Autocorrect(false).OnChange(a.addressEdited)
-					if deviceInvite || a.mode == "device" {
-						addressInput.ReturnKey(ui.ReturnGo).OnSubmit(a.connect)
-					} else {
-						addressInput.ReturnKey(ui.ReturnNext)
+				a.addressField(c, language, addressLabel, a.address, example, deviceInvite || a.mode == "device", func(result platformandroid.ServerAddressEdit) {
+					if a.applyServerAddressEdit(result) {
+						a.connect()
 					}
 				})
 				if !deviceInvite {
@@ -388,6 +386,17 @@ func (a *mobileApp) accountFields(c *ui.Context, tr func(string, string, string)
 
 func (a *mobileApp) resetAccountCode() {
 	a.credentials.Code, a.message, a.needsCode = "", "", false
+}
+
+func (a *mobileApp) applyServerAddressEdit(result platformandroid.ServerAddressEdit) bool {
+	if !result.Accepted {
+		return false
+	}
+	if a.address != result.Address {
+		a.address = result.Address
+		a.addressEdited()
+	}
+	return result.Submitted && (a.mode == "device" || isDeviceInvitationAddress(strings.TrimSpace(a.address)))
 }
 
 func (a *mobileApp) addressEdited() {
