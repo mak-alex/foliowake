@@ -1150,7 +1150,7 @@ func (h *handler) settingsSchema(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = allowed
 	}
-	respond(w, map[string]any{"groups": groups, "genre_labels": config.GenreLabels()})
+	respond(w, map[string]any{"groups": groups, "genre_labels": config.GenreLabels(), "genre_translations": config.GenreLabelTranslations()})
 }
 
 func (h *handler) settings(w http.ResponseWriter, r *http.Request) {

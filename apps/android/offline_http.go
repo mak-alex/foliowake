@@ -127,7 +127,7 @@ func (s *readerSession) serveOnDevice(w http.ResponseWriter, r *http.Request) bo
 	}
 	switch path {
 	case "/api/v1/settings/schema":
-		offlineJSON(w, 200, map[string]any{"groups": config.Schema(), "genre_labels": config.GenreLabels()})
+		offlineJSON(w, 200, map[string]any{"groups": config.Schema(), "genre_labels": config.GenreLabels(), "genre_translations": config.GenreLabelTranslations()})
 		return true
 	case "/api/v1/settings":
 		w.Header().Set("X-LibreShelf-Access", "reader")

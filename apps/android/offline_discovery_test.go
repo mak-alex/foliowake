@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"libreshelf/book"
+	"libreshelf/config"
 )
 
 func TestAndroidDiscoveryUsesReadableBooksInActiveDeviceProfile(t *testing.T) {
@@ -126,5 +128,25 @@ func storeDiscoveryFixture(t *testing.T, library *localLibrary, item localBook, 
 	defer library.mu.Unlock()
 	if err := library.setLocked(item.Record.ID, item); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOfflineSettingsSchemaIncludesAllGenreLanguages(t *testing.T) {
+	s, err := newOfflineSession(t.Context(), pairing{}, nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, s.androidOrigin()+"/api/v1/settings/schema", nil))
+	var schema struct {
+		GenreLabels       map[string]string            `json:"genre_labels"`
+		GenreTranslations map[string]map[string]string `json:"genre_translations"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &schema) != nil {
+		t.Fatalf("offline schema HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	if !reflect.DeepEqual(schema.GenreLabels, config.GenreLabels()) || !reflect.DeepEqual(schema.GenreTranslations, config.GenreLabelTranslations()) {
+		t.Fatal("offline genre dictionary differs from the shared config dictionary")
 	}
 }

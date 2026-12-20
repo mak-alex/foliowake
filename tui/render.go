@@ -460,7 +460,7 @@ func (m *model) bookDetails(r rect, record catalog.Record, offset int) {
 	p := m.colors()
 	genres := make([]string, len(record.Metadata.Genres))
 	for i, value := range record.Metadata.Genres {
-		genres[i] = m.cfg.Library.GenreLabel(value)
+		genres[i] = m.genreLabel(value, "")
 	}
 	lines := []string{record.Metadata.Title, strings.Join(record.Metadata.Authors, ", "), "", strings.ToUpper(record.Format) + " · " + record.Metadata.Language, m.availabilityName(record.Availability), m.statusName(record.State.Status) + fmt.Sprintf(" · %.1f%%", record.State.Position.Fraction*100)}
 	lines = append(lines, fmt.Sprintf(m.tr("Личная оценка: %d / 5 · v изменить", "Personal rating: %d / 5 · v edit", "Жеке баға: %d / 5 · v өңдеу"), record.State.Rating))

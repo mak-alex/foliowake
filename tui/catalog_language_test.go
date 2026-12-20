@@ -29,13 +29,24 @@ func TestCatalogDialogsUseInterfaceLanguage(t *testing.T) {
 				return m
 			}
 			m := newTestModel()
-			m.facets.Genres = []catalog.Facet{{Value: "sf_fantasy", Label: "Қазақша жанр", Count: 1}}
+			m.cfg.Library.GenreMapping = map[string]string{"sf_action": "Жеке жанр"}
+			m.facets.Genres = []catalog.Facet{
+				{Value: "sf_fantasy", Label: "Қазақша жанр", Count: 1},
+				{Value: "sci_history", Label: "История", Count: 1},
+				{Value: "sf_action", Label: "Боевая фантастика", Count: 1},
+				{Value: "custom_code", Label: "Custom source label", Count: 1},
+			}
 			m.facetPicker("genres")
 			if want := [3]string{"Жанры", "Genres", "Жанрлар"}[i]; m.dialog.title != want || !strings.Contains(m.dialog.choices[1].label, "Қазақша жанр") {
 				t.Fatalf("wrong facet: %+v", m.dialog)
 			}
-			m.dialog.choices[1].action()
-			if !slices.Equal(m.query.Genres, []string{"sf_fantasy"}) {
+			for j, want := range []string{[3]string{"История", "History", "Тарих"}[i], "Жеке жанр", "Custom source label"} {
+				if got := m.dialog.choices[j+2].label; !strings.Contains(got, want) {
+					t.Fatalf("genre label %q lacks %q", got, want)
+				}
+			}
+			m.dialog.choices[2].action()
+			if !slices.Equal(m.query.Genres, []string{"sci_history"}) {
 				t.Fatalf("facet code changed: %v", m.query.Genres)
 			}
 			m = newTestModel()

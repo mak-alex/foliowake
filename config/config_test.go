@@ -42,6 +42,41 @@ func TestGenreLabelsRespectCustomNamesAndLegacySettings(t *testing.T) {
 	}
 }
 
+func TestBuiltInGenreTranslationsAreComplete(t *testing.T) {
+	original := config.GenreLabels()
+	translations := config.GenreLabelTranslations()
+	library := config.Default().Library
+	for _, language := range []string{"en", "kk"} {
+		labels := translations[language]
+		if len(labels) != len(original) {
+			t.Fatalf("%s: %d labels for %d codes", language, len(labels), len(original))
+		}
+		for code := range original {
+			if label := labels[code]; strings.TrimSpace(label) == "" || library.GenreLabelIn(code, language) != label {
+				t.Fatalf("%s translation missing for %q: %q", language, code, label)
+			}
+		}
+	}
+	library.GenreMapping = map[string]string{"sf_fantasy": "Қазақша жеке жанр"}
+	for _, language := range []string{"ru", "en", "kk", "system"} {
+		for code, want := range map[string]string{"sf_fantasy": "Қазақша жеке жанр", "new_genre_code": "New genre code", "自作ジャンル": "自作ジャンル"} {
+			if got := library.GenreLabelIn(code, language); got != want {
+				t.Fatalf("%s %q: %q, want %q", language, code, got, want)
+			}
+		}
+	}
+	if got := library.GenreLabelIn(" SF_ACTION ", "kk"); got != "Жауынгерлік фантастика" {
+		t.Fatal(got)
+	}
+	if got := library.GenreLabel("sf_action"); got != "Боевая фантастика" {
+		t.Fatal(got)
+	}
+	translations["en"]["sf_action"] = "mutated"
+	if config.GenreLabelTranslations()["en"]["sf_action"] != "Action science fiction" {
+		t.Fatal("shared mutable translations")
+	}
+}
+
 // Снимок настроек должен исключать случайное изменение общих карт и массивов.
 func TestAtomicSettingsAndConcurrentUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")

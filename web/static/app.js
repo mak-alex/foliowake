@@ -1694,11 +1694,12 @@ function genreLabel(value, supplied) {
   const custom = S.config.library.genre_mapping || {};
   if (Object.prototype.hasOwnProperty.call(custom, value) && custom[value]?.trim())
     return custom[value].trim();
-  if (supplied && supplied !== value) return supplied;
   const key = String(value ?? "").trim();
   const lookup = key.toLowerCase();
   const known = S.schema.genre_labels || {};
-  if (Object.prototype.hasOwnProperty.call(known, lookup)) return known[lookup];
+  if (supplied && supplied !== value && supplied !== known[lookup]) return supplied;
+  const translated = S.schema.genre_translations?.[uiLanguage()] || known;
+  if (Object.prototype.hasOwnProperty.call(known, lookup)) return translated[lookup] || known[lookup];
   return key.replace(/^[a-z0-9]+(?:_[a-z0-9]+)+$/i, (code) => code[0].toUpperCase() + code.slice(1).replaceAll("_", " "));
 }
 function facetLabel(kind, facet) {

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"libreshelf/catalog"
+	"strings"
 )
 
 func contains(values []string, value string) bool {
@@ -82,6 +83,9 @@ func (m *model) facetPicker(kind string) {
 			marker = "[✓] "
 		}
 		label := f.Label
+		if kind == "genres" {
+			label = m.genreLabel(f.Value, f.Label)
+		}
 		if label == "" {
 			label = f.Value
 		}
@@ -113,4 +117,16 @@ func (m *model) facetPicker(kind string) {
 		}})
 	}
 	m.choices(title, m.tr("Enter отмечает значение · условия разных групп объединяются · Esc закрывает", "Enter selects a value · filters combine across groups · Esc closes", "Enter мәнді таңдайды · топтар сүзгілері біріктіріледі · Esc жабады"), items)
+}
+
+// genreLabel preserves supplied labels that differ from the default catalog label.
+func (m *model) genreLabel(value, supplied string) string {
+	library := m.cfg.Library
+	if custom := strings.TrimSpace(library.GenreMapping[value]); custom != "" {
+		return custom
+	}
+	if supplied != "" && supplied != value && supplied != library.GenreLabel(value) {
+		return supplied
+	}
+	return library.GenreLabelIn(value, m.tr("ru", "en", "kk"))
 }
