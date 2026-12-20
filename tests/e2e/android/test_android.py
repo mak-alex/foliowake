@@ -186,16 +186,17 @@ def run_smoke(args, report):
     def set_interface_language(target):
         tap("Foliowake · Фильтры и навигация", "Foliowake · Filters and navigation", "Foliowake · Сүзгілер мен навигация")
         tap("Настройки", "Settings", "Баптаулар", class_name="android.widget.Button")
-        tap("Поиск настроек", "Search settings", "Баптаулардан іздеу", class_name="android.widget.EditText")
-        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * len("appearance.language")))
-        adb("shell", "input", "text", "appearance.language")
-        input_method = adb("shell", "dumpsys", "input_method").decode()
-        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
-            adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        try:
-            tap("Язык интерфейса", "Interface language", "Интерфейс тілі", part=True, class_name="android.widget.Spinner", wait=5)
-        except AssertionError:
-            tap("Как в системе", "System language", "Жүйе тілі", "Русский", "English", "Қазақша")
+        # Compact Android settings use a scrollable Appearance section without a search field.
+        width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size").decode())[-1])
+        for attempt in range(5):
+            try:
+                tap("Как в системе", "System language", "Жүйе тілі", "Русский", "English", "Қазақша", wait=3)
+                break
+            except AssertionError:
+                if attempt == 4:
+                    raise
+                adb("shell", "input", "swipe", str(width // 2), str(height * 4 // 5),
+                    str(width // 2), str(height * 2 // 5), "350")
         tap(target)
         tap("Сохранить настройки", "Save settings", "Баптауларды сақтау", class_name="android.widget.Button")
         find("Баптаулар сақталды" if target == "Қазақша" else "Settings saved")
