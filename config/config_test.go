@@ -3,6 +3,7 @@ package config_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"libreshelf/book"
 	"libreshelf/config"
 	"libreshelf/source"
@@ -32,8 +33,8 @@ func TestValidationDiagnosticsKeepRussianDefaultAndTranslateConstraints(t *testi
 	}
 	expected := map[string]string{
 		"ru": nested.Error() + "; неподдерживаемая версия конфигурации; неподдерживаемая тема интерфейса; размер шрифта: 12–48",
-		"en": nested.Error() + "; Unsupported configuration version; Unsupported interface theme; Font size: 12–48",
-		"kk": nested.Error() + "; Конфигурация нұсқасына қолдау көрсетілмейді; Интерфейс тақырыбына қолдау көрсетілмейді; Қаріп өлшемі: 12–48",
+		"en": "Enter a single Russian word and the same word with stress or the letter ё; Unsupported configuration version; Unsupported interface theme; Font size: 12–48",
+		"kk": "Бір орыс сөзін және сол сөздің екпін қойылған немесе ё әрпі бар нұсқасын көрсетіңіз; Конфигурация нұсқасына қолдау көрсетілмейді; Интерфейс тақырыбына қолдау көрсетілмейді; Қаріп өлшемі: 12–48",
 	}
 	for language, want := range expected {
 		if got := diagnostic.Text(language); got != want {
@@ -42,6 +43,44 @@ func TestValidationDiagnosticsKeepRussianDefaultAndTranslateConstraints(t *testi
 	}
 	if err.Error() != expected["ru"] || diagnostic.Text("system") != expected["ru"] {
 		t.Fatal("legacy Russian error changed")
+	}
+}
+
+func TestNestedValidationDiagnosticsRetainIdentityAndTranslate(t *testing.T) {
+	cases := []struct {
+		err, sentinel error
+		raw, en, kk   string
+	}{
+		{book.ValidatePronunciations(make([]book.Pronunciation, 257)), book.ErrPronunciationLimit, "в словаре ударений допускается до 256 записей", "The pronunciation dictionary allows up to 256 entries", "Айтылым сөздігінде 256 жазбаға дейін болуы мүмкін"},
+		{book.ValidatePronunciations([]book.Pronunciation{{Word: "invalid"}}), book.ErrPronunciationRule, "укажите одно русское слово и тот же вариант с ударением или буквой ё", "Enter a single Russian word and the same word with stress or the letter ё", "Бір орыс сөзін және сол сөздің екпін қойылған немесе ё әрпі бар нұсқасын көрсетіңіз"},
+		{book.ValidateComicSeriesAliases(make([]book.ComicSeriesAlias, 65)), book.ErrComicSeriesAliasLimit, "для источника допускается до 64 вариантов названий серий", "A source can have up to 64 series name variants", "Дереккөзде серия атауының 64 нұсқасына дейін болуы мүмкін"},
+		{book.ValidateComicSeriesAliases([]book.ComicSeriesAlias{{Series: "B"}}), book.ErrComicSeriesAliasName, "укажите вариант и название серии, до 128 символов каждое", "Enter the variant and series name, up to 128 characters each", "Нұсқа мен серия атауын көрсетіңіз, әрқайсысы 128 таңбадан аспауы тиіс"},
+		{book.ValidateComicSeriesAliases([]book.ComicSeriesAlias{{Variant: "A", Series: "B"}, {Variant: "A", Series: "C"}}), book.ErrComicSeriesAliasAmbiguous, "вариант названия или написание основной серии повторяется неоднозначно", "The name variant or primary series spelling is duplicated ambiguously", "Атау нұсқасы немесе негізгі серияның жазылуы екіұшты қайталанған"},
+		{book.ValidateComicSeriesAliases([]book.ComicSeriesAlias{{Variant: "A", Series: "B"}, {Variant: "B", Series: "C"}}), book.ErrComicSeriesAliasTarget, "основное название не может одновременно быть вариантом", "The primary series name cannot also be a variant", "Негізгі серия атауы бір уақытта нұсқа бола алмайды"},
+		{source.ValidateINPXFolders(make([]string, 17)), source.ErrINPXFolders, "недопустимый список подпапок INPX: укажите не более 16 подпапок", "Invalid INPX subfolders: enter no more than 16 subfolders", "INPX ішкі бумалары жарамсыз: 16-дан артық ішкі буманы көрсетпеңіз"},
+		{source.ValidateINPXFolders([]string{"../outside"}), source.ErrINPXFolders, "недопустимый список подпапок INPX: пути должны быть относительными и разделяться знаком /", "Invalid INPX subfolders: paths must be relative and use / as the separator", "INPX ішкі бумалары жарамсыз: жолдар салыстырмалы болып, / таңбасымен бөлінуі тиіс"},
+		{source.ValidateINPXFolders([]string{strings.Repeat("a", 256)}), source.ErrINPXFolders, "недопустимый список подпапок INPX: имя подпапки длиннее 255 байт", "Invalid INPX subfolders: a subfolder name exceeds 255 bytes", "INPX ішкі бумалары жарамсыз: ішкі бума атауы 255 байттан асады"},
+		{source.ValidateINPXFolders([]string{"A", "A"}), source.ErrINPXFolders, "недопустимый список подпапок INPX: подпапки должны различаться", "Invalid INPX subfolders: subfolders must be unique", "INPX ішкі бумалары жарамсыз: ішкі бумалар бірегей болуы тиіс"},
+	}
+	for _, c := range cases {
+		if !errors.Is(c.err, c.sentinel) || c.err.Error() != c.raw {
+			t.Fatalf("changed identity or raw error: %v, want %q", c.err, c.raw)
+		}
+		en, kk, ok := config.ValidationTranslations(c.err)
+		if !ok || en != c.en || kk != c.kk {
+			t.Fatalf("translation missing for %q", c.raw)
+		}
+		wrapped := fmt.Errorf("outer source detail: %w", c.err)
+		if _, _, ok := config.ValidationTranslations(wrapped); ok {
+			t.Fatal("unknown wrapper context could be lost")
+		}
+	}
+	c := config.Default()
+	c.Sources = []source.Definition{{ID: "files", Kind: "files", Path: "local", INPXFolders: []string{"A", "A"}, ComicSeriesAliases: []book.ComicSeriesAlias{{Series: "B"}}}}
+	err := c.Validate()
+	en, kk, ok := config.ValidationTranslations(err)
+	if !ok || !strings.Contains(err.Error(), cases[9].raw) || !strings.Contains(err.Error(), cases[3].raw) || !strings.Contains(en, cases[9].en) || !strings.Contains(en, cases[3].en) || !strings.Contains(kk, cases[9].kk) || !strings.Contains(kk, cases[3].kk) {
+		t.Fatalf("nested config diagnostics missing: %v / %s / %s", err, en, kk)
 	}
 }
 

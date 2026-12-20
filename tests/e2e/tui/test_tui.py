@@ -115,6 +115,27 @@ class TUITests(unittest.TestCase):
                     terminal.send(b"y")
                     self.assertEqual(terminal.finish(), 0)
 
+    def test_cli_settings_validation_uses_terminal_language(self):
+        for locale, expected in (
+            ("ru_RU.UTF-8", "размер шрифта: 12–48"),
+            ("en_US.UTF-8", "Font size: 12–48"),
+            ("kk_KZ.UTF-8", "Қаріп өлшемі: 12–48"),
+        ):
+            with self.subTest(locale=locale), tempfile.TemporaryDirectory() as directory:
+                profile = self.prepare(directory)
+                settings_path = profile / "settings.json"
+                settings = json.loads(settings_path.read_text())
+                settings["reader"]["font_size"] = 100
+                invalid = json.dumps(settings)
+                settings_path.write_text(invalid)
+                result = subprocess.run(
+                    [BINARY, "list", "--data", str(profile)],
+                    capture_output=True, timeout=10, env={**os.environ, "LC_ALL": locale},
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.decode().strip(), "Foliowake: " + expected)
+                self.assertEqual(settings_path.read_text(), invalid)
+
     def test_position_survives_external_shutdown_signals(self):
         for signum in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signum=signum.name), tempfile.TemporaryDirectory() as directory:

@@ -163,7 +163,11 @@ func (c Config) Validate() error {
 	var errs [][3]string
 	rawDiagnostic := func(err error) {
 		text := err.Error()
-		errs = append(errs, [3]string{text, text, text})
+		if en, kk, ok := ValidationTranslations(err); ok {
+			errs = append(errs, [3]string{text, en, kk})
+		} else {
+			errs = append(errs, [3]string{text, text, text})
+		}
 	}
 	if err := book.ValidatePronunciations(c.Reader.Pronunciations); err != nil {
 		rawDiagnostic(err)

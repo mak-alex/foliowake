@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"libreshelf/book"
 	"libreshelf/config"
 	"libreshelf/service"
+	"libreshelf/source"
 )
 
 func TestSettingsValidationPreservesRawAndLocalizesOwnerAndProfile(t *testing.T) {
@@ -73,5 +75,31 @@ func TestSettingsValidationPreservesRawAndLocalizesOwnerAndProfile(t *testing.T)
 				t.Fatalf("invalid settings were persisted: HTTP %d", after.Code)
 			}
 		})
+	}
+}
+
+func TestSourcePreviewLocalizesGeneratedComicAliasError(t *testing.T) {
+	app, err := service.New(t.Context(), service.Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	input := source.Definition{Kind: "files", Path: t.TempDir(), ComicSeriesAliases: []book.ComicSeriesAlias{{Series: "Test"}}}
+	data, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/sources/preview", bytes.NewReader(data))
+	req.RemoteAddr = "127.0.0.1:4321"
+	req.Header.Set("X-LibreShelf-Client", "web")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	New(app).ServeHTTP(rec, req)
+	var body map[string]string
+	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		t.Fatalf("preview HTTP %d %s", rec.Code, rec.Body)
+	}
+	if body["code"] != "invalid_request" || body["error"] != book.ErrComicSeriesAliasName.Error() || body["error_en"] != "Enter the variant and series name, up to 128 characters each" || body["error_kk"] != "Нұсқа мен серия атауын көрсетіңіз, әрқайсысы 128 таңбадан аспауы тиіс" {
+		t.Fatalf("invalid preview error: %+v", body)
 	}
 }

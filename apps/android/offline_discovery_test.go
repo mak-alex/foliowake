@@ -160,6 +160,7 @@ func TestOfflineSettingsValidationKeepsRawAndLocalizedDiagnostics(t *testing.T) 
 	t.Cleanup(s.close)
 	settings := config.Default()
 	settings.Reader.FontSize = 100
+	settings.Reader.Pronunciations = []book.Pronunciation{{Word: "invalid"}}
 	data, err := json.Marshal(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +171,7 @@ func TestOfflineSettingsValidationKeepsRawAndLocalizedDiagnostics(t *testing.T) 
 	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
 		t.Fatalf("HTTP %d %s", rec.Code, rec.Body)
 	}
-	for field, want := range map[string]string{"code": "invalid_request", "error": "размер шрифта: 12–48", "error_en": "Font size: 12–48", "error_kk": "Қаріп өлшемі: 12–48"} {
+	for field, want := range map[string]string{"code": "invalid_request", "error": "укажите одно русское слово и тот же вариант с ударением или буквой ё; размер шрифта: 12–48", "error_en": "Enter a single Russian word and the same word with stress or the letter ё; Font size: 12–48", "error_kk": "Бір орыс сөзін және сол сөздің екпін қойылған немесе ё әрпі бар нұсқасын көрсетіңіз; Қаріп өлшемі: 12–48"} {
 		if body[field] != want {
 			t.Fatalf("%s: %q, want %q", field, body[field], want)
 		}
