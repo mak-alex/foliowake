@@ -326,6 +326,7 @@ async function openPackage(install, profile, mobileAddress = "") {
 const opdsTitle = "Книга из Windows OPDS";
 const opdsPassage = "Эта строка из тестового каталога доступна после его отключения.";
 const opdsQuery = "windowsopdsprobe";
+const opdsNoteText = "Заметка из окна Windows к скачанной книге.";
 const opdsBook = Buffer.from(opdsTitle + "\n\n" + opdsPassage + "\n");
 
 async function startOPDS() {
@@ -409,11 +410,25 @@ async function downloadOPDSBook(page, opds) {
   const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
   await preview.getByRole("button", { name: "Читать", exact: true }).click();
   await page.frameLocator("#book-frame").getByText(opdsPassage, { exact: true }).waitFor();
-  const note = await bookmark(page);
-  assert.ok(note.id && note.book_id && opds.visits.includes("/search?q=" + opdsQuery) && opds.visits.includes("/book.txt"),
+  const marker = await bookmark(page);
+  assert.ok(marker.id && marker.book_id && opds.visits.includes("/search?q=" + opdsQuery) && opds.visits.includes("/book.txt"),
     "Книга и её закладка должны прийти из тестового каталога OPDS.");
+  const notesPanel = page.getByRole("button", { name: "Закладки и заметки", exact: true });
+  if (await notesPanel.getAttribute("aria-expanded") !== "true") await notesPanel.click();
+  const aside = page.locator(".reader-aside");
+  await aside.getByRole("button", { name: "Заметки", exact: true }).click();
+  await aside.getByRole("button", { name: "Новая заметка", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Заметка", exact: true }).fill(opdsNoteText);
+  const saved = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/annotations"));
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const response = await saved;
+  assert.ok(response.ok(), "Читалка не сохранила заметку.");
+  const note = await response.json();
+  assert.ok(note.id && note.book_id === marker.book_id && note.kind === "note" && note.text === opdsNoteText);
+  await aside.getByText(opdsNoteText, { exact: true }).waitFor();
   await opds.stop();
-  return note;
+  return { marker, note };
 }
 
 const stem = `foliowake-${version}-windows-${arch}`;
@@ -468,8 +483,20 @@ try {
   if (arch !== "386") await assertCrashPreview(page);
   await openCatalogBook(page, title, passage);
   await bookmark(page);
-  const opdsNote = await downloadOPDSBook(page, opds);
-  console.log(stem + ": тестовая книга скачана из OPDS, закладка поставлена.");
+  const opdsAnnotations = await downloadOPDSBook(page, opds);
+  console.log(stem + ": тестовая книга скачана из OPDS, закладка и заметка сохранены.");
+  const assertOPDSAnnotations = async (binary, data) => {
+    const notes = JSON.parse((await run(binary, ["export-notes", "--data", data])).stdout);
+    for (const annotation of [opdsAnnotations.marker, opdsAnnotations.note]) {
+      const restored = notes.find((note) => note.id === annotation.id);
+      assert.ok(restored, "Запись скачанной книги исчезла: " + annotation.kind);
+      assert.equal(restored.book_id, annotation.book_id);
+      assert.equal(restored.kind, annotation.kind);
+      assert.equal(restored.position?.content_id, "sha256:" + sha256(opdsBook));
+      assert.deepEqual(restored.position, annotation.position);
+      if (annotation.kind === "note") assert.equal(restored.text, opdsNoteText);
+    }
+  };
   const assertBookmark = async (binary, data) => {
     const notes = JSON.parse((await run(binary, ["export-notes", "--data", data])).stdout);
     assert.ok(notes.some((note) => note.kind === "bookmark" && note.book_title === title &&
@@ -486,6 +513,8 @@ try {
     assert.equal(sha256(await readFile(desktop)), previousBinary);
     await assertBookmark(updatedCLI, profile);
     await assertBookmark(importer, recovery);
+    await assertOPDSAnnotations(updatedCLI, profile);
+    await assertOPDSAnnotations(importer, recovery);
     await withPublishedHome(recovery, home.address, home.port,
       (certificate) => assertHomeProfile(recovery, home, version, certificate));
     console.log(`${stem}: подтверждены закладка, авторизация устройства и прежний ключ HTTPS после обновления и отката.`);
@@ -499,13 +528,14 @@ try {
   await openCatalogBook(page, opdsTitle, opdsPassage);
   const notesPanel = page.getByRole("button", { name: "Закладки и заметки", exact: true });
   if (await notesPanel.getAttribute("aria-expanded") !== "true") await notesPanel.click();
-  await page.locator(".reader-aside").getByRole("button", { name: "Изменить запись", exact: true }).waitFor();
+  const aside = page.locator(".reader-aside");
+  await aside.getByRole("button", { name: "Закладки", exact: true }).click();
+  await aside.getByRole("button", { name: "Изменить запись", exact: true }).waitFor();
+  await aside.getByRole("button", { name: "Заметки", exact: true }).click();
+  await aside.getByText(opdsNoteText, { exact: true }).waitFor();
   await app.stop();
-  const reopenedNotes = JSON.parse((await run(reopenedCLI, ["export-notes", "--data", profile])).stdout);
-  assert.ok(reopenedNotes.some((note) => note.id === opdsNote.id && note.book_id === opdsNote.book_id &&
-    note.kind === "bookmark" && note.position?.content_id === "sha256:" + sha256(opdsBook)),
-    "Закладка скачанной книги должна сохраниться после запуска без OPDS.");
-  console.log(stem + ": OPDS скачивание, холодный запуск без каталога и прежняя закладка проверены.");
+  await assertOPDSAnnotations(reopenedCLI, profile);
+  console.log(stem + ": OPDS скачивание, холодный запуск без каталога, прежняя закладка и заметка проверены.");
   assert.deepEqual(await readFile(book), original);
   if (!updateTo) console.log(`${stem}: ${arch === "386" ? "Foliowake.cmd + Edge" : "Foliowake.exe + WebView2"}, чтение и сохранённая закладка проверены.`);
 } catch (error) {

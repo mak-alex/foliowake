@@ -99,6 +99,9 @@ jobs:
           fi
 
   windows-portable:
+    permissions:
+      contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -200,6 +203,7 @@ jobs:
               throw 'GitHub не вернул стабильный выпуск Foliowake.'
             }
             $target = $release.tag_name.Substring(1)
+            if ($target -ne '0.3.5') { $attestationToken = $env:GH_TOKEN }
           }
           Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
           npm --prefix web ci
@@ -227,5 +231,12 @@ jobs:
           if ($env:GOARCH -eq '386') {
             node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH
           } else {
-            node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target $published
+            # У выпусков после 0.3.5 GitHub CLI проверяет аттестацию через API.
+            if ($attestationToken) { $env:GH_TOKEN = $attestationToken }
+            try {
+              node web/e2e/windows-release.mjs $proof '0.3.4' $env:GOARCH $target $published
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            }
           }
