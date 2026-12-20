@@ -281,10 +281,11 @@ def run_smoke(args, report):
                 time.sleep(.5)
             raise AssertionError("Android Wi-Fi did not reconnect")
 
-        enable_network()
+        # Enter the address before enabling Wi-Fi so the AVD's IME network jobs cannot interrupt editing.
         server_settings()
         tap("Connect a server")
         find("Server address or link")
+        report["stage"] = "reconnect_address"
         tap(class_name="android.widget.EditText")
         field = next(node for node in ET.parse(args.artifacts / "last-window.xml").iter("node")
                      if node.get("class") == "android.widget.EditText")
@@ -292,16 +293,26 @@ def run_smoke(args, report):
         if current and current not in ("192.168.1.12:7410", "Server address or link"):
             adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
             adb("shell", "input", "keyevent", "KEYCODE_DEL")
-        adb("shell", "input", "text", server)
-        find(server, part=True, class_name="android.widget.EditText")
+        time.sleep(.3)
+        input_method = adb("shell", "dumpsys", "input_method").decode()
+        if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        for char in server:
+            adb("shell", "input", "text", char)
+            time.sleep(.12)
+        find(server, class_name="android.widget.EditText")
         (args.artifacts / "reconnect-address.xml").write_bytes((args.artifacts / "last-window.xml").read_bytes())
         input_method = adb("shell", "dumpsys", "input_method").decode()
         if re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", input_method):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        enable_network()
+        find(server, class_name="android.widget.EditText")
+        report["stage"] = "reconnect_connect"
         tap("Connect device")
         find("Catalog actions", wait=60)
         server_settings()
         find("Server connected", wait=60)
+        report["stage"] = "reconnect_offline"
         adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
         adb("shell", "svc", "wifi", "disable")
         adb("shell", "svc", "data", "disable")
@@ -309,6 +320,7 @@ def run_smoke(args, report):
         find("Offline · server unavailable", wait=60)
         enable_network()
         find("Server connected", wait=60)
+        report["stage"] = "reconnect_restored"
         tap("Library", class_name="android.widget.Button")
         show_device_books()
         tap(TITLE, book_title=TITLE)
