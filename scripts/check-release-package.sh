@@ -40,10 +40,9 @@ case "$(uname -s)/$(uname -m)" in
     exit 1
     ;;
 esac
-mkdir "$package/docs"
+bash "$root/scripts/package-licenses.sh" "$package"
 cp "$root/README.md" "$root/RELEASE.md" "$package/"
-cp "$root/docs/INSTALL.md" "$root/docs/THIRD_PARTY.md" "$root/docs/NATIVE_TESTS.md" "$package/docs/"
-cp -R "$root/docs/third_party" "$package/docs/"
+cp "$root/docs/INSTALL.md" "$root/docs/NATIVE_TESTS.md" "$package/docs/"
 # Системный tar macOS переносит расширенные атрибуты в скрытые записи AppleDouble.
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$stage/libreshelf.tar.gz" -C "$package" .
 python3 - "$stage/libreshelf.tar.gz" <<'PY'
@@ -58,6 +57,9 @@ with tarfile.open(sys.argv[1], "r|gz") as archive:
             sys.exit(f"Архив содержит расширенные атрибуты: {entry.name}")
 PY
 tar -xzf "$stage/libreshelf.tar.gz" -C "$unpacked"
+cmp "$root/LICENSE" "$unpacked/LICENSE"
+cmp "$root/docs/THIRD_PARTY.md" "$unpacked/docs/THIRD_PARTY.md"
+diff -r "$root/docs/third_party" "$unpacked/docs/third_party"
 
 if [[ "$desktop_path" == Foliowake.app/* ]]; then
   plutil -lint "$unpacked/Foliowake.app/Contents/Info.plist"

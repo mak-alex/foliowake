@@ -171,6 +171,18 @@ gh attestation verify FILE --repo mak-alex/foliowake \
   --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
 ```
 
+## Лицензии в пакетах
+
+Следующие пути относятся к сборкам из исходников после 0.3.10. Состав уже опубликованных пакетов остаётся прежним. Для собственного кода Foliowake действует [MIT](../LICENSE). Шрифт Roboto Flex и другие [сторонние компоненты](THIRD_PARTY.md) сохраняют свои лицензии.
+
+| Пакет | Где искать |
+| --- | --- |
+| ZIP для компьютера и сервера | Откройте папку выпуска. В ней лежат `LICENSE`, `docs/THIRD_PARTY.md` и каталог `docs/third_party/`. В macOS эти же файлы доступны внутри `Foliowake.app/Contents/Resources/`. |
+| Android APK | Откройте копию APK как ZIP. В `assets/resources/` находятся `LICENSE`, `THIRD_PARTY.md` и каталог `third_party/`. Уведомления декодера DjVu лежат отдельно в `assets/third-party/djvu/`. |
+| Synology SPK | Откройте `package.tgz` внутри SPK. В корне находятся `LICENSE`, `docs/THIRD_PARTY.md` и каталог `docs/third_party/`. |
+
+В каждом пакете файл `third_party/roboto-flex/OFL.txt` лежит рядом с перечнем `THIRD_PARTY.md` в подкаталоге шрифта.
+
 ## Сборка и проверки
 
 Для настольного приложения и CLI нужен Go 1.27.3 или новее. Команда `bash scripts/build-releases.sh` формирует релизные архивы. Для сборки APK нужны Android SDK 36, NDK 28.2.13676358 и JDK 22. Укажите их пути через `ANDROID_HOME`, `ANDROID_NDK_HOME` и `JAVA_HOME`, затем запустите `make android`. Для Shtorm на Android ARM64 можно собрать Phonon через `scripts/build-phonon-android.sh` и передать полученную библиотеку в `make android ANDROID_PHONON_ARCHIVE=/путь/libptts_ffi.a`.

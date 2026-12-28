@@ -7,7 +7,7 @@ import sys
 
 
 ROOT_FILES = (
-    ".gitattributes", ".gitignore", "AGENTS.md", "CHANGELOG.md", "Makefile", "README.md", "RELEASE.md", "apps/android/icon.png",
+    ".gitattributes", ".gitignore", "AGENTS.md", "CHANGELOG.md", "LICENSE", "Makefile", "README.md", "RELEASE.md", "apps/android/icon.png",
     "config.example.json", "go.mod", "go.sum", "tests/testdata/scanned-two-pages.pdf",
 )
 ROOT_DIRS = (
@@ -28,8 +28,6 @@ SUFFIXES = {
 
 
 def selected_paths(root):
-    if (root / "LICENSE").is_file():
-        yield root / "LICENSE"
     for name in ROOT_FILES:
         yield root / name
     for folder in ROOT_DIRS:
@@ -44,7 +42,7 @@ def selected_paths(root):
                 path = Path(current) / name
                 if path.relative_to(root).as_posix() in EXCLUDED_FILES:
                     continue
-                if path.suffix in SUFFIXES or name in {"go.mod", "go.sum", ".gitignore"} or name.startswith("LICENSE"):
+                if path.suffix in SUFFIXES or name in {"go.mod", "go.sum", ".gitignore", "NOTICE"} or name.startswith("LICENSE"):
                     yield path
 
 

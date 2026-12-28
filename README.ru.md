@@ -125,4 +125,8 @@ make demo desktop
 ./bin/libreshelf-desktop --data-dir ./var/demo
 ```
 
-Нужен Go 1.27.3 или новее. Встроенный интерфейс работает в системном WebView. Для сборки APK и запуска тестов понадобятся инструменты из руководства. [Сборка и проверки](docs/INSTALL.md) · [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Сторонние компоненты](docs/THIRD_PARTY.md)
+Нужен Go 1.27.3 или новее. Встроенный интерфейс работает в системном WebView. Для сборки APK и запуска тестов понадобятся инструменты из руководства. [Сборка и проверки](docs/INSTALL.md) · [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md)
+
+## Лицензия
+
+Собственный код Foliowake распространяется по [лицензии MIT](LICENSE), а шрифт Roboto Flex — по [SIL Open Font License 1.1](web/static/reader-font/OFL.txt). Для [сторонних компонентов](docs/THIRD_PARTY.md), книг и голосов для озвучки действуют условия их правообладателей.
