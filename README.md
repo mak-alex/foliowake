@@ -19,7 +19,7 @@
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
 
-  In Foliowake 0.3.10, optionally enable guest reading and admin access when installing or upgrading the package. Set a unique password. At `http://NAS-IP:17410/#settings`, sign in as `admin`, choose guest sources and issue a separate HTTP OPDS password. HTTP sends credentials unencrypted. Use only a trusted home network.
+  Starting with Foliowake 0.3.10, you can enable guest reading and admin access when installing or upgrading the package. Set a unique password. At `http://NAS-IP:17410/#settings`, sign in as `admin`, choose guest sources and issue a separate HTTP OPDS password. HTTP sends credentials unencrypted. Use only a trusted home network.
 - **A BOOX Picco with [FolioInk](https://github.com/mak-alex/folioink).** Find a book on your home server, read a chapter and tap a footnote right on the page. Pair over HTTPS to take books offline. [Set up Picco](#folioink)
 
 ## See it in action
@@ -126,3 +126,5 @@ The project requires Go 1.27.3 or later. The desktop app uses the system WebView
 ## License
 
 Foliowake’s own code is available under the [MIT License](LICENSE). The Roboto Flex font is distributed under the [SIL Open Font License 1.1](web/static/reader-font/OFL.txt). [Third-party components](docs/THIRD_PARTY.md), books and text-to-speech voices retain their own terms.
+
+Foliowake 0.3.11 includes the license and third-party notices in the desktop, server, Android and Synology packages. [Find the license files](docs/INSTALL.md#лицензии-в-пакетах)

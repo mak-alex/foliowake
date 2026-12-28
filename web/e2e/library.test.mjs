@@ -577,6 +577,8 @@ test("browser-opds Навигация, OpenSearch и форматы OPDS дос�
   });
   assert.ok(response.ok(), await response.text());
   await page.goto(new URL("/#library", page.url()).href);
+  // После добавления через API заново загрузим список источников бокового меню.
+  await page.reload();
   await drawerToggle(page).tap();
   await page.locator(".sidebar").getByRole("button", { name: "Тестовый OPDS", exact: true }).tap();
   await page.waitForURL(/#opds$/);

@@ -36,7 +36,7 @@
     "web": {
       "label": "Browser",
       "title": "Open your home library in a browser",
-      "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network. Foliowake 0.3.10 can also manage guest sources and OPDS over unencrypted HTTP on a trusted home network. Enable admin access in DSM.",
+      "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network. With Foliowake 0.3.10 or later you can also manage guest sources and OPDS over unencrypted HTTP on a trusted home network. Enable admin access in DSM.",
       "alt": "Web reader with the table of contents and bookmarks",
       "play": "Play browser demo",
       "stop": "Stop demo",
@@ -131,6 +131,8 @@
     "guide": "User guide",
     "roadmap": "Roadmap",
     "source": "Source code",
+    "license": "MIT License",
+    "thirdParty": "Third-party components",
     "release": "Releases"
   }
 }
