@@ -17,6 +17,21 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func TestFolioInkGuideURL(t *testing.T) {
+	const site = "https://mak-alex.github.io/folioink/"
+	const wiki = "https://github.com/mak-alex/folioink/wiki/"
+	for _, address := range []string{site, site + "ru/", site + "kk/", wiki + "RU-FolioWake", wiki + "EN-FolioWake", wiki + "KK-FolioWake"} {
+		if !folioInkGuideURL(address) {
+			t.Errorf("не открывается %q", address)
+		}
+	}
+	for _, address := range []string{site + "?profile=1", site + "#token", site + "../", wiki + "Home", wiki + "EN-FolioWake/edit", "https://mak-alex.github.io.example.org/folioink/"} {
+		if folioInkGuideURL(address) {
+			t.Errorf("недопустимая ссылка %q", address)
+		}
+	}
+}
+
 func TestCrashIssueURLOnlyAllowsTheFoliowakeBugForm(t *testing.T) {
 	const base = "https://github.com/mak-alex/foliowake/issues/new"
 	const query = "?template=bug.yml&title=Crash&version=0.3.2&environment=Android&result=Crash&attachments=diagnostics"

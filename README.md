@@ -6,6 +6,7 @@
   <p>Read EPUB, FB2, PDF, and comics on desktop and Android. Connect folders and ZIP + INPX archives in place, or make your library available in a browser from your computer or Synology.</p>
   <p><a href="https://github.com/mak-alex/foliowake/releases/latest">Download</a> · <a href="#quick-start">Quick start</a> · <a href="#features">Features</a> · <a href="CHANGELOG.md">What's new</a></p>
   <p><a href="https://mak-alex.github.io/foliowake/">Website</a> · <a href="https://github.com/mak-alex/foliowake/wiki/EN-Home">Wiki</a> · <a href="https://github.com/mak-alex/foliowake/issues/13">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a></p>
+  <p><strong><a href="https://mak-alex.github.io/folioink/">FolioInk for BOOX Picco</a></strong> · <a href="https://github.com/mak-alex/folioink/wiki/EN-FolioWake">Connect your reader</a> · <a href="https://mak-alex.github.io/foliowake/#picco">Catalog and footnotes</a></p>
 </div>
 
 <p align="center">
@@ -17,7 +18,7 @@
 - **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
-- **A BOOX Picco with [Femto](https://github.com/mak-alex/femto).** In a development build of Femto, choose **OPDS catalogs → Add FolioWake** and enter your home server address. Read online as a guest or pair over HTTPS to save EPUB, FB2 or TXT books to the SD card. Pairing and online footnotes also require a development build of Foliowake. [Explore Femto](https://mak-alex.github.io/femto/) · [Connect your reader](https://github.com/mak-alex/femto/wiki/EN-FolioWake)
+- **A BOOX Picco with [FolioInk](https://github.com/mak-alex/folioink).** Find a book on your home server, read a chapter and tap a footnote right on the page. Pair over HTTPS to take books offline. [Set up Picco](#folioink)
 
 ## See it in action
 
@@ -59,7 +60,7 @@ These examples use a demo library in desktop and mobile browser layouts.
 | **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
 | **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
 | **Organize your shelves** | Create manual and smart collections. Recommendations use your reading history. Series show reading order and available sequels. |
-| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2 (Atom) or 2.0 (JSON). Publish selected sources for other readers. Development builds add OPDS 2.0 and use the client’s language preference for catalog controls and errors in English, Russian or Kazakh. Search can also check connected OPDS catalogs when the library has no match. |
+| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2 (Atom) or 2.0 (JSON). Publish selected sources for other readers. Foliowake 0.3.9 adds OPDS 2.0 and uses the client’s language preference for catalog controls and errors in English, Russian or Kazakh. Search can also check connected OPDS catalogs when the library has no match. |
 | **Read and listen** | Open FB2, EPUB, MOBI, DRM-free AZW3/KF8 (0.3.3+), TXT, PDF, CBR, and CBZ in the built-in reader. Adjust text size and spacing, enable book-only mode or an E-Ink theme, and add bookmarks and notes. Builds with a DjVu decoder open self-contained DjVu files page by page. Comics support either reading direction and continuous scrolling. In supported text formats, text-to-speech highlights the passage and saves your place. |
 | **Study and work** | In 0.3.6, build a notebook from several books, annotate a region on a PDF page, and revisit the material with review cards. [Step-by-step guide](https://github.com/mak-alex/foliowake/wiki/EN-Study-workflows) |
 | **Take books with you** | Save books to Android and import supported files and ZIP archives from Downloads or internal storage. The app skips identical files. A connection to your home server syncs reading positions, notes, collections, and new books. |
@@ -84,6 +85,16 @@ Start the web interface from the extracted package:
 Open the [local web interface](http://127.0.0.1:7410). On Windows, use `.\foliowake-cli.exe` in PowerShell for both commands. The web interface is bundled with Foliowake.
 
 [Save a quote and return to its source](https://mak-alex.github.io/foliowake/#quote)
+
+## FolioInk
+
+[FolioInk for BOOX Picco](https://mak-alex.github.io/folioink/) · [Connect your reader](https://github.com/mak-alex/folioink/wiki/EN-FolioWake) · [Catalog and footnotes](https://mak-alex.github.io/foliowake/#picco)
+
+Use [FolioInk](https://github.com/mak-alex/folioink/releases/latest) 0.3.0 or later and Foliowake 0.3.9 or later for pairing and online footnotes. If your Picco runs 0.2.0, install [`folioink-setup.bin`](https://github.com/mak-alex/folioink/releases/tag/v0.3.0) from the SD card, then download and install 0.3.0 over Wi-Fi. Pair again if you previously used a development build.
+
+1. On a trusted home network, close the app using your library, then run `./foliowake serve-mobile --data ./demo-library --addr 192.168.1.10:7410 --lan-web`. Substitute your profile folder and the server’s private IPv4 address. OPDS publication is optional.
+2. **Read as a guest.** On Picco, choose **OPDS catalogs → Add FolioWake** and enter the HTTP discovery address shown in the console. By default, guests on the subnet can read all active folder and INPX sources. HTTP sends text unencrypted.
+3. **Save a book.** Choose **Connect device**. Confirm only if all 64 characters match **FolioInk CA SHA-256** in the server console. This creates a separate profile with access to the shared library over HTTPS. Choose **Save offline** for EPUB, FB2 or TXT up to 64 MiB. Reading progress stays on Picco.
 
 ## Packages
 

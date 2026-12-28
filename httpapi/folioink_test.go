@@ -11,7 +11,7 @@ import (
 	"libreshelf/service"
 )
 
-func TestFemtoRegistrationRequiresSelectedLANAndSNI(t *testing.T) {
+func TestFolioInkRegistrationRequiresSelectedLANAndSNI(t *testing.T) {
 	app, err := service.New(t.Context(), service.Options{DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -20,14 +20,14 @@ func TestFemtoRegistrationRequiresSelectedLANAndSNI(t *testing.T) {
 	bound := netip.MustParseAddrPort("10.0.1.2:7411")
 	subnet := netip.MustParsePrefix("10.0.1.0/24")
 	mobile := NewMobile(app, strings.Repeat("x", 43))
-	secured := WithFemtoPairing(mobile, bound, subnet)
+	secured := WithFolioInkPairing(mobile, bound, subnet)
 	request := func() *http.Request {
 		req := httptest.NewRequest("POST", "/api/v1/auth/device-connect", strings.NewReader("{}"))
 		req.Host = bound.String()
 		req.RemoteAddr = "10.0.1.3:4500"
-		req.TLS = &tls.ConnectionState{ServerName: FemtoServerName}
+		req.TLS = &tls.ConnectionState{ServerName: FolioInkServerName}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-LibreShelf-Client", "femto")
+		req.Header.Set("X-LibreShelf-Client", "folioink")
 		return req
 	}
 	check := func(handler http.Handler, r *http.Request, want int) {
@@ -51,7 +51,7 @@ func TestFemtoRegistrationRequiresSelectedLANAndSNI(t *testing.T) {
 		"browser":     func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-origin") },
 		"cookie":      func(r *http.Request) { r.Header.Set("Cookie", "a=b") },
 		"credentials": func(r *http.Request) { r.Header.Set("Authorization", "Bearer abc") },
-		"duplicate":   func(r *http.Request) { r.Header.Add("X-LibreShelf-Client", "femto") },
+		"duplicate":   func(r *http.Request) { r.Header.Add("X-LibreShelf-Client", "folioink") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := request()
@@ -63,9 +63,9 @@ func TestFemtoRegistrationRequiresSelectedLANAndSNI(t *testing.T) {
 			}
 		})
 	}
-	info := &FemtoDiscovery{Port: bound.Port(), CA: "example", SHA256: "digest"}
-	guest := NewLANReaderWithFemto(app, bound, subnet, "", info)
-	query := httptest.NewRequest("GET", "/api/v1/femto", nil)
+	info := &FolioInkDiscovery{Port: bound.Port(), CA: "example", SHA256: "digest"}
+	guest := NewLANReaderWithFolioInk(app, bound, subnet, "", info)
+	query := httptest.NewRequest("GET", "/api/v1/folioink", nil)
 	query.Host = bound.String()
 	query.RemoteAddr = "10.0.1.3:4500"
 	check(guest, query, 200)

@@ -21,25 +21,25 @@ import (
 
 // NewLANReader публикует чтение общей библиотеки без передачи учётных данных по HTTP.
 func NewLANReader(app *service.App, address netip.AddrPort, subnet netip.Prefix, apk string) http.Handler {
-	return NewLANReaderWithFemto(app, address, subnet, apk, nil)
+	return NewLANReaderWithFolioInk(app, address, subnet, apk, nil)
 }
 
-const FemtoServerName = "femto.foliowake.local"
+const FolioInkServerName = "folioink.foliowake.local"
 
-// FemtoDiscovery содержит только публичные данные для проверки сервера.
-type FemtoDiscovery struct {
+// FolioInkDiscovery содержит только публичные данные для проверки сервера.
+type FolioInkDiscovery struct {
 	Port   uint16 `json:"port"`
 	CA     string `json:"ca"`
 	SHA256 string `json:"sha256"`
 }
 
-// NewLANReaderWithFemto публикует сертификат только в выбранной гостевой сети.
-func NewLANReaderWithFemto(app *service.App, address netip.AddrPort, subnet netip.Prefix, apk string, femto *FemtoDiscovery) http.Handler {
+// NewLANReaderWithFolioInk публикует сертификат только в выбранной гостевой сети.
+func NewLANReaderWithFolioInk(app *service.App, address netip.AddrPort, subnet netip.Prefix, apk string, folioInk *FolioInkDiscovery) http.Handler {
 	h := &handler{app: app, mobile: true}
 	mux := http.NewServeMux()
-	if femto != nil {
-		mux.HandleFunc("GET /api/v1/femto", func(w http.ResponseWriter, r *http.Request) {
-			respond(w, femto)
+	if folioInk != nil {
+		mux.HandleFunc("GET /api/v1/folioink", func(w http.ResponseWriter, r *http.Request) {
+			respond(w, folioInk)
 		})
 	}
 	for _, suffix := range []string{"", ".css", ".js"} {

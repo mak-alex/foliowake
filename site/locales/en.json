@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Foliowake · Offline ebook and comics reader",
-    "description": "Read EPUB, FB2, PDF, and comics on desktop or Android. Connect folders and ZIP + INPX collections, or host your library on Synology."
+    "description": "Read EPUB, FB2, PDF and comics on desktop and Android. Host a library on your computer or Synology. Connect BOOX Picco with FolioInk."
   },
   "nav": {
     "skip": "Skip to content",
@@ -18,7 +18,8 @@
     "description": "Read EPUB, FB2, PDF, and comics on desktop or Android. Open existing folders and ZIP + INPX archives on your computer, or run your home library on Synology.",
     "download": "Download Foliowake",
     "showcase": "See it in action",
-    "previewAlt": "Foliowake desktop library with book covers, filters, and details for the selected book"
+    "previewAlt": "Foliowake desktop library with book covers, filters, and details for the selected book",
+    "picco": "FolioInk for BOOX Picco"
   },
   "experiences": {
     "title": "Start with the books you have",
@@ -26,7 +27,7 @@
     "desktop": {
       "label": "Desktop",
       "title": "Connect an existing collection",
-      "description": "Use your existing folders and ZIP + INPX archives as sources. Open books on demand and browse by author, genre, or series. In version 0.3.8, customize Home widgets and hide selections such as new OPDS releases.",
+      "description": "Use your existing folders and ZIP + INPX archives as sources. Open books on demand and browse by author, genre, or series. Customize Home widgets and hide selections such as new OPDS releases.",
       "alt": "Desktop catalog with book covers, filters, and a book details panel",
       "play": "Play desktop demo",
       "stop": "Stop demo",
@@ -64,17 +65,18 @@
     },
     "server": {
       "title": "Connect to your home server",
-      "description": "Connect your Android device over Wi-Fi using the server address or a QR code. Reading positions, notes, and collections sync when your server is reachable."
+      "description": "Connect Android over Wi-Fi by address or QR code to sync reading positions, notes and collections. Publish sources in OPDS 1.2 or OPDS 2.0 (Foliowake 0.3.9+)."
     }
   },
   "picco": {
     "title": "Your library on BOOX Picco",
-    "description": "Add Foliowake in Femto’s OPDS catalogs. Find a book by author, series or genre and tap a footnote to read it on the page. Before a trip, pair your reader and save books to the SD card.",
-    "availability": "Femto 0.2.0 supports standard OPDS. The Foliowake source requires a development build of Femto. Pairing and online footnotes require development builds of both projects.",
-    "site": "Explore Femto",
+    "description": "Enable guest reading on your home server. On Picco, choose OPDS catalogs → Add FolioWake and enter the HTTP discovery address. Read chapters and footnotes over Wi-Fi, or pair over HTTPS to save EPUB, FB2 and TXT to the SD card.",
+    "availability": "Pairing and online footnotes require FolioInk 0.3.0+ and Foliowake 0.3.9+. On 0.2.0, install folioink-setup.bin from the SD card, then update to 0.3.0 over Wi-Fi.",
+    "site": "Explore FolioInk",
     "guide": "Connect your reader",
     "catalogAlt": "Foliowake catalog on Picco with search, authors and series",
-    "footnoteAlt": "Footnote displayed over a page in Femto"
+    "footnoteAlt": "Footnote displayed over a page in FolioInk",
+    "download": "Download FolioInk"
   },
   "quote": {
     "title": "Save a quote and return to its source",

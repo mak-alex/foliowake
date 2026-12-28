@@ -650,6 +650,7 @@ func usage(output io.Writer, language cliLanguage) {
   libreshelf restore --from backup.json --preview --data CLOSED_PROFILE
   libreshelf restore --from backup.json --mode merge|replace --data CLOSED_PROFILE`)
 	fmt.Fprintln(output)
+	fmt.Fprintln(output, folioInkHelp(language))
 	fmt.Fprintln(output, language.tr(
 		"Флаг --scan-sources запускает фоновое индексирование источников сервера.\n"+
 			"GUI MyGo собирается из apps/desktop. Все параметры сохраняются в settings.json.\n"+

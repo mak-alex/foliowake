@@ -3702,6 +3702,25 @@ function androidImportStatusLines(status) {
     imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.", "Осы құрылғыдағы түпнұсқаны оқу мүмкін болмады. Файлды тексеріңіз.") + ` · ${n(imports.file)}` : "",
   ].filter(Boolean);
 }
+function externalReadersHTML() {
+  const language = uiLanguage();
+  const folder = language === "en" ? "" : language + "/";
+  const target = androidClient || canManageLocalServer() ? "" : 'target="_blank"';
+  const guide = tr("Подключить Picco", "Connect Picco", "Picco құрылғысын қосу");
+  const description = tr(
+    "С FolioInk на BOOX Picco можно читать главы и сноски по домашней сети. Включите гостевое чтение на сервере. Для сохранения книг на карту привяжите читалку по HTTPS.",
+    "Use FolioInk on BOOX Picco to read chapters and footnotes over your home network. Enable guest reading on the server. Pair over HTTPS to save books to the SD card.",
+    "BOOX Picco құрылғысында FolioInk арқылы тараулар мен түсіндірмелерді үй желісінде оқыңыз. Серверде қонақ ретінде оқуды қосыңыз. Кітаптарды жад картасына сақтау үшін құрылғыны HTTPS арқылы байланыстырыңыз."
+  );
+  return `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers", "Сыртқы оқу құрылғылары"))}</h3>
+    ${S.opdsPublication ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline") : ""}
+    <p class="muted">${esc(description)}</p>
+    <div class="row wrap">
+      <a class="btn outline" href="https://mak-alex.github.io/folioink/${esc(folder)}" ${target} rel="noopener noreferrer">FolioInk ${icon("external")}</a>
+      <a class="btn ghost" href="https://github.com/mak-alex/folioink/wiki/${esc(language.toUpperCase())}-FolioWake" ${target} rel="noopener noreferrer">${esc(guide)} ${icon("external")}</a>
+    </div></section>`;
+}
+
 function mobileServerHTML() {
   if (androidClient) {
     const status = S.android;
@@ -4097,7 +4116,7 @@ function settingsContent(draft) {
   }
   const id = S.settingsGroup;
   if (id === "account" && profileSettingsAvailable()) return profilePanel(tr, S.profile, androidClient, btn);
-  if (id === "server" && androidClient) return mobileServerHTML();
+  if (id === "server" && androidClient) return mobileServerHTML() + externalReadersHTML();
   if (id === "advanced")
     return `<div class="info-box">${icon("code")}<span>${esc(tr("Полная конфигурация. Проверка значений выполняется сервером; ошибка не стирает введённый текст.", "Complete configuration. Values are validated by the server; errors preserve your edits.", "Толық конфигурация. Мәндерді сервер тексереді; қате болса да енгізілген мәтін сақталады."))}</span></div><div style="margin-top:18px">${field(tr("Конфигурация JSON", "JSON configuration", "JSON конфигурациясы"), `<textarea class="json-editor" id="settings-json" spellcheck="false" aria-label="JSON">${esc(JSON.stringify(draft, null, 2))}</textarea>`)}</div>`;
   if (id === "languages")
@@ -4115,10 +4134,7 @@ function settingsContent(draft) {
   if (id === "sources")
     return `<div class="info-box">${icon("folder")}<span>${esc(tr("Добавление, пути и обновление источников доступны в отдельном рабочем разделе. Полная конфигурация также доступна в редакторе JSON.", "Manage source paths and scanning in the dedicated workspace. The full configuration is also available in the JSON editor.", "Дереккөздерді қосу, жолдарын өзгерту және жаңарту бөлек бөлімде қолжетімді. Толық конфигурация JSON өңдегішінде де қолжетімді."))}</span></div>${btn("navigate", tr("Открыть источники", "Open sources", "Дереккөздерді ашу"), "folder", "primary", 'data-view="sources"')}`;
   let html = id === "server" ? mobileServerHTML() : "";
-  if (id === "server" && S.opdsPublication) {
-    html += `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers", "Сыртқы оқу қолданбалары"))}</h3>
-      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline")}</section>`;
-  }
+  if (id === "server" && S.opdsPublication) html += externalReadersHTML();
   if (id === "storage") {
     html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup", "Сақтық көшірме"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup", "Сақтық көшірмені жүктеп алу"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile", "Профильді қалпына келтіру"), "undo", "outline")}</div></div>`;
   }

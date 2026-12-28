@@ -19,15 +19,15 @@ import (
 	"time"
 )
 
-const femtoRootName = ".femto-root.pem"
+const folioInkRootName = ".folioink-root.pem"
 
-// Доверие Femto привязано к точным байтам корневого сертификата. Сохраняем
+// Доверие FolioInk привязано к точным байтам корневого сертификата. Сохраняем
 // его вместе с ключом в одном закрытом файле и не заменяем при ошибке чтения.
-func femtoRoot(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	path := filepath.Join(dir, femtoRootName)
+func folioInkRoot(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	path := filepath.Join(dir, folioInkRootName)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if err = createFemtoRoot(dir, path); err != nil && !errors.Is(err, os.ErrExist) {
+		if err = createFolioInkRoot(dir, path); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, nil, err
 		}
 		info, err = os.Lstat(path)
@@ -36,7 +36,7 @@ func femtoRoot(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > 8192 || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-		return nil, nil, errors.New("проверьте права файла ключа Femto")
+		return nil, nil, errors.New("проверьте права файла ключа FolioInk")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -44,26 +44,26 @@ func femtoRoot(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	}
 	pair, err := tls.X509KeyPair(raw, raw)
 	if err != nil {
-		return nil, nil, errors.New("повреждён ключ Femto")
+		return nil, nil, errors.New("повреждён ключ FolioInk")
 	}
 	root, err := x509.ParseCertificate(pair.Certificate[0])
 	key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
 	now := time.Now()
 	if err != nil || !ok || key.Curve != elliptic.P256() || !root.IsCA || !root.MaxPathLenZero ||
 		root.CheckSignatureFrom(root) != nil || now.Before(root.NotBefore) || !now.Before(root.NotAfter) {
-		return nil, nil, errors.New("недействительный корневой сертификат Femto")
+		return nil, nil, errors.New("недействительный корневой сертификат FolioInk")
 	}
 	return root, key, nil
 }
 
-func createFemtoRoot(dir, path string) error {
+func createFolioInkRoot(dir, path string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
 	template := &x509.Certificate{
-		Subject:   pkix.Name{CommonName: "Foliowake Femto root"},
+		Subject:   pkix.Name{CommonName: "Foliowake FolioInk root"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(20, 0, 0),
 		BasicConstraintsValid: true, IsCA: true, MaxPathLenZero: true,
 		KeyUsage: x509.KeyUsageCertSign,
@@ -76,7 +76,7 @@ func createFemtoRoot(dir, path string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".femto-root-*")
+	f, err := os.CreateTemp(dir, ".folioink-root-*")
 	if err != nil {
 		return err
 	}
@@ -94,8 +94,8 @@ func createFemtoRoot(dir, path string) error {
 }
 
 // Ключ сервера остаётся в памяти. Android и браузер используют прежние сертификаты.
-func femtoCertificate(dir string, port uint16) (*tls.Certificate, *httpapi.FemtoDiscovery, error) {
-	root, signer, err := femtoRoot(dir)
+func folioInkCertificate(dir string, port uint16) (*tls.Certificate, *httpapi.FolioInkDiscovery, error) {
+	root, signer, err := folioInkRoot(dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,8 +105,8 @@ func femtoCertificate(dir string, port uint16) (*tls.Certificate, *httpapi.Femto
 	}
 	now := time.Now()
 	template := &x509.Certificate{
-		Subject:   pkix.Name{CommonName: httpapi.FemtoServerName},
-		DNSNames:  []string{httpapi.FemtoServerName},
+		Subject:   pkix.Name{CommonName: httpapi.FolioInkServerName},
+		DNSNames:  []string{httpapi.FolioInkServerName},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(2, 0, 0),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -122,7 +122,7 @@ func femtoCertificate(dir string, port uint16) (*tls.Certificate, *httpapi.Femto
 		return nil, nil, err
 	}
 	digest := sha256.Sum256(root.Raw)
-	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, &httpapi.FemtoDiscovery{
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, &httpapi.FolioInkDiscovery{
 		Port: port, CA: base64.StdEncoding.EncodeToString(root.Raw), SHA256: hex.EncodeToString(digest[:]),
 	}, nil
 }

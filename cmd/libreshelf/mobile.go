@@ -11,6 +11,14 @@ import (
 	"libreshelf/service"
 )
 
+func folioInkHelp(language cliLanguage) string {
+	return language.tr(
+		"FolioInk для BOOX Picco · https://mak-alex.github.io/folioink/ru/ · https://github.com/mak-alex/folioink/wiki/RU-FolioWake",
+		"FolioInk for BOOX Picco · https://mak-alex.github.io/folioink/ · https://github.com/mak-alex/folioink/wiki/EN-FolioWake",
+		"BOOX Picco құрылғысына арналған FolioInk · https://mak-alex.github.io/folioink/kk/ · https://github.com/mak-alex/folioink/wiki/KK-FolioWake",
+	)
+}
+
 func serveMobile(ctx context.Context, app *service.App, address, apk string, browser *mobilehost.BrowserCertificate, lanWeb bool, language cliLanguage) error {
 	tr := language.tr
 	if address == "" {
@@ -42,8 +50,9 @@ func serveMobile(ctx context.Context, app *service.App, address, apk string, bro
 		"Foliowake %s — %s\nТабу мекенжайы: %s\nAndroid сертификатының SHA-256 хэші: %s\nДеректер: %s\n",
 	),
 		service.Version, status.SecureURL, status.URL, status.CertificateSHA256, app.DataDir)
-	if status.FemtoSHA256 != "" {
-		fmt.Printf("Femto CA SHA-256: %s\n", status.FemtoSHA256)
+	if status.FolioInkSHA256 != "" {
+		fmt.Printf("FolioInk CA SHA-256: %s\n", status.FolioInkSHA256)
+		fmt.Println(folioInkHelp(language))
 	}
 	if status.BrowserURL != "" {
 		fmt.Printf(tr("Адрес для браузера: %s\n", "Browser address: %s\n", "Браузер мекенжайы: %s\n"), status.BrowserURL)

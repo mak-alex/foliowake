@@ -4,6 +4,6 @@
   "identifier": "org.libreshelf.android",
   "urlSchemes": ["libreshelf", "foliowake"],
   "icon": "icon.png",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "android": { "extractNativeLibs": true }
 }
