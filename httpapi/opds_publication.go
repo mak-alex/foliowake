@@ -50,6 +50,7 @@ func (h *handler) registerOPDSPublication(mux *http.ServeMux) {
 	mux.HandleFunc(opdsPublicationGet, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationPut, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationDelete, h.opdsPublication)
+	h.registerOPDS2(mux)
 	mux.HandleFunc("GET "+opdsPath, h.requireOPDS(h.opdsFeed))
 	mux.HandleFunc("GET "+opdsPath+"/{$}", h.requireOPDS(h.opdsFeed))
 	mux.HandleFunc("GET "+opdsSearchPath, h.requireOPDS(h.opdsSearch))
@@ -86,11 +87,12 @@ func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
 	response := struct {
 		Enabled  bool                `json:"enabled"`
 		Path     string              `json:"path"`
+		PathV2   string              `json:"path_v2"`
 		Username string              `json:"username"`
 		Password string              `json:"password,omitempty"`
 		Sources  []source.Definition `json:"sources"`
 		Selected []string            `json:"selected"`
-	}{Path: opdsPath, Username: opdsUsername, Sources: []source.Definition{}, Selected: []string{}}
+	}{Path: opdsPath, PathV2: opds2Path, Username: opdsUsername, Sources: []source.Definition{}, Selected: []string{}}
 	for _, def := range definitions {
 		if _, _, key := opdsSourceRoot(def); key != "" {
 			available[def.ID] = key

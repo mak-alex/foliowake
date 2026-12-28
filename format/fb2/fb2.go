@@ -343,6 +343,9 @@ func render(b *strings.Builder, n *content.Node, level int) {
 			b.WriteByte('"')
 		}
 		if tag == "a" {
+			if strings.EqualFold(strings.TrimSpace(n.Attribute("type")), "note") {
+				b.WriteString(` role="doc-noteref"`)
+			}
 			b.WriteString(` href="`)
 			b.WriteString(html.EscapeString(n.Attribute("href")))
 			b.WriteByte('"')

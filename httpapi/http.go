@@ -711,6 +711,10 @@ func (h *handler) chapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.app.MarkArchiveActivity()
+	if r.URL.Query().Get("view") == "text-notes" {
+		textChapter(w, r, s.Document, index)
+		return
+	}
 	respond(w, s.Document.Chapters[index])
 }
 func (h *handler) resource(w http.ResponseWriter, r *http.Request) {

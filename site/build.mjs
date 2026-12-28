@@ -149,7 +149,19 @@ function render(t, locale, release, showStudy) {
     <section class="feature-section" id="features">
       <div class="section container">
         <div class="section-heading"><h2>${esc(t.features.title)}</h2><p>${esc(t.features.description)}</p></div>
-        <div class="feature-grid">${featureCards}</div>
+        <div class="feature-grid">
+          ${featureCards}
+          <article class="feature-card picco" id="picco">
+            <div>
+              <span class="eyebrow">${esc(t.picco.label)}</span>
+              <h3>${esc(t.picco.title)}</h3>
+            </div>
+            <div>
+              <p>${esc(t.picco.description)}</p>
+              <a class="text-link" href="https://github.com/mak-alex/femto">${esc(t.picco.link)}${icon("external")}</a>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
     <section class="section container" id="quote">

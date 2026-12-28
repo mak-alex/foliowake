@@ -17,6 +17,7 @@
 - **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
+- **A BOOX Picco with [Femto](https://github.com/mak-alex/femto).** Choose **OPDS catalogs → Add FolioWake** and enter the home server address. Browse your library and read online as a guest. Pair over HTTPS to save EPUB, FB2 or TXT books to the SD card. Pairing and online footnotes require compatible development builds. [Connect your reader](https://github.com/mak-alex/femto/blob/main/docs/foliowake.md#english)
 
 ## See it in action
 
@@ -58,7 +59,7 @@
 | **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
 | **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
 | **Organize your shelves** | Create manual and smart collections. Recommendations use your reading history. Series show reading order and available sequels. |
-| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2. Search can also check connected OPDS catalogs when the library has no match. |
+| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2 (Atom) or 2.0 (JSON). Share selected sources with other readers in either format. Search can also check connected OPDS catalogs when the library has no match. |
 | **Read and listen** | Open FB2, EPUB, MOBI, DRM-free AZW3/KF8 (0.3.3+), TXT, PDF, CBR, and CBZ in the built-in reader. Adjust text size and spacing, enable book-only mode or an E-Ink theme, and add bookmarks and notes. Builds with a DjVu decoder open self-contained DjVu files page by page. Comics support either reading direction and continuous scrolling. In supported text formats, text-to-speech highlights the passage and saves your place. |
 | **Study and work** | In 0.3.6, build a notebook from several books, annotate a region on a PDF page, and revisit the material with review cards. [Step-by-step guide](https://github.com/mak-alex/foliowake/wiki/EN-Study-workflows) |
 | **Take books with you** | Save books to Android and import supported files and ZIP archives from Downloads or internal storage. The app skips identical files. A connection to your home server syncs reading positions, notes, collections, and new books. |

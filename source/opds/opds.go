@@ -1,4 +1,4 @@
-// Package opds реализует ограниченную навигацию по каталогам OPDS 1.2 и OpenSearch.
+// Package opds реализует ограниченную навигацию по OPDS 1.2, OPDS 2.0 и OpenSearch.
 package opds
 
 import (
@@ -141,7 +141,7 @@ func (p *Provider) fetch(ctx context.Context, address string) ([]byte, string, e
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("Accept", "application/atom+xml, application/opensearchdescription+xml, application/xml;q=0.8")
+	req.Header.Set("Accept", "application/opds+json, application/opds-publication+json, application/atom+xml, application/opensearchdescription+xml, application/xml;q=0.8, application/json;q=0.8")
 	req.Header.Set("User-Agent", "LibreShelf/0.1")
 	res, err := p.client.Do(req)
 	if err != nil {
@@ -201,6 +201,10 @@ type atomEntry struct {
 }
 
 func (p *Provider) decodeFeed(ctx context.Context, def source.Definition, address string, body []byte) (source.Feed, error) {
+	body = bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	if len(body) > 0 && body[0] == '{' {
+		return p.decodeJSON(ctx, def, address, body)
+	}
 	feed := source.Feed{URL: address}
 	base, _ := source.ValidateHTTPURL(address)
 	if isFlibusta(base) {
@@ -288,7 +292,7 @@ func (p *Provider) decodeFeed(ctx context.Context, def source.Definition, addres
 }
 
 func appendFeedLink(feed *source.Feed, seen map[string]bool, link source.Link) {
-	if hasRel(link.Rel, "self") || (link.Type != "" && !strings.Contains(strings.ToLower(link.Type), "atom+xml") && !hasRel(link.Rel, "search")) {
+	if hasRel(link.Rel, "self") || (link.Type != "" && !catalogMedia(link.Type) && !hasRel(link.Rel, "search")) {
 		return
 	}
 	key := link.URL
@@ -530,7 +534,7 @@ func (p *Provider) Search(ctx context.Context, def source.Definition, query, mod
 		template = ""
 		base, _ := source.ValidateHTTPURL(address)
 		for _, u := range description.URLs {
-			if strings.Contains(u.Type, "atom+xml") {
+			if catalogMedia(u.Type) {
 				if target := resolve(base, u.Template); target != nil {
 					template = target.String()
 					break
@@ -538,7 +542,7 @@ func (p *Provider) Search(ctx context.Context, def source.Definition, query, mod
 			}
 		}
 		if template == "" {
-			return source.Feed{}, fmt.Errorf("OpenSearch не содержит шаблона Atom")
+			return source.Feed{}, fmt.Errorf("OpenSearch не содержит шаблона OPDS")
 		}
 	}
 	if len(feed.SearchModes) != 0 && mode != "" && !slices.Contains(feed.SearchModes, mode) {
@@ -669,13 +673,25 @@ func ExpandSearch(template, query string) (string, error) {
 	var invalid string
 	result := searchParameter.ReplaceAllStringFunc(template, func(token string) string {
 		parameter := strings.TrimSuffix(strings.TrimPrefix(token, "{"), "}")
+		// Переменные формы URI Template. Неизвестные поля без значения
+		// пропускаются. Параметры OpenSearch ниже по-прежнему обязательны.
+		if strings.HasPrefix(parameter, "?") || strings.HasPrefix(parameter, "&") {
+			for _, name := range strings.Split(parameter[1:], ",") {
+				switch name {
+				case "q", "query", "searchTerms":
+					used = true
+					return parameter[:1] + name + "=" + strings.ReplaceAll(url.QueryEscape(query), "+", "%20")
+				}
+			}
+			return ""
+		}
 		if strings.HasSuffix(strings.ToLower(parameter), "%3f") {
 			parameter = parameter[:len(parameter)-3] + "?"
 		}
 		optional := strings.HasSuffix(parameter, "?")
 		parameter = strings.TrimSuffix(parameter, "?")
 		switch parameter {
-		case "searchTerms":
+		case "searchTerms", "q", "query":
 			used = true
 			return strings.ReplaceAll(url.QueryEscape(query), "+", "%20")
 		case "count":
@@ -696,7 +712,7 @@ func ExpandSearch(template, query string) (string, error) {
 	if invalid != "" {
 		return "", fmt.Errorf("неподдерживаемый параметр OpenSearch %q", invalid)
 	}
-	if !used {
+	if !used || strings.ContainsAny(result, "{}") {
 		return "", fmt.Errorf("шаблон поиска не содержит searchTerms")
 	}
 	if _, err := source.ValidateHTTPURL(result); err != nil {

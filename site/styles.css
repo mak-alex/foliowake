@@ -158,6 +158,8 @@ svg { flex: none; }
 
 .feature-section { border-block: 1px solid var(--edge); background: #f0e7e3; }
 .feature-card { border-top: 1px solid #c9bac3; padding: 1.35rem .65rem 0 0; }
+.picco { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: .75rem; }
+.picco > div:last-child { grid-column: 2 / -1; }
 .feature-icon { display: grid; width: 44px; height: 44px; place-items: center; margin-bottom: .85rem; border-radius: 11px; background: #e7d5e0; color: var(--accent-hover); }
 
 .downloads { padding: clamp(1.25rem, 5vw, 3.2rem); border-radius: 19px; color: #fdf7f0; background: radial-gradient(ellipse at top right, #492637, transparent 53%), var(--dark); }
@@ -209,6 +211,7 @@ svg { flex: none; }
   .demo-card { padding: 1rem; }
   .demo-visual { aspect-ratio: 1.75; }
   .feature-grid { gap: .75rem; }
+  .picco { display: block; margin-top: 0; }
   .feature-card { padding-block: 1.1rem .55rem; }
   .footer { flex-direction: column; gap: .8rem; }
 }

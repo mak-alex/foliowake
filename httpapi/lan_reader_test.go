@@ -121,8 +121,13 @@ func TestLANReaderOnlyReadsSharedLocalBooksWithoutOwnerState(t *testing.T) {
 	if chapter := call(request("GET", path), 200); !strings.Contains(chapter.Body.String(), content) {
 		t.Fatal("гость не получил текст книги")
 	}
+	if chapter := call(request("GET", path+"?view=text-notes"), 200); !strings.Contains(chapter.Body.String(), content) || strings.Contains(chapter.Body.String(), `"html"`) {
+		t.Fatal("Текстовое представление должно сохранить текст без HTML")
+	}
 	otherPeer := request("GET", path)
 	otherPeer.RemoteAddr = "192.168.45.22:60000"
+	call(otherPeer, 400)
+	otherPeer.URL.RawQuery = "view=text-notes"
 	call(otherPeer, 400)
 	call(request("DELETE", "/api/v1/reader/"+session.ID), 200)
 	call(request("GET", path), 400)

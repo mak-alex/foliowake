@@ -69,6 +69,10 @@ func HTML(ctx context.Context, source string, policy HTMLPolicy) (string, []book
 				return copyNode(image, dst, depth+1)
 			}
 		}
+		// В EPUB 3 якорь сноски часто принадлежит самому aside.
+		if tag == "aside" {
+			tag = "div"
+		}
 		if discarded[tag] {
 			return nil
 		}
@@ -104,6 +108,15 @@ func HTML(ctx context.Context, source string, policy HTMLPolicy) (string, []book
 					value, e := strconv.Atoi(a.Val)
 					if e == nil && value > 0 && value <= 1000 {
 						n.Attr = append(n.Attr, html.Attribute{Key: key, Val: strconv.Itoa(value)})
+					}
+				case "role", "epub:type":
+					if tag == "a" && attribute(n, "role") == "" {
+						for _, value := range strings.Fields(a.Val) {
+							if key == "role" && value == "doc-noteref" || key == "epub:type" && value == "noteref" {
+								n.Attr = append(n.Attr, html.Attribute{Key: "role", Val: "doc-noteref"})
+								break
+							}
+						}
 					}
 				case "href":
 					if tag == "a" && policy.Link != nil {

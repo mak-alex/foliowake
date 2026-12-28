@@ -67,6 +67,12 @@
       "description": "Connect your Android device over Wi-Fi using the server address or a QR code. Reading positions, notes, and collections sync when your server is reachable."
     }
   },
+  "picco": {
+    "label": "Development builds",
+    "title": "Read on BOOX Picco with Femto",
+    "description": "On your home Wi-Fi, open OPDS catalogs in Femto and add Foliowake using the server address. Read shared books as a guest. To save a book on the SD card, compare the certificate fingerprint with the one on your server before pairing the reader.",
+    "link": "Femto on GitHub"
+  },
   "quote": {
     "title": "Save a quote and return to its source",
     "steps": [
