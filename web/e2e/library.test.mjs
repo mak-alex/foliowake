@@ -956,12 +956,6 @@ test("browser-global-search-opds Общий поиск обращается к O
   assert.ok(!visits.includes("/disabled"));
   assert.deepEqual(browses, [[query, "books", true], [query, "books", true]]);
 
-  await page.getByRole("button", { name: "Скачать FB2", exact: true }).click();
-  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
-  await preview.getByText(title, { exact: true }).waitFor();
-  assert.ok(visits.includes("/book.fb2"));
-  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
-
   const opdsResults = page.locator(".library-opds");
   try {
     await Promise.all([
@@ -978,6 +972,18 @@ test("browser-global-search-opds Общий поиск обращается к O
   assert.equal(unavailableRequests, 2);
   assert.equal(visits.filter((path) => path.startsWith("/search?")).length, 1, "Повтор перезапросил уже доступный OPDS");
   assert.equal(browses.length, 3, "Повтор должен загрузить только сбойный источник");
+
+  // Скачивание запускает фоновое обновление библиотеки, которое может
+  // заменить кнопку «Повторить» между нажатием и отпусканием мыши.
+  const card = opdsResults.locator(".opds-entry").filter({
+    has: page.getByRole("heading", { name: title, exact: true }),
+  });
+  await card.getByRole("button", { name: "Скачать FB2", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
+  await preview.getByText(title, { exact: true }).waitFor();
+  assert.ok(visits.includes("/book.fb2"));
+  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
+  await preview.waitFor({ state: "hidden" });
 
   const [[slowResponse]] = await Promise.all([
     once(catalog, "slow-search"),
