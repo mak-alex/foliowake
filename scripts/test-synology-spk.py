@@ -4,6 +4,7 @@ from hashlib import md5, sha256
 from io import BytesIO
 from os import environ
 from pathlib import Path
+import json
 import runpy
 import sqlite3
 import subprocess
@@ -60,6 +61,147 @@ class SynologyPackageTest(unittest.TestCase):
             with self.subTest(version=invalid), self.assertRaises(ValueError):
                 revision(invalid)
 
+    def test_admin_wizard_uses_masked_optional_fields(self):
+        folder = Path(__file__).resolve().parent.parent / "packaging/synology/WIZARD_UIFILES"
+        wizard = json.loads((folder / "wizard-template").read_text())
+        fields = {item["key"]: (group["type"], item) for page in wizard
+                  for group in page["items"] for item in group.get("subitems", [])}
+        mode, options = fields["foliowake_lan_admin"]
+        self.assertEqual(mode, "combobox")
+        self.assertEqual(options["defaultValue"], "")
+        self.assertEqual({row[1] for row in options["store"]["data"]}, {"", "on", "off"})
+        for suffix in ("password", "confirm"):
+            kind, field = fields["foliowake_lan_admin_" + suffix]
+            self.assertEqual(kind, "password")
+            self.assertFalse(field.get("defaultValue"))
+
+    def test_admin_requires_opt_in_and_private_stdin_then_survives_upgrade(self):
+        hooks = Path(__file__).resolve().parent.parent / "packaging/synology/scripts"
+        with TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            binary = state / "bin/foliowake"
+            binary.parent.mkdir()
+            binary.write_text("""#!/usr/bin/env python3
+import hashlib, os, sys
+assert sys.argv[1:] == ["lan-admin-password"]
+assert not {"foliowake_lan_admin_password", "foliowake_lan_admin_confirm",
+            "admin_secret", "admin_repeat"} & os.environ.keys()
+password = sys.stdin.buffer.read()
+assert password.endswith(b"\\n") and password.count(b"\\n") == 1
+if os.environ.get("REJECT"):
+    sys.exit(1)
+print(hashlib.sha256(password).hexdigest())
+""")
+            binary.chmod(0o755)
+            verifier = state / "lan-admin.hash"
+            log = state / "error"
+            env = {**environ, "SYNOPKG_PKGVAR": temporary, "SYNOPKG_PKGDEST": temporary,
+                   "SYNOPKG_TEMP_LOGFILE": str(log), "SYNOPKG_OLD_PKGVER": "0.3.9-1003009",
+                   "SYNOPKG_PKGVER": "0.3.10-1003010"}
+            lan = dict(foliowake_bind="192.168.5.10", foliowake_lan_web="on")
+            secret = "Кітап % $ тест!'"
+
+            def run(name, *, ok=True, mode="", password="", confirm=None, **extra):
+                options = dict(env, **extra, foliowake_lan_admin=mode,
+                               foliowake_lan_admin_password=password,
+                               foliowake_lan_admin_confirm=password if confirm is None else confirm)
+                result = subprocess.run(["sh", hooks / name], env=options, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, name)
+                if password:
+                    self.assertNotIn(password.encode("utf-8", "surrogateescape"), result.stdout + result.stderr)
+                    if log.is_file():
+                        self.assertNotIn(password, log.read_text())
+
+            run("preinst", ok=False, mode="on", password=secret)
+            run("preinst", ok=False, mode="on", **lan)
+            run("preinst", ok=False, mode="unsupported", **lan)
+            run("preinst", ok=False, password=secret, **lan)
+            for bad in ("і" * 11, "й" * 129, " " + secret, secret + "\nextra", secret + "\t"):
+                run("preinst", ok=False, mode="on", password=bad, **lan)
+            for code in (0xa0, 0x1680, *range(0x2000, 0x200b), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000):
+                run("preupgrade", ok=False, mode="on", password=chr(code) + secret, **lan)
+                run("preinst", ok=False, mode="on", password=secret + chr(code), **lan)
+            for bad in ("\u0080", "\u0085", "\u009f", "\x7f"):
+                run("preupgrade", ok=False, mode="on", password=secret + bad + secret, **lan)
+            for bad in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe0\xa0"):
+                invalid = secret + bad.decode("utf-8", "surrogateescape")
+                run("preinst", ok=False, mode="on", password=invalid, **lan)
+            run("preinst", mode="on", password="і" * 6 + "\u00a0" + "і" * 5, **lan)
+            run("preinst", mode="on", password="📚" * 128, **lan)
+            run("preinst", ok=False, mode="on", password=secret, confirm="different", **lan)
+            run("preinst", mode="on", password="қ" * 12, **lan)
+            run("preinst", mode="on", password="і" * 128, **lan)
+            run("postinst", mode="on", password=secret, **lan)
+            self.assertEqual(verifier.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(verifier.read_text().strip(), sha256((secret + "\n").encode()).hexdigest())
+            saved = verifier.read_bytes()
+            run("postupgrade")
+            self.assertEqual(verifier.read_bytes(), saved)
+            run("postupgrade", ok=False, mode="on", password=secret + "1", REJECT="1")
+            self.assertEqual(verifier.read_bytes(), saved)
+            self.assertFalse(list(state.glob(".admin.*")))
+            run("postupgrade", password=secret + "2")
+            self.assertNotEqual(verifier.read_bytes(), saved)
+            run("postupgrade", mode="off")
+            self.assertTrue((state / "lan-web").exists())
+            self.assertFalse(verifier.exists())
+            # Миграция с 0.3.9 с ранее включённой гостевой читалкой.
+            run("postupgrade")
+            self.assertFalse(verifier.exists())
+            run("postupgrade", ok=False, mode="on")
+            run("postupgrade", mode="on", password=secret)
+            run("postupgrade", foliowake_lan_web="off")
+            self.assertFalse(verifier.exists())
+            self.assertFalse((state / "lan-web").exists())
+            run("postupgrade", foliowake_lan_web="on")
+            self.assertFalse(verifier.exists())
+            for file in state.rglob("*"):
+                if file.is_file():
+                    self.assertNotIn(secret.encode(), file.read_bytes())
+            verifier.symlink_to(state / "bind")
+            run("postupgrade", ok=False, mode="on", password=secret)
+            self.assertEqual((state / "bind").read_text().strip(), "192.168.5.10")
+
+    def test_server_only_receives_the_hash_path_in_admin_mode(self):
+        hooks = Path(__file__).resolve().parent.parent / "packaging/synology/scripts"
+        hook = hooks / "start-stop-status"
+        # Подменяем только запуск службы, не открывая порты в локальной сети.
+        script = hook.read_text().replace('case "${1:-}" in', """
+start_server() {
+    [ -z "${foliowake_lan_admin_password:-}" ] || exit 1
+    [ -z "${foliowake_lan_admin_confirm:-}" ] || exit 1
+    printf '%s\\n' "$@"
+}
+case "${1:-}" in""")
+        with TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            (state / "bin").mkdir()
+            (state / "ui").mkdir()
+            (state / "bind").write_text("192.168.1.14")
+            marker = state / "lan-web"
+            verifier = state / "lan-admin.hash"
+            private = "not-a-real-password"
+            env = {**environ, "SYNOPKG_PKGVAR": temporary, "SYNOPKG_PKGDEST": temporary,
+                   "SYNOPKG_PKGTMP": temporary, "foliowake_lan_admin_password": private,
+                   "foliowake_lan_admin_confirm": private}
+
+            def launch():
+                result = subprocess.run(["sh", "-c", script, str(hook), "start"],
+                                        env=env, check=True, capture_output=True, text=True)
+                public = (state / "ui/runtime.json").read_text()
+                self.assertNotIn(private, result.stdout + result.stderr + public)
+                self.assertNotIn("lan-admin.hash", public)
+                return result.stdout.splitlines()
+
+            args = ["serve-mobile", "--addr", "192.168.1.14:17410"]
+            self.assertEqual(launch(), args)
+            marker.touch()
+            self.assertEqual(launch(), [*args, "--lan-web"])
+            verifier.write_text("salted verifier")
+            self.assertEqual(launch(), [*args, "--lan-admin-file", str(verifier), "--lan-web"])
+            marker.unlink()
+            self.assertEqual(launch(), args)
+
     def test_install_and_upgrade_keep_explicit_lan_choice(self):
         hook = Path(__file__).resolve().parent.parent / "packaging/synology/scripts/postinst"
         with TemporaryDirectory() as temporary:
@@ -110,6 +252,7 @@ class SynologyPackageTest(unittest.TestCase):
                 self.assertEqual(set(archive.getnames()), {"bind", "lan-web"})
             self.assertFalse((profile / "instance.lock").exists())
             configured.unlink()
+            (state / "lan-admin.hash").write_text("salted verifier")
             (state / "pending-folders").write_text("/volume3/Books\n")
             (state / "scan-on-start").touch()
             (profile / "settings.json").write_text('{"test":"original"}')
@@ -140,7 +283,7 @@ class SynologyPackageTest(unittest.TestCase):
                 with tarfile.open(saved) as archive:
                     self.assertEqual(set(archive.getnames()), {
                         "profile/catalog.sqlite", "profile/catalog.sqlite-wal", "profile/settings.json",
-                        "profile/.mobile-tls-key", "bind", "lan-web", "pending-folders", "scan-on-start",
+                        "profile/.mobile-tls-key", "bind", "lan-web", "lan-admin.hash", "pending-folders", "scan-on-start",
                     })
                     restored = Path(temporary) / "restored"
                     archive.extractall(restored, filter="data")

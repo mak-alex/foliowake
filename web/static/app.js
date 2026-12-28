@@ -79,6 +79,7 @@ const S = {
   mobileAccess: false,
   audiobookFolder: "",
   lanReader: false,
+  lanAdmin: false,
   releaseVersion: "",
   shtormInstall: false,
   automaticReleaseCheck: false,
@@ -174,7 +175,7 @@ const shortcutsEnabled = () => !touchLayout() && !(S.mobileAccess && innerWidth 
 const serverVisible = () => !androidClient || !!S.android?.online;
 const opdsAvailable = () => !S.lanReader && (serverVisible() || !!S.android?.opds_available);
 const remoteViews = new Set(["text-search", "sources", "jobs", "health", "metadata"]);
-const viewAvailable = (view) => S.lanReader ? view === "library" || view === "reader"
+const viewAvailable = (view) => S.lanReader ? view === "library" || view === "reader" || (S.lanAdmin && view === "settings")
   : view === "opds" ? opdsAvailable() : (!S.mobileAccess || view !== "metadata") && (serverVisible() || !remoteViews.has(view));
 const lanUnavailableActions = new Set([
   "add-source", "add-to-collection", "book-copies", "book-note", "bulk-collection", "bulk-favorite",
@@ -677,6 +678,12 @@ async function api(path, options = {}) {
   const rawBody = body instanceof FormData || body instanceof Blob;
   const headers = { Accept: fileType ? `${fileType}, application/json` : audio ? `${document.createElement("audio").canPlayType('audio/ogg; codecs="opus"') ? "audio/ogg, " : ""}audio/wav, application/json` : "application/json" };
   if (activity) headers["X-LibreShelf-Activity"] = activity;
+  const lanControl = S.lanReader && lanRoutes.has(path);
+  const generation = lanSessionGeneration;
+  if (lanControl) {
+    if (!onLANSettings() || (path !== lanSession && !canManageLAN())) throw new DOMException("Inactive", "AbortError");
+    headers["X-LibreShelf-Client"] = "web";
+  }
   if (authToken && !anonymous && !S.lanReader) headers.Authorization = "Bearer " + authToken;
   if (method !== "GET") {
     headers["X-LibreShelf-Client"] = "web";
@@ -696,6 +703,7 @@ async function api(path, options = {}) {
       signal,
       keepalive,
       credentials: anonymous ? "omit" : "same-origin",
+      ...(lanControl ? { cache: "no-store", redirect: "error" } : {}),
     });
   } catch (e) {
     if (options.trackConnection !== false && e.name !== "AbortError" && e.name !== "TimeoutError") {
@@ -720,12 +728,22 @@ async function api(path, options = {}) {
   const value = type.includes("application/json")
     ? await response.json()
     : await response.text();
+  if (lanControl && generation !== lanSessionGeneration) throw new DOMException("Stale", "AbortError");
+  if (lanControl && path !== lanSession && response.status === 401) {
+    expireLANSettings();
+    throw new DOMException("Expired", "AbortError");
+  }
   if (!response.ok) throw apiResponseError(response, value, tr);
   if (audio) throw new Error(tr("Сервер не вернул аудио", "The server did not return audio", "Сервер аудионы қайтармады"));
   if (fileType) throw new Error(tr("Сервер не вернул запрошенный файл", "The server did not return the requested file", "Сервер сұралған файлды қайтармады"));
   if (method === "GET" && path === "/settings") {
     const access = response.headers.get("X-LibreShelf-Access");
     S.lanReader = !androidClient && access === "lan-reader";
+    S.lanAdmin = S.lanReader && location.protocol === "http:" && response.headers.get("X-LibreShelf-LAN-Admin") === "1";
+    if (S.lanReader) {
+      authToken = "";
+      sessionStorage.removeItem("libreshelf.token");
+    }
     S.mobileAccess = androidClient || S.lanReader || access === "reader";
     S.metadataEdit = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Metadata-Edit") === "1";
     S.audiobookFolder = !androidClient && !S.lanReader && response.headers.get("X-LibreShelf-Audiobook-Folder") || "";
@@ -913,8 +931,95 @@ function closeModal(cancelled = true) {
   if (target) focusRestore({ element: target, id: target.id });
 }
 
+// HTTP-администратор управляет только публикациями. Читалка остаётся гостевой.
+const lanSession = "/lan-admin/session";
+const lanRoutes = new Set([lanSession, "/lan-reader/sources", "/opds-publication"]);
+const onLANSettings = () => S.lanAdmin && S.lanReader && S.view === "settings";
+const canManageLAN = () => onLANSettings() && lanSessionState === "active";
+let lanSessionState = "checking", lanSessionError = "", lanSessionGeneration = 0, lanSessionTimer;
+
+function resetLANSettings() {
+  ++lanSessionGeneration;
+  clearTimeout(lanSessionTimer);
+  lanSessionState = "checking";
+  lanSessionError = "";
+  if (layer.querySelector(".lan-admin-modal")) closeModal(false);
+}
+
+function expireLANSettings() {
+  resetLANSettings();
+  lanSessionState = "login";
+  lanSessionError = tr("Сеанс admin завершён. Войдите снова.", "The admin session ended. Sign in again.", "admin сеансы аяқталды. Қайта кіріңіз.");
+  if (onLANSettings()) render();
+}
+
+async function updateLANSession(method = "GET", form) {
+  if (!onLANSettings() || lanSessionState === "pending") return;
+  const generation = ++lanSessionGeneration;
+  const password = form?.elements.password;
+  const body = password ? { username: "admin", password: password.value } : undefined;
+  if (password) password.value = "";
+  lanSessionState = "pending";
+  lanSessionError = "";
+  render();
+  try {
+    const session = await withRequestTimeout(12000, (signal) => api(lanSession, { method, body, signal }));
+    if (generation !== lanSessionGeneration || !onLANSettings()) return;
+    lanSessionState = session?.active === true ? "active" : "login";
+    clearTimeout(lanSessionTimer);
+    if (session.active) {
+      const remaining = Number.isInteger(session.remaining_seconds) ? session.remaining_seconds : 0;
+      lanSessionTimer = setTimeout(expireLANSettings, Math.min(900, Math.max(0, remaining)) * 1000);
+    }
+  } catch (e) {
+    if (generation !== lanSessionGeneration || !onLANSettings()) return;
+    lanSessionState = method === "DELETE" ? "active" : "login";
+    lanSessionError = e.status === 429
+      ? tr("Слишком много попыток. Повторите позже.", "Too many attempts. Try again later.", "Әрекеттер тым көп. Кейінірек қайталаңыз.")
+      : method === "POST" && e.status === 401
+        ? tr("Неверный пароль admin.", "Incorrect admin password.", "admin құпиясөзі қате.")
+        : method === "DELETE"
+          ? tr("Не удалось выйти. Проверьте сеть и повторите выход.", "Could not sign out. Check the connection and try signing out again.", "Шығу мүмкін болмады. Желіні тексеріп, қайта шығып көріңіз.")
+          : tr("Проверьте подключение и доступ admin в настройках пакета.", "Check the connection and admin access in the package settings.", "Желі мен пакет баптауларындағы admin рұқсатын тексеріңіз.");
+  }
+  render();
+  if (method !== "GET") document.querySelector("#lan-admin-password, #lan-admin-controls button")?.focus();
+}
+
+function lanSettingsHTML() {
+  const active = lanSessionState === "active";
+  const waiting = ["checking", "pending"].includes(lanSessionState);
+  const warning = tr(
+    "HTTP не шифрует пароли и данные сеанса. Используйте только доверенную домашнюю сеть. Не вводите пароль DSM.",
+    "HTTP sends passwords and session data unencrypted. Use only a trusted home network. Never enter your DSM password.",
+    "HTTP құпиясөздер мен сеанс деректерін шифрламайды. Тек сенімді үй желісін пайдаланыңыз. DSM құпиясөзін енгізбеңіз.",
+  );
+  const controls = active ? `<div id="lan-admin-controls" class="stack">
+    <div class="row between wrap"><strong>admin</strong>${btn("lan-admin-logout", tr("Выйти", "Sign out", "Шығу"), "", "outline")}</div>
+    <div class="panel stack">
+      ${btn("lan-reader-policy", tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP", "HTTP арқылы оқуға арналған дереккөздер"), "folder", "outline")}
+      <p>${esc(tr("Выберите, какие папки и INPX гости смогут читать без входа.", "Choose which folders and INPX sources guests can read without signing in.", "Қонақтар жүйеге кірмей оқи алатын қалталар мен INPX дереккөздерін таңдаңыз."))}</p>
+    </div>
+    <div class="panel stack">
+      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline")}
+      <p>${esc(tr("Опубликуйте гостевые источники для внешних читалок с отдельным паролем OPDS. Каталог HTTPS не изменится.", "Publish guest sources for external readers with a separate OPDS password. The HTTPS catalogue stays unchanged.", "Қонақ дереккөздерін сыртқы оқу қолданбаларына бөлек OPDS құпиясөзімен жариялаңыз. HTTPS каталогы өзгермейді."))}</p>
+    </div>
+  </div>` : `<form class="panel stack" id="lan-admin-login" method="post">
+    ${field(tr("Имя пользователя", "Username", "Пайдаланушы аты"), input("username", "admin", "text", 'readonly autocomplete="username"'))}
+    ${field(tr("Пароль admin", "Admin password", "admin құпиясөзі"), input("password", "", "password", 'id="lan-admin-password" required autocomplete="current-password" aria-describedby="lan-admin-warning lan-admin-hint"'))}
+    <p id="lan-admin-hint">${esc(tr("Введите пароль, заданный при установке или обновлении пакета Foliowake.", "Use the password you set when installing or updating the Foliowake package.", "Foliowake пакетін орнатқанда немесе жаңартқанда орнатқан құпиясөзді енгізіңіз."))}</p>
+    <button type="submit" class="btn primary">${esc(tr("Войти", "Sign in", "Кіру"))}</button>
+  </form>`;
+  return `<section class="page" id="settings-page"><div class="page-inner lan-admin">
+    ${sectionTitle(viewLabel("settings"), tr("Управление по HTTP · Сеанс на 15 минут", "HTTP management · 15-minute session", "HTTP арқылы басқару · 15 минуттық сеанс"))}
+    <div id="lan-admin-warning">${icon("warning")}<p>${esc(warning)}</p></div>
+    ${lanSessionError ? `<div role="alert" class="error-box">${esc(lanSessionError)}</div>` : ""}
+    ${waiting ? '<div role="status" class="spinner"></div>' : controls}
+  </div></section>`;
+}
+
 async function showLANReaderPolicy() {
-  if (!S.lanReaderPolicy) return;
+  if (!S.lanReaderPolicy && !canManageLAN()) return;
   const { sources, selected } = await api("/lan-reader/sources", { reauthenticate: false });
   const choices = sources.map((source) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}" ${selected.includes(source.id) ? "checked" : ""}><span>${esc(source.name)}</span></label>`).join("");
   showModal(tr("Источники веб-читалки по HTTP", "Sources for reading over HTTP", "HTTP арқылы оқуға арналған дереккөздер"),
@@ -922,16 +1027,20 @@ async function showLANReaderPolicy() {
     choices || `<p>${esc(tr("Нет активных файловых источников.", "There are no enabled file sources.", "Белсенді файл дереккөздері жоқ."))}</p>`,
     async (form) => {
       await api("/lan-reader/sources", { method: "PUT", body: { selected: form.getAll("source") }, reauthenticate: false });
+      if (canManageLAN()) {
+        catalogDirty = true;
+        fire(refreshOverview());
+      }
       toast(tr("Доступ к источникам обновлён", "Source access updated", "Дереккөздерге қолжетімділік жаңартылды"));
-    });
+    }, undefined, { className: canManageLAN() ? "lan-admin-modal" : "" });
 }
 
 async function showOPDSPublication(publication) {
-  if (!S.opdsPublication) return;
+  if (!S.opdsPublication && !canManageLAN()) return;
   const state = publication || await api("/opds-publication", { reauthenticate: false });
   const server = mobileServerState.current;
   const loopback = /^(?:localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
-  const base = [server?.browser_url, server?.secure_url, location.origin].find((value, index) =>
+  const base = canManageLAN() ? location.origin : [server?.browser_url, server?.secure_url, location.origin].find((value, index) =>
     value?.startsWith("https://") || index === 2 && loopback);
   const address = base ? new URL(state.path, base).href : "";
   const v2 = base && state.path_v2 ? new URL(state.path_v2, base).href : "";
@@ -959,7 +1068,7 @@ async function showOPDSPublication(publication) {
       await showOPDSPublication(saved);
     } : null,
     state.enabled ? tr("Выдать новый пароль", "Issue a new password", "Жаңа құпиясөз беру") : tr("Включить и выдать пароль", "Enable and issue a password", "Қосу және құпиясөз беру"),
-    { cancelText: tr("Закрыть", "Close", "Жабу") });
+    { className: canManageLAN() ? "lan-admin-modal" : "", cancelText: tr("Закрыть", "Close", "Жабу") });
 }
 
 let releaseCheckTimer, desktopRelease;
@@ -1610,6 +1719,7 @@ function topbar() {
     ["notes", "notes"],
     ["collections", "collections"],
     ["stats", "stats"],
+    ...(S.lanAdmin ? [["settings", "settings"]] : []),
   ]
     .filter(([view]) => (!S.lanReader || viewAvailable(view)) && (view !== "stats" || !S.config.library.hide_stats))
     .map(
@@ -1675,7 +1785,7 @@ function viewHTML(keepCatalog) {
     case "reader":
       return readerHTML();
     case "settings":
-      return settingsHTML();
+      return onLANSettings() ? lanSettingsHTML() : settingsHTML();
     case "notes":
       return notesHTML();
     case "text-search":
@@ -1783,7 +1893,7 @@ function sidebar() {
   const sources = online ? S.sources : localSources.concat(disconnected ? (onlineDiscoverySources || [])
     .filter((source) => !localSources.some(({ id }) => id === source.id))
     .map((source) => ({ ...source, unavailable: true })) : []);
-  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters", "Навигация және сүзгілер"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library", "Кітапхана"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close", "Жабу"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash", "Ақау туралы хабарлау"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books", "Барлық кітаптар"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added", "Соңғы қосылғандар"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series", "Авторлар мен сериялар"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library", "Нәтижелерді нақтылау"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres", "Жанрлар"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages", "Тілдер"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats", "Пішімдер"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources", "Дереккөздер"))}${icon("chevron", "chevron")}</summary>${sources
+  return `<aside id="catalog-sidebar" class="sidebar ${S.sidebar ? "drawer-open" : ""}" aria-label="${esc(tr("Навигация и фильтры", "Navigation and filters", "Навигация және сүзгілер"))}"><div class="sidebar-scroll"><div class="row between sidebar-heading"><strong>${esc(tr("Библиотека", "Library", "Кітапхана"))}</strong>${ib("toggle-sidebar", tr("Закрыть", "Close", "Жабу"), "close", "", 'id="catalog-sidebar-close"')}</div>${S.lanReader && !S.lanAdmin ? "" : `<button type="button" class="navitem ${S.view === "settings" ? "active" : ""}" data-action="navigate" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings")}<span>${esc(viewLabel("settings"))}</span></button>`}${canReportCrash() ? `<button type="button" class="navitem" data-action="report-crash">${icon("warning")}<span>${esc(tr("Сообщить о сбое", "Report a crash", "Ақау туралы хабарлау"))}</span></button>` : ""}${navItem("all", tr("Все книги", "All books", "Барлық кітаптар"), "book", allBooksCount())}${navItem("recent", tr("Недавние", "Recently added", "Соңғы қосылғандар"), "clock")}${personalSections}${viewAvailable("authors") ? `<div class="sidebar-group">${btn("navigate", tr("Авторы и серии", "Authors & series", "Авторлар мен сериялар"), "user", "ghost wide", 'data-view="authors"')}</div>` : ""}<div class="sidebar-group"><span class="caps">${esc(tr("Уточнить выбор", "Refine your library", "Нәтижелерді нақтылау"))}</span>${sidebarFacetStatus()}</div>${facetHTML("genre", tr("Жанры", "Genres", "Жанрлар"), "tag", S.facets.genres, 7)}${facetHTML("language", tr("Языки", "Languages", "Тілдер"), "globe", S.facets.languages, 6)}${facetHTML("format", tr("Форматы", "Formats", "Пішімдер"), "file", S.facets.formats, 6)}${(online || sources.length) ? `<details class="sidebar-group" open><summary>${icon("folder")}${esc(tr("Источники", "Sources", "Дереккөздер"))}${icon("chevron", "chevron")}</summary>${sources
     .slice(0, 5)
     .map(
       (s) =>
@@ -3257,6 +3367,7 @@ function recordView(view, bookID) {
 }
 async function navigate(view, record = true) {
   if (!viewAvailable(view)) view = "library";
+  if (onLANSettings() && view !== "settings") resetLANSettings();
   if (S.sidebar) setSidebar(false);
   if (view !== "reader" || !S.reader?.opening) cancelReaderOpening();
   if (view === "reader" && !S.reader) {
@@ -3341,6 +3452,7 @@ async function enterView(view) {
       await loadJobs();
       break;
     case "settings":
+      if (onLANSettings()) return updateLANSession();
       if (!S.schema.groups?.length) {
         await loadSettingsSchema();
         render();
@@ -3702,6 +3814,25 @@ function androidImportStatusLines(status) {
     imports.file ? tr("Не удалось прочитать оригинал на устройстве. Проверьте файл.", "Could not read the original on this device. Check the file.", "Осы құрылғыдағы түпнұсқаны оқу мүмкін болмады. Файлды тексеріңіз.") + ` · ${n(imports.file)}` : "",
   ].filter(Boolean);
 }
+function externalReadersHTML() {
+  const language = uiLanguage();
+  const folder = language === "en" ? "" : language + "/";
+  const target = androidClient || canManageLocalServer() ? "" : 'target="_blank"';
+  const guide = tr("Подключить Picco", "Connect Picco", "Picco құрылғысын қосу");
+  const description = tr(
+    "С FolioInk на BOOX Picco можно читать главы и сноски по домашней сети. Включите гостевое чтение на сервере. Для сохранения книг на карту привяжите читалку по HTTPS.",
+    "Use FolioInk on BOOX Picco to read chapters and footnotes over your home network. Enable guest reading on the server. Pair over HTTPS to save books to the SD card.",
+    "BOOX Picco құрылғысында FolioInk арқылы тараулар мен түсіндірмелерді үй желісінде оқыңыз. Серверде қонақ ретінде оқуды қосыңыз. Кітаптарды жад картасына сақтау үшін құрылғыны HTTPS арқылы байланыстырыңыз."
+  );
+  return `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers", "Сыртқы оқу құрылғылары"))}</h3>
+    ${S.opdsPublication ? btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline") : ""}
+    <p class="muted">${esc(description)}</p>
+    <div class="row wrap">
+      <a class="btn outline" href="https://mak-alex.github.io/folioink/${esc(folder)}" ${target} rel="noopener noreferrer">FolioInk ${icon("external")}</a>
+      <a class="btn ghost" href="https://github.com/mak-alex/folioink/wiki/${esc(language.toUpperCase())}-FolioWake" ${target} rel="noopener noreferrer">${esc(guide)} ${icon("external")}</a>
+    </div></section>`;
+}
+
 function mobileServerHTML() {
   if (androidClient) {
     const status = S.android;
@@ -4097,7 +4228,7 @@ function settingsContent(draft) {
   }
   const id = S.settingsGroup;
   if (id === "account" && profileSettingsAvailable()) return profilePanel(tr, S.profile, androidClient, btn);
-  if (id === "server" && androidClient) return mobileServerHTML();
+  if (id === "server" && androidClient) return mobileServerHTML() + externalReadersHTML();
   if (id === "advanced")
     return `<div class="info-box">${icon("code")}<span>${esc(tr("Полная конфигурация. Проверка значений выполняется сервером; ошибка не стирает введённый текст.", "Complete configuration. Values are validated by the server; errors preserve your edits.", "Толық конфигурация. Мәндерді сервер тексереді; қате болса да енгізілген мәтін сақталады."))}</span></div><div style="margin-top:18px">${field(tr("Конфигурация JSON", "JSON configuration", "JSON конфигурациясы"), `<textarea class="json-editor" id="settings-json" spellcheck="false" aria-label="JSON">${esc(JSON.stringify(draft, null, 2))}</textarea>`)}</div>`;
   if (id === "languages")
@@ -4115,10 +4246,7 @@ function settingsContent(draft) {
   if (id === "sources")
     return `<div class="info-box">${icon("folder")}<span>${esc(tr("Добавление, пути и обновление источников доступны в отдельном рабочем разделе. Полная конфигурация также доступна в редакторе JSON.", "Manage source paths and scanning in the dedicated workspace. The full configuration is also available in the JSON editor.", "Дереккөздерді қосу, жолдарын өзгерту және жаңарту бөлек бөлімде қолжетімді. Толық конфигурация JSON өңдегішінде де қолжетімді."))}</span></div>${btn("navigate", tr("Открыть источники", "Open sources", "Дереккөздерді ашу"), "folder", "primary", 'data-view="sources"')}`;
   let html = id === "server" ? mobileServerHTML() : "";
-  if (id === "server" && S.opdsPublication) {
-    html += `<section class="panel settings-section stack"><h3>${esc(tr("Внешние читалки", "External readers", "Сыртқы оқу қолданбалары"))}</h3>
-      ${btn("opds-publication", tr("Каталог OPDS", "OPDS catalogue", "OPDS каталогы"), "book", "outline")}</section>`;
-  }
+  if (id === "server" && S.opdsPublication) html += externalReadersHTML();
   if (id === "storage") {
     html = `<div class="panel"><h3>${esc(tr("Резервная копия", "Backup", "Сақтық көшірме"))}</h3><div class="row wrap">${btn("backup-save", tr("Скачать резервную копию", "Download backup", "Сақтық көшірмені жүктеп алу"), "download", "outline")}${btn("backup-restore", tr("Восстановить профиль", "Restore profile", "Профильді қалпына келтіру"), "undo", "outline")}</div></div>`;
   }
@@ -11472,11 +11600,15 @@ async function action(name, el, event) {
       return showShtormInstall();
     case "refresh-browser-interface":
       return refreshBrowserInterface();
+    case "lan-admin-logout":
+      if (canManageLAN()) return updateLANSession("DELETE");
+      return;
     case "lan-reader-policy":
       return showLANReaderPolicy();
     case "opds-publication":
       return showOPDSPublication();
     case "opds-publication-revoke":
+      if (!S.opdsPublication && !canManageLAN()) return;
       return showOPDSPublication(await api("/opds-publication", { method: "DELETE", reauthenticate: false }));
     case "android-check-update": {
       const result = await checkAndroidUpdate(true);
@@ -12111,6 +12243,11 @@ document.addEventListener("change", (e) => {
   else if (t.dataset.setting) settingsInput(t);
 });
 document.addEventListener("submit", (e) => {
+  if (e.target.id === "lan-admin-login") {
+    e.preventDefault();
+    if (onLANSettings() && lanSessionState === "login") fire(updateLANSession("POST", e.target));
+    return;
+  }
   if (e.target.id === "directory-form") {
     e.preventDefault();
     S[S.view].query = String(new FormData(e.target).get("q") || "").trim();

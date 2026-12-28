@@ -57,6 +57,94 @@ normalized_folders() {
     '
 }
 
+# DSM передаёт ответы через окружение. Удаляем их до запуска дочерних процессов.
+read_admin_fields() {
+    unset admin_secret admin_repeat
+    admin_secret=${foliowake_lan_admin_password:-}
+    admin_repeat=${foliowake_lan_admin_confirm:-}
+    unset foliowake_lan_admin_password foliowake_lan_admin_confirm
+}
+
+validate_admin() {
+    admin_mode=${foliowake_lan_admin:-}
+    saved="${SYNOPKG_PKGVAR:-/var/packages/Foliowake/var}"
+    case "$admin_mode" in
+        ''|on|off) ;;
+        *) report_error 'Выберите режим доступа admin из списка.'; return 1 ;;
+    esac
+    if [ "$admin_secret" != "$admin_repeat" ]; then
+        report_error 'Пароли admin не совпадают.'
+        return 1
+    fi
+    if [ "${foliowake_lan_web:-}" = off ]; then
+        if [ "$admin_mode" = on ]; then
+            report_error 'Для доступа admin разрешите веб-читалку по HTTP.'
+            return 1
+        fi
+        admin_mode=off
+    fi
+    if [ -z "$admin_mode" ] && [ -f "$saved/lan-admin.hash" ]; then
+        admin_mode=on
+    fi
+    if [ "$admin_mode" != on ]; then
+        if [ -n "$admin_secret" ]; then
+            report_error 'Чтобы задать пароль, включите доступ admin.'
+            return 1
+        fi
+        return 0
+    fi
+    if [ "${foliowake_lan_web:-}" != on ] && [ ! -f "$saved/lan-web" ]; then
+        report_error 'Для доступа admin разрешите веб-читалку по HTTP.'
+        return 1
+    fi
+    if [ -L "$saved/lan-admin.hash" ] ||
+       { [ -e "$saved/lan-admin.hash" ] && [ ! -f "$saved/lan-admin.hash" ]; }; then
+        report_error 'Настройка admin должна быть обычным файлом внутри каталога пакета.'
+        return 1
+    fi
+    if [ -z "$admin_secret" ]; then
+        if [ ! -s "$saved/lan-admin.hash" ]; then
+            report_error 'При первом включении задайте отдельный пароль admin.'
+            return 1
+        fi
+        return 0
+    fi
+    # До распаковки новой версии нельзя вызвать lan-admin-password. Проверяем
+    # UTF-8 в байтовой локали, включая TrimSpace и IsControl как в Go.
+    if ! printf '%s\n' "$admin_secret" | LC_ALL=C awk '
+        function space(c) {
+            return c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) ||
+                   c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+        }
+        BEGIN { for (i = 1; i < 256; ++i) byte[sprintf("%c", i)] = i }
+        NR != 1 || length > 512 { exit 1 }
+        {
+            for (i = 1; i <= length; ) {
+                b = byte[substr($0, i++, 1)]
+                if (b < 128)      { c = b;       rest = 0; minimum = 0 }
+                else if (b < 194) { exit 1 }
+                else if (b < 224) { c = b - 192; rest = 1; minimum = 128 }
+                else if (b < 240) { c = b - 224; rest = 2; minimum = 2048 }
+                else if (b < 245) { c = b - 240; rest = 3; minimum = 65536 }
+                else { exit 1 }
+                while (rest-- > 0) {
+                    b = byte[substr($0, i++, 1)]
+                    if (b < 128 || b >= 192) exit 1
+                    c = c * 64 + b - 128
+                }
+                if (c < minimum || (c >= 55296 && c <= 57343) || c > 1114111 ||
+                    c < 32 || (c >= 127 && c < 160)) exit 1
+                ++count
+                if ((count == 1 || i > length) && space(c)) exit 1
+            }
+            if (count < 12 || count > 128) exit 1
+        }
+    '; then
+        report_error 'Укажите 12–128 символов без управляющих знаков и пробелов по краям.'
+        return 1
+    fi
+}
+
 validate_settings() {
     if ! valid_bind "${foliowake_bind:-}"; then
         report_error 'Укажите частный IPv4-адрес NAS (например, 192.168.1.10) или оставьте поле пустым.'
@@ -79,6 +167,7 @@ validate_settings() {
             return 1
             ;;
     esac
+    validate_admin || return 1
     if ! valid_web_host "${foliowake_web_host:-}"; then
         report_error 'Введите DNS-имя браузерного HTTPS без схемы и порта, например library.example.net.'
         return 1

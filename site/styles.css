@@ -97,6 +97,7 @@ svg { flex: none; }
 .primary { color: #fffdf9; background: var(--accent); box-shadow: 0 3px 7px #69265425; }
 .primary:hover { background: var(--accent-hover); }
 .text-link { color: var(--accent-hover); }
+.hero-picco { margin-top: .65rem; text-align: left; }
 .hero-media { position: relative; padding: 20px 5% 32px 0; }
 .hero-desktop {
   width: 100%;
@@ -262,6 +263,7 @@ svg { flex: none; }
   .picco-actions { justify-content: space-between; gap: .25rem .7rem; }
   .picco-actions .text-link { font-size: .88rem; }
   .picco-actions .button { width: 100%; }
+  .footer nav a { white-space: normal; }
   .section, .feature-section .section { padding-block: 44px; }
   .download-grid { grid-template-columns: 1fr; }
 }

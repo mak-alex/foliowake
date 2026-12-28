@@ -249,6 +249,7 @@ func newHandler(app *service.App, auth func() config.Server, mobile, desktop boo
 }
 
 type handler struct {
+	lanAdmin       *lanAdmin
 	app            *service.App
 	auth           func() config.Server
 	mobile         bool

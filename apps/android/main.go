@@ -154,7 +154,7 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 	if err != nil || !event.UserInitiated || u.User != nil || u.RawPath != "" || u.Fragment != "" {
 		return
 	}
-	if crashIssueURL(u) {
+	if crashIssueURL(u) || folioInkGuideURL(event.URL) {
 		go func() { _ = mygo.Shell.OpenExternal(u.String()) }()
 		return
 	}
@@ -192,6 +192,17 @@ func (a *mobileApp) navigate(event *mygo.NavigateEvent) {
 			a.disconnect()
 		}
 	}
+}
+
+// Разрешены только публичные страницы FolioInk без параметров или данных профиля.
+func folioInkGuideURL(address string) bool {
+	const site = "https://mak-alex.github.io/folioink/"
+	const wiki = "https://github.com/mak-alex/folioink/wiki/"
+	switch address {
+	case site, site + "ru/", site + "kk/", wiki + "RU-FolioWake", wiki + "EN-FolioWake", wiki + "KK-FolioWake":
+		return true
+	}
+	return false
 }
 
 func crashIssueURL(u *url.URL) bool {

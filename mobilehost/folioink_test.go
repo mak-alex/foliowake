@@ -28,33 +28,33 @@ import (
 	"libreshelf/source"
 )
 
-func TestFemtoRootSurvivesRestartAndRejectsDamage(t *testing.T) {
+func TestFolioInkRootSurvivesRestartAndRejectsDamage(t *testing.T) {
 	root := t.TempDir()
-	leaf, first, err := femtoCertificate(root, 1234)
+	leaf, first, err := folioInkCertificate(root, 1234)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, again, err := femtoCertificate(root, 5678)
+	second, again, err := folioInkCertificate(root, 5678)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.SHA256 != again.SHA256 || first.CA != again.CA || bytes.Equal(leaf.Certificate[0], second.Certificate[0]) {
 		t.Fatal("при перезапуске нужно заменять только сертификат сервера")
 	}
-	cert := femtoCA(t, first)
+	cert := folioInkCA(t, first)
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
 	active, err := x509.ParseCertificate(second.Certificate[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = active.Verify(x509.VerifyOptions{DNSName: httpapi.FemtoServerName, Roots: pool}); err != nil {
+	if _, err = active.Verify(x509.VerifyOptions{DNSName: httpapi.FolioInkServerName, Roots: pool}); err != nil {
 		t.Fatal(err)
 	}
 	if active.VerifyHostname("localhost") == nil || active.PublicKey.(*ecdsa.PublicKey).Curve != elliptic.P256() || cert.PublicKey.(*ecdsa.PublicKey).Curve != elliptic.P256() {
-		t.Fatal("неверное имя или тип ключа Femto")
+		t.Fatal("неверное имя или тип ключа FolioInk")
 	}
-	path := filepath.Join(root, femtoRootName)
+	path := filepath.Join(root, folioInkRootName)
 	info, err := os.Stat(path)
 	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatal("небезопасные права файла ключа")
@@ -62,7 +62,7 @@ func TestFemtoRootSurvivesRestartAndRejectsDamage(t *testing.T) {
 	if err = os.WriteFile(path, []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = femtoCertificate(root, 5678); err == nil {
+	if _, _, err = folioInkCertificate(root, 5678); err == nil {
 		t.Fatal("повреждённый ключ заменён")
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "broken" {
@@ -70,7 +70,7 @@ func TestFemtoRootSurvivesRestartAndRejectsDamage(t *testing.T) {
 	}
 }
 
-func femtoCA(t *testing.T, info *httpapi.FemtoDiscovery) *x509.Certificate {
+func folioInkCA(t *testing.T, info *httpapi.FolioInkDiscovery) *x509.Certificate {
 	t.Helper()
 	raw, err := base64.StdEncoding.Strict().DecodeString(info.CA)
 	if err != nil {
@@ -82,12 +82,12 @@ func femtoCA(t *testing.T, info *httpapi.FemtoDiscovery) *x509.Certificate {
 	}
 	sum := sha256.Sum256(raw)
 	if !cert.IsCA || info.SHA256 != hex.EncodeToString(sum[:]) {
-		t.Fatal("неверный отпечаток Femto")
+		t.Fatal("неверный отпечаток FolioInk")
 	}
 	return cert
 }
 
-func TestFemtoPairAndDownload(t *testing.T) {
+func TestFolioInkPairAndDownload(t *testing.T) {
 	addresses := mobileAddresses()
 	if len(addresses) == 0 {
 		t.Skip("нужен локальный IPv4 интерфейс")
@@ -98,7 +98,7 @@ func TestFemtoPairAndDownload(t *testing.T) {
 	}
 	defer app.Close()
 	directory := t.TempDir()
-	name := filepath.Join(directory, "Femto.txt")
+	name := filepath.Join(directory, "FolioInk.txt")
 	const sample = "Глава первая\nТест загрузки из домашней библиотеки"
 	if err := os.WriteFile(name, []byte(sample), 0600); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestFemtoPairAndDownload(t *testing.T) {
 	if _, err = app.SaveSource(source.Definition{ID: "shelf", Kind: "files", Path: directory, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	entry := source.Entry{SourceID: "shelf", Key: "file:" + name, Format: "txt", Availability: "present", Location: source.Locator{Path: name}, Metadata: book.Metadata{Title: "Femto"}}
+	entry := source.Entry{SourceID: "shelf", Key: "file:" + name, Format: "txt", Availability: "present", Location: source.Locator{Path: name}, Metadata: book.Metadata{Title: "FolioInk"}}
 	if err = app.Catalog.UpsertBatch(t.Context(), []source.Entry{entry}, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestFemtoPairAndDownload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("X-LibreShelf-Client", "femto")
+		req.Header.Set("X-LibreShelf-Client", "folioink")
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -143,17 +143,17 @@ func TestFemtoPairAndDownload(t *testing.T) {
 		}
 		return got
 	}
-	var discover httpapi.FemtoDiscovery
-	if err = json.Unmarshal(call("GET", status.URL+"/api/v1/femto", "", "", 200), &discover); err != nil {
+	var discover httpapi.FolioInkDiscovery
+	if err = json.Unmarshal(call("GET", status.URL+"/api/v1/folioink", "", "", 200), &discover); err != nil {
 		t.Fatal(err)
 	}
 	port := netip.MustParseAddrPort(strings.TrimPrefix(status.SecureURL, "https://")).Port()
-	if discover.Port != port || discover.SHA256 != status.FemtoSHA256 || discover.SHA256 == status.CertificateSHA256 {
-		t.Fatal("не совпадают данные сервера Femto")
+	if discover.Port != port || discover.SHA256 != status.FolioInkSHA256 || discover.SHA256 == status.CertificateSHA256 {
+		t.Fatal("не совпадают данные сервера FolioInk")
 	}
 	roots := x509.NewCertPool()
-	roots.AddCert(femtoCA(t, &discover))
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: httpapi.FemtoServerName}}
+	roots.AddCert(folioInkCA(t, &discover))
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: httpapi.FolioInkServerName}}
 	client.CloseIdleConnections()
 	client.Transport = transport
 	const connect = "/api/v1/auth/device-connect"

@@ -899,7 +899,8 @@ test("browser-global-search-opds Общий поиск обращается к O
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   const origin = new URL(page.url()).origin;
   const fixtureURL = `http://127.0.0.1:${catalog.address().port}`;
-  for (const [sourceName, path, enabled] of [[name, "/opds", true], ["Отключённый OPDS", "/disabled", false], ["Недоступный OPDS", "/unavailable", true]]) {
+  const sources = [[name, "/opds", true], ["Отключённый OPDS", "/disabled", false], ["Недоступный OPDS", "/unavailable", true]];
+  for (const [sourceName, path, enabled] of sources) {
     const response = await page.request.post(`${origin}/api/v1/sources`, {
       headers: { "X-LibreShelf-Client": "test" },
       data: { kind: "opds", name: sourceName, url: fixtureURL + path, enabled },
@@ -919,6 +920,17 @@ test("browser-global-search-opds Общий поиск обращается к O
     }
   });
   await page.goto(`${origin}/#library`);
+  // Смена хеша не обновляет список, загруженный во время создания демоколлекции.
+  // В боковой панели видны только первые пять источников.
+  await Promise.all([
+    page.waitForResponse(async (response) => {
+      if (response.url() !== `${origin}/api/v1/sources` || !response.ok()) return false;
+      const catalog = await response.json().catch(() => null);
+      return sources.every(([sourceName, path, enabled]) => catalog?.items?.some((source) =>
+        source.name === sourceName && source.url === fixtureURL + path && source.enabled === enabled));
+    }),
+    page.reload(),
+  ]);
   await drawerToggle(page).click();
   await page.locator(".sidebar").getByRole("button", { name, exact: true }).waitFor();
   await drawerToggle(page).click();
@@ -944,12 +956,6 @@ test("browser-global-search-opds Общий поиск обращается к O
   assert.ok(!visits.includes("/disabled"));
   assert.deepEqual(browses, [[query, "books", true], [query, "books", true]]);
 
-  await page.getByRole("button", { name: "Скачать FB2", exact: true }).click();
-  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
-  await preview.getByText(title, { exact: true }).waitFor();
-  assert.ok(visits.includes("/book.fb2"));
-  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
-
   const opdsResults = page.locator(".library-opds");
   try {
     await Promise.all([
@@ -966,6 +972,18 @@ test("browser-global-search-opds Общий поиск обращается к O
   assert.equal(unavailableRequests, 2);
   assert.equal(visits.filter((path) => path.startsWith("/search?")).length, 1, "Повтор перезапросил уже доступный OPDS");
   assert.equal(browses.length, 3, "Повтор должен загрузить только сбойный источник");
+
+  // Скачивание запускает фоновое обновление библиотеки, которое может
+  // заменить кнопку «Повторить» между нажатием и отпусканием мыши.
+  const card = opdsResults.locator(".opds-entry").filter({
+    has: page.getByRole("heading", { name: title, exact: true }),
+  });
+  await card.getByRole("button", { name: "Скачать FB2", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Предпросмотр книги", exact: true });
+  await preview.getByText(title, { exact: true }).waitFor();
+  assert.ok(visits.includes("/book.fb2"));
+  await preview.getByRole("button", { name: "Отмена", exact: true }).click();
+  await preview.waitFor({ state: "hidden" });
 
   const [[slowResponse]] = await Promise.all([
     once(catalog, "slow-search"),
@@ -4541,20 +4559,27 @@ test("browser-home-widgets Виджеты можно скрыть и верну�
 test("browser-home-widgets Скрытие OPDS с главной отменяет незавершённую загрузку подборки", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t);
   const origin = new URL(page.url()).origin;
+  // Завершаем первую навигацию до перехвата. Иначе её поздний запрос
+  // корня каталога можно принять за запрос документа, который мы проверяем.
+  await page.goto("about:blank");
   const started = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(() => release.resolve());
-  let requests = 0;
+  const requests = [];
   const rootFeed = `http://127.0.0.1:${defaultOPDS.address().port}/opds`;
   await page.route(/\/api\/v1\/sources\/[^/]+\/browse\?/, async (route) => {
-    if (++requests === 1) {
-      started.resolve();
+    const request = route.request();
+    const target = new URL(request.url()).searchParams.get("url");
+    requests.push(target);
+    if (target === "") {
+      started.resolve(request);
       await release.promise;
       return route.fulfill({ json: { url: rootFeed, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: rootFeed + "/new/0" }] } }).catch(() => {});
     }
     return route.fulfill({ json: { url: rootFeed + "/new/0", entries: [] } });
   });
-  await page.reload();
-  await started.promise;
+  await page.goto(origin);
+  const root = await started.promise;
+  const canceled = page.waitForEvent("requestfailed", (request) => request === root);
   await page.getByRole("button", { name: "Главная", exact: true }).click();
   await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
@@ -4562,10 +4587,10 @@ test("browser-home-widgets Скрытие OPDS с главной отменяе�
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   release.resolve();
-  await page.waitForTimeout(300);
-  assert.equal(requests, 1, "скрытый OPDS продолжил переход по ссылкам каталога");
+  await canceled;
   await page.getByRole("button", { name: "Библиотека", exact: true }).click();
   await page.locator('[data-discovery-lane="genres"]').waitFor();
+  assert.deepEqual(requests, [""], "скрытый OPDS продолжил переход по ссылкам каталога");
   assert.equal(await page.locator('[data-discovery-lane="opds"]').count(), 0);
 });
 

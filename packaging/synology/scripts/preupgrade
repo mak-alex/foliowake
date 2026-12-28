@@ -1,7 +1,10 @@
 #!/bin/sh
+set +x
 set -eu
 umask 077
-. "$(dirname "$0")/settings.sh"
+case "$0" in */*) hooks=${0%/*} ;; *) hooks=. ;; esac
+. "$hooks/settings.sh"
+read_admin_fields
 validate_settings
 
 fail() {
@@ -22,7 +25,7 @@ save_backup() (
     bytes=1048576
     for name in profile/catalog.sqlite profile/catalog.sqlite-wal profile/catalog.sqlite-journal \
         profile/settings.json profile/.mobile-access profile/.mobile-tls-key \
-        bind lan-web web-host pending-folders scan-on-start tls/fullchain.pem tls/privkey.pem; do
+        bind lan-web lan-admin.hash web-host pending-folders scan-on-start tls/fullchain.pem tls/privkey.pem; do
         path="$state/$name"
         case "$name" in
             tls/*) if [ -L "$state/tls" ] || [ -L "$path" ]; then continue; fi ;;

@@ -30,7 +30,7 @@ import (
 )
 
 type Status struct {
-	FemtoSHA256       string   `json:"femto_sha256,omitempty"`
+	FolioInkSHA256    string   `json:"folioink_sha256,omitempty"`
 	BrowserURL        string   `json:"browser_url,omitempty"`
 	CertificateSHA256 string   `json:"certificate_sha256,omitempty"`
 	SecureURL         string   `json:"secure_url,omitempty"`
@@ -46,7 +46,7 @@ type Status struct {
 }
 
 type mobileListener struct {
-	femtoSHA256                                   string
+	folioInkSHA256                                string
 	certificateSHA256                             string
 	done                                          chan struct{}
 	secureListener                                net.Listener
@@ -140,7 +140,7 @@ func (m *Server) statusLocked(addresses []string) Status {
 		value.Running, value.URL, value.Token, value.QR = true, a.url, a.token, a.qr
 		value.SecureURL, value.Fingerprint, value.SecureQR, value.SecureError = a.secureURL, a.fingerprint, a.secureQR, a.secureError
 		value.CertificateSHA256, value.BrowserURL = a.certificateSHA256, a.browserURL
-		value.FemtoSHA256 = a.femtoSHA256
+		value.FolioInkSHA256 = a.folioInkSHA256
 	}
 	return value
 }
@@ -213,7 +213,15 @@ func (m *Server) Start(address string, port int) (Status, error) {
 }
 
 // StartWithLANReader дополнительно включает гостевое чтение на HTTP-слушателе.
-func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ Status, err error) {
+func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (Status, error) {
+	return m.StartWithLANAdmin(address, port, lanWeb, nil)
+}
+
+// StartWithLANAdmin разрешает отдельный ограниченный вход только на HTTP-порту DSM.
+func (m *Server) StartWithLANAdmin(address string, port int, lanWeb bool, password *httpapi.LANAdminPassword) (_ Status, err error) {
+	if password != nil && (!lanWeb || port != 17410) {
+		return Status{}, errors.New("для локального администратора требуются --lan-web и частный IPv4 на порту 17410")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer func() {
@@ -255,7 +263,7 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
 	}
 	protected := httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk)
-	var femto *httpapi.FemtoDiscovery
+	var folioInk *httpapi.FolioInkDiscovery
 	var secureTLS *tls.Config
 	if lanWeb {
 		bound := listener.Addr().(*net.TCPAddr).AddrPort()
@@ -277,16 +285,16 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 		active.certificateSHA256 = hex.EncodeToString(certificateDigest[:])
 		protected = httpapi.WithMobileOwnerProof(protected, token, pin)
 		secureTLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
-		var femtoTLS *tls.Certificate
-		if lanWeb && (m.browser == nil || !strings.EqualFold(m.browser.host, httpapi.FemtoServerName)) {
+		var folioInkTLS *tls.Certificate
+		if lanWeb && (m.browser == nil || !strings.EqualFold(m.browser.host, httpapi.FolioInkServerName)) {
 			secure := active.secureListener.Addr().(*net.TCPAddr).AddrPort()
 			var certErr error
-			femtoTLS, femto, certErr = femtoCertificate(m.app.DataDir, secure.Port())
+			folioInkTLS, folioInk, certErr = folioInkCertificate(m.app.DataDir, secure.Port())
 			if certErr != nil {
-				log.Printf("Подключение Femto недоступно: %v", certErr)
+				log.Printf("Подключение FolioInk недоступно: %v", certErr)
 			} else {
-				active.femtoSHA256 = femto.SHA256
-				protected = httpapi.WithFemtoPairing(protected, secure, subnet)
+				active.folioInkSHA256 = folioInk.SHA256
+				protected = httpapi.WithFolioInkPairing(protected, secure, subnet)
 			}
 		}
 		if m.browser != nil {
@@ -296,8 +304,8 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 			if m.browser != nil && strings.EqualFold(hello.ServerName, m.browser.host) {
 				return &m.browser.value, nil
 			}
-			if femtoTLS != nil && strings.EqualFold(hello.ServerName, httpapi.FemtoServerName) {
-				return femtoTLS, nil
+			if folioInkTLS != nil && strings.EqualFold(hello.ServerName, httpapi.FolioInkServerName) {
+				return folioInkTLS, nil
 			}
 			// Android закрепляет ключ одноэлементного сертификата с IP-адресом.
 			return &certificate, nil
@@ -307,7 +315,7 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 	}
 	active.server.Handler = protected
 	if lanWeb {
-		guest := httpapi.NewLANReaderWithFemto(m.app, listener.Addr().(*net.TCPAddr).AddrPort(), subnet, m.apk, femto)
+		guest := httpapi.NewLANReaderWithAdmin(m.app, listener.Addr().(*net.TCPAddr).AddrPort(), subnet, m.apk, folioInk, password)
 		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.TLS == nil {
 				guest.ServeHTTP(w, r)

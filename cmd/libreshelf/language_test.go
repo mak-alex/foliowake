@@ -34,7 +34,8 @@ func TestCLILanguage(t *testing.T) {
 			if !strings.Contains(output.String(), test.heading) {
 				t.Fatalf("missing localized heading %q in %s", test.heading, output.String())
 			}
-			for _, command := range []string{"libreshelf serve", "libreshelf check-update", "libreshelf restore"} {
+			guide := "https://github.com/mak-alex/folioink/wiki/" + strings.ToUpper(string(test.language)) + "-FolioWake"
+			for _, command := range []string{"libreshelf serve", "libreshelf check-update", "libreshelf restore", "FolioInk", guide} {
 				if !strings.Contains(output.String(), command) {
 					t.Fatalf("help omitted %q", command)
 				}

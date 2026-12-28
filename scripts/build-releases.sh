@@ -65,7 +65,18 @@ EOF
       launch=Foliowake.cmd
       ;;
   esac
-  printf 'Foliowake %s · %s\n\nЗапуск: %s\nУстановка и системные требования: docs/INSTALL.md\n' "$build_version" "$label" "$launch" > "$package/START-HERE.txt"
+  cat > "$package/START-HERE.txt" <<EOF
+Foliowake $build_version · $label
+
+Запуск / Launch / Іске қосу · $launch
+Установка и системные требования · docs/INSTALL.md
+Foliowake · https://mak-alex.github.io/foliowake/
+
+FolioWake + FolioInk · BOOX Picco
+Русский · https://mak-alex.github.io/folioink/ru/ · https://github.com/mak-alex/folioink/wiki/RU-FolioWake
+English · https://mak-alex.github.io/folioink/ · https://github.com/mak-alex/folioink/wiki/EN-FolioWake
+Қазақша · https://mak-alex.github.io/folioink/kk/ · https://github.com/mak-alex/folioink/wiki/KK-FolioWake
+EOF
   {
     printf 'Foliowake %s · %s\n' "$build_version" "$label"
     for binary in "$binaries"/*; do

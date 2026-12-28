@@ -4,14 +4,48 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"path/filepath"
+	"strings"
 
+	"libreshelf/httpapi"
 	"libreshelf/mobilehost"
 	"libreshelf/service"
 )
 
-func serveMobile(ctx context.Context, app *service.App, address, apk string, browser *mobilehost.BrowserCertificate, lanWeb bool, language cliLanguage) error {
+func folioInkHelp(language cliLanguage) string {
+	return language.tr(
+		"FolioInk для BOOX Picco · https://mak-alex.github.io/folioink/ru/ · https://github.com/mak-alex/folioink/wiki/RU-FolioWake",
+		"FolioInk for BOOX Picco · https://mak-alex.github.io/folioink/ · https://github.com/mak-alex/folioink/wiki/EN-FolioWake",
+		"BOOX Picco құрылғысына арналған FolioInk · https://mak-alex.github.io/folioink/kk/ · https://github.com/mak-alex/folioink/wiki/KK-FolioWake",
+	)
+}
+
+// Мастер передаёт одну строку через stdin. Пароль не попадает в аргументы и журналы.
+func lanAdminPassword(args []string, input io.Reader, output io.Writer, language cliLanguage) error {
+	bad := errors.New(language.tr(
+		"передайте через stdin одну строку из 12–128 символов без управляющих символов и пробелов по краям",
+		"provide one line of 12–128 characters on stdin without controls or leading or trailing whitespace",
+		"stdin арқылы 12–128 таңбадан тұратын, басқару таңбалары және екі шетінде бос орын жоқ бір жолды жіберіңіз",
+	))
+	if len(args) != 0 {
+		return bad
+	}
+	raw, err := io.ReadAll(io.LimitReader(input, 514))
+	if err != nil || len(raw) > 513 {
+		return bad
+	}
+	encoded, err := httpapi.HashLANAdminPassword(strings.TrimSuffix(string(raw), "\n"))
+	clear(raw)
+	if err != nil {
+		return bad
+	}
+	_, err = fmt.Fprintln(output, encoded)
+	return err
+}
+
+func serveMobile(ctx context.Context, app *service.App, address, apk string, browser *mobilehost.BrowserCertificate, lanWeb bool, lanAdminFile string, language cliLanguage) error {
 	tr := language.tr
 	if address == "" {
 		address = "0.0.0.0:7410"
@@ -29,7 +63,14 @@ func serveMobile(ctx context.Context, app *service.App, address, apk string, bro
 	}
 	host := mobilehost.New(ctx, app, apk, browser)
 	defer host.Close()
-	status, err := host.StartWithLANReader(listen.Addr().String(), int(listen.Port()), lanWeb)
+	var password *httpapi.LANAdminPassword
+	if lanAdminFile != "" {
+		password, err = httpapi.LoadLANAdminPassword(lanAdminFile)
+		if err != nil {
+			return err
+		}
+	}
+	status, err := host.StartWithLANAdmin(listen.Addr().String(), int(listen.Port()), lanWeb, password)
 	if err != nil {
 		return err
 	}
@@ -42,8 +83,9 @@ func serveMobile(ctx context.Context, app *service.App, address, apk string, bro
 		"Foliowake %s — %s\nТабу мекенжайы: %s\nAndroid сертификатының SHA-256 хэші: %s\nДеректер: %s\n",
 	),
 		service.Version, status.SecureURL, status.URL, status.CertificateSHA256, app.DataDir)
-	if status.FemtoSHA256 != "" {
-		fmt.Printf("Femto CA SHA-256: %s\n", status.FemtoSHA256)
+	if status.FolioInkSHA256 != "" {
+		fmt.Printf("FolioInk CA SHA-256: %s\n", status.FolioInkSHA256)
+		fmt.Println(folioInkHelp(language))
 	}
 	if status.BrowserURL != "" {
 		fmt.Printf(tr("Адрес для браузера: %s\n", "Browser address: %s\n", "Браузер мекенжайы: %s\n"), status.BrowserURL)

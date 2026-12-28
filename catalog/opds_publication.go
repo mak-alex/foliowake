@@ -15,12 +15,24 @@ type OPDSPublication struct {
 	Sources      map[string]string `json:"sources,omitempty"`
 }
 
-const opdsPublicationKey = "opds-publication-v1"
+const (
+	opdsPublicationKey    = "opds-publication-v1"
+	lanOPDSPublicationKey = "lan-opds-publication-v1"
+)
 
 func (s *Store) OPDSPublication(ctx context.Context) (OPDSPublication, error) {
+	return s.loadOPDSPublication(ctx, opdsPublicationKey)
+}
+
+// LANOPDSPublication хранится отдельно, чтобы HTTP никогда не принимал пароль HTTPS.
+func (s *Store) LANOPDSPublication(ctx context.Context) (OPDSPublication, error) {
+	return s.loadOPDSPublication(ctx, lanOPDSPublicationKey)
+}
+
+func (s *Store) loadOPDSPublication(ctx context.Context, key string) (OPDSPublication, error) {
 	var grant OPDSPublication
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM catalog_meta WHERE key=?`, opdsPublicationKey).Scan(&raw)
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM catalog_meta WHERE key=?`, key).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return grant, nil
 	}
@@ -32,6 +44,15 @@ func (s *Store) OPDSPublication(ctx context.Context) (OPDSPublication, error) {
 }
 
 func (s *Store) SaveOPDSPublication(ctx context.Context, grant OPDSPublication) error {
+	return s.saveOPDSPublication(ctx, opdsPublicationKey, grant)
+}
+
+// SaveLANOPDSPublication не изменяет публикацию защищённого сервера.
+func (s *Store) SaveLANOPDSPublication(ctx context.Context, grant OPDSPublication) error {
+	return s.saveOPDSPublication(ctx, lanOPDSPublicationKey, grant)
+}
+
+func (s *Store) saveOPDSPublication(ctx context.Context, key string, grant OPDSPublication) error {
 	grant.CatalogID = NewID()
 	raw, err := json.Marshal(grant)
 	if err != nil {
@@ -41,6 +62,6 @@ func (s *Store) SaveOPDSPublication(ctx context.Context, grant OPDSPublication) 
 	_, err = s.db.ExecContext(ctx, `INSERT INTO catalog_meta(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=json_set(excluded.value,'$.catalog_id',
 			COALESCE(json_extract(catalog_meta.value,'$.catalog_id'),json_extract(excluded.value,'$.catalog_id')))`,
-		opdsPublicationKey, string(raw))
+		key, string(raw))
 	return err
 }

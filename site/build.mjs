@@ -4,15 +4,15 @@ import { latestRelease, packages, repository } from "./releases.mjs";
 const output = new URL("../dist/site/", import.meta.url);
 const root = new URL("../", import.meta.url);
 const siteURL = "https://mak-alex.github.io/foliowake/";
-const femtoURL = "https://mak-alex.github.io/femto/";
-const femtoRepository = "https://github.com/mak-alex/femto";
+const folioInkURL = "https://mak-alex.github.io/folioink/";
+const folioInkRepository = "https://github.com/mak-alex/folioink";
 const languages = { en: ["English", "", "en_US"], ru: ["Русский", "ru/", "ru_RU"], kk: ["Қазақша", "kk/", "kk_KZ"] };
 const previews = {
   desktop: ["desktop-library.webp", "desktop-catalog.gif", 1440, 911],
   web: ["reader-web.webp", "web-reader.gif", 1240, 820],
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
-const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes.webp", "femto-catalog.png", "femto-footnote.png"];
+const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes.webp", "folioink-catalog.png", "folioink-footnote.png"];
 const studyPreviews = {
   notebooks: "study-note.webp",
   pdf: "pdf-region.webp",
@@ -138,6 +138,7 @@ function render(t, locale, release, showStudy) {
             <a class="button primary" href="#downloads">${icon("download")}${esc(t.hero.download)}</a>
             <a class="text-link" href="#showcase">${esc(t.hero.showcase)}${icon("right")}</a>
           </div>
+          <a class="text-link hero-picco" href="#picco">${icon("reading")}${esc(t.hero.picco)}${icon("right")}</a>
         </div>
         <div class="hero-media">
           <img class="hero-desktop" src="${preview("desktop-library.webp")}" width="1440" height="911" alt="${esc(t.hero.previewAlt)}" fetchpriority="high">
@@ -156,19 +157,19 @@ function render(t, locale, release, showStudy) {
           ${featureCards}
           <article class="picco" id="picco">
             <div>
-              <p class="eyebrow">Foliowake × Femto</p>
+              <p class="eyebrow">FolioWake + FolioInk</p>
               <h3>${esc(t.picco.title)}</h3>
               <p class="picco-description">${esc(t.picco.description)}</p>
               <p class="picco-availability">${esc(t.picco.availability)}</p>
               <div class="picco-actions">
-                <a class="button primary" href="${femtoURL + folder}" hreflang="${locale}">${esc(t.picco.site)}${icon("right")}</a>
-                <a class="text-link" href="${femtoRepository}/wiki/${locale.toUpperCase()}-FolioWake" hreflang="${locale}">${esc(t.picco.guide)}</a>
-                <a class="text-link" href="${femtoRepository}" aria-label="Femto · GitHub">GitHub${icon("external")}</a>
+                <a class="button primary" href="${folioInkURL + folder}" hreflang="${locale}">${esc(t.picco.site)}${icon("right")}</a>
+                <a class="text-link" href="${folioInkRepository}/wiki/${locale.toUpperCase()}-FolioWake" hreflang="${locale}">${esc(t.picco.guide)}</a>
+                <a class="text-link" href="${folioInkRepository}/releases/tag/v0.3.0">folioink-setup.bin${icon("external")}</a>
               </div>
             </div>
             <div class="picco-pair">
-              <img src="${preview("femto-catalog.png")}" alt="${esc(t.picco.catalogAlt)}" width="480" height="800" loading="lazy">
-              <img src="${preview("femto-footnote.png")}" alt="${esc(t.picco.footnoteAlt)}" width="480" height="800" loading="lazy">
+              <img src="${preview("folioink-catalog.png")}" alt="${esc(t.picco.catalogAlt)}" width="480" height="800" loading="lazy">
+              <img src="${preview("folioink-footnote.png")}" alt="${esc(t.picco.footnoteAlt)}" width="480" height="800" loading="lazy">
             </div>
           </article>
         </div>
@@ -197,6 +198,7 @@ function render(t, locale, release, showStudy) {
         ${downloads ? `<div class="download-grid">${downloads}</div>` : `<p class="release-fallback">${esc(t.downloads.releaseUnavailable)}</p>`}
         <div class="release-links">
           <a href="${repository}/releases">${esc(t.downloads.all)} ${icon("external")}</a>
+          <a href="${folioInkRepository}/releases/latest">${esc(t.picco.download)} ${icon("external")}</a>
           <a href="${installation}">${esc(t.downloads.guide)} ${icon("external")}</a>
           ${checksum ? `<a href="${esc(checksum)}">${esc(t.downloads.checksums)} ${icon("download")}</a>` : ""}
         </div>
@@ -207,6 +209,7 @@ function render(t, locale, release, showStudy) {
     <div><a class="brand" href="${upstream + folder}"><img src="${asset("touch-icon.png")}" alt="" width="32" height="32">Foliowake</a><p>${esc(t.footer.tagline)}</p></div>
     <nav>
       <a href="${guide}">${esc(t.footer.guide)}</a>
+      <a href="${folioInkURL + folder}" hreflang="${locale}">${esc(t.hero.picco)} ${icon("external")}</a>
       <a href="${roadmap}">${esc(t.footer.roadmap)}</a>
       <a href="${repository}" aria-label="${esc(t.nav.repository)}">${esc(t.footer.source)} ${icon("external")}</a>
       <a href="${esc(release.page)}">${esc(t.footer.release)}</a>

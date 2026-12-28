@@ -666,6 +666,18 @@ test("каталог, фильтры, чтение, настройки, заме
     const serverSection = w.document.createElement("button");
     serverSection.dataset.group = "server";
     await w.__test.action("settings-group", serverSection);
+    for (const language of ["ru", "kk", "en"]) {
+      w.__test.S.config.appearance.language = language;
+      w.__test.render();
+      const folder = language === "en" ? "" : language + "/";
+      const site = w.document.querySelector('#settings-page a[href^="https://mak-alex.github.io/folioink/"]');
+      assert.match(site.textContent, /FolioInk/);
+      assert.equal(site.href, "https://mak-alex.github.io/folioink/" + folder);
+      assert.equal(site.target, "", "MyGo сам открывает ссылку в браузере");
+      const wiki = w.document.querySelector('#settings-page a[href^="https://github.com/mak-alex/folioink/wiki/"]');
+      assert.equal(wiki.href, "https://github.com/mak-alex/folioink/wiki/" + language.toUpperCase() + "-FolioWake");
+      assert.equal(wiki.rel, "noopener noreferrer");
+    }
     w.document.querySelector("#mobile-server-port").value = "65536";
     await w.__test.action("mobile-server-start", w.document.body);
     assert.equal(w.document.querySelector(".error-box[role=alert]").textContent, "The port must be between 0 and 65535");

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -52,12 +53,16 @@ func (h *handler) registerOPDSPublication(mux *http.ServeMux) {
 	mux.HandleFunc(opdsPublicationGet, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationPut, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationDelete, h.opdsPublication)
-	h.registerOPDS2(mux)
-	mux.HandleFunc("GET "+opdsPath, h.requireOPDS(h.opdsFeed))
-	mux.HandleFunc("GET "+opdsPath+"/{$}", h.requireOPDS(h.opdsFeed))
-	mux.HandleFunc("GET "+opdsSearchPath, h.requireOPDS(h.opdsSearch))
-	mux.HandleFunc("GET "+opdsPath+"/books/{id}/cover", h.requireOPDS(h.opdsCover))
-	mux.HandleFunc("GET "+opdsPath+"/books/{id}/download/{filename}", h.requireOPDS(h.opdsDownload))
+	h.registerOPDSFeeds(mux, h.requireOPDS)
+}
+
+func (h *handler) registerOPDSFeeds(mux *http.ServeMux, guard func(opdsAction) http.HandlerFunc) {
+	h.registerOPDS2(mux, guard)
+	mux.HandleFunc("GET "+opdsPath, guard(h.opdsFeed))
+	mux.HandleFunc("GET "+opdsPath+"/{$}", guard(h.opdsFeed))
+	mux.HandleFunc("GET "+opdsSearchPath, guard(h.opdsSearch))
+	mux.HandleFunc("GET "+opdsPath+"/books/{id}/cover", guard(h.opdsCover))
+	mux.HandleFunc("GET "+opdsPath+"/books/{id}/download/{filename}", guard(h.opdsDownload))
 }
 
 func opdsSourceRoot(def source.Definition) (path, real, key string) {
@@ -82,10 +87,31 @@ func opdsSourceRoot(def source.Definition) (path, real, key string) {
 	return path, real, source.StableKey(def.Kind, def.Path, def.ArchiveRoot, real)
 }
 
+func (h *handler) opdsSources() []source.Definition {
+	if h.lanAdmin != nil {
+		return publishedLANScope(h.app).definitions
+	}
+	return h.app.Config().Sources
+}
+
+func (h *handler) opdsGrant(ctx context.Context) (catalog.OPDSPublication, error) {
+	if h.lanAdmin != nil {
+		return h.app.Catalog.LANOPDSPublication(ctx)
+	}
+	return h.app.Catalog.OPDSPublication(ctx)
+}
+
+func (h *handler) saveOPDSGrant(ctx context.Context, grant catalog.OPDSPublication) error {
+	if h.lanAdmin != nil {
+		return h.app.Catalog.SaveLANOPDSPublication(ctx, grant)
+	}
+	return h.app.Catalog.SaveOPDSPublication(ctx, grant)
+}
+
 func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Accept-Language")
 	ctx := r.Context()
-	definitions := h.app.Config().Sources
+	definitions := h.opdsSources()
 	available := make(map[string]string)
 	response := struct {
 		Enabled  bool                `json:"enabled"`
@@ -126,18 +152,18 @@ func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
 		}
 		password := rand.Text()
 		grant.PasswordHash = sha256.Sum256([]byte(password))
-		if err := h.app.Catalog.SaveOPDSPublication(ctx, grant); err != nil {
+		if err := h.saveOPDSGrant(ctx, grant); err != nil {
 			failure(w, err)
 			return
 		}
 		response.Enabled, response.Password, response.Selected = true, password, input.Selected
 	case http.MethodDelete:
-		if err := h.app.Catalog.SaveOPDSPublication(ctx, catalog.OPDSPublication{}); err != nil {
+		if err := h.saveOPDSGrant(ctx, catalog.OPDSPublication{}); err != nil {
 			failure(w, err)
 			return
 		}
 	default:
-		grant, err := h.app.Catalog.OPDSPublication(ctx)
+		grant, err := h.opdsGrant(ctx)
 		if err != nil {
 			failure(w, err)
 			return
@@ -191,9 +217,7 @@ type opdsRoot struct {
 
 func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Add("Vary", "Authorization")
-		w.Header().Add("Vary", "Accept-Language")
+		opdsHeaders(w)
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
@@ -203,37 +227,71 @@ func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		lang := opdsRequestLanguage(r)
-		grant, err := h.app.Catalog.OPDSPublication(r.Context())
-		if err != nil {
-			http.Error(w, lang.tr("Каталог OPDS временно недоступен", "OPDS catalogue temporarily unavailable", "OPDS каталогы уақытша қолжетімсіз"), http.StatusServiceUnavailable)
-			return
-		}
-		if len(grant.Sources) == 0 {
+		h.serveOPDS(w, r, action)
+	}
+}
+
+func opdsHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "Accept-Language")
+}
+
+// Этот обработчик подключён только внутри проверки прямого IPv4-адреса,
+// подсети и заголовков гостевой читалки. Вход admin не заменяет пароль OPDS.
+func (h *handler) requireLANOPDS(action opdsAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		opdsHeaders(w)
+		if h.lanAdmin == nil || r.TLS != nil || len(r.Header.Get("Authorization")) > 512 {
 			http.NotFound(w, r)
 			return
 		}
-		user, password, basic := r.BasicAuth()
-		digest := sha256.Sum256([]byte(password))
-		if !basic || user != opdsUsername || subtle.ConstantTimeCompare(digest[:], grant.PasswordHash[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Foliowake OPDS"`)
-			http.Error(w, lang.tr("Требуется пароль OPDS", "OPDS password required", "OPDS құпиясөзі қажет"), http.StatusUnauthorized)
+		if h.lanAdmin.opdsBlocked(r) {
+			lanSlowDown(w)
 			return
 		}
-		roots := make(map[string]opdsRoot, len(grant.Sources))
-		var definitions []source.Definition
-		for _, def := range h.app.Config().Sources {
-			if grant.Sources[def.ID] == "" {
-				continue
-			}
-			if path, real, key := opdsSourceRoot(def); key == grant.Sources[def.ID] {
-				roots[def.ID] = opdsRoot{path, real}
-				definitions = append(definitions, def)
-			}
-		}
-		ctx := catalog.WithLocalSourceScope(catalog.WithProfile(r.Context(), ""), definitions)
-		action(w, r.WithContext(ctx), opdsScope{lang: lang, catalogID: grant.CatalogID, roots: roots})
+		h.serveOPDS(w, r, action)
 	}
+}
+
+func (h *handler) serveOPDS(w http.ResponseWriter, r *http.Request, action opdsAction) {
+	lang := opdsRequestLanguage(r)
+	grant, err := h.opdsGrant(r.Context())
+	if err != nil {
+		http.Error(w, lang.tr("Каталог OPDS временно недоступен", "OPDS catalogue temporarily unavailable", "OPDS каталогы уақытша қолжетімсіз"), http.StatusServiceUnavailable)
+		return
+	}
+	if len(grant.Sources) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	user, password, basic := r.BasicAuth()
+	digest := sha256.Sum256([]byte(password))
+	if !basic || user != opdsUsername || subtle.ConstantTimeCompare(digest[:], grant.PasswordHash[:]) != 1 {
+		if h.lanAdmin != nil && r.Header.Get("Authorization") != "" {
+			if !h.lanAdmin.opdsLimit.acquire(r) {
+				lanSlowDown(w)
+				return
+			}
+			defer h.lanAdmin.opdsLimit.release()
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="Foliowake OPDS"`)
+		http.Error(w, lang.tr("Требуется пароль OPDS", "OPDS password required", "OPDS құпиясөзі қажет"), http.StatusUnauthorized)
+		return
+	}
+	roots := make(map[string]opdsRoot, len(grant.Sources))
+	var definitions []source.Definition
+	for _, def := range h.opdsSources() {
+		if grant.Sources[def.ID] == "" {
+			continue
+		}
+		if path, real, key := opdsSourceRoot(def); key == grant.Sources[def.ID] {
+			roots[def.ID] = opdsRoot{path, real}
+			definitions = append(definitions, def)
+		}
+	}
+	ctx := catalog.WithLocalSourceScope(catalog.WithProfile(r.Context(), ""), definitions)
+	action(w, r.WithContext(ctx), opdsScope{lang: lang, catalogID: grant.CatalogID, roots: roots})
 }
 
 type opdsLink struct {
