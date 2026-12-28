@@ -9,7 +9,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/media/desktop-library.webp" width="960" alt="macOS жүйесіндегі Foliowake кітапханасы, мұқабалар, сүзгілер және кітап туралы мәлімет">
+  <img src="docs/media/kk/desktop-library.webp" width="960" alt="Үлгі кітапханадағы мұқабалар және таңдалған кітап туралы мәлімет">
 </p>
 
 ## Өз кітаптарыңыздан бастаңыз
@@ -17,36 +17,36 @@
 - **Компьютердегі топтама.** Қалтаны дереккөз ретінде қосыңыз немесе жеке файлдарды импорттаңыз. Foliowake керек кітапты ZIP + INPX мұрағатынан ашады. [Бар кітапхананы қосу](https://github.com/mak-alex/foliowake/wiki/KK-Library)
 - **Android құрылғысындағы кітаптар.** Телефондағы файлдарды қосып, ұшақ режимінде оқыңыз. Оқу орны, жазбалар мен топтамаларды синхрондау үшін үй серверін кейін қосуға болады. [Интернетсіз оқуды баптау](https://github.com/mak-alex/foliowake/wiki/KK-Android)
 - **Synology жүйесіндегі кітапхана.** DSM 7 v1000 жүйесіне арналған SPK файлын Пакет орталығы арқылы орнатып, бар қалталарды оқуға рұқсат беріңіз. Кітапхана браузерде ашылады. [Үй серверін баптау](https://github.com/mak-alex/foliowake/wiki/KK-Home-Server)
-- **[Femto](https://github.com/mak-alex/femto) орнатылған BOOX Picco.** Femto бағдарламасының сынақ нұсқасында **OPDS catalogs → Add FolioWake** мәзірін ашып, үй серверінің мекенжайын енгізіңіз. Кітапты қонақ ретінде онлайн оқыңыз немесе құрылғыны HTTPS арқылы жұптастырып, EPUB, FB2 не TXT кітаптарын жад картасына сақтаңыз. Жұптастыру және түсіндірмелерді онлайн оқу үшін сервердің де сынақ нұсқасы қажет. [Femto сайты](https://mak-alex.github.io/femto/kk/) · [Құрылғыны қосу (RU)](https://github.com/mak-alex/femto/blob/main/docs/foliowake.md#русский)
+- **[Femto](https://github.com/mak-alex/femto) орнатылған BOOX Picco.** Femto бағдарламасының сынақ нұсқасында **OPDS каталогтары → FolioWake қосу** мәзірін ашып, үй серверінің мекенжайын енгізіңіз. Кітапты қонақ ретінде онлайн оқыңыз немесе құрылғыны HTTPS арқылы жұптастырып, EPUB, FB2 не TXT кітаптарын жад картасына сақтаңыз. Жұптастыру және түсіндірмелерді онлайн оқу үшін сервердің де сынақ нұсқасы қажет. [Femto сайты](https://mak-alex.github.io/femto/kk/) · [Құрылғыны қосу](https://github.com/mak-alex/femto/wiki/KK-FolioWake)
 
 ## Қалай жұмыс істейді
 
+Мысалдарда браузердегі үлгі кітапхана компьютер мен телефон экранына бейімделіп көрсетілген.
+
 <details>
-<summary><strong>Компьютер</strong> · Каталог, оқу және бетбелгі</summary>
+<summary><strong>Компьютер</strong> · Кітапхананы мұқабалар мен тізім түрінде қарау</summary>
 
-![Foliowake қолданбасындағы кітап каталогы](docs/media/desktop-catalog.gif)
+![Кітапхананы мұқабалар мен тізім түрінде қарау](docs/media/kk/desktop-catalog.gif)
 
-[macOS жүйесіндегі оқу терезесі](docs/media/desktop-reader.webp)
+[OPDS каталогын жариялау](docs/media/kk/opds.webp) · [Кітапхана](docs/media/kk/desktop-library.webp)
 
 </details>
 
 <details>
-<summary><strong>Браузер</strong> · Каталог, оқу және жазбалар</summary>
+<summary><strong>Браузер</strong> · Тарауды оқу және жазбаларды ашу</summary>
 
-![Браузерде кітап іздеу және кітап туралы мәліметті ашу](docs/media/web-catalog.gif)
+![Тарауды оқу және жазбаларды ашу](docs/media/kk/web-reader.gif)
 
-![Мәтін дауыстап оқылып, тиісті үзінді ерекшеленіп тұр](docs/media/web-reader.gif)
-
-[Ақылды топтаманың алдын ала көрінісі](docs/media/web-collections.gif) · [OPDS арқылы іздеу және импорттау](docs/media/web-opds.gif) · [Кітапхана көрінісі](docs/media/library-web.webp) · [Оқу терезесі](docs/media/reader-web.webp)
+[Оқу конспектілері](docs/media/kk/study-note.webp) · [PDF жазбалары](docs/media/kk/pdf-region.webp) · [Қайталау карточкалары](docs/media/kk/review-card.webp)
 
 </details>
 
 <details>
-<summary><strong>Android</strong> · Кітап қосу және интернетсіз оқу</summary>
+<summary><strong>Телефон</strong> · Мобильді оқу терезесінің мазмұны мен толық экран режимі</summary>
 
-<img src="docs/media/android-reader.gif" width="320" alt="Ұшақ режимінде EPUB оқу, мазмұн және толық экран режимі">
+<img src="docs/media/kk/android-reader.gif" width="320" alt="Мобильді оқу терезесінің мазмұны мен толық экран режимі">
 
-[Құрылғыдан кітап пен ZIP мұрағатын импорттау](docs/media/android-import.gif) · [Кітапхана көрінісі](docs/media/android-library.webp) · [Оқу терезесі](docs/media/android-reader.webp)
+[Android қолданбасының бейнежазбасы (орысша)](docs/media/android-reader.gif) · [Бұрынғы бейнежазбалар (көбіне орысша)](docs/media/)
 
 </details>
 

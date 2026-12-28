@@ -12,11 +12,11 @@ const previews = {
   web: ["reader-web.webp", "web-reader.gif", 1240, 820],
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
-const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes-0.3.5.webp", "femto-catalog.png", "femto-footnote.png"];
+const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes.webp", "femto-catalog.png", "femto-footnote.png"];
 const studyPreviews = {
-  notebooks: "study-note-0.3.6.webp",
-  pdf: "pdf-region-0.3.6.webp",
-  review: "review-card-0.3.6.webp",
+  notebooks: "study-note.webp",
+  pdf: "pdf-region.webp",
+  review: "review-card.webp",
 };
 const wikiPages = {
   en: { guide: "EN-Home", installation: "EN-Installation", desktop: "EN-Library", web: "EN-Home-Server", android: "EN-Android", notes: "EN-Collections", study: "EN-Study-workflows" },
@@ -41,6 +41,7 @@ function render(t, locale, release, showStudy) {
   const [language, folder, ogLanguage] = languages[locale];
   const upstream = folder ? "../" : "./";
   const asset = (name) => upstream + "assets/" + name;
+  const preview = (name) => asset(locale + "/" + name);
   const canonical = siteURL + folder;
   const wiki = repository + "/wiki/";
   const guide = wiki + encodeURIComponent(wikiPages[locale].guide);
@@ -55,9 +56,9 @@ function render(t, locale, release, showStudy) {
             <a class="text-link" href="${wiki + encodeURIComponent(wikiPages[locale][type])}">${esc(demo.guide)}${icon("right")}</a>
           </div>
           <div class="demo-visual demo-visual-${type}">
-            <img id="demo-${type}" src="${asset(poster)}" width="${width}" height="${height}" alt="${esc(demo.alt)}" loading="lazy" decoding="async">
+            <img id="demo-${type}" src="${preview(poster)}" width="${width}" height="${height}" alt="${esc(demo.alt)}" loading="lazy" decoding="async">
           </div>
-          <button class="demo-toggle" type="button" hidden aria-controls="demo-${type}" data-poster="${asset(poster)}" data-clip="${asset(clip)}" data-stop="${esc(demo.stop)}">${icon("play")}<span>${esc(demo.play)}</span></button>
+          <button class="demo-toggle" type="button" hidden aria-controls="demo-${type}" data-poster="${preview(poster)}" data-clip="${preview(clip)}" data-stop="${esc(demo.stop)}">${icon("play")}<span>${esc(demo.play)}</span></button>
         </article>`;
   }).join("");
   const featureCards = ["reading", "offline", "server"].map((type) =>
@@ -72,7 +73,7 @@ function render(t, locale, release, showStudy) {
         const item = t.study[type];
         return `<article class="demo-card">
           <div class="demo-card-copy"><h3>${esc(item.title)}</h3><p>${esc(item.description)}</p></div>
-          <div class="demo-visual"><img src="${asset(name)}" width="1240" height="940" alt="${esc(item.alt)}" loading="lazy" decoding="async"></div>
+          <div class="demo-visual"><img src="${preview(name)}" width="1240" height="940" alt="${esc(item.alt)}" loading="lazy" decoding="async"></div>
         </article>`;
       }).join("")}</div>
     </section>` : "";
@@ -102,7 +103,7 @@ function render(t, locale, release, showStudy) {
   <meta property="og:url" content="${canonical}">
   <meta property="og:title" content="${esc(t.meta.title)}">
   <meta property="og:description" content="${esc(t.meta.description)}">
-  <meta property="og:image" content="${siteURL}assets/desktop-library.webp">
+  <meta property="og:image" content="${siteURL}assets/${locale}/desktop-library.webp">
   <meta property="og:image:width" content="1440">
   <meta property="og:image:height" content="911">
   <meta property="og:image:alt" content="${esc(t.hero.previewAlt)}">
@@ -139,8 +140,8 @@ function render(t, locale, release, showStudy) {
           </div>
         </div>
         <div class="hero-media">
-          <img class="hero-desktop" src="${asset("desktop-library.webp")}" width="1440" height="911" alt="${esc(t.hero.previewAlt)}" fetchpriority="high">
-          <img class="hero-phone" src="${asset("android-reader.webp")}" width="500" height="1112" alt="">
+          <img class="hero-desktop" src="${preview("desktop-library.webp")}" width="1440" height="911" alt="${esc(t.hero.previewAlt)}" fetchpriority="high">
+          <img class="hero-phone" src="${preview("android-reader.webp")}" width="500" height="1112" alt="">
         </div>
       </div>
     </section>
@@ -161,13 +162,13 @@ function render(t, locale, release, showStudy) {
               <p class="picco-availability">${esc(t.picco.availability)}</p>
               <div class="picco-actions">
                 <a class="button primary" href="${femtoURL + folder}" hreflang="${locale}">${esc(t.picco.site)}${icon("right")}</a>
-                <a class="text-link" href="${femtoRepository}/blob/main/docs/foliowake.md#${locale === "en" ? "english" : "русский"}" hreflang="${locale === "en" ? "en" : "ru"}">${esc(t.picco.guide)}</a>
+                <a class="text-link" href="${femtoRepository}/wiki/${locale.toUpperCase()}-FolioWake" hreflang="${locale}">${esc(t.picco.guide)}</a>
                 <a class="text-link" href="${femtoRepository}" aria-label="Femto · GitHub">GitHub${icon("external")}</a>
               </div>
             </div>
             <div class="picco-pair">
-              <img src="${asset("femto-catalog.png")}" alt="${esc(t.picco.catalogAlt)}" width="480" height="800" loading="lazy">
-              <img src="${asset("femto-footnote.png")}" alt="${esc(t.picco.footnoteAlt)}" width="480" height="800" loading="lazy">
+              <img src="${preview("femto-catalog.png")}" alt="${esc(t.picco.catalogAlt)}" width="480" height="800" loading="lazy">
+              <img src="${preview("femto-footnote.png")}" alt="${esc(t.picco.footnoteAlt)}" width="480" height="800" loading="lazy">
             </div>
           </article>
         </div>
@@ -181,7 +182,7 @@ function render(t, locale, release, showStudy) {
           <a class="text-link" href="${wiki + encodeURIComponent(wikiPages[locale].notes)}">${esc(t.quote.guide)}${icon("right")}</a>
         </div>
         <figure>
-          <img src="${asset("notes-0.3.5.webp")}" alt="${esc(t.quote.alt)}" width="980" height="540" loading="lazy">
+          <img src="${preview("notes.webp")}" alt="${esc(t.quote.alt)}" width="1240" height="940" loading="lazy">
           <figcaption>${esc(t.quote.caption)}</figcaption>
         </figure>
       </div>
@@ -221,8 +222,6 @@ const [major, minor, patch] = release.version.slice(1).split(".").map(Number);
 const showStudy = major > 0 || minor > 3 || (minor === 3 && patch >= 6);
 await mkdir(new URL("assets/", output), { recursive: true });
 const files = [
-  ...(showStudy ? Object.values(studyPreviews).map((name) => ["docs/media/" + name, name]) : []),
-  ...media.map((name) => ["docs/media/" + name, name]),
   ...["favicon.svg", "touch-icon.png"].map((name) => ["web/static/" + name, name]),
   ...["roboto-flex-latin.woff2", "roboto-flex-latin-ext.woff2", "roboto-flex-cyrillic.woff2", "roboto-flex-cyrillic-ext.woff2", "OFL.txt"]
     .map((name) => ["web/static/reader-font/" + name, name]),
@@ -230,6 +229,10 @@ const files = [
 ];
 await Promise.all(files.map(([source, destination]) => copyFile(new URL(source, root), new URL("assets/" + destination, output))));
 await Promise.all(Object.entries(languages).map(async ([locale, [, folder]]) => {
+  const previewDir = new URL("assets/" + locale + "/", output);
+  await mkdir(previewDir, { recursive: true });
+  const images = showStudy ? media.concat(Object.values(studyPreviews)) : media;
+  await Promise.all(images.map((name) => copyFile(new URL("docs/media/" + locale + "/" + name, root), new URL(name, previewDir))));
   const strings = JSON.parse(await readFile(new URL("locales/" + locale + ".json", import.meta.url), "utf8"));
   const directory = new URL(folder, output);
   await mkdir(directory, { recursive: true });

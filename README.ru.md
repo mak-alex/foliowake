@@ -9,7 +9,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/media/desktop-library.webp" width="960" alt="Демобиблиотека Foliowake в настольном окне macOS с обложками и фильтрами">
+  <img src="docs/media/ru/desktop-library.webp" width="960" alt="Демобиблиотека с обложками и сведениями о выбранной книге">
 </p>
 
 ## Начните со своих книг
@@ -17,36 +17,36 @@
 - **Коллекция на компьютере.** Подключите папку как источник или импортируйте отдельные файлы. Foliowake открывает книги из архивов ZIP + INPX по запросу. [Подключить существующую библиотеку](https://github.com/mak-alex/foliowake/wiki/Библиотека-и-поиск)
 - **Книги на Android.** Импортируйте файлы с телефона и читайте в авиарежиме. Подключите домашний сервер позже, чтобы синхронизировать позиции, заметки и коллекции. [Настроить чтение без интернета](https://github.com/mak-alex/foliowake/wiki/Чтение-на-Android)
 - **Библиотека на Synology.** Установите SPK для DSM 7 v1000 через Центр пакетов и дайте ему доступ на чтение существующих папок. Откройте библиотеку в браузере. [Настроить домашний сервер](https://github.com/mak-alex/foliowake/wiki/Домашний-сервер)
-- **Читалка BOOX Picco с [Femto](https://github.com/mak-alex/femto).** В сборке Femto для разработки откройте **Каталоги OPDS → Добавить FolioWake** и введите адрес домашнего сервера. Читайте онлайн как гость или привяжите читалку по HTTPS и сохраните EPUB, FB2 или TXT на карту. Для привязки и сносок онлайн нужна также сборка Foliowake для разработки. [Сайт Femto](https://mak-alex.github.io/femto/ru/) · [Подключить читалку](docs/USER_GUIDE.md#подключить-читалку-femto)
+- **Читалка BOOX Picco с [Femto](https://github.com/mak-alex/femto).** В сборке Femto для разработки откройте **Каталоги OPDS → Добавить FolioWake** и введите адрес домашнего сервера. Читайте онлайн как гость или привяжите читалку по HTTPS и сохраните EPUB, FB2 или TXT на карту. Для привязки и сносок онлайн нужна также сборка Foliowake для разработки. [Сайт Femto](https://mak-alex.github.io/femto/ru/) · [Подключить читалку](https://github.com/mak-alex/femto/wiki/RU-FolioWake)
 
 ## Как это выглядит
 
+В примерах показана демобиблиотека в браузере на большом экране и на экране телефона.
+
 <details>
-<summary><strong>Настольное приложение</strong> · Каталог, читалка и закладка</summary>
+<summary><strong>Компьютер</strong> · Просмотр библиотеки с обложками и списком</summary>
 
-![Работа с каталогом в настольном Foliowake](docs/media/desktop-catalog.gif)
+![Просмотр библиотеки с обложками и списком](docs/media/ru/desktop-catalog.gif)
 
-[Снимок читалки в macOS](docs/media/desktop-reader.webp)
+[Публикация каталога OPDS](docs/media/ru/opds.webp) · [Библиотека](docs/media/ru/desktop-library.webp)
 
 </details>
 
 <details>
-<summary><strong>Браузер</strong> · Каталог, читалка и заметки</summary>
+<summary><strong>Браузер</strong> · Чтение главы и просмотр заметок</summary>
 
-![Поиск и просмотр книги в браузере](docs/media/web-catalog.gif)
+![Чтение главы и просмотр заметок](docs/media/ru/web-reader.gif)
 
-![Озвучка с подсветкой и закладка в веб-читалке](docs/media/web-reader.gif)
-
-[Умная коллекция с предпросмотром](docs/media/web-collections.gif) · [Поиск и импорт из OPDS](docs/media/web-opds.gif) · [Снимок библиотеки](docs/media/library-web.webp) · [Снимок читалки](docs/media/reader-web.webp)
+[Учебные конспекты](docs/media/ru/study-note.webp) · [Заметки на PDF](docs/media/ru/pdf-region.webp) · [Карточки для повторения](docs/media/ru/review-card.webp)
 
 </details>
 
 <details>
-<summary><strong>Android</strong> · Импорт и чтение без сети</summary>
+<summary><strong>Телефон</strong> · Оглавление и полный экран в мобильной читалке</summary>
 
-<img src="docs/media/android-reader.gif" width="320" alt="Чтение EPUB в режиме полёта, оглавление и полноэкранный режим">
+<img src="docs/media/ru/android-reader.gif" width="320" alt="Оглавление и полный экран в мобильной читалке">
 
-[Импорт файлов и ZIP на устройстве](docs/media/android-import.gif) · [Снимок библиотеки](docs/media/android-library.webp) · [Снимок читалки](docs/media/android-reader.webp)
+[Запись работы на Android](docs/media/android-reader.gif) · [Предыдущие записи](docs/media/)
 
 </details>
 
