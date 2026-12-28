@@ -1,4 +1,7 @@
 #!/bin/sh
+set +x
 set -eu
-. "$(dirname "$0")/settings.sh"
+case "$0" in */*) hooks=${0%/*} ;; *) hooks=. ;; esac
+. "$hooks/settings.sh"
+read_admin_fields
 validate_settings

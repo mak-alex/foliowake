@@ -1,3 +1,4 @@
 #!/bin/sh
 set -eu
-exec "$(dirname "$0")/postinst"
+case "$0" in */*) hooks=${0%/*} ;; *) hooks=. ;; esac
+. "$hooks/postinst"

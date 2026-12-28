@@ -4,7 +4,7 @@
 
 ## Читалка FolioInk
 
-[FolioInk 0.3.0 для BOOX Picco](https://mak-alex.github.io/folioink/ru/) подключается через API Foliowake 0.3.9. [Порядок привязки](USER_GUIDE.md#подключить-читалку-folioink) и [настройки клиента](https://github.com/mak-alex/folioink/wiki/RU-FolioWake) описаны отдельно.
+[FolioInk 0.3.0+ для BOOX Picco](https://mak-alex.github.io/folioink/ru/) подключается через API Foliowake 0.3.9 и новее. [Порядок привязки](USER_GUIDE.md#подключить-читалку-folioink) и [настройки клиента](https://github.com/mak-alex/folioink/wiki/RU-FolioWake) описаны отдельно.
 
 При активном гостевом чтении (`serve-mobile --lan-web`) адрес обнаружения на выбранном LAN-интерфейсе принимает `GET /api/v1/folioink`. Ответ содержит `port` (номер порта HTTPS), `ca` (DER корневого сертификата в стандартном Base64 с дополнением) и `sha256` (64 строчные шестнадцатеричные цифры SHA-256 тех же байтов). В ответе нет учётных данных. HTTP не подтверждает подлинность этих сведений. Перед регистрацией пользователь сверяет отпечаток с `FolioInk CA SHA-256` в консоли сервера или полем `folioink_sha256` в статусе владельца.
 
@@ -144,11 +144,23 @@ Job: `{id,kind,title,source_id,state:"queued|running|paused|completed|cancelled|
 - `POST /backup/inspect`: multipart `backup` и необязательный абсолютный `target`. Возвращает состав копии или сводку совместимости с указанным профилем.
 - `POST /backup/restore`: multipart `backup`, абсолютный `target` и `mode=new|merge|replace`. Восстановление доступно через loopback. Слияние и замена требуют закрытого профиля и сохраняют его предыдущую копию для отката.
 
+## Ограниченное управление по HTTP
+
+С 0.3.10 на частном IPv4-адресе NAS с включёнными гостевым чтением и доступом admin анонимный `GET /api/v1/settings` возвращает `X-LibreShelf-Access: lan-reader` и `X-LibreShelf-LAN-Admin: 1`. Только в этом режиме показывайте [вход admin](USER_GUIDE.md#управление-по-http-на-synology). HTTP передаёт пароли и данные сеанса без шифрования. Используйте только доверенную локальную сеть.
+
+Для всех запросов управления ниже нужен `X-LibreShelf-Client: web`. Отправляйте cookie в пределах того же origin без токена владельца. Для изменений нужен `Origin` текущего сайта, для POST и PUT также `Content-Type: application/json`. Пути указаны относительно `/api/v1`.
+
+- `GET /lan-admin/session` возвращает `{"active":true,"remaining_seconds":384}` с остатком времени в секундах или `{"active":false,"remaining_seconds":0}`. Чтение состояния не продлевает сеанс.
+- `POST /lan-admin/session` принимает `{"username":"admin","password":"…"}`, при успехе возвращает `{"active":true,"remaining_seconds":900}` и устанавливает cookie `foliowake-lan-admin` на 15 минут с `HttpOnly` и `SameSite=Strict`. Неверные данные дают 401, превышение лимита попыток — 429.
+- `DELETE /lan-admin/session` отзывает сеанс и возвращает `{"active":false,"remaining_seconds":0}`.
+- Только в активном сеансе доступны GET и PUT для `/lan-reader/sources`, а также GET, PUT и DELETE для `/opds-publication`. Форматы совпадают с описанными выше и ниже, без сеанса эти запросы возвращают 401. Настройки владельца закрыты.
+- Публикация по HTTP на порте 17410 имеет собственные список и пароль, независимые от HTTPS на 17411. В неё входят только разрешённые гостям папки и INPX. Для `/opds` и `/opds/v2` вне префикса API нужен Basic с именем `foliowake` и паролем этой публикации.
+
 ## Настройки
 
 - `GET /settings`: Config.
 - `PUT /settings`: полный Config после валидации → сохранённый Config.
-- `GET /lan-reader/sources` возвращает `{sources,selected}`. `PUT /lan-reader/sources` принимает `{selected:["source-id"]}` и возвращает тот же формат. Пустой массив закрывает доступ ко всем источникам. Оба метода доступны владельцу через HTTPS или loopback.
+- `GET /lan-reader/sources` возвращает `{sources,selected}`. `PUT /lan-reader/sources` принимает `{selected:["source-id"]}` и возвращает тот же формат. Пустой массив закрывает доступ ко всем источникам. Оба метода доступны владельцу через HTTPS или loopback и в отдельном сеансе admin при включённом управлении по HTTP.
 - `GET /settings/schema`: `{groups:[{id,title,description,fields:[{path,label,type,description,options,min,max,restart}]}],genre_labels:{…}}`. `genre_labels` содержит встроенные подписи жанров по их исходным кодам.
 - `POST /demo`: `{}` → Job; создать небольшую библиотеку собственных демонстрационных документов.
 

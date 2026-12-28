@@ -18,6 +18,8 @@
 - **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
+
+  In Foliowake 0.3.10, optionally enable guest reading and admin access when installing or upgrading the package. Set a unique password. At `http://NAS-IP:17410/#settings`, sign in as `admin`, choose guest sources and issue a separate HTTP OPDS password. HTTP sends credentials unencrypted. Use only a trusted home network.
 - **A BOOX Picco with [FolioInk](https://github.com/mak-alex/folioink).** Find a book on your home server, read a chapter and tap a footnote right on the page. Pair over HTTPS to take books offline. [Set up Picco](#folioink)
 
 ## See it in action
@@ -90,7 +92,7 @@ Open the [local web interface](http://127.0.0.1:7410). On Windows, use `.\foliow
 
 [FolioInk for BOOX Picco](https://mak-alex.github.io/folioink/) · [Connect your reader](https://github.com/mak-alex/folioink/wiki/EN-FolioWake) · [Catalog and footnotes](https://mak-alex.github.io/foliowake/#picco)
 
-Use [FolioInk](https://github.com/mak-alex/folioink/releases/latest) 0.3.0 or later and Foliowake 0.3.9 or later for pairing and online footnotes. If your Picco runs 0.2.0, install [`folioink-setup.bin`](https://github.com/mak-alex/folioink/releases/tag/v0.3.0) from the SD card, then download and install 0.3.0 over Wi-Fi. Pair again if you previously used a development build.
+Use [FolioInk](https://github.com/mak-alex/folioink/releases/latest) 0.3.0 or later and Foliowake 0.3.9 or later for pairing and online footnotes. If your Picco runs 0.2.0, install [`folioink-setup.bin`](https://github.com/mak-alex/folioink/releases/tag/v0.3.0) from the SD card, then download and install the latest stable version over Wi-Fi. Pair again if you previously used a development build.
 
 1. On a trusted home network, close the app using your library, then run `./foliowake serve-mobile --data ./demo-library --addr 192.168.1.10:7410 --lan-web`. Substitute your profile folder and the server’s private IPv4 address. OPDS publication is optional.
 2. **Read as a guest.** On Picco, choose **OPDS catalogs → Add FolioWake** and enter the HTTP discovery address shown in the console. By default, guests on the subnet can read all active folder and INPX sources. HTTP sends text unencrypted.

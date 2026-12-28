@@ -213,7 +213,15 @@ func (m *Server) Start(address string, port int) (Status, error) {
 }
 
 // StartWithLANReader дополнительно включает гостевое чтение на HTTP-слушателе.
-func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ Status, err error) {
+func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (Status, error) {
+	return m.StartWithLANAdmin(address, port, lanWeb, nil)
+}
+
+// StartWithLANAdmin разрешает отдельный ограниченный вход только на HTTP-порту DSM.
+func (m *Server) StartWithLANAdmin(address string, port int, lanWeb bool, password *httpapi.LANAdminPassword) (_ Status, err error) {
+	if password != nil && (!lanWeb || port != 17410) {
+		return Status{}, errors.New("для локального администратора требуются --lan-web и частный IPv4 на порту 17410")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer func() {
@@ -307,7 +315,7 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 	}
 	active.server.Handler = protected
 	if lanWeb {
-		guest := httpapi.NewLANReaderWithFolioInk(m.app, listener.Addr().(*net.TCPAddr).AddrPort(), subnet, m.apk, folioInk)
+		guest := httpapi.NewLANReaderWithAdmin(m.app, listener.Addr().(*net.TCPAddr).AddrPort(), subnet, m.apk, folioInk, password)
 		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.TLS == nil {
 				guest.ServeHTTP(w, r)

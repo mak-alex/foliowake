@@ -24,11 +24,11 @@ const (
 	maxOPDS2Offset = 10_000_000
 )
 
-func (h *handler) registerOPDS2(mux *http.ServeMux) {
+func (h *handler) registerOPDS2(mux *http.ServeMux, guard func(opdsAction) http.HandlerFunc) {
 	for _, suffix := range []string{"", "/{$}", "/authors", "/series", "/genres"} {
-		mux.HandleFunc("GET "+opds2Path+suffix, h.requireOPDS(h.opds2Feed))
+		mux.HandleFunc("GET "+opds2Path+suffix, guard(h.opds2Feed))
 	}
-	mux.HandleFunc("GET "+opds2Path+"/books/{id}", h.requireOPDS(h.opds2Book))
+	mux.HandleFunc("GET "+opds2Path+"/books/{id}", guard(h.opds2Book))
 }
 
 type opds2Link struct {

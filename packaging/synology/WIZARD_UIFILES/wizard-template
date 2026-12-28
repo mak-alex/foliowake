@@ -31,6 +31,32 @@
     ]
   },
   {
+    "step_title": "Управление по HTTP",
+    "items": [
+      {
+        "type": "combobox",
+        "desc": "Только для веб-читалки по HTTP. Вход admin разрешает менять источники гостевого чтения и публикацию OPDS. HTTP не шифрует пароль, сеанс и книги. Ограничьте порт 17410 доверенными устройствами в домашней сети. Не открывайте его в Интернет.",
+        "subitems": [{
+          "key": "foliowake_lan_admin", "desc": "Доступ admin", "defaultValue": "",
+          "editable": false, "forceSelection": true, "mode": "local",
+          "displayField": "label", "valueField": "value",
+          "store": {"xtype": "arraystore", "fields": ["label", "value"], "data": [
+            ["Сохранить настройку", ""], ["Включить", "on"], ["Выключить", "off"]
+          ]}
+        }]
+      },
+      {
+        "type": "password",
+        "desc": "По умолчанию доступ выключен. При первом включении придумайте отдельный пароль из 12–128 символов. Не используйте пароль DSM или OPDS. При обновлении оставьте оба поля пустыми, чтобы сохранить действующий пароль.",
+        "subitems": [{ "key": "foliowake_lan_admin_password", "desc": "Новый пароль admin" }]
+      },
+      {
+        "type": "password",
+        "subitems": [{ "key": "foliowake_lan_admin_confirm", "desc": "Повторите пароль" }]
+      }
+    ]
+  },
+  {
     "step_title": "Папки с книгами",
     "items": [
       {

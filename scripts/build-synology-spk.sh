@@ -10,8 +10,7 @@ if [[ ! "$version" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0
   printf 'Неверная версия Foliowake: %s\n' "$version" >&2
   exit 2
 fi
-IFS=. read -r major minor patch <<<"$version"
-build="${2:-$((major * 1000000 + minor * 1000 + patch))}"
+build="${2:-$(python3 -B "$root/scripts/synology_spk.py" "$version")}"
 if [[ ! "$build" =~ ^[1-9][0-9]{0,8}$ ]]; then
   printf 'Неверный номер сборки DSM: %s\n' "$build" >&2
   exit 2

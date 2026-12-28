@@ -50,6 +50,9 @@ func run() error {
 		command = args[0]
 		args = args[1:]
 	}
+	if command == "lan-admin-password" {
+		return lanAdminPassword(args, os.Stdin, os.Stdout, language)
+	}
 	if command == "version" {
 		fmt.Println("Foliowake", service.Version)
 		return nil
@@ -83,13 +86,18 @@ func run() error {
 		"path to an APK available for download from a phone",
 		"телефоннан жүктеп алуға арналған APK файлының жолы",
 	))
-	var webHost, webCert, webKey string
+	var webHost, webCert, webKey, lanAdminFile string
 	var lanWeb bool
 	if command == "serve-mobile" {
 		flags.BoolVar(&lanWeb, "lan-web", false, tr(
 			"открыть чтение по HTTP в подключённой домашней сети",
 			"enable reading over HTTP on the connected home network",
 			"қосылған үй желісінде HTTP арқылы оқуға рұқсат беру",
+		))
+		flags.StringVar(&lanAdminFile, "lan-admin-file", "", tr(
+			"закрытый файл хеша admin для HTTP домашней сети DSM (только с --lan-web, порт 17410)",
+			"private admin password hash for DSM LAN HTTP (requires --lan-web, port 17410)",
+			"DSM үй желісіндегі HTTP үшін жабық admin хеш файлы (--lan-web, 17410 порты)",
 		))
 		flags.StringVar(&webHost, "web-host", "", tr(
 			"DNS-имя браузерного HTTPS",
@@ -289,7 +297,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return serveMobile(ctx, app, *address, *apk, certificate, lanWeb, language)
+		return serveMobile(ctx, app, *address, *apk, certificate, lanWeb, lanAdminFile, language)
 	case "serve":
 		c := app.Config()
 		if *apk == "" {
@@ -630,6 +638,8 @@ func usage(output io.Writer, language cliLanguage) {
   libreshelf serve --data DIR [--addr 127.0.0.1:7410] [--open-browser]
   libreshelf serve-mobile --data DIR [--addr 0.0.0.0:7410] [--lan-web] [--apk FILE]
                         [--web-host NAME --web-cert CERT.pem --web-key KEY.pem]
+                        [--lan-admin-file FILE]
+  libreshelf lan-admin-password < PASSWORD_FILE
   libreshelf demo  --data DIR
   libreshelf import --data DIR --path COLLECTION.inpx --archive-root BOOKS_DIR
   libreshelf import --data DIR --path BOOK_OR_DIRECTORY [--register-only]

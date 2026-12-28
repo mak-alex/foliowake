@@ -4340,3 +4340,61 @@ button.toc-item:hover {
     font-size: 11px;
   }
 }
+
+/* Ограниченная панель гостевой читалки не использует навигацию владельца. */
+.lan-admin {
+  max-width: 36rem;
+  overflow-wrap: anywhere;
+}
+.lan-admin .page-head {
+  margin-bottom: 18px;
+}
+.lan-admin p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.lan-admin .btn,
+.lan-admin-modal .btn {
+  white-space: normal;
+  min-height: 42px;
+  max-width: 100%;
+}
+.lan-admin .btn > span,
+.lan-admin-modal .btn > span,
+.lan-admin-modal .check > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#lan-admin-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-inline-start: 3px solid var(--warning);
+  background: #e6b56312;
+}
+#lan-admin-warning svg {
+  color: var(--warning);
+  margin-top: 2px;
+  flex: none;
+}
+#lan-admin-warning p {
+  color: var(--text);
+}
+.lan-admin .error-box {
+  margin-bottom: 14px;
+}
+.lan-admin-modal .modal-footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .lan-admin .panel {
+    padding: 15px;
+  }
+  .lan-admin-modal .modal-footer .btn {
+    flex: 1 1 100%;
+  }
+}

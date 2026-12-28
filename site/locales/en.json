@@ -36,7 +36,7 @@
     "web": {
       "label": "Browser",
       "title": "Open your home library in a browser",
-      "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network.",
+      "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network. Foliowake 0.3.10 can also manage guest sources and OPDS over unencrypted HTTP on a trusted home network. Enable admin access in DSM.",
       "alt": "Web reader with the table of contents and bookmarks",
       "play": "Play browser demo",
       "stop": "Stop demo",
@@ -71,7 +71,7 @@
   "picco": {
     "title": "Your library on BOOX Picco",
     "description": "Enable guest reading on your home server. On Picco, choose OPDS catalogs → Add FolioWake and enter the HTTP discovery address. Read chapters and footnotes over Wi-Fi, or pair over HTTPS to save EPUB, FB2 and TXT to the SD card.",
-    "availability": "Pairing and online footnotes require FolioInk 0.3.0+ and Foliowake 0.3.9+. On 0.2.0, install folioink-setup.bin from the SD card, then update to 0.3.0 over Wi-Fi.",
+    "availability": "Pairing and online footnotes require FolioInk 0.3.0+ and Foliowake 0.3.9+. On 0.2.0, install folioink-setup.bin from release 0.3.0 using the SD card, then update over Wi-Fi.",
     "site": "Explore FolioInk",
     "guide": "Connect your reader",
     "catalogAlt": "Foliowake catalog on Picco with search, authors and series",

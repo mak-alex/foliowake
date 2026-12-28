@@ -35,8 +35,18 @@ type FolioInkDiscovery struct {
 
 // NewLANReaderWithFolioInk публикует сертификат только в выбранной гостевой сети.
 func NewLANReaderWithFolioInk(app *service.App, address netip.AddrPort, subnet netip.Prefix, apk string, folioInk *FolioInkDiscovery) http.Handler {
+	return NewLANReaderWithAdmin(app, address, subnet, apk, folioInk, nil)
+}
+
+// NewLANReaderWithAdmin включает только управление источниками и локальным OPDS
+// на явно заданном порту DSM. Прежние слушатели не получают новых разрешений.
+func NewLANReaderWithAdmin(app *service.App, address netip.AddrPort, subnet netip.Prefix, apk string, folioInk *FolioInkDiscovery, password *LANAdminPassword) http.Handler {
 	h := &handler{app: app, mobile: true}
 	mux := http.NewServeMux()
+	if password != nil && *password != (LANAdminPassword{}) && address.Port() == 17410 {
+		h.lanAdmin = &lanAdmin{password: *password, sessions: make(map[[sha256.Size]byte]lanAdminSession)}
+		h.lanAdmin.register(mux, h)
+	}
 	if folioInk != nil {
 		mux.HandleFunc("GET /api/v1/folioink", func(w http.ResponseWriter, r *http.Request) {
 			respond(w, folioInk)
@@ -50,6 +60,9 @@ func NewLANReaderWithFolioInk(app *service.App, address netip.AddrPort, subnet n
 	})
 	mux.HandleFunc("GET /api/v1/settings", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-LibreShelf-Access", "lan-reader")
+		if h.lanAdmin != nil {
+			w.Header().Set(lanAdminHeader, "1")
+		}
 		value := config.Default()
 		value.Sources = []source.Definition{}
 		value.Indexing.ExtractVisibleCovers = app.Config().Indexing.ExtractVisibleCovers

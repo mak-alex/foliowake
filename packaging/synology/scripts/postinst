@@ -1,12 +1,32 @@
 #!/bin/sh
+set +x
 set -eu
 umask 077
-. "$(dirname "$0")/settings.sh"
+case "$0" in */*) hooks=${0%/*} ;; *) hooks=. ;; esac
+. "$hooks/settings.sh"
+read_admin_fields
 
 validate_settings
 state=${SYNOPKG_PKGVAR:?}
 profile="$state/profile"
 mkdir -p "$profile"
+admin_hash="$state/lan-admin.hash"
+if [ "$admin_mode" = off ]; then
+    rm -f "$admin_hash"
+elif [ -n "$admin_secret" ]; then
+    # Только встроенный printf и stdin. Открытый пароль не записываем в файлы.
+    temporary="$(mktemp "$state/.admin.XXXXXX")"
+    trap 'rm -f "$temporary"' EXIT
+    if ! printf '%s\n' "$admin_secret" | "${SYNOPKG_PKGDEST:?}/bin/foliowake" lan-admin-password > "$temporary" 2>/dev/null ||
+       [ ! -s "$temporary" ]; then
+        report_error 'Пароль admin не принят. Укажите 12–128 символов без управляющих знаков и пробелов по краям.'
+        exit 1
+    fi
+    chmod 600 "$temporary"
+    mv -f "$temporary" "$admin_hash"
+    trap - EXIT
+fi
+unset admin_secret admin_repeat
 if [ ! -f "$state/bind" ] || [ -n "${foliowake_bind:-}" ]; then
     printf '%s\n' "${foliowake_bind:-}" > "$state/bind"
 fi
