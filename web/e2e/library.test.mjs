@@ -4553,20 +4553,27 @@ test("browser-home-widgets Виджеты можно скрыть и верну�
 test("browser-home-widgets Скрытие OPDS с главной отменяет незавершённую загрузку подборки", { timeout: 30000 }, async (t) => {
   const { page } = await openLibrary(t);
   const origin = new URL(page.url()).origin;
+  // Завершаем первую навигацию до перехвата. Иначе её поздний запрос
+  // корня каталога можно принять за запрос документа, который мы проверяем.
+  await page.goto("about:blank");
   const started = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(() => release.resolve());
-  let requests = 0;
+  const requests = [];
   const rootFeed = `http://127.0.0.1:${defaultOPDS.address().port}/opds`;
   await page.route(/\/api\/v1\/sources\/[^/]+\/browse\?/, async (route) => {
-    if (++requests === 1) {
-      started.resolve();
+    const request = route.request();
+    const target = new URL(request.url()).searchParams.get("url");
+    requests.push(target);
+    if (target === "") {
+      started.resolve(request);
       await release.promise;
       return route.fulfill({ json: { url: rootFeed, links: [{ title: "Новинки", rel: "http://opds-spec.org/sort/new", url: rootFeed + "/new/0" }] } }).catch(() => {});
     }
     return route.fulfill({ json: { url: rootFeed + "/new/0", entries: [] } });
   });
-  await page.reload();
-  await started.promise;
+  await page.goto(origin);
+  const root = await started.promise;
+  const canceled = page.waitForEvent("requestfailed", (request) => request === root);
   await page.getByRole("button", { name: "Главная", exact: true }).click();
   await page.getByRole("button", { name: "Настроить виджеты", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Настроить виджеты" });
@@ -4574,10 +4581,10 @@ test("browser-home-widgets Скрытие OPDS с главной отменяе�
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   release.resolve();
-  await page.waitForTimeout(300);
-  assert.equal(requests, 1, "скрытый OPDS продолжил переход по ссылкам каталога");
+  await canceled;
   await page.getByRole("button", { name: "Библиотека", exact: true }).click();
   await page.locator('[data-discovery-lane="genres"]').waitFor();
+  assert.deepEqual(requests, [""], "скрытый OPDS продолжил переход по ссылкам каталога");
   assert.equal(await page.locator('[data-discovery-lane="opds"]').count(), 0);
 });
 
