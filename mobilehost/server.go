@@ -30,6 +30,7 @@ import (
 )
 
 type Status struct {
+	FemtoSHA256       string   `json:"femto_sha256,omitempty"`
 	BrowserURL        string   `json:"browser_url,omitempty"`
 	CertificateSHA256 string   `json:"certificate_sha256,omitempty"`
 	SecureURL         string   `json:"secure_url,omitempty"`
@@ -45,6 +46,7 @@ type Status struct {
 }
 
 type mobileListener struct {
+	femtoSHA256                                   string
 	certificateSHA256                             string
 	done                                          chan struct{}
 	secureListener                                net.Listener
@@ -138,6 +140,7 @@ func (m *Server) statusLocked(addresses []string) Status {
 		value.Running, value.URL, value.Token, value.QR = true, a.url, a.token, a.qr
 		value.SecureURL, value.Fingerprint, value.SecureQR, value.SecureError = a.secureURL, a.fingerprint, a.secureQR, a.secureError
 		value.CertificateSHA256, value.BrowserURL = a.certificateSHA256, a.browserURL
+		value.FemtoSHA256 = a.femtoSHA256
 	}
 	return value
 }
@@ -252,21 +255,11 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20,
 	}
 	protected := httpapi.WithAndroidAPK(httpapi.NewMobile(m.app, token), m.apk)
-	var guest http.Handler
+	var femto *httpapi.FemtoDiscovery
+	var secureTLS *tls.Config
 	if lanWeb {
 		bound := listener.Addr().(*net.TCPAddr).AddrPort()
-		guest = httpapi.NewLANReader(m.app, bound, subnet, m.apk)
 		active.browserURL = "http://" + bound.String()
-	}
-	active.server.Handler = protected
-	if guest != nil {
-		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.TLS == nil {
-				guest.ServeHTTP(w, r)
-				return
-			}
-			protected.ServeHTTP(w, r)
-		})
 	}
 	m.active, m.done, m.lastError = active, active.done, ""
 	// Защищённый вход под учётной записью не меняет адрес для прежних устройств.
@@ -283,24 +276,49 @@ func (m *Server) StartWithLANReader(address string, port int, lanWeb bool) (_ St
 		certificateDigest := sha256.Sum256(certificate.Certificate[0])
 		active.certificateSHA256 = hex.EncodeToString(certificateDigest[:])
 		protected = httpapi.WithMobileOwnerProof(protected, token, pin)
-		if guest == nil {
-			active.server.Handler = protected
-		}
-		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
-		if m.browser != nil {
-			active.browserURL = "https://" + net.JoinHostPort(m.browser.host, strconv.Itoa(active.secureListener.Addr().(*net.TCPAddr).Port))
-			tlsConfig.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-				// Клиент Android закрепляет ключ одноэлементного сертификата с IP-адресом.
-				if strings.EqualFold(hello.ServerName, m.browser.host) {
-					return &m.browser.value, nil
-				}
-				return &certificate, nil
+		secureTLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
+		var femtoTLS *tls.Certificate
+		if lanWeb && (m.browser == nil || !strings.EqualFold(m.browser.host, httpapi.FemtoServerName)) {
+			secure := active.secureListener.Addr().(*net.TCPAddr).AddrPort()
+			var certErr error
+			femtoTLS, femto, certErr = femtoCertificate(m.app.DataDir, secure.Port())
+			if certErr != nil {
+				log.Printf("Подключение Femto недоступно: %v", certErr)
+			} else {
+				active.femtoSHA256 = femto.SHA256
+				protected = httpapi.WithFemtoPairing(protected, secure, subnet)
 			}
 		}
-		wrapped := tls.NewListener(active.secureListener, tlsConfig)
-		go func() { _ = active.server.Serve(wrapped) }()
+		if m.browser != nil {
+			active.browserURL = "https://" + net.JoinHostPort(m.browser.host, strconv.Itoa(active.secureListener.Addr().(*net.TCPAddr).Port))
+		}
+		secureTLS.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if m.browser != nil && strings.EqualFold(hello.ServerName, m.browser.host) {
+				return &m.browser.value, nil
+			}
+			if femtoTLS != nil && strings.EqualFold(hello.ServerName, httpapi.FemtoServerName) {
+				return femtoTLS, nil
+			}
+			// Android закрепляет ключ одноэлементного сертификата с IP-адресом.
+			return &certificate, nil
+		}
 	} else {
 		active.secureError = fmt.Sprintf("Защищённый вход недоступен: %v", err)
+	}
+	active.server.Handler = protected
+	if lanWeb {
+		guest := httpapi.NewLANReaderWithFemto(m.app, listener.Addr().(*net.TCPAddr).AddrPort(), subnet, m.apk, femto)
+		active.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil {
+				guest.ServeHTTP(w, r)
+				return
+			}
+			protected.ServeHTTP(w, r)
+		})
+	}
+	if secureTLS != nil {
+		wrapped := tls.NewListener(active.secureListener, secureTLS)
+		go func() { _ = active.server.Serve(wrapped) }()
 	}
 	var secureAddr netip.AddrPort
 	if active.secureListener != nil {

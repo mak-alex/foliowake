@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/language"
+
 	"libreshelf/catalog"
 	"libreshelf/reader"
 	"libreshelf/source"
@@ -50,6 +52,7 @@ func (h *handler) registerOPDSPublication(mux *http.ServeMux) {
 	mux.HandleFunc(opdsPublicationGet, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationPut, h.opdsPublication)
 	mux.HandleFunc(opdsPublicationDelete, h.opdsPublication)
+	h.registerOPDS2(mux)
 	mux.HandleFunc("GET "+opdsPath, h.requireOPDS(h.opdsFeed))
 	mux.HandleFunc("GET "+opdsPath+"/{$}", h.requireOPDS(h.opdsFeed))
 	mux.HandleFunc("GET "+opdsSearchPath, h.requireOPDS(h.opdsSearch))
@@ -80,17 +83,19 @@ func opdsSourceRoot(def source.Definition) (path, real, key string) {
 }
 
 func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept-Language")
 	ctx := r.Context()
 	definitions := h.app.Config().Sources
 	available := make(map[string]string)
 	response := struct {
 		Enabled  bool                `json:"enabled"`
 		Path     string              `json:"path"`
+		PathV2   string              `json:"path_v2"`
 		Username string              `json:"username"`
 		Password string              `json:"password,omitempty"`
 		Sources  []source.Definition `json:"sources"`
 		Selected []string            `json:"selected"`
-	}{Path: opdsPath, Username: opdsUsername, Sources: []source.Definition{}, Selected: []string{}}
+	}{Path: opdsPath, PathV2: opds2Path, Username: opdsUsername, Sources: []source.Definition{}, Selected: []string{}}
 	for _, def := range definitions {
 		if _, _, key := opdsSourceRoot(def); key != "" {
 			available[def.ID] = key
@@ -107,14 +112,14 @@ func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(input.Selected) == 0 || len(input.Selected) > 64 {
-			failure(w, errors.New("выберите от одного до 64 источников OPDS"))
+			failure(w, errors.New(opdsRequestLanguage(r).tr("выберите от одного до 64 источников OPDS", "Select between 1 and 64 OPDS sources", "1-ден 64-ке дейін OPDS дереккөзін таңдаңыз")))
 			return
 		}
 		grant := catalog.OPDSPublication{Sources: make(map[string]string, len(input.Selected))}
 		for _, id := range input.Selected {
 			key := available[id]
 			if key == "" || grant.Sources[id] != "" {
-				failure(w, errors.New("источник OPDS недоступен или указан дважды"))
+				failure(w, errors.New(opdsRequestLanguage(r).tr("источник OPDS недоступен или указан дважды", "OPDS source unavailable or selected twice", "OPDS дереккөзі қолжетімсіз немесе екі рет таңдалған")))
 				return
 			}
 			grant.Sources[id] = key
@@ -147,9 +152,35 @@ func (h *handler) opdsPublication(w http.ResponseWriter, r *http.Request) {
 	respond(w, response)
 }
 
+var opdsLanguages = language.NewMatcher([]language.Tag{language.Russian, language.English, language.Kazakh})
+
+type opdsLanguage int
+
+func opdsRequestLanguage(r *http.Request) opdsLanguage {
+	_, index := language.MatchStrings(opdsLanguages, r.Header.Values("Accept-Language")...)
+	return opdsLanguage(index)
+}
+
+func (l opdsLanguage) tr(ru, en, kk string) string {
+	return [...]string{ru, en, kk}[l]
+}
+
+func (l opdsLanguage) invalidParams(w http.ResponseWriter) {
+	http.Error(w, l.tr("Некорректные параметры каталога OPDS", "Invalid OPDS catalogue parameters", "OPDS каталогының параметрлері қате"), http.StatusBadRequest)
+}
+
+func (l opdsLanguage) unavailable(w http.ResponseWriter) {
+	http.Error(w, l.tr("Не удалось получить каталог OPDS", "Could not load the OPDS catalogue", "OPDS каталогын жүктеу мүмкін болмады"), http.StatusServiceUnavailable)
+}
+
+func (l opdsLanguage) encodeError(w http.ResponseWriter) {
+	http.Error(w, l.tr("Не удалось сформировать каталог OPDS", "Could not generate the OPDS catalogue", "OPDS каталогын жасау мүмкін болмады"), http.StatusInternalServerError)
+}
+
 type opdsAction func(http.ResponseWriter, *http.Request, opdsScope)
 
 type opdsScope struct {
+	lang      opdsLanguage
 	catalogID string
 	roots     map[string]opdsRoot
 }
@@ -162,6 +193,7 @@ func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Add("Vary", "Authorization")
+		w.Header().Add("Vary", "Accept-Language")
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
@@ -171,9 +203,10 @@ func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
+		lang := opdsRequestLanguage(r)
 		grant, err := h.app.Catalog.OPDSPublication(r.Context())
 		if err != nil {
-			http.Error(w, "Каталог OPDS временно недоступен", http.StatusServiceUnavailable)
+			http.Error(w, lang.tr("Каталог OPDS временно недоступен", "OPDS catalogue temporarily unavailable", "OPDS каталогы уақытша қолжетімсіз"), http.StatusServiceUnavailable)
 			return
 		}
 		if len(grant.Sources) == 0 {
@@ -184,7 +217,7 @@ func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 		digest := sha256.Sum256([]byte(password))
 		if !basic || user != opdsUsername || subtle.ConstantTimeCompare(digest[:], grant.PasswordHash[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Foliowake OPDS"`)
-			http.Error(w, "Требуется пароль OPDS", http.StatusUnauthorized)
+			http.Error(w, lang.tr("Требуется пароль OPDS", "OPDS password required", "OPDS құпиясөзі қажет"), http.StatusUnauthorized)
 			return
 		}
 		roots := make(map[string]opdsRoot, len(grant.Sources))
@@ -199,7 +232,7 @@ func (h *handler) requireOPDS(action opdsAction) http.HandlerFunc {
 			}
 		}
 		ctx := catalog.WithLocalSourceScope(catalog.WithProfile(r.Context(), ""), definitions)
-		action(w, r.WithContext(ctx), opdsScope{catalogID: grant.CatalogID, roots: roots})
+		action(w, r.WithContext(ctx), opdsScope{lang: lang, catalogID: grant.CatalogID, roots: roots})
 	}
 }
 
@@ -240,7 +273,7 @@ func (h *handler) opdsFeed(w http.ResponseWriter, r *http.Request, scope opdsSco
 	}
 	query := strings.TrimSpace(params.Get("q"))
 	if err != nil || offset < 0 || offset > 10_000_000 || len(query) > 512 {
-		http.Error(w, "Некорректные параметры каталога OPDS", http.StatusBadRequest)
+		scope.lang.invalidParams(w)
 		return
 	}
 	formats := make([]string, 0, len(opdsFormats))
@@ -250,7 +283,7 @@ func (h *handler) opdsFeed(w http.ResponseWriter, r *http.Request, scope opdsSco
 	page, err := h.app.Catalog.SearchItems(r.Context(), catalog.Query{Q: query, LocalOriginals: true, Formats: formats,
 		Limit: opdsPageSize + 1, Offset: offset, Sort: "title"})
 	if err != nil {
-		http.Error(w, "Не удалось получить каталог OPDS", http.StatusServiceUnavailable)
+		scope.lang.unavailable(w)
 		return
 	}
 	link := func(offset int) string {
@@ -303,11 +336,16 @@ func (h *handler) opdsFeed(w http.ResponseWriter, r *http.Request, scope opdsSco
 		feed.Entries = append(feed.Entries, entry)
 	}
 	feed.Updated = time.UnixMilli(updated).UTC().Format(time.RFC3339)
-	writeOPDSXML(w, opdsFeedType, feed)
+	scope.lang.writeOPDSXML(w, opdsFeedType, feed)
 }
 
-func (h *handler) opdsSearch(w http.ResponseWriter, _ *http.Request, _ opdsScope) {
-	writeOPDSXML(w, opdsSearchType, struct {
+func (h *handler) opdsSearch(w http.ResponseWriter, r *http.Request, scope opdsScope) {
+	// Existing clients without language preferences expect the original English description.
+	description := "Search the Foliowake catalogue"
+	if r.Header.Get("Accept-Language") != "" {
+		description = scope.lang.tr("Поиск по каталогу Foliowake", description, "Foliowake каталогынан іздеу")
+	}
+	scope.lang.writeOPDSXML(w, opdsSearchType, struct {
 		XMLName     xml.Name `xml:"http://a9.com/-/spec/opensearch/1.1/ OpenSearchDescription"`
 		ShortName   string   `xml:"ShortName"`
 		Description string   `xml:"Description"`
@@ -316,7 +354,7 @@ func (h *handler) opdsSearch(w http.ResponseWriter, _ *http.Request, _ opdsScope
 			Template string `xml:"template,attr"`
 		} `xml:"Url"`
 	}{
-		ShortName: "Foliowake", Description: "Search the Foliowake catalogue",
+		ShortName: "Foliowake", Description: description,
 		URL: struct {
 			Type     string `xml:"type,attr"`
 			Template string `xml:"template,attr"`
@@ -324,10 +362,10 @@ func (h *handler) opdsSearch(w http.ResponseWriter, _ *http.Request, _ opdsScope
 	})
 }
 
-func writeOPDSXML(w http.ResponseWriter, contentType string, document any) {
+func (l opdsLanguage) writeOPDSXML(w http.ResponseWriter, contentType string, document any) {
 	data, err := xml.Marshal(document)
 	if err != nil {
-		http.Error(w, "Не удалось сформировать каталог OPDS", http.StatusInternalServerError)
+		l.encodeError(w)
 		return
 	}
 	w.Header().Set("Content-Type", contentType+";charset=utf-8")
@@ -365,7 +403,7 @@ func (h *handler) opdsDownload(w http.ResponseWriter, r *http.Request, scope opd
 	prepared, err := h.app.Reader.AcquirePreservingSessions(source.WithLocalFileRoot(r.Context(), folder), location, book.Format)
 	if errors.Is(err, reader.ErrCacheBusy) {
 		w.Header().Set("Retry-After", "5")
-		http.Error(w, "Кэш занят, повторите скачивание позже", http.StatusServiceUnavailable)
+		http.Error(w, scope.lang.tr("Кэш занят, повторите скачивание позже", "Cache busy, try downloading again later", "Кэш бос емес. Кейінірек қайта жүктеп көріңіз."), http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil {

@@ -1,12 +1,33 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"libreshelf/catalog"
 )
+
+type femtoPairingKey struct{}
+
+// WithFemtoPairing разрешает регистрацию с читалки только на слушателе с
+// сертификатом Femto и в той сети, где включено гостевое чтение.
+func WithFemtoPairing(next http.Handler, bound netip.AddrPort, subnet netip.Prefix) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && strings.EqualFold(r.TLS.ServerName, FemtoServerName) &&
+			r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/device-connect" &&
+			r.Host == bound.String() && !r.URL.IsAbs() && lanReaderHeaders(r, "") {
+			peer, err := netip.ParseAddrPort(r.RemoteAddr)
+			if err == nil && peer.Addr().IsPrivate() && subnet.Contains(peer.Addr()) {
+				r = r.WithContext(context.WithValue(r.Context(), femtoPairingKey{}, true))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 const (
 	deviceInviteRoute  = "POST /api/v1/auth/device-invites"
@@ -18,7 +39,7 @@ const (
 
 func (h *handler) registerDeviceAuth(mux *http.ServeMux) {
 	mux.HandleFunc(deviceConnectRoute, func(w http.ResponseWriter, r *http.Request) {
-		if !h.canRegisterFamily(r) {
+		if !h.canRegisterFamily(r) && !(r.Context().Value(femtoPairingKey{}) == true && h.canRegisterClient(r, "femto")) {
 			authError(w, http.StatusForbidden, "device_connect_unavailable", errors.New("подключение без пароля доступно в приложении по защищённому адресу домашнего сервера"))
 			return
 		}

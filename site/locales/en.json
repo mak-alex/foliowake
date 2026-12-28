@@ -36,7 +36,7 @@
       "label": "Browser",
       "title": "Open your home library in a browser",
       "description": "Host Foliowake on a computer or install the DSM 7 package on Synology v1000. Open your library in a browser on your home network.",
-      "alt": "Foliowake web reader with the current passage highlighted",
+      "alt": "Web reader with the table of contents and bookmarks",
       "play": "Play browser demo",
       "stop": "Stop demo",
       "guide": "Set up a home server"
@@ -45,8 +45,8 @@
       "label": "Android",
       "title": "Read on Android in airplane mode",
       "description": "Import books from your phone and read them offline. Connect a home server later to sync reading positions, notes, and collections.",
-      "alt": "Android reader displaying a saved ebook and its reading progress",
-      "play": "Play Android demo",
+      "alt": "Mobile reading view with a saved EPUB and reading progress",
+      "play": "Play mobile demo",
       "stop": "Stop demo",
       "guide": "Set up offline reading"
     }
@@ -67,6 +67,15 @@
       "description": "Connect your Android device over Wi-Fi using the server address or a QR code. Reading positions, notes, and collections sync when your server is reachable."
     }
   },
+  "picco": {
+    "title": "Your library on BOOX Picco",
+    "description": "Add Foliowake in Femto’s OPDS catalogs. Find a book by author, series or genre and tap a footnote to read it on the page. Before a trip, pair your reader and save books to the SD card.",
+    "availability": "Femto 0.2.0 supports standard OPDS. The Foliowake source requires a development build of Femto. Pairing and online footnotes require development builds of both projects.",
+    "site": "Explore Femto",
+    "guide": "Connect your reader",
+    "catalogAlt": "Foliowake catalog on Picco with search, authors and series",
+    "footnoteAlt": "Footnote displayed over a page in Femto"
+  },
   "quote": {
     "title": "Save a quote and return to its source",
     "steps": [
@@ -75,7 +84,7 @@
       "Open the link in the exported note to return to the original passage in the same library and profile."
     ],
     "guide": "Bookmarks, quotes, and notes",
-    "caption": "Notes in Foliowake 0.3.5 with a book from the demo library.",
+    "caption": "Bookmarks and quotes from the demo library.",
     "alt": "Notes shows a saved passage, a comment, and the Export Markdown action"
   },
   "study": {

@@ -181,8 +181,12 @@ func writeProfileSession(w http.ResponseWriter, r *http.Request, session catalog
 }
 
 func (h *handler) canRegisterFamily(r *http.Request) bool {
+	return h.canRegisterClient(r, "android")
+}
+
+func (h *handler) canRegisterClient(r *http.Request, client string) bool {
 	return h.mobile && r.TLS != nil && localNetworkPeer(r) && localNetworkHost(r.Host) &&
-		len(r.Header.Values("X-LibreShelf-Client")) == 1 && r.Header.Get("X-LibreShelf-Client") == "android" &&
+		len(r.Header.Values("X-LibreShelf-Client")) == 1 && r.Header.Get("X-LibreShelf-Client") == client &&
 		len(r.Header.Values("Origin")) == 0 && len(r.Header.Values("Sec-Fetch-Site")) == 0 &&
 		len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0
 }

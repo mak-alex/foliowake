@@ -934,14 +934,17 @@ async function showOPDSPublication(publication) {
   const base = [server?.browser_url, server?.secure_url, location.origin].find((value, index) =>
     value?.startsWith("https://") || index === 2 && loopback);
   const address = base ? new URL(state.path, base).href : "";
+  const v2 = base && state.path_v2 ? new URL(state.path_v2, base).href : "";
   const choices = state.sources.map((source) => `<label class="check"><input type="checkbox" name="source" value="${esc(source.id)}" ${state.selected.includes(source.id) ? "checked" : ""}><span>${esc(source.name)}</span></label>`).join("");
   const copy = (id, label) => btn("mobile-server-copy", label, "copy", "outline", `data-target="${id}"`);
   const details = state.enabled ? `<div class="stack">
     ${address
-      ? field(tr("Адрес каталога", "Catalogue address", "Каталог мекенжайы"), input("opds-address", address, "text", 'id="opds-publication-address" readonly'))
+      ? field("OPDS 1.2 · Atom", input("opds-address", address, "text", 'id="opds-publication-address" readonly'))
       : `<p>${esc(tr("Откройте HTTPS-адрес сервера, чтобы скопировать адрес каталога.", "Open the server over HTTPS to copy the catalogue address.", "Каталог мекенжайын көшіру үшін сервердің HTTPS мекенжайын ашыңыз."))}</p>`}
+    ${address ? copy("opds-publication-address", tr("Копировать адрес OPDS 1.2", "Copy OPDS 1.2 address", "OPDS 1.2 мекенжайын көшіру")) : ""}
+    ${v2 ? field("OPDS 2.0 · JSON", input("opds-address-v2", v2, "text", 'id="opds-publication-address-v2" readonly'))
+      + copy("opds-publication-address-v2", tr("Копировать адрес OPDS 2.0", "Copy OPDS 2.0 address", "OPDS 2.0 мекенжайын көшіру")) : ""}
     ${field(tr("Имя пользователя", "Username", "Пайдаланушы аты"), input("opds-username", state.username, "text", "readonly"))}
-    ${address ? copy("opds-publication-address", tr("Копировать адрес", "Copy address", "Мекенжайды көшіру")) : ""}
     ${state.password ? `<p>${esc(tr("Сохраните пароль. Он показывается один раз.", "Save this password. It is shown once.", "Құпиясөзді сақтап алыңыз. Ол бір рет көрсетіледі."))}</p>
       ${field(tr("Пароль OPDS", "OPDS password", "OPDS құпиясөзі"), input("opds-password", state.password, "text", 'id="opds-publication-password" readonly autocomplete="off" spellcheck="false"'))}
       ${copy("opds-publication-password", tr("Копировать пароль", "Copy password", "Құпиясөзді көшіру"))}` : ""}

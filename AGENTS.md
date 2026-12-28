@@ -8,6 +8,7 @@ Self-hosted ebook library and reader. Go core, shared web UI, MyGo desktop and A
 - Read device data first, then the home server, then OPDS where applicable. Keep local data visible through network failures. Preserve profile boundaries, legacy data paths, package IDs, and update signatures.
 - Preserve user files and unrelated changes. Use synthetic or redistributable fixtures. Keep private libraries, credentials, and raw diagnostics out of commits and releases.
 - Use English identifiers and concise Russian code comments. Keep the changelog in Russian and public README updates in English, Russian, and Kazakh.
+- Document each change alongside its code. Keep the changelog, guides, and all three README translations current. When a change also affects [Femto](https://github.com/mak-alex/femto), update both projects’ documentation and cross-links together. Clearly distinguish development builds from published releases.
 - Test real files and flows, including restart, offline operation, and cancellation where relevant. Report tested and unverified platforms separately.
 
 ## Checks

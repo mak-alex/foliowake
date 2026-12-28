@@ -149,7 +149,7 @@ test("каталог, фильтры, чтение, настройки, заме
       }
       if (method === "DELETE") opdsEnabled = false;
       value = {
-        enabled: opdsEnabled, path: "/opds", username: "foliowake",
+        enabled: opdsEnabled, path: "/opds", path_v2: "/opds/v2", username: "foliowake",
         sources: [{ id: "local", name: "Мои книги" }], selected: opdsEnabled ? ["local"] : [],
         ...(method === "PUT" ? { password: "synthetic-opds-only-password" } : {}),
       };
@@ -509,6 +509,9 @@ test("каталог, фильтры, чтение, настройки, заме
     } });
     click(w.document.querySelector('[data-action="mobile-server-copy"][data-target="opds-publication-address"]'));
     await until(() => copiedOPDSAddress === "https://192.168.1.20:17411/opds");
+    assert.equal(w.document.querySelector("#opds-publication-address-v2").value, "https://192.168.1.20:17411/opds/v2");
+    click(w.document.querySelector('[data-action="mobile-server-copy"][data-target="opds-publication-address-v2"]'));
+    await until(() => copiedOPDSAddress === "https://192.168.1.20:17411/opds/v2");
     w.__test.mobileServerState.current.browser_url = "https://library.example.org:17411";
     await w.__test.action("opds-publication", w.document.body);
     assert.equal(w.document.querySelector("#opds-publication-address").value, "https://library.example.org:17411/opds");

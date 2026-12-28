@@ -9,7 +9,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/media/desktop-library.webp" width="960" alt="Foliowake's desktop library on macOS with book covers, filters, and book details">
+  <img src="docs/media/en/desktop-library.webp" width="960" alt="Demo library with book covers and details for the selected book">
 </p>
 
 ## Start with the books you have
@@ -17,35 +17,36 @@
 - **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
+- **A BOOX Picco with [Femto](https://github.com/mak-alex/femto).** In a development build of Femto, choose **OPDS catalogs → Add FolioWake** and enter your home server address. Read online as a guest or pair over HTTPS to save EPUB, FB2 or TXT books to the SD card. Pairing and online footnotes also require a development build of Foliowake. [Explore Femto](https://mak-alex.github.io/femto/) · [Connect your reader](https://github.com/mak-alex/femto/wiki/EN-FolioWake)
 
 ## See it in action
 
+These examples use a demo library in desktop and mobile browser layouts.
+
 <details>
-<summary><strong>Desktop</strong> · Browse, read, and add a bookmark</summary>
+<summary><strong>Desktop</strong> · Switch between covers and a list in your library</summary>
 
-![Browsing the catalog in the Foliowake desktop app](docs/media/desktop-catalog.gif)
+![Switch between covers and a list in your library](docs/media/en/desktop-catalog.gif)
 
-[macOS reader screenshot](docs/media/desktop-reader.webp)
+[Publish an OPDS catalog](docs/media/en/opds.webp) · [Library](docs/media/en/desktop-library.webp)
 
 </details>
 
 <details>
-<summary><strong>Browser</strong> · Browse, read, and take notes</summary>
+<summary><strong>Browser</strong> · Read a chapter and open your notes</summary>
 
-![Searching the library and opening book details in the browser](docs/media/web-catalog.gif)
+![Read a chapter and open your notes](docs/media/en/web-reader.gif)
 
-![Text-to-speech highlights the current passage in the web reader](docs/media/web-reader.gif)
-
-[Smart collection preview](docs/media/web-collections.gif) · [OPDS search and import](docs/media/web-opds.gif) · [Library screenshot](docs/media/library-web.webp) · [Reader screenshot](docs/media/reader-web.webp)
+[Study notes](docs/media/en/study-note.webp) · [PDF notes](docs/media/en/pdf-region.webp) · [Review cards](docs/media/en/review-card.webp)
 
 </details>
 
 <details>
-<summary><strong>Android</strong> · Import books and read offline</summary>
+<summary><strong>Phone</strong> · Table of contents and full screen in the mobile reader</summary>
 
-<img src="docs/media/android-reader.gif" width="320" alt="Reading an EPUB in airplane mode, with the table of contents and full-screen controls">
+<img src="docs/media/en/android-reader.gif" width="320" alt="Table of contents and full screen in the mobile reader">
 
-[Import books and ZIP archives on Android](docs/media/android-import.gif) · [Library screenshot](docs/media/android-library.webp) · [Reader screenshot](docs/media/android-reader.webp)
+[Native Android recording (Russian)](docs/media/android-reader.gif) · [Earlier recordings (mostly Russian)](docs/media/)
 
 </details>
 
@@ -58,7 +59,7 @@
 | **Build a library** | Add folders, individual files, ZIP archives of books, or an INPX index with its archives. Foliowake keeps the catalog in SQLite and opens books from archives on demand. |
 | **Find a book** | Search by title, author, or series. Filter by genre, language, format, and reading status. Book details show the description and a preview when available. |
 | **Organize your shelves** | Create manual and smart collections. Recommendations use your reading history. Series show reading order and available sequels. |
-| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2. Search can also check connected OPDS catalogs when the library has no match. |
+| **Browse online catalogs** | Browse, search, and import books through OPDS 1.2 (Atom) or 2.0 (JSON). Publish selected sources for other readers. Development builds add OPDS 2.0 and use the client’s language preference for catalog controls and errors in English, Russian or Kazakh. Search can also check connected OPDS catalogs when the library has no match. |
 | **Read and listen** | Open FB2, EPUB, MOBI, DRM-free AZW3/KF8 (0.3.3+), TXT, PDF, CBR, and CBZ in the built-in reader. Adjust text size and spacing, enable book-only mode or an E-Ink theme, and add bookmarks and notes. Builds with a DjVu decoder open self-contained DjVu files page by page. Comics support either reading direction and continuous scrolling. In supported text formats, text-to-speech highlights the passage and saves your place. |
 | **Study and work** | In 0.3.6, build a notebook from several books, annotate a region on a PDF page, and revisit the material with review cards. [Step-by-step guide](https://github.com/mak-alex/foliowake/wiki/EN-Study-workflows) |
 | **Take books with you** | Save books to Android and import supported files and ZIP archives from Downloads or internal storage. The app skips identical files. A connection to your home server syncs reading positions, notes, collections, and new books. |

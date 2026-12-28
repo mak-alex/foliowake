@@ -161,11 +161,13 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	archiveBook := source.Entry{SourceID: allowed.ID, Key: "archive-book", Format: "fb2", Availability: "present", Size: int64(len(embedded)),
-		Metadata: book.Metadata{Title: title, Authors: []string{"Алёна Читатель"}}, Location: source.Locator{Archive: archivePath, Member: "nested/атлас.fb2"}}
+		Metadata: book.Metadata{Title: title, Authors: []string{"Алёна Читатель"}, Language: "ru", Genres: []string{"sf_fantasy"}, Series: "Острова & снег", SeriesIndex: 2, Publisher: "Пример", Description: "Здесь был лес."}, Location: source.Locator{Archive: archivePath, Member: "nested/атлас.fb2"}}
 	records := []source.Entry{archiveBook, makeBook(excluded, 0, "Чужая библиотека")}
 	for i := range opdsPageSize {
 		records = append(records, makeBook(allowed, i, fmt.Sprintf("Книга %02d", i)))
 	}
+	records[1].Metadata.Authors = []string{"Неопубликованный автор"}
+	records[1].Metadata.Genres = []string{"excluded"}
 	records[2].Availability = "unknown"
 	missing := makeBook(allowed, 89, "Явно утраченная")
 	missing.Availability = "unknown"
@@ -220,6 +222,7 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 		return response.Header, data
 	}
 	request("GET", opdsPath, "", "", "", http.StatusNotFound)
+	request("GET", opds2Path, "", "", "", http.StatusNotFound)
 	request("PUT", opdsPublicationPath, `{"selected":["books"]}`, memberProfile.Token, "", http.StatusForbidden)
 	request("PUT", opdsPublicationPath, `{"selected":["unknown"]}`, owner, "", http.StatusBadRequest)
 	create := func() string {
@@ -301,14 +304,21 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 	if _, body := request("GET", linkFor(looseFeed.Entries[0].Links, "http://opds-spec.org/acquisition/open-access"), "", "", password, http.StatusOK); !bytes.Equal(body, txt) {
 		t.Fatal("скачивается не оригинал отдельного файла")
 	}
+	if !bytes.Contains(status, []byte(`"path_v2":"/opds/v2"`)) {
+		t.Fatal("нет адреса JSON-каталога")
+	}
+	testOPDS2(t, request, owner, password, folder, title, embedded)
+	testOPDS2RoundTrip(t, server, password, title, embedded)
 	for _, id := range []string{catalog.ID(private.SourceID, private.Key), catalog.ID(records[1].SourceID, records[1].Key)} {
 		request("GET", opdsPath+"/books/"+id+"/cover", "", "", password, http.StatusNotFound)
+		request("GET", opds2Path+"/books/"+id, "", "", password, http.StatusNotFound)
 		request("GET", opdsPath+"/books/"+id+"/download/"+id+".txt", "", "", password, http.StatusNotFound)
 	}
 
 	oldPassword := password
 	password = create()
 	request("GET", cover, "", "", oldPassword, http.StatusUnauthorized)
+	request("GET", opds2Path, "", "", oldPassword, http.StatusUnauthorized)
 	if rotated := feedAt(opdsPath); rotated.ID != first.ID {
 		t.Fatal("смена пароля изменила идентификатор каталога")
 	}
@@ -344,6 +354,7 @@ func TestOPDSPublicationSearchDownloadsAndRevocation(t *testing.T) {
 		t.Fatal("перепривязка открыла новый источник старому паролю")
 	}
 	request("DELETE", opdsPublicationPath, "", owner, "", http.StatusOK)
+	request("GET", opds2Path, "", "", password, http.StatusNotFound)
 	request("GET", download, "", "", password, http.StatusNotFound)
 	request("GET", cover, "", "", password, http.StatusNotFound)
 	password = create()

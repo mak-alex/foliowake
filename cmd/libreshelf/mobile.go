@@ -42,6 +42,9 @@ func serveMobile(ctx context.Context, app *service.App, address, apk string, bro
 		"Foliowake %s — %s\nТабу мекенжайы: %s\nAndroid сертификатының SHA-256 хэші: %s\nДеректер: %s\n",
 	),
 		service.Version, status.SecureURL, status.URL, status.CertificateSHA256, app.DataDir)
+	if status.FemtoSHA256 != "" {
+		fmt.Printf("Femto CA SHA-256: %s\n", status.FemtoSHA256)
+	}
 	if status.BrowserURL != "" {
 		fmt.Printf(tr("Адрес для браузера: %s\n", "Browser address: %s\n", "Браузер мекенжайы: %s\n"), status.BrowserURL)
 	}

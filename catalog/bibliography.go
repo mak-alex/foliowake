@@ -90,6 +90,15 @@ func seriesPosition(alias string) string {
 	return number + `=0,` + number + `,` + alias + `.title_norm,` + alias + `.id`
 }
 
+// Условия видимости, источники и скрытые копии всегда задаёт scopedWhere.
+// Персональное состояние нужно только для фильтров чтения и правил полок.
+func bibliographyState(ctx context.Context, q Query, args []any) (string, []any) {
+	if q.Status == "" && q.Favorite == nil && q.Rules == nil {
+		return "", args
+	}
+	return readingJoin, append([]any{ProfileID(ctx)}, args...)
+}
+
 // Authors выполняет поиск по именам авторов и ограничивает выдачу страницей.
 func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error) {
 	name := q.Q
@@ -107,12 +116,13 @@ func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error)
 		}
 	}
 	// Обход начинается с подходящих имён, поскольку обратный порядок проверяет каждое имя для каждой книги.
+	join, args := bibliographyState(ctx, q, args)
 	grouped := `SELECT a.name,count(*) FROM bibliography_authors a
 		CROSS JOIN book_author_memberships m ON m.author_id=a.id CROSS JOIN books b ON b.id=m.book_id
-		` + readingJoin + where + ` GROUP BY a.name`
-	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (AuthorEntry, error) {
+		` + join + where + ` GROUP BY a.name`
+	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name`, args, func(rows *sql.Rows, total *int64) (AuthorEntry, error) {
 		var item AuthorEntry
-		err := rows.Scan(&item.Name, &item.Count)
+		err := rows.Scan(&item.Name, &item.Count, total)
 		return item, err
 	})
 }
@@ -121,7 +131,7 @@ func (s *Store) Authors(ctx context.Context, q Query) (Page[AuthorEntry], error)
 func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) {
 	name := q.Q
 	q.Q = ""
-	from := recordFrom
+	from := ` FROM books b `
 	where, args, err := scopedWhere(ctx, q)
 	if err != nil {
 		return Page[SeriesEntry]{}, err
@@ -140,20 +150,21 @@ func (s *Store) Series(ctx context.Context, q Query) (Page[SeriesEntry], error) 
 		}
 	}
 	comic := comicFormats("b")
+	join, args := bibliographyState(ctx, q, args)
 	grouped := `SELECT b.series AS name,CASE WHEN ` + comic + ` THEN '' ELSE ` + leadAuthor("b") + ` END AS author,b.language,
 		CASE WHEN ` + comic + ` THEN ` + comicGroup("b") + ` ELSE '` + booksSeriesGroup + `' END AS series_group,
 		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.series_volume'),'') ELSE '' END AS volume,
 		CASE WHEN ` + comic + ` THEN COALESCE(json_extract(b.metadata,'$.publisher'),'') ELSE '' END AS publisher,
-		CASE WHEN ` + comic + ` THEN min(b.title) ELSE '' END,count(*)` + from + where +
+		CASE WHEN ` + comic + ` THEN min(b.title) ELSE '' END,count(*)` + from + join + where +
 		` AND b.series<>'' GROUP BY b.series,author,b.language,series_group,volume,publisher`
-	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language,volume='',CAST(volume AS INTEGER),publisher,series_group`, append([]any{ProfileID(ctx)}, args...), func(rows *sql.Rows) (SeriesEntry, error) {
+	return bibliographyPage(ctx, s.db, q, grouped, `name COLLATE NOCASE,name,author COLLATE NOCASE,author,language,volume='',CAST(volume AS INTEGER),publisher,series_group`, args, func(rows *sql.Rows, total *int64) (SeriesEntry, error) {
 		var item SeriesEntry
-		err := rows.Scan(&item.Name, &item.Author, &item.Language, &item.Group, &item.Volume, &item.Publisher, &item.Example, &item.Count)
+		err := rows.Scan(&item.Name, &item.Author, &item.Language, &item.Group, &item.Volume, &item.Publisher, &item.Example, &item.Count, total)
 		return item, err
 	})
 }
 
-func bibliographyPage[T any](ctx context.Context, db *sql.DB, q Query, grouped, order string, args []any, item func(*sql.Rows) (T, error)) (Page[T], error) {
+func bibliographyPage[T any](ctx context.Context, db *sql.DB, q Query, grouped, order string, args []any, item func(*sql.Rows, *int64) (T, error)) (Page[T], error) {
 	if q.Limit <= 0 {
 		q.Limit = 60
 	}
@@ -163,22 +174,28 @@ func bibliographyPage[T any](ctx context.Context, db *sql.DB, q Query, grouped, 
 		return out, err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+grouped+`)`, args...).Scan(&out.Total); err != nil || out.Total <= int64(out.Offset) {
-		return out, err
-	}
-	rows, err := tx.QueryContext(ctx, grouped+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, out.Limit, out.Offset)...)
+	// Считаем группы по уже отобранным строкам до применения LIMIT.
+	// Повторная агрегация нужна лишь для запроса за последней страницей.
+	query := `SELECT *,count(*) OVER () FROM (` + grouped + `) ORDER BY ` + order + ` LIMIT ? OFFSET ?`
+	rows, err := tx.QueryContext(ctx, query, append(args, out.Limit, out.Offset)...)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		value, err := item(rows)
+		value, err := item(rows, &out.Total)
 		if err != nil {
 			return out, err
 		}
 		out.Items = append(out.Items, value)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	if out.Offset > 0 && len(out.Items) == 0 {
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+grouped+`)`, args...).Scan(&out.Total)
+	}
+	return out, err
 }
 
 // NextInSeries ищет следующий экземпляр в том же библиографическом ряду.
