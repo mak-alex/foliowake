@@ -68,10 +68,13 @@
     }
   },
   "picco": {
-    "label": "Development builds",
-    "title": "Read on BOOX Picco with Femto",
-    "description": "On your home Wi-Fi, open OPDS catalogs in Femto and add Foliowake using the server address. Read shared books as a guest. To save a book on the SD card, compare the certificate fingerprint with the one on your server before pairing the reader.",
-    "link": "Femto on GitHub"
+    "title": "Your library on BOOX Picco",
+    "description": "Add Foliowake in Femto’s OPDS catalogs. Find a book by author, series or genre and tap a footnote to read it on the page. Before a trip, pair your reader and save books to the SD card.",
+    "availability": "Femto 0.2.0 supports standard OPDS. The Foliowake source requires a development build of Femto. Pairing and online footnotes require development builds of both projects.",
+    "site": "Explore Femto",
+    "guide": "Connect your reader",
+    "catalogAlt": "Foliowake catalog on Picco with search, authors and series",
+    "footnoteAlt": "Footnote displayed over a page in Femto"
   },
   "quote": {
     "title": "Save a quote and return to its source",

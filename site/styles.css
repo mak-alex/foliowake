@@ -158,8 +158,39 @@ svg { flex: none; }
 
 .feature-section { border-block: 1px solid var(--edge); background: #f0e7e3; }
 .feature-card { border-top: 1px solid #c9bac3; padding: 1.35rem .65rem 0 0; }
-.picco { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: .75rem; }
-.picco > div:last-child { grid-column: 2 / -1; }
+.picco {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: clamp(2rem, 5vw, 4rem);
+  padding: clamp(1.5rem, 4vw, 3.25rem);
+  margin-top: 2rem;
+  scroll-margin-top: 2rem;
+  border-radius: 19px;
+  background: radial-gradient(ellipse at 85% 75%, #ebd6e4, transparent 58%), var(--surface);
+}
+.picco h3 {
+  margin-block: .7rem 1rem;
+  font: 500 clamp(2rem, 3.9vw, 3.5rem)/1.04 var(--serif);
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+.picco-description { font-size: 1.05rem; }
+.picco-availability { margin-top: .9rem; font-size: .89rem; color: var(--muted); }
+.picco-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.2rem; margin-top: 1.4rem; }
+.picco-pair { display: flex; justify-content: center; gap: 5%; padding-block: 1rem; }
+.picco-pair img {
+  width: min(44%, 200px);
+  height: auto;
+  padding: 2.6% 2.2% 6%;
+  background: linear-gradient(145deg, white, #e6dfd9);
+  border: 1px solid #c2b6b3;
+  border-radius: 8% / 5%;
+  box-shadow: inset 0 0 0 2px #ffffff73, 0 18px 28px -10px #44253e45, 0 5px 8px #381f3324;
+}
+.picco-pair img:first-child { transform: translateY(-4%) rotate(-4deg); }
+.picco-pair img:last-child { transform: translateY(4%) rotate(4deg); }
 .feature-icon { display: grid; width: 44px; height: 44px; place-items: center; margin-bottom: .85rem; border-radius: 11px; background: #e7d5e0; color: var(--accent-hover); }
 
 .downloads { padding: clamp(1.25rem, 5vw, 3.2rem); border-radius: 19px; color: #fdf7f0; background: radial-gradient(ellipse at top right, #492637, transparent 53%), var(--dark); }
@@ -211,7 +242,9 @@ svg { flex: none; }
   .demo-card { padding: 1rem; }
   .demo-visual { aspect-ratio: 1.75; }
   .feature-grid { gap: .75rem; }
-  .picco { display: block; margin-top: 0; }
+  .picco { grid-template-columns: 1fr; margin-top: 1rem; padding: 1.4rem; gap: 1rem; }
+  .picco-description { font-size: 1rem; }
+  .picco-pair { width: min(100%, 420px); margin-inline: auto; }
   .feature-card { padding-block: 1.1rem .55rem; }
   .footer { flex-direction: column; gap: .8rem; }
 }
@@ -226,6 +259,9 @@ svg { flex: none; }
   .hero h1 { font-size: clamp(2.65rem, 11.8vw, 3.5rem); }
   .hero-phone { border-width: 3px; border-radius: 8px; }
   .hero-media { padding-bottom: 20px; }
+  .picco-actions { justify-content: space-between; gap: .25rem .7rem; }
+  .picco-actions .text-link { font-size: .88rem; }
+  .picco-actions .button { width: 100%; }
   .section, .feature-section .section { padding-block: 44px; }
   .download-grid { grid-template-columns: 1fr; }
 }

@@ -4,13 +4,15 @@ import { latestRelease, packages, repository } from "./releases.mjs";
 const output = new URL("../dist/site/", import.meta.url);
 const root = new URL("../", import.meta.url);
 const siteURL = "https://mak-alex.github.io/foliowake/";
+const femtoURL = "https://mak-alex.github.io/femto/";
+const femtoRepository = "https://github.com/mak-alex/femto";
 const languages = { en: ["English", "", "en_US"], ru: ["Русский", "ru/", "ru_RU"], kk: ["Қазақша", "kk/", "kk_KZ"] };
 const previews = {
   desktop: ["desktop-library.webp", "desktop-catalog.gif", 1440, 911],
   web: ["reader-web.webp", "web-reader.gif", 1240, 820],
   android: ["android-reader.webp", "android-reader.gif", 500, 1112],
 };
-const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes-0.3.5.webp"];
+const media = [...Object.values(previews).flatMap(([poster, clip]) => [poster, clip]), "notes-0.3.5.webp", "femto-catalog.png", "femto-footnote.png"];
 const studyPreviews = {
   notebooks: "study-note-0.3.6.webp",
   pdf: "pdf-region-0.3.6.webp",
@@ -151,14 +153,21 @@ function render(t, locale, release, showStudy) {
         <div class="section-heading"><h2>${esc(t.features.title)}</h2><p>${esc(t.features.description)}</p></div>
         <div class="feature-grid">
           ${featureCards}
-          <article class="feature-card picco" id="picco">
+          <article class="picco" id="picco">
             <div>
-              <span class="eyebrow">${esc(t.picco.label)}</span>
+              <p class="eyebrow">Foliowake × Femto</p>
               <h3>${esc(t.picco.title)}</h3>
+              <p class="picco-description">${esc(t.picco.description)}</p>
+              <p class="picco-availability">${esc(t.picco.availability)}</p>
+              <div class="picco-actions">
+                <a class="button primary" href="${femtoURL + folder}" hreflang="${locale}">${esc(t.picco.site)}${icon("right")}</a>
+                <a class="text-link" href="${femtoRepository}/blob/main/docs/foliowake.md#${locale === "en" ? "english" : "русский"}" hreflang="${locale === "en" ? "en" : "ru"}">${esc(t.picco.guide)}</a>
+                <a class="text-link" href="${femtoRepository}" aria-label="Femto · GitHub">GitHub${icon("external")}</a>
+              </div>
             </div>
-            <div>
-              <p>${esc(t.picco.description)}</p>
-              <a class="text-link" href="https://github.com/mak-alex/femto">${esc(t.picco.link)}${icon("external")}</a>
+            <div class="picco-pair">
+              <img src="${asset("femto-catalog.png")}" alt="${esc(t.picco.catalogAlt)}" width="480" height="800" loading="lazy">
+              <img src="${asset("femto-footnote.png")}" alt="${esc(t.picco.footnoteAlt)}" width="480" height="800" loading="lazy">
             </div>
           </article>
         </div>

@@ -17,7 +17,7 @@
 - **A collection on your computer.** Open a folder as a source or import individual books. Foliowake reads books from ZIP + INPX collections on demand. [Connect an existing library](https://github.com/mak-alex/foliowake/wiki/EN-Library)
 - **Books on your Android device.** Import books from the phone and read in airplane mode. Connect a home server later to sync positions, notes, and collections. [Set up offline reading](https://github.com/mak-alex/foliowake/wiki/EN-Android)
 - **A library on Synology.** Install the DSM 7 package for v1000 in Package Center and grant it read access to your existing folders. Open the library in a browser. [Set up a home server](https://github.com/mak-alex/foliowake/wiki/EN-Home-Server)
-- **A BOOX Picco with [Femto](https://github.com/mak-alex/femto).** Choose **OPDS catalogs → Add FolioWake** and enter the home server address. Browse your library and read online as a guest. Pair over HTTPS to save EPUB, FB2 or TXT books to the SD card. Pairing and online footnotes require compatible development builds. [Connect your reader](https://github.com/mak-alex/femto/blob/main/docs/foliowake.md#english)
+- **A BOOX Picco with [Femto](https://github.com/mak-alex/femto).** In a development build of Femto, choose **OPDS catalogs → Add FolioWake** and enter your home server address. Read online as a guest or pair over HTTPS to save EPUB, FB2 or TXT books to the SD card. Pairing and online footnotes also require a development build of Foliowake. [Explore Femto](https://mak-alex.github.io/femto/) · [Connect your reader](https://github.com/mak-alex/femto/blob/main/docs/foliowake.md#english)
 
 ## See it in action
 
