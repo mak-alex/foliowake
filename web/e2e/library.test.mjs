@@ -899,7 +899,8 @@ test("browser-global-search-opds Общий поиск обращается к O
   await page.getByRole("button", { name: "Попробовать демоколлекцию" }).click();
   const origin = new URL(page.url()).origin;
   const fixtureURL = `http://127.0.0.1:${catalog.address().port}`;
-  for (const [sourceName, path, enabled] of [[name, "/opds", true], ["Отключённый OPDS", "/disabled", false], ["Недоступный OPDS", "/unavailable", true]]) {
+  const sources = [[name, "/opds", true], ["Отключённый OPDS", "/disabled", false], ["Недоступный OPDS", "/unavailable", true]];
+  for (const [sourceName, path, enabled] of sources) {
     const response = await page.request.post(`${origin}/api/v1/sources`, {
       headers: { "X-LibreShelf-Client": "test" },
       data: { kind: "opds", name: sourceName, url: fixtureURL + path, enabled },
@@ -919,6 +920,17 @@ test("browser-global-search-opds Общий поиск обращается к O
     }
   });
   await page.goto(`${origin}/#library`);
+  // Смена хеша не обновляет список, загруженный во время создания демоколлекции.
+  // В боковой панели видны только первые пять источников.
+  await Promise.all([
+    page.waitForResponse(async (response) => {
+      if (response.url() !== `${origin}/api/v1/sources` || !response.ok()) return false;
+      const catalog = await response.json().catch(() => null);
+      return sources.every(([sourceName, path, enabled]) => catalog?.items?.some((source) =>
+        source.name === sourceName && source.url === fixtureURL + path && source.enabled === enabled));
+    }),
+    page.reload(),
+  ]);
   await drawerToggle(page).click();
   await page.locator(".sidebar").getByRole("button", { name, exact: true }).waitFor();
   await drawerToggle(page).click();
