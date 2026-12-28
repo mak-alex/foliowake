@@ -5,6 +5,6 @@
   "urlSchemes": ["libreshelf", "foliowake"],
   "icon": "icon.png",
   "resources": ["../../LICENSE", "../../docs/THIRD_PARTY.md", "../../docs/third_party"],
-  "version": "0.3.10",
+  "version": "0.3.11",
   "android": { "extractNativeLibs": true }
 }

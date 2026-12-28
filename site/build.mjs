@@ -213,6 +213,8 @@ function render(t, locale, release, showStudy) {
       <a href="${roadmap}">${esc(t.footer.roadmap)}</a>
       <a href="${repository}" aria-label="${esc(t.nav.repository)}">${esc(t.footer.source)} ${icon("external")}</a>
       <a href="${esc(release.page)}">${esc(t.footer.release)}</a>
+      <a href="${repository}/blob/main/LICENSE">${esc(t.footer.license)}</a>
+      <a href="${repository}/blob/main/docs/THIRD_PARTY.md">${esc(t.footer.thirdParty)}</a>
     </nav>
   </footer>
 </body>
