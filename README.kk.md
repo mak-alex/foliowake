@@ -121,4 +121,8 @@ make demo desktop
 ./bin/libreshelf-desktop --data-dir ./var/demo
 ```
 
-Go 1.27.3 немесе одан жаңа нұсқа қажет. Компьютерге арналған қолданба жүйелік WebView пайдаланады. Android жинағы мен тестілердің тәуелділіктері [жинау нұсқаулығында](docs/INSTALL.md) сипатталған. [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Үшінші тарап компоненттері](docs/THIRD_PARTY.md)
+Go 1.27.3 немесе одан жаңа нұсқа қажет. Компьютерге арналған қолданба жүйелік WebView пайдаланады. Android жинағы мен тестілердің тәуелділіктері [жинау нұсқаулығында](docs/INSTALL.md) сипатталған. [Архитектура](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md)
+
+## Лицензия
+
+Foliowake жобасының өз коды [MIT лицензиясымен](LICENSE), ал Roboto Flex қарпі [SIL Open Font License 1.1](web/static/reader-font/OFL.txt) лицензиясымен таратылады. [Үшінші тарап компоненттеріне](docs/THIRD_PARTY.md), кітаптарға және мәтінді дыбыстауға арналған дауыстарға құқық иелерінің өз шарттары қолданылады.

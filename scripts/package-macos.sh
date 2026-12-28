@@ -54,6 +54,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/Foliowake"
 chmod 0755 "$app/Contents/MacOS/Foliowake"
 cp "$repo_root/assets/brand/icon.icns" "$app/Contents/Resources/AppIcon.icns"
+bash "$repo_root/scripts/package-licenses.sh" "$app/Contents/Resources"
 
 # Минимальная версия 12.0 соответствует конфигурации упаковщика MyGo v0.7.4.
 cat > "$app/Contents/Info.plist" <<EOF

@@ -4,6 +4,7 @@
   "identifier": "org.libreshelf.android",
   "urlSchemes": ["libreshelf", "foliowake"],
   "icon": "icon.png",
+  "resources": ["../../LICENSE", "../../docs/THIRD_PARTY.md", "../../docs/third_party"],
   "version": "0.3.10",
   "android": { "extractNativeLibs": true }
 }

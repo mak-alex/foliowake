@@ -121,4 +121,8 @@ make demo desktop
 ./bin/libreshelf-desktop --data-dir ./var/demo
 ```
 
-The project requires Go 1.27.3 or later. The desktop app uses the system WebView. Find Android build and test dependencies in [the build instructions](docs/INSTALL.md). [Architecture](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Third-party components](docs/THIRD_PARTY.md)
+The project requires Go 1.27.3 or later. The desktop app uses the system WebView. Find Android build and test dependencies in [the build instructions](docs/INSTALL.md). [Architecture](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md)
+
+## License
+
+Foliowake’s own code is available under the [MIT License](LICENSE). The Roboto Flex font is distributed under the [SIL Open Font License 1.1](web/static/reader-font/OFL.txt). [Third-party components](docs/THIRD_PARTY.md), books and text-to-speech voices retain their own terms.

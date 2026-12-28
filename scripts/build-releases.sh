@@ -23,11 +23,9 @@ for binaries in "$stage/bin"/*; do
   if [[ "$target" == linux-arm ]]; then label=linux-armv7; fi
   stem="foliowake-$build_version-$label"
   package="$stage/packages/$stem"
-  mkdir -p "$package/docs"
+  bash "$root/scripts/package-licenses.sh" "$package"
   cp "$root/CHANGELOG.md" "$package/"
-  cp "$root/docs/INSTALL.md" "$root/docs/USER_GUIDE.md" "$root/docs/NATIVE_TESTS.md" "$root/docs/THIRD_PARTY.md" "$package/docs/"
-  cp -R "$root/docs/third_party" "$package/docs/"
-  if [[ -f "$root/LICENSE" ]]; then cp "$root/LICENSE" "$package/"; fi
+  cp "$root/docs/INSTALL.md" "$root/docs/USER_GUIDE.md" "$root/docs/NATIVE_TESTS.md" "$package/docs/"
 
   case "$target" in
     darwin-arm64)
@@ -70,6 +68,7 @@ Foliowake $build_version · $label
 
 Запуск / Launch / Іске қосу · $launch
 Установка и системные требования · docs/INSTALL.md
+Лицензии / Licenses / Лицензиялар · LICENSE · docs/THIRD_PARTY.md
 Foliowake · https://mak-alex.github.io/foliowake/
 
 FolioWake + FolioInk · BOOX Picco

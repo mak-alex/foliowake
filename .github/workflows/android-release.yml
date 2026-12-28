@@ -128,6 +128,9 @@ jobs:
             grep -Fx "lib/$abi/libfoliowake_djvu.so" "$RUNNER_TEMP/android-archive-contents.txt"
           done
           grep -Fx 'assets/third-party/djvu/djvu-rs-0.46.0/LICENSE' "$RUNNER_TEMP/android-archive-contents.txt"
+          unzip -p "$apk" assets/resources/LICENSE | cmp - LICENSE
+          unzip -p "$apk" assets/resources/THIRD_PARTY.md | cmp - docs/THIRD_PARTY.md
+          unzip -p "$apk" assets/resources/third_party/roboto-flex/OFL.txt | cmp - web/static/reader-font/OFL.txt
           python3 scripts/android-update-manifest.py apps/android/mygo.json "$apk" > "$apk.json"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/foliowake-badging.txt"
           python3 - "$apk.json" "$RUNNER_TEMP/foliowake-badging.txt" <<'PY'

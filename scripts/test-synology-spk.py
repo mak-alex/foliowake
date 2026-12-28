@@ -493,6 +493,32 @@ case "${1:-}" in""")
                         with lock(assets):
                             self.fail("одновременная установка разрешена")
 
+    @unittest.skipIf(sys.platform == "win32", "Для сборки SPK требуется Unix")
+    def test_spk_installs_license_texts_and_font_notice(self):
+        root = Path(__file__).resolve().parent.parent
+        with TemporaryDirectory() as temporary:
+            # Подменяем только компиляцию Go, проверяем реальный архив DSM.
+            stub = Path(temporary, "go")
+            stub.write_text('''#!/bin/sh
+set -eu
+while [ "$1" != "-o" ]; do shift; done
+cp "$0" "$2"
+''')
+            stub.chmod(0o755)
+            build = subprocess.run(["bash", root / "scripts/build-synology-spk.sh", temporary],
+                                   env={**environ, "GO": str(stub)}, check=True, stdout=subprocess.PIPE, text=True)
+            with tarfile.open(build.stdout.strip(), "r:") as spk, spk.extractfile("package.tgz") as payload, \
+                    tarfile.open(fileobj=payload, mode="r:gz") as target:
+                files = [root / "LICENSE", root / "docs/THIRD_PARTY.md"]
+                files.extend(path for path in (root / "docs/third_party").rglob("*") if path.is_file())
+                for path in files:
+                    name = path.relative_to(root).as_posix()
+                    with target.extractfile(name) as notice:
+                        self.assertGreater(target.getmember(name).size, 0, name)
+                        self.assertEqual(notice.read(), path.read_bytes(), name)
+                with target.extractfile("docs/third_party/roboto-flex/OFL.txt") as ofl:
+                    self.assertEqual(ofl.read(), (root / "web/static/reader-font/OFL.txt").read_bytes())
+
     def test_archive_members_and_metadata(self):
         version = "0.3.5"
         with TemporaryDirectory() as temporary:
