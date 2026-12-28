@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"golang.org/x/text/language"
 	"io"
 	"libreshelf/book"
 	"libreshelf/catalog"
@@ -33,6 +32,7 @@ func (c testOPDSClient) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func testOPDS2RoundTrip(t *testing.T, server *httptest.Server, password, title, original string) {
 	t.Helper()
+	testOPDSLocales(t, server, password)
 	client := &http.Client{Transport: testOPDSClient{server, password}}
 	provider := opds.New(opds.Options{HTTPClient: client})
 	def := source.Definition{ID: "fixture", Kind: "opds", URL: server.URL + opds2Path}
@@ -162,7 +162,7 @@ func TestOPDS2LanguageAndMetadataLimits(t *testing.T) {
 	for lang, want := range map[string]int{"ru-RU": 0, "en-GB": 1, "kk-KZ": 2} {
 		r := httptest.NewRequest("GET", opds2Path, nil)
 		r.Header.Set("Accept-Language", lang)
-		_, index := language.MatchStrings(opds2Languages, r.Header.Get("Accept-Language"))
+		index := int(opdsRequestLanguage(r))
 		if index != want {
 			t.Fatalf("неверный язык: %s", lang)
 		}
@@ -184,6 +184,52 @@ func TestOPDS2PublicationRequiresCompleteDate(t *testing.T) {
 		got, ok := pub.Metadata["published"]
 		if ok != (tc.want != "") || ok && got != tc.want {
 			t.Errorf("year=%q: published=%v, want %q", tc.year, got, tc.want)
+		}
+	}
+}
+
+// Test the public endpoints after publication, including errors before authentication.
+func testOPDSLocales(t *testing.T, server *httptest.Server, password string) {
+	t.Helper()
+	for _, tc := range []struct{ locale, authors, search, params, auth string }{
+		{"", "Авторы", "Search the Foliowake catalogue", "Некорректные параметры каталога OPDS", "Требуется пароль OPDS"},
+		{"ru-RU", "Авторы", "Поиск по каталогу Foliowake", "Некорректные параметры каталога OPDS", "Требуется пароль OPDS"},
+		{"en-GB", "Authors", "Search the Foliowake catalogue", "Invalid OPDS catalogue parameters", "OPDS password required"},
+		{"kk-KZ, ru;q=0.7", "Авторлар", "Foliowake каталогынан іздеу", "OPDS каталогының параметрлері қате", "OPDS құпиясөзі қажет"},
+	} {
+		get := func(path string, code int, want ...string) {
+			t.Helper()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.locale != "" {
+				req.Header.Set("Accept-Language", tc.locale)
+			}
+			if code != http.StatusUnauthorized {
+				req.SetBasicAuth(opdsUsername, password)
+			}
+			resp, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			vary := strings.Join(resp.Header.Values("Vary"), ",")
+			if err != nil || resp.StatusCode != code || !strings.Contains(vary, "Accept-Language") || !strings.Contains(vary, "Authorization") {
+				t.Fatalf("OPDS %s %q: HTTP %d, Vary %q, %v", path, tc.locale, resp.StatusCode, vary, err)
+			}
+			for _, s := range want {
+				if !bytes.Contains(body, []byte(s)) {
+					t.Fatalf("OPDS %s %q: missing %q", path, tc.locale, s)
+				}
+			}
+		}
+		get(opdsSearchPath, http.StatusOK, tc.search, opdsPath+"?q={searchTerms}")
+		get(opds2Path, http.StatusOK, tc.authors, opds2Path+"{?query}")
+		for _, path := range []string{opdsPath, opds2Path} {
+			get(path, http.StatusUnauthorized, tc.auth)
+			get(path+"?offset=-1", http.StatusBadRequest, tc.params)
 		}
 	}
 }

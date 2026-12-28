@@ -56,21 +56,11 @@ type opds2Catalog struct {
 	Facets       []opds2Facet       `json:"facets,omitempty"`
 }
 
-var opds2Languages = language.NewMatcher([]language.Tag{language.Russian, language.English, language.Kazakh})
-
 type opds2Locale struct {
-	index   int
+	opdsLanguage
 	library config.Library
 }
 
-func (h *handler) opds2Locale(r *http.Request) opds2Locale {
-	_, i := language.MatchStrings(opds2Languages, r.Header.Get("Accept-Language"))
-	return opds2Locale{i, h.app.Config().Library}
-}
-
-func (l opds2Locale) tr(ru, en, kk string) string {
-	return [...]string{ru, en, kk}[l.index]
-}
 func (l opds2Locale) genre(key string) string {
 	return l.library.GenreLabelIn(key, l.tr("ru", "en", "kk"))
 }
@@ -152,10 +142,10 @@ func opds2Params(r *http.Request) (url.Values, catalog.Query, bool) {
 func (h *handler) opds2Feed(w http.ResponseWriter, r *http.Request, scope opdsScope) {
 	params, q, ok := opds2Params(r)
 	if !ok {
-		http.Error(w, "Некорректные параметры каталога OPDS", http.StatusBadRequest)
+		scope.lang.invalidParams(w)
 		return
 	}
-	labels := h.opds2Locale(r)
+	labels := opds2Locale{scope.lang, h.app.Config().Library}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	page := func(offset int) string {
 		if offset > 0 {
@@ -246,7 +236,7 @@ func (h *handler) opds2Feed(w http.ResponseWriter, r *http.Request, scope opdsSc
 		}
 	}
 	if err != nil {
-		http.Error(w, "Не удалось получить каталог OPDS", http.StatusServiceUnavailable)
+		scope.lang.unavailable(w)
 		return
 	}
 	if more && q.Offset <= maxOPDS2Offset-opds2Size {
@@ -257,7 +247,7 @@ func (h *handler) opds2Feed(w http.ResponseWriter, r *http.Request, scope opdsSc
 		feed.Navigation = []opds2Link{feedLink("start", opds2Path, labels.tr("К каталогу", "Catalogue home", "Каталогқа оралу"))}
 	}
 	feed.Metadata["title"] = title
-	writeOPDS2(w, opds2FeedType, feed)
+	scope.lang.writeOPDS2(w, opds2FeedType, feed)
 }
 
 func (h *handler) opds2Index(r *http.Request, path string, q catalog.Query, l opds2Locale) ([]opds2Link, int64, error) {
@@ -328,7 +318,8 @@ func (h *handler) opds2Book(w http.ResponseWriter, r *http.Request, scope opdsSc
 		http.NotFound(w, r)
 		return
 	}
-	writeOPDS2(w, opds2BookType, h.opds2Locale(r).publication(scope, book, true))
+	labels := opds2Locale{scope.lang, h.app.Config().Library}
+	scope.lang.writeOPDS2(w, opds2BookType, labels.publication(scope, book, true))
 }
 
 func (l opds2Locale) publication(scope opdsScope, b catalog.Record, full bool) opds2Publication {
@@ -434,13 +425,12 @@ func opdsText(s string, max int) string {
 	return s[:end] + "…"
 }
 
-func writeOPDS2(w http.ResponseWriter, media string, data any) {
+func (l opdsLanguage) writeOPDS2(w http.ResponseWriter, media string, data any) {
 	raw, err := json.Marshal(data)
 	if err != nil || len(raw) > 512*1024 {
-		http.Error(w, "Не удалось сформировать каталог OPDS", http.StatusInternalServerError)
+		l.encodeError(w)
 		return
 	}
-	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Set("Content-Type", media)
 	_, _ = w.Write(raw)
 }
